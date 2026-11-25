@@ -136,6 +136,7 @@ class BaseSettings(_BaseSettings):
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
     plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
+    disable_new_bank_transfer_payments: bool = True
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
@@ -379,6 +380,7 @@ _OURS_APPS = (
 )
 
 EVENTYAY_PLUGINS_DEFAULT = conf.plugins_default
+DISABLE_NEW_BANK_TRANSFER_PAYMENTS = conf.disable_new_bank_transfer_payments
 EVENTYAY_PLUGINS_EXCLUDE = conf.plugins_exclude
 
 eps = importlib_metadata.entry_points()

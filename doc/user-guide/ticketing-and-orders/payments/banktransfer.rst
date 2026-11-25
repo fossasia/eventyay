@@ -3,6 +3,12 @@
 Bank transfer
 =============
 
+.. note::
+
+   Bank transfer is no longer offered for new payments by default. Existing events can still import bank
+   statements, match outstanding transfers and process refunds. Server administrators can offer it again with
+   ``disable_new_bank_transfer_payments``, see :ref:`the configuration reference <config>`.
+
 To accept payments with bank transfer, you only need to fill out one important field in eventyay' settings: In "Bank
 account details" you should specify everything one needs to know to transfer money to you, e.g. your IBAN and BIC,
 the name of your bank and for international transfers, preferably also your address and the bank's address.

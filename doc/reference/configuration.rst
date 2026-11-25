@@ -111,6 +111,13 @@ Plugins & Modules
 ``plugins_default``
     A list of plugins that are enabled by default for all new events.
 
+``disable_new_bank_transfer_payments``
+    Manual bank transfer is not offered for new ticket payments. Existing events
+    keep the plugin, so staff can reconcile outstanding transfers and process
+    refunds. Paid events that relied on bank transfer need another payment
+    method. Set ``EVY_DISABLE_NEW_BANK_TRANSFER_PAYMENTS=false`` to offer it
+    again. Defaults to true.
+
 ``plugins_exclude``
     A list of plugins that are completely disabled for the installation.
 
