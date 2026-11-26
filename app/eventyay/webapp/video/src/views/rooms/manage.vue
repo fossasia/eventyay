@@ -4,7 +4,7 @@
 		.manage-room-title(v-if="room")
 			span.room-name {{ room.name }}
 			router-link.btn-room-settings(
-				v-if="hasPermission('room:update')",
+				v-if="hasPermission('room:update') || isAdminMode",
 				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
 				:aria-label="$t('Edit Settings')"
 			)
@@ -365,7 +365,7 @@ export default {
 	},
 	computed: {
 		...mapState(['world', 'token']),
-		...mapGetters(['hasPermission']),
+		...mapGetters(['hasPermission', 'isAdminMode']),
 		...mapGetters('schedule', ['sessions', 'sessionsScheduledNow']),
 		isEmbeddedSuiteRoom() {
 			return hasEmbeddedSuite(this.modules)
