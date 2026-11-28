@@ -21,6 +21,7 @@ from eventyay.control.views import (
     search,
     shredder,
     subevents,
+    ticketing_retention,
     typeahead,
     user,
     users,
@@ -195,6 +196,9 @@ urlpatterns = [
                 url(r'^comment/$', event.EventComment.as_view(), name='event.comment'),
                 url(r'^quickstart/$', event.QuickSetupView.as_view(), name='event.quick'),
                 url(r'^settings/$', event.EventUpdate.as_view(), name='event.settings'),
+                url(
+                    r'^settings/data-retention/$', ticketing_retention.EventRetention.as_view(), name='event.retention'
+                ),
                 url(
                     r'^settings/plugins$',
                     RedirectView.as_view(

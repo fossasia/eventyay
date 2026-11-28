@@ -20,13 +20,18 @@ from eventyay.helpers.anonymization import ANONYMIZED_NAME, anonymized_email
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueToUser
 
 
-def anonymization_available_from(event: Event):
-    """When ticketing data of ``event`` may be anonymized, or None if the event has no end date."""
+def ticketing_event_end(event: Event):
+    """The latest end of the event and its sub-events, using start times when needed."""
     end = event.date_to or event.date_from
     if event.has_subevents:
         last = event.subevents.aggregate(last=Max(Coalesce('date_to', 'date_from')))['last']
         if last:
             end = max(end, last) if end else last
+    return end
+
+
+def anonymization_available_from(event: Event):
+    end = ticketing_event_end(event)
     if end is None:
         return None
     days = GlobalSettingsObject().settings.get('ticketing_retention_manual_min_days', default='14', as_type=int)
@@ -161,20 +166,28 @@ class AnonymizationTask(EventTask):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         event_id = kwargs.get('event_id') or kwargs.get('event') or args[0]
         with scope(event=event_id):
-            EventAnonymizationRun.objects.filter(event_id=event_id, status=EventAnonymizationRun.Status.RUNNING).update(
-                status=EventAnonymizationRun.Status.FAILED, error=type(exc).__name__, finished=now()
-            )
+            runs = EventAnonymizationRun.objects.filter(event_id=event_id, status=EventAnonymizationRun.Status.RUNNING)
+            if kwargs.get('run_id') is not None:
+                runs = runs.filter(pk=kwargs['run_id'])
+            runs.update(status=EventAnonymizationRun.Status.FAILED, error=type(exc).__name__, finished=now())
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
 @app.task(base=AnonymizationTask, queue='longrunning', acks_late=True, reject_on_worker_lost=True)
-def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
+def anonymize_event(
+    event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None
+) -> int | None:
     trigger = EventAnonymizationRun.Trigger(trigger)
     with scope(event=event, organizer=event.organizer):
         check_event_end(event)
-        run, _created = EventAnonymizationRun.objects.get_or_create(
-            event=event, defaults={'trigger': trigger, 'requested_by_id': user}
-        )
+        if run_id is not None:
+            run = EventAnonymizationRun.objects.filter(event=event, pk=run_id, trigger=trigger).first()
+            if run is None:
+                return None
+        else:
+            run, _created = EventAnonymizationRun.objects.get_or_create(
+                event=event, defaults={'trigger': trigger, 'requested_by_id': user}
+            )
         anonymizers = event.get_ticketing_anonymizers()
         flush_pending_file_deletions(run)
         while True:

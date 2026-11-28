@@ -7,8 +7,9 @@ from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.meetup import is_meetup_event
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.models import Event
-from eventyay.control.navigation import global_nav_label_key, merge_in
+from eventyay.control.navigation import event_retention_nav_item, global_nav_label_key, merge_in
 from eventyay.control.signals import nav_event_common, nav_global, nav_organizer
 
 
@@ -294,6 +295,9 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
                 'active': (url.url_name == 'event.plugins'),
             }
         )
+
+    if has_settings_perm and is_event_core_team_member(request.user, event):
+        settings_children.append(event_retention_nav_item(event, url))
 
     api_item = _event_api_nav_item(request, event, url)
     if api_item:

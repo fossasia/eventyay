@@ -3981,3 +3981,16 @@ class EventAnonymizationRun(models.Model):
     error = models.TextField(blank=True)
 
     objects = ScopedManager(event='event')
+
+
+class EventDataRetention(models.Model):
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='data_retention')
+    enabled = models.BooleanField(default=False)
+    days = models.PositiveIntegerField(default=90)
+    postponed_until = models.DateTimeField(null=True)
+    warning_for = models.DateTimeField(null=True)
+    final_warning_for = models.DateTimeField(null=True)
+    completion_sent = models.DateTimeField(null=True)
+    keep_trash = models.BooleanField(default=False)
+
+    objects = ScopedManager(event='event')

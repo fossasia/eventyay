@@ -4,6 +4,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 
 from eventyay.base.meetup import is_meetup_event
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.control.signals import (
     nav_event,
     nav_event_settings,
@@ -150,6 +151,14 @@ def get_meetup_event_navigation(request: HttpRequest):
     return nav
 
 
+def event_retention_nav_item(event, url):
+    return {
+        'label': _('Data retention'),
+        'url': reverse('control:event.retention', kwargs={'event': event.slug, 'organizer': event.organizer.slug}),
+        'active': url.url_name == 'event.retention',
+    }
+
+
 def get_event_navigation(request: HttpRequest):
     if is_meetup_event(request.event):
         return get_meetup_event_navigation(request)
@@ -238,6 +247,8 @@ def get_event_navigation(request: HttpRequest):
                 'active': url.url_name == 'event.settings.widget',
             },
         ]
+        if is_event_core_team_member(request.user, request.event):
+            event_settings.append(event_retention_nav_item(request.event, url))
         event_settings += sorted(
             sum(
                 (list(a[1]) for a in nav_event_settings.send(request.event, request=request)),
