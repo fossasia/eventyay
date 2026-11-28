@@ -16,7 +16,7 @@ from django.core.exceptions import ValidationError
 from django.utils.timezone import now
 from django_scopes import scope
 from requests import RequestException
-from sentry_sdk import add_breadcrumb, configure_scope
+from sentry_sdk import add_breadcrumb, set_extra
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.models.chat import Channel
@@ -346,8 +346,7 @@ class RoomModule(BaseModule):
                 message=f"Entered room {self.room.pk} ({self.room.name})",
                 level="info",
             )
-            with configure_scope() as sentry_scope:
-                sentry_scope.set_extra("last_room", str(self.room.pk))
+            set_extra("last_room", str(self.room.pk))
 
     async def _leave_room(self, room):
         januscall = self.consumer.components.get("januscall")
