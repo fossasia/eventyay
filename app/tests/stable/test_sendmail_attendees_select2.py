@@ -11,7 +11,7 @@ from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueu
 
 @pytest.fixture
 def attendee_mail_order(event):
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         product = Product.objects.create(name='Ticket', event=event, default_price=13)
         order = Order.objects.create(
             event=event,
@@ -38,7 +38,7 @@ def test_attendees_select2_searches_name_email_order_email_and_code(
     authenticated_client, team, event, attendee_mail_order
 ):
     order, product = attendee_mail_order
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         attendee_position = OrderPosition.objects.create(
             order=order,
             product=product,
@@ -76,7 +76,7 @@ def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
     order, product = attendee_mail_order
     emails = (None, '', ' buyer@example.org ', 'BUYER@example.org')
     positions = []
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         for index, email in enumerate(emails, start=1):
             positions.append(
                 OrderPosition.objects.create(
@@ -101,7 +101,7 @@ def test_attendees_select2_searches_positions_without_any_email(
     authenticated_client, team, event, attendee_mail_order
 ):
     order, product = attendee_mail_order
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         order.email = None
         order.save(update_fields=['email'])
         first_position = OrderPosition.objects.create(
@@ -130,7 +130,7 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
     authenticated_client, allow_all_entitlements, team, user, event, attendee_mail_order
 ):
     order, product = attendee_mail_order
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         attendee_position = OrderPosition.objects.create(
             order=order,
             product=product,
@@ -164,7 +164,7 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
         },
     )
     assert response.status_code == 302
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         queued_mail = EmailQueue.objects.get(event=event, composing_for=ComposingFor.ATTENDEES)
         filters = EmailQueueFilter.objects.get(mail=queued_mail)
         recipients = {recipient.email: set(recipient.positions) for recipient in queued_mail.recipients.all()}
