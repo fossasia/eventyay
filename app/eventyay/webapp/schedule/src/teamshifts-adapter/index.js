@@ -181,6 +181,10 @@ export function getCanSelfSignup (scheduleData) {
 	return (data?.schedule?.can_self_signup ?? data?.can_self_signup) !== false
 }
 
+export function hasShiftStarted (session, now) {
+	return Boolean(now && session?.start && !session.start.isAfter(now))
+}
+
 export function getEventRoles (scheduleData) {
 	const data = scheduleData?.value ?? scheduleData
 	return data?.schedule?.roles ?? data?.roles ?? []

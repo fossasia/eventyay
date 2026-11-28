@@ -123,6 +123,7 @@ import {
 	assignmentsUrl,
 	membersUrl,
 	getErrorMessage,
+	hasShiftStarted,
 } from './index'
 
 export default {
@@ -239,7 +240,7 @@ export default {
 			return getCanSelfSignup(this.scheduleData)
 		},
 		hasStarted () {
-			return Boolean(this.now && this.session.start && !this.session.start.isAfter(this.now))
+			return hasShiftStarted(this.session, this.now)
 		},
 		eventRoles () {
 			return getEventRoles(this.scheduleData)

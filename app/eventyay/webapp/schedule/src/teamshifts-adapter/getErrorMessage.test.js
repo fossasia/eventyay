@@ -4,7 +4,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getCanSelfSignup, getErrorMessage } from './index.js'
+import moment from 'moment-timezone'
+import { getCanSelfSignup, getErrorMessage, hasShiftStarted } from './index.js'
 
 function errorResponse (body, contentType, status = 400) {
 	return new Response(body, { status, headers: { 'Content-Type': contentType } })
@@ -50,3 +51,11 @@ test('getCanSelfSignup defaults to true and respects explicit false', () => {
 	assert.equal(getCanSelfSignup({ value: { can_self_signup: false } }), false)
 })
 
+test('hasShiftStarted is true once the start time is reached', () => {
+	const now = moment('2030-05-01T10:00:00Z')
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T10:01:00Z') }, now), false)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T10:00:00Z') }, now), true)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T09:00:00Z') }, now), true)
+	assert.equal(hasShiftStarted({ start: null }, now), false)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T09:00:00Z') }, null), false)
+})
