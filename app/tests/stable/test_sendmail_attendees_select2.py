@@ -1,0 +1,147 @@
+from datetime import timedelta
+
+import pytest
+from django.urls import reverse
+from django.utils.timezone import now
+from django_scopes import scope
+
+from eventyay.base.models import Order, OrderPosition, Product
+from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueFilter
+
+
+@pytest.fixture
+def attendee_mail_order(event):
+    with scope(event=event):
+        product = Product.objects.create(name='Ticket', event=event, default_price=13)
+        order = Order.objects.create(
+            event=event,
+            status=Order.STATUS_PAID,
+            expires=now() + timedelta(hours=1),
+            total=13,
+            code='ABCDE',
+            email='buyer@example.org',
+            datetime=now(),
+            locale='en',
+        )
+    return order, product
+
+
+def attendees_select2_url(event):
+    return reverse(
+        'control:event.mail.attendees.select2',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+
+
+@pytest.mark.django_db
+def test_attendees_select2_searches_name_email_order_email_and_code(
+    authenticated_client, team, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    with scope(event=event):
+        attendee_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_name_parts={'_legacy': 'Ada Lovelace'},
+            attendee_email='ada@example.org',
+        )
+        buyer_position = OrderPosition.objects.create(order=order, product=product, price=13)
+
+    url = attendees_select2_url(event)
+    response = authenticated_client.get(url, {'query': 'ada@example.org'})
+    assert response.status_code == 200
+    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE}'}]
+
+    response = authenticated_client.get(url, {'query': 'Lovelace'})
+    assert [result['id'] for result in response.json()['results']] == [attendee_position.pk]
+
+    response = authenticated_client.get(url, {'query': 'buyer@example.org'})
+    assert {result['id'] for result in response.json()['results']} == {
+        attendee_position.pk,
+        buyer_position.pk,
+    }
+
+    response = authenticated_client.get(url, {'query': 'ABCDE'})
+    assert {result['id'] for result in response.json()['results']} == {
+        attendee_position.pk,
+        buyer_position.pk,
+    }
+
+
+@pytest.mark.django_db
+def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
+    authenticated_client, team, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    emails = (None, '', ' buyer@example.org ', 'BUYER@example.org')
+    positions = []
+    with scope(event=event):
+        for index, email in enumerate(emails, start=1):
+            positions.append(
+                OrderPosition.objects.create(
+                    order=order,
+                    product=product,
+                    price=13,
+                    attendee_name_parts={'_legacy': f'Taylor {index}'},
+                    attendee_email=email,
+                )
+            )
+
+    expected = [{'id': min(position.pk for position in positions), 'text': 'buyer@example.org {ABCDE}'}]
+    url = attendees_select2_url(event)
+    for query in ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4'):
+        response = authenticated_client.get(url, {'query': query})
+        assert response.status_code == 200
+        assert response.json()['results'] == expected
+
+
+@pytest.mark.django_db
+def test_specific_attendees_keep_order_fallback_for_other_positions(
+    authenticated_client, allow_all_entitlements, team, user, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    with scope(event=event):
+        attendee_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_email='attendee@example.org',
+        )
+        buyer_position = OrderPosition.objects.create(order=order, product=product, price=13)
+
+    recipients_url = reverse(
+        'control:event.mail.recipients',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    response = authenticated_client.get(
+        recipients_url,
+        {'recipients': 'individual', 'individual_attendees': [attendee_position.pk, buyer_position.pk]},
+    )
+    assert response.status_code == 200
+    assert response.json()['count'] == 2
+
+    sendmail_url = reverse(
+        'control:event.mail.send',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    response = authenticated_client.post(
+        sendmail_url,
+        {
+            'recipients': 'individual',
+            'individual_attendees': [attendee_position.pk, buyer_position.pk],
+            'subject_0': 'Specific attendees',
+            'text_0': 'Hello attendee',
+        },
+    )
+    assert response.status_code == 302
+    with scope(event=event):
+        queued_mail = EmailQueue.objects.get(event=event, composing_for=ComposingFor.ATTENDEES)
+        filters = EmailQueueFilter.objects.get(mail=queued_mail)
+        recipients = {recipient.email: set(recipient.positions) for recipient in queued_mail.recipients.all()}
+
+    assert filters.individual_attendees == [attendee_position.pk, buyer_position.pk]
+    assert recipients == {
+        'attendee@example.org': {attendee_position.pk},
+        'buyer@example.org': {buyer_position.pk},
+    }

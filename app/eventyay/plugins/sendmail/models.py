@@ -448,9 +448,8 @@ class EmailQueue(models.Model):
         })
 
         for order in orders_qs:
-            order_fallback_needed = False
-            attendee_found = False
             individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
+            order_email = (order.email or "").strip().lower()
 
             for pos in order.all_positions.all():
                 if pos.canceled:
@@ -459,28 +458,11 @@ class EmailQueue(models.Model):
                     continue
                 pos_email = (pos.attendee_email or "").strip().lower()
                 if pos_email:
-                    attendee_found = True
                     recipients[pos_email]["orders"].add(order.pk)
                     recipients[pos_email]["positions"].add(pos.pk)
                     recipients[pos_email]["products"].add(pos.product.pk)
-                else:
-                    # No valid attendee email; fallback later
-                    order_fallback_needed = True
-
-            order_email = (order.email or "").strip().lower()
-            # Fallback to order email if needed
-            if (
-                order_fallback_needed and
-                not attendee_found and
-                recipients_mode in ("attendees", "individual") and
-                order_email
-            ):
-                recipients[order_email]["orders"].add(order.pk)
-                for pos in order.all_positions.all():
-                    if pos.canceled:
-                        continue
-                    if individual_positions is not None and pos.pk not in individual_positions:
-                        continue
+                elif recipients_mode in ("attendees", "individual") and order_email:
+                    recipients[order_email]["orders"].add(order.pk)
                     recipients[order_email]["positions"].add(pos.pk)
                     recipients[order_email]["products"].add(pos.product_id)
 

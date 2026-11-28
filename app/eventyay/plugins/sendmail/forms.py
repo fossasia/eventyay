@@ -606,17 +606,14 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         recipients = {}
 
         for order in orders:
-            order_fallback_needed = False
-            attendee_found = False
-
             for pos in order.all_positions.all():
                 if pos.canceled:
                     continue
                 if individual_positions is not None and pos.pk not in individual_positions:
                     continue
-                if pos.attendee_email:
-                    attendee_found = True
-                    email = pos.attendee_email.strip().lower()
+                attendee_email = (pos.attendee_email or '').strip().lower()
+                if attendee_email:
+                    email = attendee_email
                     entry = recipients.setdefault(
                         email,
                         {
@@ -632,30 +629,24 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                             'state': str(order.get_status_display()),
                         }
                     )
-                else:
-                    order_fallback_needed = True
-
-            if (
-                order_fallback_needed
-                and not attendee_found
-                and recipients_mode in ('attendees', 'individual')
-                and order.email
-            ):
-                email = order.email.strip().lower()
-                recipients.setdefault(
-                    email,
-                    {
-                        'name': order.email,
-                        'email': order.email,
-                        'submissions': [],
-                        'directly_selected': recipients_mode == 'individual',
-                    },
-                )['submissions'].append(
-                    {
-                        'title': order.code,
-                        'state': str(order.get_status_display()),
-                    }
-                )
+                elif recipients_mode in ('attendees', 'individual') and order.email:
+                    email = order.email.strip().lower()
+                    entry = recipients.setdefault(
+                        email,
+                        {
+                            'name': order.email,
+                            'email': order.email,
+                            'submissions': [],
+                            'directly_selected': recipients_mode == 'individual',
+                        },
+                    )
+                    if not any(item['title'].startswith(order.code) for item in entry['submissions']):
+                        entry['submissions'].append(
+                            {
+                                'title': order.code,
+                                'state': str(order.get_status_display()),
+                            }
+                        )
 
             if recipients_mode in ('both', 'orders') and order.email:
                 email = order.email.strip().lower()

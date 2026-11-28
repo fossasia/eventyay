@@ -5,8 +5,8 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Min, OuterRef, Q, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Exists, Min, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -84,47 +84,61 @@ def attendees_select2(request, **kwargs):
         page = 1
 
     with scope(event=request.event):
-        qs = OrderPosition.objects.filter(
+        positions = OrderPosition.objects.filter(
             order__event=request.event,
             canceled=False
-        ).select_related('order')
+        ).annotate(
+            recipient_email=Coalesce(
+                Lower(NullIf(Trim('attendee_email'), Value(''))),
+                Lower(NullIf(Trim('order__email'), Value(''))),
+            )
+        )
 
         if query:
-            qs = qs.filter(
+            matching_positions = positions.filter(
                 Q(attendee_name_cached__icontains=query) |
                 Q(attendee_email__icontains=query) |
                 Q(order__email__icontains=query) |
                 Q(order__code__icontains=query)
             )
+            matching_groups = matching_positions.order_by().values('order_id', 'recipient_email').distinct()
+            positions = positions.filter(
+                Exists(
+                    matching_groups.filter(
+                        order_id=OuterRef('order_id'),
+                        recipient_email=OuterRef('recipient_email'),
+                    )
+                )
+            )
 
-        unique_position_ids = (
-            qs.order_by()
-            .annotate(recipient_email=Coalesce('attendee_email', 'order__email'))
+        representative_ids = (
+            positions.order_by()
             .values('order_id', 'recipient_email')
             .annotate(first_position_id=Min('pk'))
             .values('first_position_id')
         )
         qs = OrderPosition.objects.filter(
-            pk__in=Subquery(unique_position_ids),
+            pk__in=Subquery(representative_ids),
             order__event=request.event,
             canceled=False,
         ).select_related('order')
-        qs = qs.order_by('attendee_name_cached', 'order__code')
+        qs = qs.order_by('attendee_name_cached', 'order__code', 'pk')
 
-        total = qs.count()
         pagesize = 20
         offset = (page - 1) * pagesize
-        results = [
-            {
+        page_positions = list(qs[offset : offset + pagesize + 1])
+        more = len(page_positions) > pagesize
+        results = []
+        for op in page_positions[:pagesize]:
+            email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
+            results.append({
                 'id': op.pk,
-                'text': f"{op.attendee_email or op.order.email or op.order.code} {{{op.order.code}}}",
-            }
-            for op in qs[offset : offset + pagesize]
-        ]
+                'text': f'{email or op.order.code} {{{op.order.code}}}',
+            })
 
     doc = {
         'results': results,
-        'pagination': {'more': total >= (offset + pagesize)},
+        'pagination': {'more': more},
     }
     return JsonResponse(doc)
 
