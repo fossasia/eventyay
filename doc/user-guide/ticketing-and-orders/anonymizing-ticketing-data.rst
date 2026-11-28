@@ -64,8 +64,9 @@ email, it no longer appears under a user's account.
 
 .. warning::
 
-   **Anonymizing is irreversible.** Tax law in your country may require you to keep complete invoices for several
-   years. Download them before you anonymize. You are responsible for meeting these requirements.
+   **Anonymizing is permanent unless a temporary encrypted copy is kept.** Tax law in your country may require you to
+   keep complete invoices for several years. Download them before you anonymize. You are responsible for meeting these
+   requirements.
 
 Download your invoices first
 ----------------------------
@@ -99,3 +100,32 @@ In **Settings → Danger zone → Data management**, **Anonymize ticketing data*
 Anonymization runs in the background and the page shows its progress. If it is interrupted, for example because a
 server restarts, open the page again and choose **Resume anonymization**. Orders that were already anonymized are
 skipped.
+
+Automatic data retention
+------------------------
+
+In **Settings → Data retention**, members of the **Core Organizing Team** can turn on automatic anonymization and
+choose how many days after the event ends (or after its last date, for an event series) personal data should be
+anonymized. The available periods are configured by platform administrators (by default 30, 60, 90, 180 or 365 days).
+
+Before automatic anonymization runs, active Core Organizing Team members receive reminder emails with the scheduled
+date, the number of affected orders, tickets and invoices, and links to download invoices or postpone:
+
+* **First reminder** – sent before the scheduled date (by default 14 days ahead).
+* **Final reminder** – sent 24 hours before anonymization starts.
+* **Completion notice** – sent once automatic anonymization finishes.
+
+To delay a scheduled run, open **Settings → Data retention** and use **Postpone anonymization**. Platform
+administrators may cap the total number of days you can postpone or disable postponement. Once anonymization has
+started, the retention policy can no longer be changed.
+
+Keeping a temporary encrypted copy (trash)
+------------------------------------------
+
+If platform administrators enable the trash option, you can choose to keep an encrypted copy of the original buyer and
+attendee details for a limited time (by default 30 days) before it is permanently purged.
+
+* While the copy is kept, **only platform administrators** can restore the original data; organizers cannot restore it
+  themselves.
+* Keep in mind that while the encrypted copy exists in trash, personal data is still stored on the platform until the
+  retention period expires.
