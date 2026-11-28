@@ -31,8 +31,8 @@ What is anonymized and what stays
      - Email becomes a unique placeholder ending in ``@eventyay.invalid``, phone number is removed.
      - Order code, status, totals, dates, sales channel.
    * - Attendees
-     - Name, email, company, address and job title are removed.
-     - Product, price, taxes, seat, check-ins.
+     - Name, email, company and address are removed.
+     - Product, price, taxes, seat, check-ins, and job title (if populated).
    * - Invoice address
      - Name, company, address, VAT ID and internal reference are removed.
      - Nothing; the address is cleared.
@@ -50,7 +50,9 @@ What is anonymized and what stays
      - The order secret and the ticket page secret are replaced, so old confirmation emails no longer open the order.
      - Nothing to keep.
    * - Waiting list, carts, email queue
-     - Names, emails and phone numbers are removed or replaced.
+     - Single-order anonymization does not change these records. The event-wide run removes or replaces names, emails
+       and phone numbers in waiting list entries and attendee email queue recipients. It changes only expired carts;
+       active carts keep their data.
      - The entries themselves.
    * - Video platform accounts
      - Profile and name are cleared for attendees of the event. Team members and organizers are not touched.
@@ -64,9 +66,8 @@ email, it no longer appears under a user's account.
 
 .. warning::
 
-   **Anonymizing is permanent unless a temporary encrypted copy is kept.** Tax law in your country may require you to
-   keep complete invoices for several years. Download them before you anonymize. You are responsible for meeting these
-   requirements.
+   **Anonymizing is irreversible.** Tax law in your country may require you to keep complete invoices for several
+   years. Download them before you anonymize. You are responsible for meeting these requirements.
 
 Download your invoices first
 ----------------------------
@@ -76,7 +77,9 @@ Open the event's invoice downloads page (``…/orders/invoice-downloads/``) to d
 * **Invoice PDFs** – a ZIP archive with one PDF per invoice.
 * **Invoice spreadsheet** – an Excel workbook with invoice details and line items.
 
-The anonymize page links to this page and asks you to confirm that you downloaded what you need.
+The whole-event anonymization page links to this page and asks you to confirm that you downloaded what you need.
+Single-order anonymization does not provide invoice downloads or ask for confirmation, so download any needed invoices
+separately before confirming a single-order anonymization.
 
 Anonymizing a single order
 --------------------------
@@ -97,35 +100,6 @@ In **Settings → Danger zone → Data management**, **Anonymize ticketing data*
 * The page shows how many orders, attendees and invoices are affected and repeats the tax warning.
 * You confirm that you downloaded your invoices and type the event name.
 
-Anonymization runs in the background and the page shows its progress. If it is interrupted, for example because a
-server restarts, open the page again and choose **Resume anonymization**. Orders that were already anonymized are
-skipped.
-
-Automatic data retention
-------------------------
-
-In **Settings → Data retention**, members of the **Core Organizing Team** can turn on automatic anonymization and
-choose how many days after the event ends (or after its last date, for an event series) personal data should be
-anonymized. The available periods are configured by platform administrators (by default 30, 60, 90, 180 or 365 days).
-
-Before automatic anonymization runs, active Core Organizing Team members receive reminder emails with the scheduled
-date, the number of affected orders, tickets and invoices, and links to download invoices or postpone:
-
-* **First reminder** – sent before the scheduled date (by default 14 days ahead).
-* **Final reminder** – sent 24 hours before anonymization starts.
-* **Completion notice** – sent once automatic anonymization finishes.
-
-To delay a scheduled run, open **Settings → Data retention** and use **Postpone anonymization**. Platform
-administrators may cap the total number of days you can postpone or disable postponement. Once anonymization has
-started, the retention policy can no longer be changed.
-
-Keeping a temporary encrypted copy (trash)
-------------------------------------------
-
-If platform administrators enable the trash option, you can choose to keep an encrypted copy of the original buyer and
-attendee details for a limited time (by default 30 days) before it is permanently purged.
-
-* While the copy is kept, **only platform administrators** can restore the original data; organizers cannot restore it
-  themselves.
-* Keep in mind that while the encrypted copy exists in trash, personal data is still stored on the platform until the
-  retention period expires.
+Anonymization runs in the background and the page shows its progress. If a run fails, open the page again and choose
+**Resume anonymization**; orders that were already anonymized are skipped. (If a worker is interrupted before finishing,
+the task is requeued by the broker rather than immediately marked failed.)
