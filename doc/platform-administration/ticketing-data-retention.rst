@@ -36,8 +36,8 @@ the admin area under **Global settings → Ticketing → Data retention**. Chang
 
 .. note::
 
-   The minimum days setting applies to the whole-event manual action. The other settings are stored and used by the
-   automatic retention policy and the trash option as they become available.
+   The minimum days setting applies to the whole-event manual action. Automatic retention policies and trash recovery
+   consume the remaining settings when enabled.
 
 Who may anonymize
 -----------------
@@ -46,5 +46,19 @@ Anonymizing a whole event is limited to members of the organizer's Core Organizi
 not part of that team by default. The Core Organizing Team cannot be deleted, always has every permission, and cannot be
 left without an active member: removing or anonymizing its last active member is refused.
 
-Orders that were anonymized cannot be restored from the application; make sure organizers understand this, and point
-them to :ref:`user-anonymizing-ticketing-data`.
+Point organizers to :ref:`user-anonymizing-ticketing-data` for details on what is removed and how to download invoices
+beforehand.
+
+Restoring data from trash
+-------------------------
+
+When an organizer chooses to keep an encrypted copy during anonymization, it is retained for the configured **Days to
+keep original data in trash** (default 30 days) and purged automatically when it expires. While that copy exists,
+personal data remains stored in encrypted form on the platform.
+
+Platform administrators can view all anonymization runs and restore an unexpired copy from **Ticketing data
+anonymization** in the admin area:
+
+* Each row shows the event, start time, run status and when the encrypted copy expires.
+* Choose **Restore** to put the original buyer and attendee details back into the event. Restoring also disables and
+  resets any active automatic retention policy for that event so it does not immediately re-run.
