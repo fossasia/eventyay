@@ -1291,8 +1291,9 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
     """
     Anonymize the buyer and attendee identity of every order of the event.
 
-    Only members of the Core Organizing Team may open this page, and only once the event has ended and the
-    waiting period configured by the platform administrators has passed.
+    Only members of the Core Organizing Team or platform administrators with an active staff session may open
+    this page, and only once the event has ended and the waiting period configured by the platform
+    administrators has passed.
     """
 
     permission = 'can_change_event_settings'
