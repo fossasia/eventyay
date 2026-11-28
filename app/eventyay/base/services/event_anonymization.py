@@ -1,23 +1,47 @@
 import json
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
 from django.db.models.functions import Coalesce
+from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.anonymizer import BaseTicketingAnonymizer
 from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Invoice, Order, User, WaitingListEntry
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.shredder import shred_log_fields
+from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
 from eventyay.core.permissions import ORGANIZER_ROLES
 from eventyay.helpers.anonymization import ANONYMIZED_NAME, anonymized_email
+from eventyay.helpers.periodic import minimum_interval
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueToUser
+
+
+ANONYMIZATION_RUN_ACTIVE_TIMEOUT = 300
+ANONYMIZATION_RUN_STALL_GRACE = timedelta(minutes=2)
+
+
+def mark_anonymization_run_active(run_pk: int) -> None:
+    cache.set(f'eventyay:anonymization_run_active:{run_pk}', True, timeout=ANONYMIZATION_RUN_ACTIVE_TIMEOUT)
+
+
+def clear_anonymization_run_active(run_pk: int) -> None:
+    cache.delete(f'eventyay:anonymization_run_active:{run_pk}')
+
+
+def is_anonymization_run_stalled(run: EventAnonymizationRun) -> bool:
+    return (
+        run.status == EventAnonymizationRun.Status.RUNNING
+        and not cache.get(f'eventyay:anonymization_run_active:{run.pk}')
+        and run.started <= now() - ANONYMIZATION_RUN_STALL_GRACE
+    )
 
 
 def ticketing_event_end(event: Event):
@@ -31,6 +55,7 @@ def ticketing_event_end(event: Event):
 
 
 def anonymization_available_from(event: Event):
+    """When ticketing data of ``event`` may be anonymized, or None if the event has no end date."""
     end = ticketing_event_end(event)
     if end is None:
         return None
@@ -188,38 +213,58 @@ def anonymize_event(
             run, _created = EventAnonymizationRun.objects.get_or_create(
                 event=event, defaults={'trigger': trigger, 'requested_by_id': user}
             )
-        anonymizers = event.get_ticketing_anonymizers()
-        flush_pending_file_deletions(run)
-        while True:
-            ids = list(
-                Order.objects.filter(event=event, pk__gt=run.last_order_id)
-                .order_by('pk')
-                .values_list('pk', flat=True)[:100]
-            )
-            if not ids:
+        mark_anonymization_run_active(run.pk)
+        try:
+            anonymizers = event.get_ticketing_anonymizers()
+            flush_pending_file_deletions(run)
+            while True:
                 ids = list(
-                    Order.objects.filter(event=event, pk__lte=run.last_order_id, is_anonymized=False)
+                    Order.objects.filter(event=event, pk__gt=run.last_order_id)
                     .order_by('pk')
                     .values_list('pk', flat=True)[:100]
                 )
-            if ids:
-                run, completed = process_order_ids(event, run, anonymizers, ids)
-                if completed:
-                    return run.pk
-                continue
-            flush_pending_file_deletions(run)
-            # Orders are created and imported under the event lock, so taking it here means the check below
-            # cannot pass while an order is still being committed.
-            with event.lock(blocking=True, blocking_timeout=30), transaction.atomic():
-                run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
-                if run.status == run.Status.COMPLETED:
-                    return run.pk
-                if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
+                if not ids:
+                    ids = list(
+                        Order.objects.filter(event=event, pk__lte=run.last_order_id, is_anonymized=False)
+                        .order_by('pk')
+                        .values_list('pk', flat=True)[:100]
+                    )
+                if ids:
+                    mark_anonymization_run_active(run.pk)
+                    run, completed = process_order_ids(event, run, anonymizers, ids)
+                    if completed:
+                        return run.pk
                     continue
-                run.counts.update(anonymize_event_records(event))
-                run.status = run.Status.COMPLETED
-                run.finished = now()
-                run.error = ''
-                run.save()
-                event.log_action('eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by)
-                return run.pk
+                flush_pending_file_deletions(run)
+                # Orders are created and imported under the event lock, so taking it here means the check below
+                # cannot pass while an order is still being committed.
+                with event.lock(blocking=True, blocking_timeout=30), transaction.atomic():
+                    run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
+                    if run.status == run.Status.COMPLETED:
+                        return run.pk
+                    if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
+                        continue
+                    run.counts.update(anonymize_event_records(event))
+                    run.status = run.Status.COMPLETED
+                    run.finished = now()
+                    run.error = ''
+                    run.save()
+                    event.log_action('eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by)
+                    return run.pk
+        finally:
+            clear_anonymization_run_active(run.pk)
+
+
+@receiver(periodic_task, dispatch_uid='event_anonymization.recover_stalled')
+@minimum_interval(minutes_after_success=5)
+def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
+    cutoff = now() - ANONYMIZATION_RUN_STALL_GRACE
+    with scopes_disabled():
+        stalled_runs = EventAnonymizationRun.objects.filter(
+            status=EventAnonymizationRun.Status.RUNNING, started__lte=cutoff
+        ).select_related('event')
+        for run in stalled_runs.iterator():
+            if not is_anonymization_run_stalled(run):
+                continue
+            mark_anonymization_run_active(run.pk)
+            anonymize_event.apply_async(args=(run.event_id, run.trigger, run.requested_by_id))

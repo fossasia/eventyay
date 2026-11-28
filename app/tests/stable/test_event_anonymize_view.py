@@ -7,6 +7,7 @@ from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.models import EventAnonymizationRun, Order, Team, User
+from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.settings import GlobalSettingsObject
 
@@ -210,6 +211,18 @@ def test_danger_zone_card_is_only_shown_to_the_core_team(client, owner, helper, 
     assert url(ended_event) not in client.get(page).content.decode()
 
 
+def test_active_staff_session_can_see_card_and_open_anonymize_view(client, ended_event):
+    staff = User.objects.create_user('staff@example.com', 'staff', is_staff=True)
+    page = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
+    open_session(client, staff)
+    assert url(ended_event) not in client.get(page).content.decode()
+    assert client.get(url(ended_event)).status_code == 403
+
+    StaffSession.objects.create(user=staff, session_key=client.session.session_key)
+    assert url(ended_event) in client.get(page).content.decode()
+    assert client.get(url(ended_event)).status_code == 200
+
+
 def test_old_login_must_reauthenticate(client, owner, ended_event):
     client.force_login(owner)
     session = client.session
@@ -217,3 +230,60 @@ def test_old_login_must_reauthenticate(client, owner, ended_event):
     session.save()
     response = client.get(url(ended_event))
     assert response.status_code == 302 and '/reauth/' in response['Location']
+
+
+def test_stalled_running_run_without_live_task_can_be_resumed(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    from django.core.cache import cache
+
+    from eventyay.base.services.event_anonymization import clear_anonymization_run_active
+
+    cache.clear()
+    start = mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(event=ended_event, trigger='manual', status='running')
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(started=now() - timedelta(minutes=5))
+    clear_anonymization_run_active(run.pk)
+
+    open_session(client, owner)
+    assert 'Resume anonymization' in client.get(url(ended_event)).content.decode()
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), valid_post(ended_event))
+    start.assert_called_once()
+    # Now that it was queued and marked active, a second request is refused.
+    start.reset_mock()
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), valid_post(ended_event))
+    start.assert_not_called()
+
+
+def test_api_order_create_holds_event_lock_until_commit(client, owner, ended_event, mocker):
+    from eventyay.base.models import Product, Quota
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        product = Product.objects.create(event=ended_event, name='Ticket', default_price=10)
+        quota = Quota.objects.create(event=ended_event, name='Default', size=10)
+        quota.products.add(product)
+
+    lock_events = []
+    original_lock = type(ended_event).lock
+
+    def tracked_lock(self, *args, **kwargs):
+        ctx = original_lock(self, *args, **kwargs)
+        lock_events.append('acquire')
+        return ctx
+
+    mocker.patch.object(type(ended_event), 'lock', tracked_lock)
+    client.force_login(owner)
+    response = client.post(
+        f'/api/v1/organizers/{ended_event.organizer.slug}/events/{ended_event.slug}/orders/',
+        data={
+            'email': 'api-buyer@example.org',
+            'positions': [{'product': product.pk, 'price': '10.00'}],
+        },
+        content_type='application/json',
+    )
+    assert response.status_code == 201
+    # Lock acquired once by OrderViewSet.create, not nested inside OrderCreateSerializer.create.
+    assert lock_events == ['acquire']

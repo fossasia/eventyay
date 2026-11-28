@@ -82,6 +82,7 @@ from eventyay.base.models.orders import QuestionAnswer, RevokedTicketSecret
 from eventyay.base.payment import PaymentException
 from eventyay.base.pdf import get_images
 from eventyay.base.secrets import assign_ticket_secret
+from eventyay.base.services.locking import NoLockManager
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services import tickets
 from eventyay.base.services.anonymize import (
@@ -839,9 +840,13 @@ class OrderViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         if 'send_mail' in request.data and 'send_email' not in request.data:
             request.data['send_email'] = request.data['send_mail']
-        serializer = OrderCreateSerializer(data=request.data, context=self.get_serializer_context())
+        context = self.get_serializer_context()
+        serializer = OrderCreateSerializer(data=request.data, context=context)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
+        simulate = bool(serializer.validated_data.get('simulate'))
+        lockfn = NoLockManager if simulate else self.request.event.lock
+        context['event_locked'] = not simulate
+        with lockfn(), transaction.atomic():
             try:
                 self.perform_create(serializer)
             except TaxRule.SaleNotAllowed:
