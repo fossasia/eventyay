@@ -97,6 +97,35 @@ def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
 
 
 @pytest.mark.django_db
+def test_attendees_select2_searches_positions_without_any_email(
+    authenticated_client, team, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    with scope(event=event):
+        order.email = None
+        order.save(update_fields=['email'])
+        first_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_name_parts={'_legacy': 'No Contact One'},
+        )
+        OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_name_parts={'_legacy': 'No Contact Two'},
+        )
+
+    url = attendees_select2_url(event)
+    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE}'}]
+    for query in ('No Contact Two', 'ABCDE'):
+        response = authenticated_client.get(url, {'query': query})
+        assert response.status_code == 200
+        assert response.json()['results'] == expected
+
+
+@pytest.mark.django_db
 def test_specific_attendees_keep_order_fallback_for_other_positions(
     authenticated_client, allow_all_entitlements, team, user, event, attendee_mail_order
 ):

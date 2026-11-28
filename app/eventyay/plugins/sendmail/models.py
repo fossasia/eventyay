@@ -6,6 +6,7 @@ from django.db import models
 from django.urls import reverse
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.email import get_email_context
@@ -436,10 +437,13 @@ class EmailQueue(models.Model):
             return
 
         recipients_mode = filters.recipients or "orders"
-        orders_qs = Order.objects.filter(
-            pk__in=filters.orders,
-            event=self.event
-        ).prefetch_related('all_positions__product', 'all_positions__addons', 'all_positions__checkins')
+        with scope(event=self.event):
+            orders = list(
+                Order.objects.filter(
+                    pk__in=filters.orders,
+                    event=self.event
+                ).prefetch_related('all_positions__product', 'all_positions__addons', 'all_positions__checkins')
+            )
 
         recipients = defaultdict(lambda: {
             "orders": set(),
@@ -447,7 +451,7 @@ class EmailQueue(models.Model):
             "products": set()
         })
 
-        for order in orders_qs:
+        for order in orders:
             individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
             order_email = (order.email or "").strip().lower()
 

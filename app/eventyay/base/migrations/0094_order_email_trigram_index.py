@@ -1,6 +1,7 @@
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.postgres.operations import AddIndexConcurrently
 from django.db import migrations
+from django.db.models.functions import Upper
 
 
 class Migration(migrations.Migration):
@@ -14,9 +15,8 @@ class Migration(migrations.Migration):
         AddIndexConcurrently(
             model_name='order',
             index=GinIndex(
-                fields=['email'],
+                OpClass(Upper('email'), name='gin_trgm_ops'),
                 name='order_email_trgm',
-                opclasses=['gin_trgm_ops'],
             ),
         ),
     ]

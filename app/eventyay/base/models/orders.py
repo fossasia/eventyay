@@ -14,7 +14,7 @@ import dateutil
 import pycountry
 from zoneinfo import ZoneInfo
 from django.conf import settings
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models, transaction
 from django.db.models import (
     Case,
@@ -29,7 +29,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Upper
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.urls import reverse
@@ -226,9 +226,8 @@ class Order(LockModel, LoggedModel):
                 opclasses=['gin_trgm_ops'],
             ),
             GinIndex(
-                fields=['email'],
+                OpClass(Upper('email'), name='gin_trgm_ops'),
                 name='order_email_trgm',
-                opclasses=['gin_trgm_ops'],
             ),
         ]
 

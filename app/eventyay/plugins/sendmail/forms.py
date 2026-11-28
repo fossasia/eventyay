@@ -11,6 +11,7 @@ from django.utils.html import escape
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
+from django_scopes import scope
 from django_scopes.forms import SafeModelMultipleChoiceField
 from i18nfield.forms import I18nFormField, I18nTextarea, I18nTextInput
 from i18nfield.strings import LazyI18nString
@@ -596,7 +597,8 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
     def get_recipient_preview(self):
         if not self.cleaned_data.get('recipients'):
             return []
-        orders = self.resolve_orders().prefetch_related('all_positions__product')
+        with scope(event=self.event):
+            orders = list(self.resolve_orders().prefetch_related('all_positions__product'))
         recipients_mode = self.cleaned_data.get('recipients') or 'orders'
         individual_positions = (
             {pos.pk for pos in self.cleaned_data.get('individual_attendees', [])}

@@ -5,7 +5,7 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Exists, Min, OuterRef, Q, Subquery, Value
+from django.db.models import CharField, Exists, Min, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -91,6 +91,8 @@ def attendees_select2(request, **kwargs):
             recipient_email=Coalesce(
                 Lower(NullIf(Trim('attendee_email'), Value(''))),
                 Lower(NullIf(Trim('order__email'), Value(''))),
+                Value('', output_field=CharField()),
+                output_field=CharField(),
             )
         )
 
