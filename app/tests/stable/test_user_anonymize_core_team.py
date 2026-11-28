@@ -66,3 +66,42 @@ def test_user_outside_the_core_team_can_be_anonymized(admin_client):
     anonymize(admin_client, user)
     user.refresh_from_db()
     assert not user.is_active
+
+
+def test_last_active_core_member_cannot_be_deactivated_via_edit_view(admin_client, organizer):
+    owner = User.objects.create_user('owner@example.com', 'owner')
+    create_core_team(organizer, owner)
+    response = admin_client.post(
+        reverse('eventyay_admin:admin.users.edit', kwargs={'id': owner.pk}),
+        {'email': owner.email, 'fullname': owner.fullname or '', 'locale': owner.locale, 'timezone': owner.timezone},
+        follow=True,
+    )
+    owner.refresh_from_db()
+    assert owner.is_active
+    assert 'cannot remove the last active member of the Core Organizing Team' in response.content.decode()
+
+
+def test_user_edit_deactivation_locks_core_team_memberships(admin_client, organizer, monkeypatch):
+    owner = User.objects.create_user('owner@example.com', 'owner')
+    second = User.objects.create_user('second@example.com', 'second')
+    team = create_core_team(organizer, owner)
+    team.members.add(second)
+
+    locked_teams = []
+    import eventyay.control.views.users as users_views
+
+    original_lock = users_views.lock_core_team_memberships
+
+    def record_lock(teams):
+        locked_teams.append(list(teams.values_list('pk', flat=True)))
+        return original_lock(teams)
+
+    monkeypatch.setattr(users_views, 'lock_core_team_memberships', record_lock)
+    admin_client.post(
+        reverse('eventyay_admin:admin.users.edit', kwargs={'id': owner.pk}),
+        {'email': owner.email, 'fullname': owner.fullname or '', 'locale': owner.locale, 'timezone': owner.timezone},
+        follow=True,
+    )
+    owner.refresh_from_db()
+    assert not owner.is_active
+    assert locked_teams == [[team.pk]]

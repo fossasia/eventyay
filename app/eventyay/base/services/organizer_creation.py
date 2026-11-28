@@ -70,13 +70,17 @@ def can_manage_team_members(
 
 
 def lock_core_team_memberships(teams: QuerySet[Team]) -> None:
-    """Serialize membership removals and user anonymization within a transaction."""
-    list(
-        Team.members.through.objects.filter(team__in=teams.filter(is_core_team=True))
-        .order_by('pk')
-        .select_for_update()
-        .values_list('pk', flat=True)
+    """Serialize membership removals, active-state changes, and user anonymization within a transaction."""
+    core_team_ids = list(
+        teams.filter(is_core_team=True).order_by('pk').select_for_update().values_list('pk', flat=True)
     )
+    if core_team_ids:
+        list(
+            Team.members.through.objects.filter(team_id__in=core_team_ids)
+            .order_by('pk')
+            .select_for_update()
+            .values_list('pk', flat=True)
+        )
 
 
 def removes_last_active_core_member(team: Team, user: User) -> bool:

@@ -483,8 +483,6 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
         return reverse('eventyay_admin:admin.users.edit', kwargs=self.kwargs)
 
     def form_valid(self, form):
-        messages.success(self.request, _('Your changes have been saved.'))
-
         data = {}
         for k in form.changed_data:
             if k != 'new_pw_repeat':
@@ -493,14 +491,24 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
                 else:
                     data[k] = form.cleaned_data[k]
 
-        sup = super().form_valid(form)
+        with transaction.atomic():
+            if 'is_active' in form.changed_data and not form.cleaned_data['is_active']:
+                self.object = get_object_or_404(User.objects.select_for_update(no_key=True), pk=self.object.pk)
+                core_teams = self.object.teams.filter(is_core_team=True)
+                lock_core_team_memberships(core_teams)
+                if any(removes_last_active_core_member(team, self.object) for team in core_teams):
+                    messages.error(self.request, CORE_TEAM_LAST_MEMBER)
+                    return self.form_invalid(form)
 
-        if 'require_2fa' in form.changed_data and form.cleaned_data['require_2fa']:
-            self.object.log_action('eventyay.user.settings.2fa.enabled', user=self.request.user)
-        elif 'require_2fa' in form.changed_data and not form.cleaned_data['require_2fa']:
-            self.object.log_action('eventyay.user.settings.2fa.disabled', user=self.request.user)
-        self.object.log_action('eventyay.user.settings.changed', user=self.request.user, data=data)
+            sup = super().form_valid(form)
 
+            if 'require_2fa' in form.changed_data and form.cleaned_data['require_2fa']:
+                self.object.log_action('eventyay.user.settings.2fa.enabled', user=self.request.user)
+            elif 'require_2fa' in form.changed_data and not form.cleaned_data['require_2fa']:
+                self.object.log_action('eventyay.user.settings.2fa.disabled', user=self.request.user)
+            self.object.log_action('eventyay.user.settings.changed', user=self.request.user, data=data)
+
+        messages.success(self.request, _('Your changes have been saved.'))
         return sup
 
 
