@@ -7,6 +7,7 @@ from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.models import EventAnonymizationRun, Order, Team, User
+from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.settings import GlobalSettingsObject
 
@@ -208,6 +209,18 @@ def test_danger_zone_card_is_only_shown_to_the_core_team(client, owner, helper, 
     assert url(ended_event) in client.get(page).content.decode()
     open_session(client, helper)
     assert url(ended_event) not in client.get(page).content.decode()
+
+
+def test_active_staff_session_can_see_card_and_open_anonymize_view(client, ended_event):
+    staff = User.objects.create_user('staff@example.com', 'staff', is_staff=True)
+    page = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
+    open_session(client, staff)
+    assert url(ended_event) not in client.get(page).content.decode()
+    assert client.get(url(ended_event)).status_code == 403
+
+    StaffSession.objects.create(user=staff, session_key=client.session.session_key)
+    assert url(ended_event) in client.get(page).content.decode()
+    assert client.get(url(ended_event)).status_code == 200
 
 
 def test_old_login_must_reauthenticate(client, owner, ended_event):

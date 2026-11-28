@@ -1300,7 +1300,10 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
     form_class = EventAnonymizeForm
 
     def dispatch(self, request, *args, **kwargs):
-        if not is_event_core_team_member(request.user, request.event):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
             raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
         return super().dispatch(request, *args, **kwargs)
 
