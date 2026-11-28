@@ -63,7 +63,12 @@ from eventyay.base.models.event import EventMetaValue
 from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
-from eventyay.base.services.event_anonymization import anonymization_available_from, anonymize_event
+from eventyay.base.services.event_anonymization import (
+    anonymization_available_from,
+    anonymize_event,
+    is_anonymization_run_stalled,
+    mark_anonymization_run_active,
+)
 from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.services.invoices import build_preview_invoice_pdf
 from eventyay.base.signals import register_ticket_outputs
@@ -1320,6 +1325,9 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
         ctx = super().get_context_data(**kwargs)
         event = self.request.event
         orders = Order.objects.filter(event=event)
+        finished = bool(self.run and self.run.status == EventAnonymizationRun.Status.COMPLETED)
+        stalled = bool(self.run and is_anonymization_run_stalled(self.run))
+        running = bool(self.run and self.run.status == EventAnonymizationRun.Status.RUNNING and not stalled)
         ctx.update(
             run=self.run,
             available_from=self.available_from,
@@ -1328,8 +1336,8 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
             remaining_order_count=orders.filter(is_anonymized=False).count(),
             position_count=OrderPosition.all.filter(order__event=event, order__is_anonymized=False).count(),
             invoice_count=Invoice.objects.filter(event=event, order__is_anonymized=False).count(),
-            finished=bool(self.run and self.run.status == EventAnonymizationRun.Status.COMPLETED),
-            running=bool(self.run and self.run.status == EventAnonymizationRun.Status.RUNNING),
+            finished=finished,
+            running=running,
         )
         return ctx
 
@@ -1343,7 +1351,11 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
         if not self.waiting_period_over:
             messages.error(request, _('The waiting period after this event has not ended.'))
             return redirect(self.get_success_url())
-        if self.run and self.run.status != EventAnonymizationRun.Status.FAILED:
+        if (
+            self.run
+            and self.run.status != EventAnonymizationRun.Status.FAILED
+            and not is_anonymization_run_stalled(self.run)
+        ):
             messages.error(request, _('The ticketing data of this event is already being anonymized or has been.'))
             return redirect(self.get_success_url())
         return super().post(request, *args, **kwargs)
@@ -1357,16 +1369,17 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
                 event=event,
                 defaults={'trigger': EventAnonymizationRun.Trigger.MANUAL, 'requested_by': self.request.user},
             )
-            if not created and run.status != EventAnonymizationRun.Status.FAILED:
+            if not created and run.status != EventAnonymizationRun.Status.FAILED and not is_anonymization_run_stalled(run):
                 messages.error(
                     self.request, _('The ticketing data of this event is already being anonymized or has been.')
                 )
                 return redirect(self.get_success_url())
             if not created:
                 run.status = EventAnonymizationRun.Status.RUNNING
+                run.started = now()
                 run.error = ''
                 run.finished = None
-                run.save(update_fields=['status', 'error', 'finished'])
+                run.save(update_fields=['status', 'started', 'error', 'finished'])
             event.log_action('eventyay.event.ticketing_data.anonymization.requested', user=self.request.user)
             transaction.on_commit(partial(self._queue_run, run.pk, self.request.user.pk))
         return redirect(self.get_success_url())
@@ -1375,6 +1388,7 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
         event = self.request.event
         try:
             anonymize_event.apply_async(args=(event.pk, EventAnonymizationRun.Trigger.MANUAL, user_pk))
+            mark_anonymization_run_active(run_pk)
             messages.success(self.request, _('The ticketing data of this event is being anonymized.'))
         except BrokerOperationalError:
             logger.exception('Could not queue the anonymization of event %s', event.pk)
