@@ -1,10 +1,11 @@
-{% extends 'pretixcontrol/event/base.html' %}
+{% extends 'eventyay_common/event/base.html' %}
 {% load i18n %}
 
 {% block title %}{% translate 'Download invoices' %}{% endblock %}
 
 {% block content %}
-  <h1>{% translate 'Download invoices' %}</h1>
+    {% trans "Download invoices" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
   <p>{% translate 'Download any invoices you need to keep before anonymization replaces buyer details.' %}</p>
   {% url 'control:event.orders.import_export.export_do' event=request.event.slug organizer=request.organizer.slug as export_url %}
   <div class="row">
