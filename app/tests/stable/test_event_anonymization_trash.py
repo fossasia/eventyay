@@ -271,7 +271,7 @@ def test_restore_rolls_back_when_any_part_cannot_be_read(
 
 def test_restore_voucher_after_waiting_list_entry_deleted(ended_event):
     event = ended_event
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         run = make_run(event)
         product = Product.objects.create(event=event, name='Ticket', default_price=23)
         Quota.objects.create(event=event, name='All', size=10).products.add(product)
@@ -293,7 +293,7 @@ def test_restore_voucher_after_waiting_list_entry_deleted(ended_event):
 
 def test_worker_with_stale_state_cannot_anonymize_without_requested_copy(ended_event):
     event = ended_event
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         run = EventAnonymizationRun.objects.create(event=event, trigger='manual')
         order = make_order(event)
         EventAnonymizationRun.objects.filter(pk=run.pk).update(keep_trash=True)
@@ -304,7 +304,10 @@ def test_worker_with_stale_state_cannot_anonymize_without_requested_copy(ended_e
         assert not order.is_anonymized and order.email == 'buyer@example.org'
 
 
-def test_retry_can_drop_unwritten_copy_and_continue(ended_event, client, mocker, django_capture_on_commit_callbacks):
+def test_retry_can_drop_unwritten_copy_and_continue(
+    ended_event, client, settings, mocker, django_capture_on_commit_callbacks
+):
+    settings.SITE_URL = 'https://testserver'
     event = ended_event
     owner = User.objects.create_user('owner@example.org')
     create_core_team(event.organizer, owner)
@@ -314,7 +317,7 @@ def test_retry_can_drop_unwritten_copy_and_continue(ended_event, client, mocker,
     session.save()
     enqueue = mocker.patch.object(anonymize_event, 'apply_async')
     mocker.patch('eventyay.base.services.anonymization_trash.FileSystemStorage.save', side_effect=OSError('offline'))
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         run = make_run(event)
         order = make_order(event)
         assert anonymize_event.apply(args=(event.pk, 'manual'), throw=False).failed()
@@ -325,13 +328,13 @@ def test_retry_can_drop_unwritten_copy_and_continue(ended_event, client, mocker,
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(url, {'name': str(event.name), 'invoices_downloaded': 'on'}).status_code == 302
     enqueue.assert_called_once()
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         run.refresh_from_db()
         assert not run.keep_trash and not run.snapshot_key and run.snapshot_expires <= now()
 
     assert anonymize_event.apply(**enqueue.call_args.kwargs, throw=True).get() == run.pk
     purge_expired_snapshots(sender=None)
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         run.refresh_from_db()
         assert order.is_anonymized and not run.snapshot_path
@@ -420,11 +423,11 @@ def test_admin_restore_requires_active_staff_session_and_post(ended_event, clien
     csrf_client.cookies = client.cookies.copy()
     assert csrf_client.post(action).status_code == 403
 
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         assert order.is_anonymized
     assert client.post(action).url == retention
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         assert order.email == 'buyer@example.org'
     assert action not in client.get(index).content.decode()
