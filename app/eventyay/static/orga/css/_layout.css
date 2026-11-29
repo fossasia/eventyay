@@ -2890,7 +2890,7 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   aside.sidebar {
     position: fixed;
     top: var(--navbar-height);
