@@ -51,7 +51,7 @@ from eventyay.base.meetup import (
     is_meetup_event,
     provision_meetup_event,
 )
-from eventyay.base.models import Event, EventMetaValue, GlobalPluginConfig, Organizer, Quota
+from eventyay.base.models import Event, EventAnonymizationRun, EventMetaValue, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.notifications import notify_organizer_followers
@@ -787,7 +787,15 @@ class EventUpdate(
         context['is_video_enabled'] = is_video_enabled(self.object)
         context['is_meetup_event'] = is_meetup_event(self.object)
         context['is_talk_event_created'] = False
-        context['can_anonymize_ticketing'] = is_event_core_team_member(self.request.user, self.object)
+        can_anonymize_ticketing = is_event_core_team_member(self.request.user, self.object)
+        context['can_anonymize_ticketing'] = can_anonymize_ticketing
+        if can_anonymize_ticketing:
+            with scope(event=self.object):
+                context['ticketing_anonymization_run'] = EventAnonymizationRun.objects.filter(
+                    event=self.object
+                ).first()
+        else:
+            context['ticketing_anonymization_run'] = None
         from eventyay.base.gmail.models import GmailOAuthCredential
 
         context['gmail_migration_pending'] = not GmailOAuthCredential.is_table_available()
