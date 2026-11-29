@@ -449,3 +449,16 @@ def test_archive_expires_one_hour_after_completion(client, owner, ended_event, m
     export_anonymization_data.apply(args=(ended_event.pk, file_id, ['contacts']), throw=True).get()
     cached_file = CachedFile.objects.get(pk=file_id)
     assert now() + timedelta(minutes=59) < cached_file.expires <= now() + timedelta(hours=1)
+
+
+def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_event):
+    make_order(ended_event)
+    open_session(client, owner)
+    response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
+    result = response.json()
+    assert result['success'], result
+    assert client.get(result['redirect']).status_code == 200
+    cached_file = CachedFile.objects.get(session_key=client.session.session_key)
+    CachedFile.objects.filter(pk=cached_file.pk).update(expires=now() - timedelta(seconds=1))
+    assert client.get(result['redirect']).status_code == 404
+    assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
