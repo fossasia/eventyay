@@ -1,7 +1,15 @@
 from django import forms
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext_lazy
 
 from eventyay.base.models import EventDataRetention
+
+
+KEEP_TRASH_LABEL = ngettext_lazy(
+    'Keep an encrypted copy in trash for %(days)d day',
+    'Keep an encrypted copy in trash for %(days)d days',
+    'days',
+)
 
 
 class EventRetentionForm(forms.ModelForm):
@@ -10,7 +18,6 @@ class EventRetentionForm(forms.ModelForm):
 
     keep_trash = forms.BooleanField(
         required=False,
-        label=_('Keep an encrypted copy in trash'),
         help_text=_('Only a platform administrator can restore this copy before it expires.'),
     )
 
@@ -22,6 +29,10 @@ class EventRetentionForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if not platform_settings.ticketing_retention_allow_trash:
             self.fields.pop('keep_trash')
+        else:
+            self.fields['keep_trash'].label = KEEP_TRASH_LABEL % {
+                'days': platform_settings.ticketing_retention_trash_days
+            }
         periods = set(platform_settings.ticketing_retention_periods)
         if self.instance.pk:
             periods.add(self.instance.days)

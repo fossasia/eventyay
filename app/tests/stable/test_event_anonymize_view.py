@@ -466,3 +466,12 @@ def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_even
     CachedFile.objects.filter(pk=cached_file.pk).update(expires=now() - timedelta(seconds=1))
     assert client.get(result['redirect']).status_code == 404
     assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
+
+
+@pytest.mark.parametrize(('days', 'duration'), [(1, '1 day'), (7, '7 days')])
+def test_manual_and_scheduled_forms_display_configured_trash_duration(client, owner, ended_event, days, duration):
+    GlobalSettingsObject().settings.set('ticketing_retention_trash_days', days)
+    open_session(client, owner)
+    expected = f'Keep an encrypted copy in trash for {duration}'
+    assert expected in client.get(url(ended_event)).content.decode()
+    assert expected in client.get(url(ended_event, 'settings/data-retention')).content.decode()

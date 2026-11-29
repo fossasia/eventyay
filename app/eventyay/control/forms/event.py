@@ -49,6 +49,7 @@ from eventyay.base.meetup import (
     is_meetup_event,
 )
 from eventyay.control.forms.global_settings import StripeKeyValidator
+from eventyay.control.forms.ticketing_retention import KEEP_TRASH_LABEL
 from eventyay.consts import SizeKey
 from eventyay.base.models import Event, Organizer, TaxRule, Team
 from eventyay.base.models.event import EventMetaValue, SubEvent
@@ -2223,7 +2224,6 @@ class AnonymizationExportForm(forms.Form):
 class EventAnonymizeForm(EventDeleteForm):
     keep_trash = forms.BooleanField(
         required=False,
-        label=_('Keep an encrypted copy in trash'),
         help_text=_('Only a platform administrator can restore the original identity data during this period.'),
     )
     invoices_downloaded = forms.BooleanField(
@@ -2233,5 +2233,10 @@ class EventAnonymizeForm(EventDeleteForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if not GlobalSettingsObject().settings.ticketing_retention_allow_trash:
+        platform_settings = GlobalSettingsObject().settings
+        if not platform_settings.ticketing_retention_allow_trash:
             self.fields.pop('keep_trash')
+        else:
+            self.fields['keep_trash'].label = KEEP_TRASH_LABEL % {
+                'days': platform_settings.ticketing_retention_trash_days
+            }
