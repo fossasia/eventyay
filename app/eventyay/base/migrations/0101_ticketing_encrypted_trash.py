@@ -5,63 +5,62 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ("base", "0099_event_data_retention"),
+        ('base', '0100_event_data_retention_postponed_days'),
     ]
 
     operations = [
         migrations.AddField(
-            model_name="eventanonymizationrun",
-            name="keep_trash",
+            model_name='eventanonymizationrun',
+            name='keep_trash',
             field=models.BooleanField(default=False),
         ),
         migrations.AddField(
-            model_name="eventanonymizationrun",
-            name="restored_at",
+            model_name='eventanonymizationrun',
+            name='restored_at',
             field=models.DateTimeField(null=True),
         ),
         migrations.AddField(
-            model_name="eventanonymizationrun",
-            name="snapshot_expires",
+            model_name='eventanonymizationrun',
+            name='snapshot_expires',
             field=models.DateTimeField(db_index=True, null=True),
         ),
         migrations.AddField(
-            model_name="eventanonymizationrun",
-            name="snapshot_key",
+            model_name='eventanonymizationrun',
+            name='snapshot_key',
             field=models.CharField(blank=True, editable=False, max_length=44),
         ),
         migrations.AddField(
-            model_name="eventanonymizationrun",
-            name="snapshot_path",
+            model_name='eventanonymizationrun',
+            name='snapshot_path',
             field=models.CharField(blank=True, max_length=100),
         ),
         migrations.CreateModel(
-            name="EventAnonymizationSnapshotPart",
+            name='EventAnonymizationSnapshotPart',
             fields=[
                 (
-                    "id",
+                    'id',
                     models.BigAutoField(
                         auto_created=True,
                         primary_key=True,
                         serialize=False,
-                        verbose_name="ID",
+                        verbose_name='ID',
                     ),
                 ),
-                ("order_id", models.PositiveBigIntegerField()),
+                ('order_id', models.PositiveBigIntegerField()),
                 (
-                    "run",
+                    'run',
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
-                        to="base.eventanonymizationrun",
+                        to='base.eventanonymizationrun',
                     ),
                 ),
             ],
             options={
-                "constraints": [
+                'constraints': [
                     models.UniqueConstraint(
-                        fields=("run", "order_id"),
-                        name="base_unique_anonymization_snapshot_part",
+                        fields=('run', 'order_id'),
+                        name='base_unique_anonymization_snapshot_part',
                     )
                 ],
             },
