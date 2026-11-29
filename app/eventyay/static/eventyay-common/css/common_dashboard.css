@@ -832,6 +832,21 @@ body:has(.td-dashboard) #page-content {
     align-items: flex-start;
     flex-direction: column
   }
+  .td-quick-actions {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    width: 100%
+  }
+  .td-quick-btn {
+    min-height: 44px;
+    padding: 8px 10px;
+    line-height: 1.25
+  }
+  .td-quick-btn .fa {
+    flex-shrink: 0;
+    width: 14px;
+    text-align: center
+  }
   .td-section-heading {
     flex-wrap: wrap;
   }
