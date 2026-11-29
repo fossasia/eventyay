@@ -12,7 +12,7 @@ from django.utils.translation import override
 from django_scopes import scope
 
 from eventyay.base.models import Event, EventAnonymizationRun, EventDataRetention, Invoice, Order, OrderPosition, User
-from eventyay.base.services.event_anonymization import anonymize_event, ticketing_event_end
+from eventyay.base.services.event_anonymization import anonymize_event, ticketing_retention_dates
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import periodic_task, ticketing_data_restored
 from eventyay.celery_app import app
@@ -21,12 +21,7 @@ from eventyay.helpers.urls import build_absolute_uri
 
 
 def retention_dates(event: Event, policy: EventDataRetention) -> tuple[datetime | None, datetime | None]:
-    end = ticketing_event_end(event)
-    if end is None:
-        return None, None
-    minimum = GlobalSettingsObject().settings.ticketing_retention_manual_min_days
-    base = end + timedelta(days=max(policy.days, minimum))
-    return base, max(base, policy.postponed_until or base)
+    return ticketing_retention_dates(event, policy)
 
 
 def retention_recipients(event: Event) -> list[str]:
@@ -151,5 +146,10 @@ def schedule_retention(sender, **kwargs):
 def disable_retention_after_restore(sender: Event, **kwargs) -> None:
     with scope(event=sender, organizer=sender.organizer):
         EventDataRetention.objects.filter(event=sender).update(
-            enabled=False, postponed_until=None, warning_for=None, final_warning_for=None, completion_sent=None
+            enabled=False,
+            postponed_until=None,
+            postponed_days=0,
+            warning_for=None,
+            final_warning_for=None,
+            completion_sent=None,
         )

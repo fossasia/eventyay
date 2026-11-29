@@ -2,15 +2,20 @@ import time
 from datetime import timedelta
 
 import pytest
-from django.urls import reverse
+from django.core.exceptions import ValidationError
+from django.test import RequestFactory
+from django.urls import resolve, reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
+from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import EventAnonymizationRun, EventDataRetention, Order, Team, User
+from eventyay.base.services.event_anonymization import anonymize_event
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.ticketing_retention import process_retention, retention_dates, schedule_retention
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import ticketing_data_restored
+from eventyay.control.navigation import get_event_navigation
 
 
 pytestmark = pytest.mark.django_db
@@ -50,6 +55,7 @@ def settings_url(event):
 def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox, mocker):
     event = policy.event
     clock = mocker.patch('eventyay.base.services.ticketing_retention.now')
+    anonymization_clock = mocker.patch('eventyay.base.services.event_anonymization.now')
     with scope(event=event, organizer=event.organizer):
         _, due = retention_dates(event, policy)
         order = Order.objects.create(event=event, code='AAAAA', email='buyer@example.org', total=0, expires=now())
@@ -81,6 +87,7 @@ def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox,
     assert 'Final reminder' in mailoutbox[1].subject
 
     clock.return_value = due
+    anonymization_clock.return_value = due
     process_retention(event.pk)
     process_retention(event.pk)
     with scope(event=event, organizer=event.organizer):
@@ -111,6 +118,44 @@ def test_schedule_recalculates_after_last_subevent_changes(policy, mocker, mailo
     with scope(event=event, organizer=event.organizer):
         assert not EventAnonymizationRun.objects.filter(event=event).exists()
     assert not mailoutbox
+
+
+def test_automatic_retention_can_be_shorter_than_manual_minimum(policy, mocker):
+    GlobalSettingsObject().settings.set('ticketing_retention_manual_min_days', 90)
+    event = policy.event
+    with scope(event=event, organizer=event.organizer):
+        policy.days = 30
+        policy.save(update_fields=['days'])
+        _, due = retention_dates(event, policy)
+        order = Order.objects.create(event=event, code='SHORT', email='buyer@example.org', total=0, expires=now())
+    mocker.patch('eventyay.base.services.ticketing_retention.now', return_value=due)
+    mocker.patch('eventyay.base.services.event_anonymization.now', return_value=due)
+    process_retention(event.pk)
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+        run = EventAnonymizationRun.objects.get(event=event)
+    assert order.is_anonymized
+    assert run.status == run.Status.COMPLETED
+
+
+def test_automatic_run_rechecks_deadline_after_event_end_moves(policy):
+    event = policy.event
+    with scope(event=event, organizer=event.organizer):
+        policy.days = 30
+        policy.save(update_fields=['days'])
+        order = Order.objects.create(event=event, code='RACE1', email='buyer@example.org', total=0, expires=now())
+        run = EventAnonymizationRun.objects.create(event=event, trigger=EventAnonymizationRun.Trigger.AUTOMATIC)
+        event.date_to = now() - timedelta(days=10)
+        event.save(update_fields=['date_to'])
+
+    result = anonymize_event.apply(
+        args=(event.pk, EventAnonymizationRun.Trigger.AUTOMATIC), kwargs={'run_id': run.pk}, throw=False
+    )
+    assert result.failed()
+    assert isinstance(result.result, ValidationError)
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+    assert not order.is_anonymized
 
 
 def test_scheduler_enqueues_enabled_policies(policy, mocker):
@@ -155,12 +200,49 @@ def test_postponement_is_capped_across_requests(policy, client, owner):
     with scope(event=event, organizer=event.organizer):
         policy.refresh_from_db()
     assert policy.postponed_until == base + timedelta(days=5)
+    assert policy.postponed_days == 5
+
+
+def test_changing_retention_period_does_not_restore_postponement_budget(policy, client, owner):
+    GlobalSettingsObject().settings.set('ticketing_retention_postpone_cap_days', 5)
+    event = policy.event
+    login(client, owner)
+    url = settings_url(event)
+    assert client.post(url, {'action': 'postpone', 'days': 5}).status_code == 302
+    assert client.post(url, {'action': 'save', 'enabled': 'on', 'days': 90}).status_code == 302
+    response = client.get(url)
+    assert not response.context['can_postpone']
+    assert response.context['remaining_days'] == 0
+    with scope(event=event, organizer=event.organizer):
+        policy.refresh_from_db()
+    assert policy.days == 90
+    assert policy.postponed_days == 5
+
+
+def test_core_team_members_can_find_retention_for_meetups(event, owner):
+    event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
+    request = RequestFactory().get(settings_url(event))
+    request.event = event
+    request.user = owner
+    request.eventpermset = {'can_change_event_settings'}
+    request.resolver_match = resolve(settings_url(event))
+    with scope(event=event, organizer=event.organizer):
+        labels = [str(item['label']) for item in get_event_navigation(request)]
+    assert 'Data retention' in labels
+
+    request.user = User.objects.create_user('meetup-settings@example.com')
+    with scope(event=event, organizer=event.organizer):
+        labels = [str(item['label']) for item in get_event_navigation(request)]
+    assert 'Data retention' not in labels
 
 
 def test_restore_disables_automatic_anonymization(policy):
     event = policy.event
     with scope(event=event, organizer=event.organizer):
         run = EventAnonymizationRun.objects.create(event=event)
+        policy.postponed_days = 4
+        policy.save(update_fields=['postponed_days'])
         ticketing_data_restored.send(sender=event, run=run)
         policy.refresh_from_db()
     assert not policy.enabled
+    assert policy.postponed_days == 0

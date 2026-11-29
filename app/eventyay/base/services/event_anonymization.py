@@ -17,6 +17,7 @@ from eventyay.base.models import (
     Event,
     EventAnonymizationRun,
     EventAnonymizationSnapshotPart,
+    EventDataRetention,
     Invoice,
     Order,
     User,
@@ -72,6 +73,14 @@ def ticketing_event_end(event: Event):
     return end
 
 
+def ticketing_retention_dates(event: Event, policy: EventDataRetention) -> tuple[datetime | None, datetime | None]:
+    end = ticketing_event_end(event)
+    if end is None:
+        return None, None
+    base = end + timedelta(days=policy.days)
+    return base, max(base, policy.postponed_until or base)
+
+
 def anonymization_available_from(event: Event):
     """When ticketing data of ``event`` may be anonymized, or None if the event has no end date."""
     end = ticketing_event_end(event)
@@ -85,6 +94,28 @@ def check_event_end(event: Event) -> None:
     available_from = anonymization_available_from(event)
     if available_from is None or now() < available_from:
         raise ValidationError(_('The waiting period after this event has not ended.'))
+
+
+def lock_event_end(event: Event) -> None:
+    if event.has_subevents:
+        list(event.subevents.select_for_update().values_list('pk', flat=True))
+
+
+def check_automatic_retention_deadline(event: Event) -> None:
+    policy = EventDataRetention.objects.filter(event=event, enabled=True).first()
+    if policy is None:
+        raise ValidationError(_('Automatic ticketing anonymization is no longer enabled.'))
+    due = ticketing_retention_dates(event, policy)[1]
+    if due is None or now() < due:
+        raise ValidationError(_('The automatic ticketing anonymization deadline has not arrived.'))
+
+
+def check_anonymization_deadline(event: Event, run: EventAnonymizationRun) -> None:
+    lock_event_end(event)
+    if run.trigger == EventAnonymizationRun.Trigger.AUTOMATIC:
+        check_automatic_retention_deadline(event)
+    else:
+        check_event_end(event)
 
 
 def clean_cart_meta_info(raw_meta: str | None) -> str | None:
@@ -121,8 +152,18 @@ def event_record_groups(event: Event, cart_cutoff: datetime) -> SnapshotGroups:
         'carts': (
             CartPosition.objects.filter(event=event, expires__lte=cart_cutoff),
             (
-                'attendee_name_parts', 'attendee_name_cached', 'attendee_email', 'city', 'company',
-                'job_title', 'street', 'zipcode', 'state', 'country', 'cart_id', 'meta_info',
+                'attendee_name_parts',
+                'attendee_name_cached',
+                'attendee_email',
+                'city',
+                'company',
+                'job_title',
+                'street',
+                'zipcode',
+                'state',
+                'country',
+                'cart_id',
+                'meta_info',
             ),
         ),
         'messages': (messages, ('bcc',)),
@@ -206,6 +247,8 @@ def process_order_ids(
 ) -> tuple[EventAnonymizationRun, bool]:
     for pk in order_ids:
         with transaction.atomic():
+            locked_event = Event.objects.select_for_update().get(pk=event.pk)
+            check_anonymization_deadline(locked_event, run)
             run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
             if run.status == run.Status.COMPLETED:
                 return run, True
@@ -245,19 +288,29 @@ class AnonymizationTask(EventTask):
 
 
 @app.task(base=AnonymizationTask, queue='longrunning', acks_late=True, reject_on_worker_lost=True)
-def anonymize_event(
-    event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None
-) -> int | None:
+def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None) -> int | None:
     trigger = EventAnonymizationRun.Trigger(trigger)
     with scope(event=event, organizer=event.organizer):
-        check_event_end(event)
         if run_id is not None:
             run = EventAnonymizationRun.objects.filter(event=event, pk=run_id, trigger=trigger).first()
             if run is None:
                 return None
+            if run.status == run.Status.COMPLETED:
+                return run.pk
         else:
             with transaction.atomic():
-                Event.objects.select_for_update(no_key=True).get(pk=event.pk)
+                locked_event = Event.objects.select_for_update().get(pk=event.pk)
+                existing_run = EventAnonymizationRun.objects.filter(event=event).first()
+                if existing_run and existing_run.status == existing_run.Status.COMPLETED:
+                    return existing_run.pk
+                if existing_run is not None:
+                    check_anonymization_deadline(locked_event, existing_run)
+                elif trigger == EventAnonymizationRun.Trigger.AUTOMATIC:
+                    lock_event_end(locked_event)
+                    check_automatic_retention_deadline(locked_event)
+                else:
+                    lock_event_end(locked_event)
+                    check_event_end(locked_event)
                 run, _created = EventAnonymizationRun.objects.get_or_create(
                     event=event, defaults={'trigger': trigger, 'requested_by_id': user}
                 )
@@ -292,12 +345,14 @@ def anonymize_event(
                 # Orders are created and imported under the event lock, so taking it here means the check below
                 # cannot pass while an order is still being committed.
                 with event.lock(blocking=True, blocking_timeout=30), transaction.atomic():
+                    locked_event = Event.objects.select_for_update().get(pk=event.pk)
+                    check_anonymization_deadline(locked_event, run)
                     run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
                     if run.status == run.Status.COMPLETED:
                         return run.pk
                     if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
                         continue
-                    groups = event_record_groups(event, now())
+                    groups = event_record_groups(locked_event, now())
                     if snapshot_is_live(run):
                         save_part(run, EVENT_PART, snapshot_rows(groups))
                     run.counts.update(anonymize_event_records(groups))
@@ -305,7 +360,9 @@ def anonymize_event(
                     run.finished = now()
                     run.error = ''
                     run.save()
-                    event.log_action('eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by)
+                    locked_event.log_action(
+                        'eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by
+                    )
                     return run.pk
         finally:
             clear_anonymization_run_active(run.pk)
@@ -338,9 +395,12 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                 if not parts.filter(order_id=EVENT_PART).exists():
                     raise ValidationError(_('The encrypted copy is incomplete.'))
                 handlers = event.get_ticketing_anonymizers()
-                for order_id in parts.exclude(order_id=EVENT_PART).order_by('order_id').values_list(
-                    'order_id', flat=True
-                ).iterator(chunk_size=100):
+                for order_id in (
+                    parts.exclude(order_id=EVENT_PART)
+                    .order_by('order_id')
+                    .values_list('order_id', flat=True)
+                    .iterator(chunk_size=100)
+                ):
                     order = Order.objects.select_for_update().filter(event=event, pk=order_id).first()
                     if order is None:
                         continue
