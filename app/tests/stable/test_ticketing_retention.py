@@ -150,6 +150,50 @@ def test_reminder_is_queued_on_commit_and_a_send_failure_can_retry(policy, mocke
         assert policy.warning_for == due
 
 
+@pytest.mark.parametrize('completion', [False, True])
+def test_email_claim_recovers_after_worker_loss(policy, mocker, django_capture_on_commit_callbacks, completion):
+    event = policy.event
+    with scope(event=event):
+        _, due = retention_dates(event, policy)
+        if completion:
+            EventAnonymizationRun.objects.create(
+                event=event,
+                trigger=EventAnonymizationRun.Trigger.AUTOMATIC,
+                status=EventAnonymizationRun.Status.COMPLETED,
+            )
+    marker = 'completion_sent' if completion else 'warning_for'
+    send_name = 'send_retention_completion' if completion else 'send_retention_warning'
+    send = mocker.patch(f'eventyay.base.services.ticketing_retention.{send_name}')
+    current = due if completion else due - timedelta(days=7)
+    clock = mocker.patch('eventyay.base.services.ticketing_retention.now', return_value=current)
+
+    # The database claim is committed, but the worker exits before running its callback.
+    with django_capture_on_commit_callbacks(execute=False) as abandoned:
+        process_retention(event.pk)
+    assert len(abandoned) == 1
+    with scope(event=event):
+        policy.refresh_from_db()
+        claim_until = policy.email_claimed_until
+        assert claim_until > current
+        assert getattr(policy, marker) is None
+        assert policy.enabled
+
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+    send.assert_not_called()
+
+    clock.return_value = claim_until
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+    abandoned[0]()
+    send.assert_called_once()
+    with scope(event=event):
+        policy.refresh_from_db()
+        assert policy.email_claimed_until is None
+        assert getattr(policy, marker) == (claim_until if completion else due)
+        assert policy.enabled is not completion
+
+
 def test_schedule_recalculates_after_last_subevent_changes(policy, mocker, mailoutbox, owner):
     event = policy.event
     event.has_subevents = True
@@ -255,6 +299,37 @@ def test_retention_settings_after_deadline_moves(policy, client, owner, status, 
         policy.refresh_from_db()
         assert policy.enabled is not editable
         assert EventAnonymizationRun.objects.filter(pk=run.pk).exists() is not editable
+
+
+def test_queued_resume_does_nothing_if_retention_edit_removes_run(
+    policy, client, owner, mocker, django_capture_on_commit_callbacks
+):
+    event = policy.event
+    login(client, owner)
+    queue = mocker.patch.object(anonymize_event, 'apply_async')
+    with scope(event=event):
+        run = EventAnonymizationRun.objects.create(
+            event=event, trigger=EventAnonymizationRun.Trigger.AUTOMATIC, status=EventAnonymizationRun.Status.FAILED
+        )
+        order = Order.objects.create(event=event, code='STALE', email='buyer@example.org', total=0, expires=now())
+
+    resume_url = reverse('control:event.anonymize', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    with django_capture_on_commit_callbacks(execute=True):
+        assert client.post(resume_url, {'name': event.name, 'invoices_downloaded': 'on'}).status_code == 302
+    queue.assert_called_once_with(
+        args=(event.pk, EventAnonymizationRun.Trigger.AUTOMATIC, owner.pk),
+        kwargs={'run_id': run.pk},
+    )
+    clear_anonymization_run_active(run.pk)
+    with scope(event=event):
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(started=now() - timedelta(hours=1))
+    assert client.post(settings_url(event), {'action': 'save', 'days': policy.days}).status_code == 302
+
+    assert anonymize_event.apply(**queue.call_args.kwargs, throw=True).get() is None
+    with scope(event=event):
+        order.refresh_from_db()
+        assert not order.is_anonymized
+        assert not EventAnonymizationRun.objects.filter(event=event).exists()
 
 
 def test_only_retention_scheduler_reclaims_stalled_automatic_run_when_due(policy, mocker):

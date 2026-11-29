@@ -81,34 +81,48 @@ def send_retention_completion(event: Event) -> None:
             ).send()
 
 
+RETENTION_EMAIL_LEASE = timedelta(minutes=10)
+
+
 def deliver_retention_email(
-    event: Event, policy_id: int, field: str, reserved_at: datetime, send: Callable[[], None]
+    event: Event, policy_id: int, field: str, value: datetime, claim_until: datetime, send: Callable[[], None]
 ) -> None:
     with scope(event=event, organizer=event.organizer):
+        claim = EventDataRetention.objects.filter(
+            pk=policy_id, enabled=True, email_claimed_until=claim_until
+        )
+        if now() >= claim_until or not claim.exists():
+            return
         try:
             send()
         except OSError:
-            # Release only this reservation so the scheduler can retry a failed delivery.
-            reset = {field: None}
-            if field == 'completion_sent':
-                reset['enabled'] = True
-            EventDataRetention.objects.filter(pk=policy_id, **{field: reserved_at}).update(**reset)
+            claim.update(email_claimed_until=None)
             raise
+        updates = {field: value, 'email_claimed_until': None}
+        if field == 'completion_sent':
+            updates['enabled'] = False
+        claim.update(**updates)
 
 
 def reserve_retention_email(
-    event: Event, policy: EventDataRetention, field: str, reserved_at: datetime, send: Callable[[], None]
+    event: Event, policy: EventDataRetention, field: str, value: datetime, send: Callable[[], None]
 ) -> None:
-    setattr(policy, field, reserved_at)
-    policy.save(update_fields=[field])
-    transaction.on_commit(partial(deliver_retention_email, event, policy.pk, field, reserved_at, send))
+    current = now()
+    if policy.email_claimed_until and policy.email_claimed_until > current:
+        return
+    claim_until = current + RETENTION_EMAIL_LEASE
+    policy.email_claimed_until = claim_until
+    policy.save(update_fields=['email_claimed_until'])
+    transaction.on_commit(partial(deliver_retention_email, event, policy.pk, field, value, claim_until, send))
 
 
 def complete_retention(event: Event, policy: EventDataRetention, run: EventAnonymizationRun) -> None:
     if run.trigger == EventAnonymizationRun.Trigger.AUTOMATIC and policy.completion_sent is None:
         reserve_retention_email(event, policy, 'completion_sent', now(), partial(send_retention_completion, event))
+        return
     policy.enabled = False
-    policy.save(update_fields=['enabled'])
+    policy.email_claimed_until = None
+    policy.save(update_fields=['enabled', 'email_claimed_until'])
 
 
 @app.task(queue='longrunning', acks_late=True, reject_on_worker_lost=True)
@@ -189,4 +203,5 @@ def disable_retention_after_restore(sender: Event, **kwargs) -> None:
             warning_for=None,
             final_warning_for=None,
             completion_sent=None,
+            email_claimed_until=None,
         )
