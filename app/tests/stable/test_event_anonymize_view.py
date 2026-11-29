@@ -356,3 +356,15 @@ def test_queued_and_active_runs_survive_past_five_minute_marker_window(
         for call in set_spy.call_args_list
     )
     assert cache.get(f'eventyay:anonymization_run_active:{run.pk}') is None
+
+
+def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_event):
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        EventAnonymizationRun.objects.create(
+            event=ended_event, trigger='manual', status='completed', finished=now()
+        )
+    client.force_login(owner)
+    settings_url = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
+    html = client.get(settings_url).content.decode()
+    assert 'ticketing data was anonymized on' in html
+    assert 'View status' in html
