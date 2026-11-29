@@ -6,6 +6,7 @@ from django.urls import reverse
 from eventyay.base.models import User
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.organizer_creation import create_core_team
+from eventyay.control.views import users as users_views
 
 
 pytestmark = pytest.mark.django_db
@@ -88,8 +89,6 @@ def test_user_edit_deactivation_locks_core_team_memberships(admin_client, organi
     team.members.add(second)
 
     locked_teams = []
-    import eventyay.control.views.users as users_views
-
     original_lock = users_views.lock_core_team_memberships
 
     def record_lock(teams):
@@ -105,3 +104,29 @@ def test_user_edit_deactivation_locks_core_team_memberships(admin_client, organi
     owner.refresh_from_db()
     assert not owner.is_active
     assert locked_teams == [[team.pk]]
+
+
+@pytest.mark.parametrize('reactivated', [False, True])
+def test_inactive_core_member_edit_checks_current_state(admin_client, organizer, monkeypatch, reactivated):
+    owner = User.objects.create_user('owner@example.com', 'owner', is_active=False)
+    create_core_team(organizer, owner)
+    get_object = users_views.UserEditView.get_object
+
+    def load_user(view, queryset=None):
+        loaded = get_object(view, queryset)
+        if reactivated:
+            User.objects.filter(pk=loaded.pk).update(is_active=True)
+        return loaded
+
+    monkeypatch.setattr(users_views.UserEditView, 'get_object', load_user)
+    response = admin_client.post(
+        reverse('eventyay_admin:admin.users.edit', kwargs={'id': owner.pk}),
+        {'email': owner.email, 'fullname': 'Edited', 'locale': owner.locale, 'timezone': owner.timezone},
+        follow=True,
+    )
+
+    owner.refresh_from_db()
+    assert owner.is_active == reactivated
+    assert (owner.fullname == 'Edited') is not reactivated
+    warning = 'cannot remove the last active member of the Core Organizing Team'
+    assert (warning in response.content.decode()) == reactivated

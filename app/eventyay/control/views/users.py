@@ -492,13 +492,15 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
                     data[k] = form.cleaned_data[k]
 
         with transaction.atomic():
-            if 'is_active' in form.changed_data and not form.cleaned_data['is_active']:
-                self.object = get_object_or_404(User.objects.select_for_update(no_key=True), pk=self.object.pk)
-                core_teams = self.object.teams.filter(is_core_team=True)
-                lock_core_team_memberships(core_teams)
-                if any(removes_last_active_core_member(team, self.object) for team in core_teams):
-                    messages.error(self.request, CORE_TEAM_LAST_MEMBER)
-                    return self.form_invalid(form)
+            if not form.cleaned_data['is_active']:
+                current_user = get_object_or_404(User.objects.select_for_update(no_key=True), pk=self.object.pk)
+                if current_user.is_active:
+                    core_teams = current_user.teams.filter(is_core_team=True)
+                    lock_core_team_memberships(core_teams)
+                    if any(removes_last_active_core_member(team, current_user) for team in core_teams):
+                        self.object = current_user
+                        messages.error(self.request, CORE_TEAM_LAST_MEMBER)
+                        return self.form_invalid(form)
 
             sup = super().form_valid(form)
 
