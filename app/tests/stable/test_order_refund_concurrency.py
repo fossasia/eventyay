@@ -368,31 +368,37 @@ def test_refund_paid_order_concurrent_recheck_giftcard_created_on_success(client
 @override_settings(SITE_URL='https://testserver')
 def test_refund_paid_order_external_refund_deducted_from_order_wide_balance(client, env, monkeypatch):
     """
-    Test that existing refunds in REFUND_STATE_EXTERNAL are deducted from order-wide available
-    funds during choose_form validation, preventing paymentless refunds from over-refunding.
+    Test that concurrent external refunds in REFUND_STATE_EXTERNAL are deducted from order-wide
+    available funds during choose_form lock validation, preventing paymentless refunds from
+    over-refunding.
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
         p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
         p.save()
         p.confirm()
-        env[2].refunds.create(
-            order=env[2],
-            payment=p,
-            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
-            state=OrderRefund.REFUND_STATE_EXTERNAL,
-            amount=Decimal('4.00'),
-            provider=p.provider,
-        )
     client.login(email='dummy@dummy.dummy', password='dummy')
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
+    simulated = False
 
     def mock_select_for_update(self, *args, **kwargs):
-        """Intercept select_for_update to track locked models."""
+        """Intercept select_for_update on Order and simulate concurrent external refund."""
+        nonlocal simulated
         if self.model in (Order, OrderPayment):
             locked_models.append(self.model)
+        if self.model is Order and not simulated:
+            simulated = True
+            with scope(event=env[0], organizer=env[0].organizer):
+                env[2].refunds.create(
+                    order=env[2],
+                    payment=p,
+                    source=OrderRefund.REFUND_SOURCE_EXTERNAL,
+                    state=OrderRefund.REFUND_STATE_EXTERNAL,
+                    amount=Decimal('4.00'),
+                    provider=p.provider,
+                )
         return original_select_for_update(self, *args, **kwargs)
 
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
@@ -415,6 +421,44 @@ def test_refund_paid_order_external_refund_deducted_from_order_wide_balance(clie
         b'You can not refund more than the amount of a payment that is not yet refunded.'
         in resp.content
     )
+    with scope(event=env[0], organizer=env[0].organizer):
+        assert list(env[2].refunds.values_list('amount', flat=True)) == [Decimal('4.00')]
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(client, env):
+    """
+    Test that when an external refund already exists on an order, OrderRefundForm rejects
+    any partial_amount exceeding Order.payment_refund_sum at form validation.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        p = env[2].payments.last()
+        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
+        p.save()
+        p.confirm()
+        env[2].refunds.create(
+            order=env[2],
+            payment=p,
+            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
+            state=OrderRefund.REFUND_STATE_EXTERNAL,
+            amount=Decimal('4.00'),
+            provider=p.provider,
+        )
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    resp = client.post(
+        '/control/event/dummy/dummy/orders/FOO/refund',
+        {
+            'start-partial_amount': '14.00',
+            'start-mode': 'partial',
+            'start-action': 'mark_pending',
+            'perform': 'on',
+        },
+        follow=True,
+    )
+    assert b'alert-danger' in resp.content
+    assert b'10.00' in resp.content
 
 
 @pytest.mark.django_db
