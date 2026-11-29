@@ -24,7 +24,10 @@ class EventRetention(EventPermissionRequiredMixin, RecentAuthenticationRequiredM
     template_name = 'pretixcontrol/event/ticketing_retention.html'
 
     def dispatch(self, request, *args, **kwargs):
-        if not is_event_core_team_member(request.user, request.event):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
             raise PermissionDenied(_('Only members of the Core Organizing Team can manage ticketing data retention.'))
         with scope(event=request.event, organizer=request.organizer):
             return super().dispatch(request, *args, **kwargs)

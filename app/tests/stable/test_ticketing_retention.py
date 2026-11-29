@@ -255,3 +255,16 @@ def test_restore_disables_automatic_anonymization(policy):
         policy.refresh_from_db()
     assert not policy.enabled
     assert policy.postponed_days == 0
+
+
+def test_active_staff_session_can_open_data_retention_page(client, event):
+    from eventyay.base.models.auth import StaffSession
+
+    staff = User.objects.create_user('retention-staff@example.com', is_staff=True)
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/settings/data-retention/'
+
+    login(client, staff)
+    assert client.get(url).status_code == 403
+
+    StaffSession.objects.create(user=staff, session_key=client.session.session_key)
+    assert client.get(url).status_code == 200
