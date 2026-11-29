@@ -1,8 +1,11 @@
+import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
@@ -21,6 +24,7 @@ from eventyay.base.models import (
     WaitingListEntry,
 )
 from eventyay.base.models.auth import StaffSession
+from eventyay.base.models.orders import CachedCombinedTicket
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
     part_path,
@@ -28,7 +32,8 @@ from eventyay.base.services.anonymization_trash import (
     read_part,
     trash_storage,
 )
-from eventyay.base.services.event_anonymization import anonymize_event, restore_snapshot
+from eventyay.base.services.event_anonymization import anonymize_event, process_order_ids, restore_snapshot
+from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.ticketing_retention import process_retention
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import ticketing_data_restored
@@ -50,7 +55,12 @@ def ended_event(event, settings, tmp_path):
 
 def make_order(event, code='FIRST'):
     return Order.objects.create(
-        event=event, code=code, email='buyer@example.org', phone='+1234567890', total=23, expires=now(),
+        event=event,
+        code=code,
+        email='buyer@example.org',
+        phone='+1234567890',
+        total=23,
+        expires=now(),
     )
 
 
@@ -75,15 +85,26 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
         waiting.send_voucher()
         waiting.refresh_from_db()
         cart = CartPosition.objects.create(
-            event=event, product=product, price=23, expires=event.date_to, attendee_email='cart@example.org',
+            event=event,
+            product=product,
+            price=23,
+            expires=event.date_to,
+            attendee_email='cart@example.org',
         )
         message = EmailQueue.objects.create(event=event, bcc='bcc@example.org')
         recipient = EmailQueueToUser.objects.create(mail=message, email='mail@example.org', error='error@example.org')
         video = User.objects.create(event=event, token_id='attendee', client_id='client', email='video@example.org')
         plugin_data = BankTransaction.objects.create(
-            event=event, import_job=BankImportJob.objects.create(event=event), order=order,
-            payer='Buyer', iban='DE0001', bic='TESTDE', reference='FIRST payment', amount=23,
-            date='2026-01-01', checksum='transaction',
+            event=event,
+            import_job=BankImportJob.objects.create(event=event),
+            order=order,
+            payer='Buyer',
+            iban='DE0001',
+            bic='TESTDE',
+            reference='FIRST payment',
+            amount=23,
+            date='2026-01-01',
+            checksum='transaction',
         )
 
         before = now()
@@ -102,6 +123,7 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
             record.refresh_from_db()
         assert order.is_anonymized and is_anonymized_email(order.email)
         assert order.secret != original_secret
+        anonymized_at = order.last_modified
         assert waiting.email != 'waiting@example.org' and cart.attendee_email is None
         assert message.bcc == '' and recipient.error is None and video.email is None and plugin_data.payer == '█'
         assert order.all_logentries().get(action_type='eventyay.event.order.email.order_paid').shredded
@@ -127,12 +149,16 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
         assert not EventAnonymizationSnapshotPart.objects.filter(run=run).exists()
         assert not order.is_anonymized and order.email == 'buyer@example.org' and order.phone == '+1234567890'
         assert order.secret != original_secret and order.total == 23
+        assert order.last_modified > anonymized_at
         assert waiting.email == 'waiting@example.org' and 'waiting@example.org' in waiting.voucher.comment
         assert cart.attendee_email == 'cart@example.org'
         assert message.bcc == 'bcc@example.org' and recipient.error == 'error@example.org'
         assert video.email == 'video@example.org' and video.token_id == 'attendee' and video.client_id == 'client'
         assert (plugin_data.payer, plugin_data.iban, plugin_data.bic, plugin_data.reference) == (
-            'Buyer', 'DE0001', 'TESTDE', 'FIRST payment',
+            'Buyer',
+            'DE0001',
+            'TESTDE',
+            'FIRST payment',
         )
         assert order.all_logentries().get(action_type='eventyay.event.order.email.order_paid').parsed_data == {
             'recipient': 'buyer@example.org',
@@ -175,7 +201,9 @@ def test_retry_preserves_committed_parts_and_replaces_uncommitted_file(ended_eve
         run.refresh_from_db()
         assert run.snapshot_key == key and run.snapshot_expires == expiry
         assert set(EventAnonymizationSnapshotPart.objects.filter(run=run).values_list('order_id', flat=True)) == {
-            EVENT_PART, first.pk, second.pk,
+            EVENT_PART,
+            first.pk,
+            second.pk,
         }
         assert read_part(run, first.pk)['order_contact']['order'][str(first.pk)]['email'] == 'buyer@example.org'
         assert read_part(run, second.pk)['order_contact']['order'][str(second.pk)]['email'] == 'buyer@example.org'
@@ -186,6 +214,7 @@ def test_storage_write_failure_does_not_anonymize_order(ended_event, monkeypatch
     with scope(event=event, organizer=event.organizer):
         run = make_run(event)
         order = make_order(event)
+
         def no_storage(*args, **kwargs):
             raise OSError('storage unavailable')
 
@@ -198,7 +227,11 @@ def test_storage_write_failure_does_not_anonymize_order(ended_event, monkeypatch
         assert run_anonymization(event) == run.pk
 
 
-def test_restore_rolls_back_when_any_part_cannot_be_read(ended_event):
+def test_restore_rolls_back_when_any_part_cannot_be_read(
+    ended_event, tmp_path, monkeypatch, django_capture_on_commit_callbacks
+):
+    ticket_storage = FileSystemStorage(location=tmp_path / 'tickets')
+    monkeypatch.setattr(CachedCombinedTicket._meta.get_field('file'), 'storage', ticket_storage)
     event = ended_event
     with scope(event=event, organizer=event.organizer):
         run = make_run(event)
@@ -207,6 +240,9 @@ def test_restore_rolls_back_when_any_part_cannot_be_read(ended_event):
         run_anonymization(event)
         run.refresh_from_db()
         admin = User.objects.create_user('admin@example.org', is_staff=True)
+        cached = CachedCombinedTicket(order=first, provider='pdf', type='application/pdf', extension='pdf')
+        cached.file.save('ticket.pdf', ContentFile(b'cached ticket'))
+        ticket_path = cached.file.name
         storage = trash_storage()
         with storage.open(part_path(run, second.pk), 'rb') as handle:
             token = handle.read()
@@ -219,12 +255,86 @@ def test_restore_rolls_back_when_any_part_cannot_be_read(ended_event):
         first.refresh_from_db()
         run.refresh_from_db()
         assert first.is_anonymized and is_anonymized_email(first.email)
+        assert CachedCombinedTicket.objects.filter(pk=cached.pk).exists()
+        assert ticket_storage.exists(ticket_path)
         assert not run.restored_at and run.snapshot_key
         assert not event.logentry_set.filter(action_type='eventyay.event.ticketing_data.restored').exists()
         Path(storage.path(part_path(run, second.pk))).write_bytes(token)
-        restore_snapshot(event, run.pk, admin)
+        with django_capture_on_commit_callbacks(execute=True):
+            restore_snapshot(event, run.pk, admin)
+            assert ticket_storage.exists(ticket_path)
+        assert not CachedCombinedTicket.objects.filter(pk=cached.pk).exists()
+        assert not ticket_storage.exists(ticket_path)
         first.refresh_from_db()
         assert first.email == 'buyer@example.org'
+
+
+def test_restore_voucher_after_waiting_list_entry_deleted(ended_event):
+    event = ended_event
+    with scope(event=event):
+        run = make_run(event)
+        product = Product.objects.create(event=event, name='Ticket', default_price=23)
+        Quota.objects.create(event=event, name='All', size=10).products.add(product)
+        waiting = WaitingListEntry.objects.create(event=event, product=product, email='waiting@example.org')
+        waiting.send_voucher()
+        waiting.refresh_from_db()
+        voucher = waiting.voucher
+        original_comment = voucher.comment
+        run_anonymization(event)
+        voucher.refresh_from_db()
+        assert voucher.comment != original_comment
+        waiting.delete()
+
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        restore_snapshot(event, run.pk, admin)
+        voucher.refresh_from_db()
+        assert voucher.comment == original_comment
+
+
+def test_worker_with_stale_state_cannot_anonymize_without_requested_copy(ended_event):
+    event = ended_event
+    with scope(event=event):
+        run = EventAnonymizationRun.objects.create(event=event, trigger='manual')
+        order = make_order(event)
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(keep_trash=True)
+
+        with pytest.raises(ValidationError, match='An encrypted copy is required'):
+            process_order_ids(event, run, event.get_ticketing_anonymizers(), [order.pk])
+        order.refresh_from_db()
+        assert not order.is_anonymized and order.email == 'buyer@example.org'
+
+
+def test_retry_can_drop_unwritten_copy_and_continue(ended_event, client, mocker, django_capture_on_commit_callbacks):
+    event = ended_event
+    owner = User.objects.create_user('owner@example.org')
+    create_core_team(event.organizer, owner)
+    client.force_login(owner)
+    session = client.session
+    session['eventyay_auth_login_time'] = time.time()
+    session.save()
+    enqueue = mocker.patch.object(anonymize_event, 'apply_async')
+    mocker.patch('eventyay.base.services.anonymization_trash.FileSystemStorage.save', side_effect=OSError('offline'))
+    with scope(event=event):
+        run = make_run(event)
+        order = make_order(event)
+        assert anonymize_event.apply(args=(event.pk, 'manual'), throw=False).failed()
+        run.refresh_from_db()
+        assert run.snapshot_path and run.snapshot_key
+
+    url = reverse('control:event.anonymize', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    with django_capture_on_commit_callbacks(execute=True):
+        assert client.post(url, {'name': str(event.name), 'invoices_downloaded': 'on'}).status_code == 302
+    enqueue.assert_called_once()
+    with scope(event=event):
+        run.refresh_from_db()
+        assert not run.keep_trash and not run.snapshot_key and run.snapshot_expires <= now()
+
+    assert anonymize_event.apply(**enqueue.call_args.kwargs, throw=True).get() == run.pk
+    purge_expired_snapshots(sender=None)
+    with scope(event=event):
+        order.refresh_from_db()
+        run.refresh_from_db()
+        assert order.is_anonymized and not run.snapshot_path
 
 
 def test_expiry_revokes_restore_before_retrying_file_deletion(ended_event, monkeypatch):
@@ -321,7 +431,9 @@ def test_admin_restore_requires_active_staff_session_and_post(ended_event, clien
 
 
 @pytest.mark.parametrize('allow_trash', [True, False])
-def test_scheduled_trash_respects_platform_settings_and_restore_disables_retention(ended_event, allow_trash):
+def test_scheduled_trash_respects_platform_settings_and_restore_disables_retention(
+    ended_event, allow_trash, django_capture_on_commit_callbacks
+):
     event = ended_event
     global_settings = GlobalSettingsObject().settings
     global_settings.set('ticketing_retention_allow_trash', allow_trash)
@@ -331,7 +443,8 @@ def test_scheduled_trash_respects_platform_settings_and_restore_disables_retenti
         policy = EventDataRetention.objects.create(event=event, enabled=True, days=30, keep_trash=True)
         order = make_order(event)
         started = now()
-        process_retention(event.pk)
+        with django_capture_on_commit_callbacks(execute=True):
+            process_retention(event.pk)
         run = EventAnonymizationRun.objects.get(event=event)
         assert run.keep_trash is allow_trash
         order.refresh_from_db()
@@ -352,8 +465,6 @@ def test_scheduled_trash_respects_platform_settings_and_restore_disables_retenti
 
 
 def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker):
-    from django.core.files.base import ContentFile
-
     from eventyay.base.models import Invoice
     from eventyay.base.services.invoices import invoice_pdf_task
 

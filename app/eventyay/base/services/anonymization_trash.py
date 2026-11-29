@@ -39,14 +39,20 @@ def trash_storage() -> FileSystemStorage:
 def initialize_snapshot(run: EventAnonymizationRun) -> None:
     """Reserve the private directory and key before any order transaction writes to storage."""
     if run.keep_trash and run.snapshot_expires is None:
-        run.snapshot_path = uuid4().hex
+        run.snapshot_path = run.snapshot_path or uuid4().hex
         run.snapshot_key = Fernet.generate_key().decode('ascii')
         run.snapshot_expires = now() + timedelta(days=GlobalSettingsObject().settings.ticketing_retention_trash_days)
         run.save(update_fields=['snapshot_path', 'snapshot_key', 'snapshot_expires'])
 
 
 def snapshot_is_live(run: EventAnonymizationRun) -> bool:
-    return bool(run.snapshot_key and run.snapshot_expires and run.snapshot_expires > now())
+    return bool(run.snapshot_path and run.snapshot_key and run.snapshot_expires and run.snapshot_expires > now())
+
+
+def should_save_snapshot(run: EventAnonymizationRun) -> bool:
+    if run.keep_trash and not snapshot_is_live(run):
+        raise ValidationError(_('An encrypted copy is required before anonymization can continue.'))
+    return run.keep_trash
 
 
 def part_path(run: EventAnonymizationRun, order_id: int) -> str:
@@ -99,8 +105,11 @@ def purge_snapshot(event_id: int, run_id: int) -> None:
     with scope(event=event_id):
         with transaction.atomic():
             run = EventAnonymizationRun.objects.select_for_update().filter(pk=run_id, event_id=event_id).first()
-            if not run or not run.snapshot_path or (not run.restored_at and snapshot_is_live(run)):
+            if not run or not run.snapshot_path:
                 return
+            if not run.restored_at and (run.snapshot_expires is None or snapshot_is_live(run)):
+                return
+            path, expires = run.snapshot_path, run.snapshot_expires
             # Revoke access before storage cleanup. If deletion fails, the path is kept for the next pass.
             run.snapshot_key = ''
             run.save(update_fields=['snapshot_key'])
@@ -108,8 +117,8 @@ def purge_snapshot(event_id: int, run_id: int) -> None:
 
         with transaction.atomic():
             run = EventAnonymizationRun.objects.select_for_update().filter(pk=run_id, event_id=event_id).first()
-            if run and run.snapshot_path:
-                delete_snapshot_files(run.snapshot_path)
+            if run and run.snapshot_path == path and run.snapshot_expires == expires and not run.snapshot_key:
+                delete_snapshot_files(path)
                 run.snapshot_path = ''
                 run.save(update_fields=['snapshot_path'])
 

@@ -34,6 +34,7 @@ from eventyay.base.services.anonymization_trash import (
     purge_snapshot,
     read_part,
     save_part,
+    should_save_snapshot,
     snapshot_is_live,
 )
 from eventyay.base.services.tasks import EventTask
@@ -139,7 +140,7 @@ def clean_cart_meta_info(raw_meta: str | None) -> str | None:
     return json.dumps(meta)
 
 
-def event_record_groups(event: Event, cart_cutoff: datetime) -> SnapshotGroups:
+def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool = False) -> SnapshotGroups:
     organizers = User.objects.filter(event_grants__event=event, event_grants__role__in=ORGANIZER_ROLES)
     users = (
         User.objects.filter(event=event, is_staff=False)
@@ -148,11 +149,14 @@ def event_record_groups(event: Event, cart_cutoff: datetime) -> SnapshotGroups:
         .exclude(pk__in=organizers)
     )
     waiting = WaitingListEntry.objects.filter(event=event)
+    vouchers = Voucher.objects.filter(event=event)
+    if not restoring:
+        vouchers = vouchers.filter(pk__in=waiting.values('voucher_id'))
     messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
     return {
         'video_users': (users, ('profile', 'token_id', 'client_id', 'fullname', 'email')),
         'waiting_list': (waiting, ('name_parts', 'name_cached', 'email', 'phone')),
-        'vouchers': (Voucher.objects.filter(event=event, pk__in=waiting.values('voucher_id')), ('comment',)),
+        'vouchers': (vouchers, ('comment',)),
         'voucher_logs': (
             event.logentry_set.filter(action_type='eventyay.voucher.added.waitinglist'),
             ('data', 'shredded'),
@@ -262,7 +266,7 @@ def process_order_ids(
                 return run, True
             order = Order.objects.select_for_update().filter(event=event, pk=pk).first()
             if order and not order.is_anonymized:
-                if snapshot_is_live(run):
+                if should_save_snapshot(run):
                     snapshots = {identifier: handler.snapshot(order) for identifier, handler in anonymizers.items()}
                     save_part(run, pk, snapshots)
                 pending_deletions: list[str] = []
@@ -369,7 +373,7 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
                     if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
                         continue
                     groups = event_record_groups(locked_event, now())
-                    if snapshot_is_live(run):
+                    if should_save_snapshot(run):
                         save_part(run, EVENT_PART, snapshot_rows(groups))
                     run.counts.update(anonymize_event_records(groups))
                     run.status = run.Status.COMPLETED
@@ -454,8 +458,8 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                         raise ValidationError(_('Install the plugins used to create this copy before restoring it.'))
                     for identifier, snapshot in data.items():
                         handlers[identifier].restore(order, snapshot)
-                    Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False)
-                restore_rows(event_record_groups(event, now()), read_part(run, EVENT_PART))
+                    Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False, last_modified=now())
+                restore_rows(event_record_groups(event, now(), restoring=True), read_part(run, EVENT_PART))
                 if not snapshot_is_live(run):
                     raise ValidationError(_('The encrypted copy expired during restoration.'))
                 run.restored_at = now()

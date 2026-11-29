@@ -66,6 +66,7 @@ from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
 from eventyay.base.services.anonymization_export import export_anonymization_data
+from eventyay.base.services.anonymization_trash import snapshot_is_live
 from eventyay.base.services.event_anonymization import (
     ANONYMIZATION_RUN_QUEUE_TIMEOUT,
     anonymization_available_from,
@@ -1401,11 +1402,12 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                 update_fields = ['status', 'started', 'error', 'finished']
                 if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
                     run.keep_trash = form.cleaned_data['keep_trash']
-                    # Expiry cleanup clears the path but keeps the expiry, which would make the worker skip the
-                    # snapshot. With no progress there is nothing to preserve, so start from fresh metadata.
-                    run.snapshot_key = ''
-                    run.snapshot_expires = None
-                    update_fields += ['keep_trash', 'snapshot_key', 'snapshot_expires']
+                    update_fields.append('keep_trash')
+                    if not run.keep_trash or not snapshot_is_live(run):
+                        run.snapshot_key = ''
+                        # Keep the abandoned path discoverable by cleanup when opting out.
+                        run.snapshot_expires = now() if run.snapshot_path and not run.keep_trash else None
+                        update_fields += ['snapshot_key', 'snapshot_expires']
                 run.status = EventAnonymizationRun.Status.RUNNING
                 run.started = now()
                 run.error = ''

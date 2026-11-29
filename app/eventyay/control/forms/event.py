@@ -2222,7 +2222,12 @@ class AnonymizationExportForm(forms.Form):
 
 
 def can_change_run_keep_trash(run) -> bool:
-    return run.last_order_id == 0 and not run.counts and not run.pending_file_deletions and not run.snapshot_path
+    return (
+        run.last_order_id == 0
+        and not run.counts
+        and not run.pending_file_deletions
+        and not run.eventanonymizationsnapshotpart_set.exists()
+    )
 
 
 class EventAnonymizeForm(EventDeleteForm):
