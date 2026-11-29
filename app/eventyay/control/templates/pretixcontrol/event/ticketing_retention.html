@@ -5,7 +5,7 @@
   <p><a href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans 'Back to the danger zone' %}</a></p>
   <h1>{% trans 'Data retention' %}</h1>
   <p><a href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'Anonymize ticketing data now' %}</a></p>
-  {% if run %}
+  {% if policy_locked %}
     <p>{% trans 'An anonymization run has already started for this event.' %}</p>
     <p><a href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'View anonymization status' %}</a></p>
   {% else %}
