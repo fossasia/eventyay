@@ -1,6 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor
 import datetime
-import threading
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
@@ -10,10 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from bs4 import BeautifulSoup
 from django.core import mail
-from django.db import connections, transaction
-from django.db.backends.postgresql.operations import DatabaseOperations
-from django.db.models.query import QuerySet
-from django.test import Client, override_settings
+from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_countries.fields import Country
@@ -105,30 +100,6 @@ def env():
         attendee_name_parts={'full_name': 'Lukas Gelöscht', '_scheme': 'full'},
     )
     return event, user, o, ticket
-
-
-@pytest.fixture
-def cascade_execute_sql_flush():
-    original_execute_sql_flush = DatabaseOperations.execute_sql_flush
-
-    def custom_execute_sql_flush(self, sql_list):
-        try:
-            cascade_sql = [
-                sql.replace(';', ' CASCADE;') if 'CASCADE' not in sql else sql
-                for sql in sql_list
-            ]
-            return original_execute_sql_flush(self, cascade_sql)
-        finally:
-            DatabaseOperations.execute_sql_flush = original_execute_sql_flush
-
-    DatabaseOperations.execute_sql_flush = custom_execute_sql_flush
-    yield
-
-
-@pytest.fixture(autouse=True)
-def disable_video_cache_updates():
-    with mock.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync'):
-        yield
 
 
 @pytest.mark.django_db

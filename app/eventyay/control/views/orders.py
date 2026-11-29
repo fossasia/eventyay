@@ -1382,12 +1382,14 @@ class OrderRefundView(OrderView):
             if refund_selected == full_refund and is_valid:
                 payment_ids = sorted(list({r.payment_id for r in refunds if r.payment_id}))
                 with transaction.atomic():
-                    with scope(organizer=self.request.organizer):
+                    with scope(organizer=self.request.organizer, event=self.request.event):
+                        locked_order = (
+                            self.request.event.orders.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+                        )
                         if payment_ids:
                             locked_payments = {
                                 p.pk: p
-                                for p in OrderPayment.objects.filter(
-                                    order=self.order,
+                                for p in locked_order.payments.filter(
                                     pk__in=payment_ids,
                                 )
                                 .select_for_update(of=OF_SELF)
@@ -1396,9 +1398,6 @@ class OrderRefundView(OrderView):
                         else:
                             locked_payments = {}
 
-                        locked_order = (
-                            self.request.event.orders.select_for_update(of=OF_SELF).get(pk=self.order.pk)
-                        )
                         order_payments_sum = (
                             locked_order.payments.filter(
                                 state__in=(
@@ -1442,6 +1441,7 @@ class OrderRefundView(OrderView):
                                         OrderRefund.REFUND_STATE_EXTERNAL,
                                     ),
                                 )
+                                .order_by()
                                 .values('payment')
                                 .annotate(s=Sum('amount'))
                             }

@@ -331,6 +331,7 @@ class Order(LockModel, LoggedModel):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return payment_sum - refund_sum
@@ -352,6 +353,7 @@ class Order(LockModel, LoggedModel):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return total - payment_sum + refund_sum
@@ -377,6 +379,7 @@ class Order(LockModel, LoggedModel):
                     OrderRefund.REFUND_STATE_DONE,
                     OrderRefund.REFUND_STATE_TRANSIT,
                     OrderRefund.REFUND_STATE_CREATED,
+                    OrderRefund.REFUND_STATE_EXTERNAL,
                 ),
                 order=OuterRef('pk'),
             )

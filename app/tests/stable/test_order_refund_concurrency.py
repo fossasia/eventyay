@@ -100,11 +100,15 @@ def test_refund_paid_order_concurrent_recheck_rejects_over_refund(client, env, m
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
+    simulated = False
 
     def mock_select_for_update(self, *args, **kwargs):
         """Intercept select_for_update on OrderPayment and simulate concurrent refund."""
-        if self.model is OrderPayment:
+        nonlocal simulated
+        if self.model in (Order, OrderPayment):
             locked_models.append(self.model)
+        if self.model is OrderPayment and not simulated:
+            simulated = True
             with scope(event=env[0], organizer=env[0].organizer):
                 env[2].refunds.create(
                     order=env[2],
@@ -228,11 +232,15 @@ def test_refund_paid_order_concurrent_recheck_does_not_leave_giftcard_on_rejecti
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
+    simulated = False
 
     def mock_select_for_update(self, *args, **kwargs):
         """Intercept select_for_update on OrderPayment and simulate concurrent refund."""
-        if self.model is OrderPayment:
+        nonlocal simulated
+        if self.model in (Order, OrderPayment):
             locked_models.append(self.model)
+        if self.model is OrderPayment and not simulated:
+            simulated = True
             with scope(event=env[0], organizer=env[0].organizer):
                 env[2].refunds.create(
                     order=env[2],
@@ -468,11 +476,15 @@ def test_refund_paid_order_concurrent_paymentless_refund_rejects_over_refund(
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
+    simulated = False
 
     def mock_select_for_update(self, *args, **kwargs):
         """Intercept select_for_update on Order and simulate concurrent paymentless refund."""
-        if self.model is Order:
+        nonlocal simulated
+        if self.model in (Order, OrderPayment):
             locked_models.append(self.model)
+        if self.model is Order and not simulated:
+            simulated = True
             with scope(event=env[0], organizer=env[0].organizer):
                 env[2].refunds.create(
                     order=env[2],
@@ -533,11 +545,15 @@ def test_refund_paid_order_concurrent_unconfirmed_payment_rejects_refund(client,
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
+    simulated = False
 
     def mock_select_for_update(self, *args, **kwargs):
         """Intercept select_for_update on OrderPayment and change state to CANCELED."""
-        if self.model is OrderPayment:
+        nonlocal simulated
+        if self.model in (Order, OrderPayment):
             locked_models.append(self.model)
+        if self.model is OrderPayment and not simulated:
+            simulated = True
             with scope(event=env[0], organizer=env[0].organizer):
                 p.state = OrderPayment.PAYMENT_STATE_CANCELED
                 p.save(update_fields=['state'])
