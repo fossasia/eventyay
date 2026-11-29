@@ -4010,6 +4010,7 @@ class EventDataRetention(models.Model):
     warning_for = models.DateTimeField(null=True)
     final_warning_for = models.DateTimeField(null=True)
     completion_sent = models.DateTimeField(null=True)
+    email_claimed_until = models.DateTimeField(null=True)
     keep_trash = models.BooleanField(default=False)
 
     objects = ScopedManager(event='event')

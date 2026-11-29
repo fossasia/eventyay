@@ -130,8 +130,8 @@ def test_valid_request_starts_the_run_after_commit(
         response = client.post(url(ended_event), payload)
         start.assert_not_called()
     assert response.status_code == 302
-    start.assert_called_once_with(args=(ended_event.pk, 'manual', owner.pk))
     [run] = runs(ended_event)
+    start.assert_called_once_with(args=(ended_event.pk, 'manual', owner.pk), kwargs={'run_id': run.pk})
     assert run.status == run.Status.RUNNING and run.requested_by == owner
     assert run.keep_trash is keep_trash
     assert ended_event.logentry_set.filter(

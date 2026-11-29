@@ -392,7 +392,7 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
 
 def _queue_recovered_run(event_id: int, run_pk: int, trigger: str, user_id: int | None) -> None:
     try:
-        anonymize_event.apply_async(args=(event_id, trigger, user_id))
+        anonymize_event.apply_async(args=(event_id, trigger, user_id), kwargs={'run_id': run_pk})
     except BrokerOperationalError:
         logger.exception('Could not re-queue stalled anonymization run %s for event %s', run_pk, event_id)
         clear_anonymization_run_active(run_pk)
