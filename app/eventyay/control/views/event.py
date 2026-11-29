@@ -1401,7 +1401,11 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                 update_fields = ['status', 'started', 'error', 'finished']
                 if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
                     run.keep_trash = form.cleaned_data['keep_trash']
-                    update_fields.append('keep_trash')
+                    # Expiry cleanup clears the path but keeps the expiry, which would make the worker skip the
+                    # snapshot. With no progress there is nothing to preserve, so start from fresh metadata.
+                    run.snapshot_key = ''
+                    run.snapshot_expires = None
+                    update_fields += ['keep_trash', 'snapshot_key', 'snapshot_expires']
                 run.status = EventAnonymizationRun.Status.RUNNING
                 run.started = now()
                 run.error = ''

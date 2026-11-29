@@ -638,6 +638,30 @@ def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
         assert run.keep_trash is True
 
 
+def test_retry_after_snapshot_expiry_starts_a_fresh_recovery_copy(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    open_session(client, owner)
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(
+            event=ended_event,
+            trigger='manual',
+            status='failed',
+            keep_trash=False,
+            snapshot_path='',
+            snapshot_key='expired-key',
+            snapshot_expires=now() - timedelta(days=1),
+        )
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True
+        # None lets initialize_snapshot() create a new key and expiry when the worker starts.
+        assert run.snapshot_expires is None and run.snapshot_key == ''
+
+
 @pytest.mark.parametrize('name', ['anonymize/', 'settings/data-retention/', 'orders/invoice-downloads/'])
 def test_pages_use_the_unified_event_navigation(client, owner, ended_event, name):
     open_session(client, owner)
