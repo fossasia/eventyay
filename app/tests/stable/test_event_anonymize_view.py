@@ -1,12 +1,16 @@
+import json
 import time
 from datetime import timedelta
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
+from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
-from eventyay.base.models import EventAnonymizationRun, Order, Team, User
+from eventyay.base.models import Event, EventAnonymizationRun, Invoice, Order, Team, User
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.settings import GlobalSettingsObject
@@ -287,3 +291,90 @@ def test_api_order_create_holds_event_lock_until_commit(client, owner, ended_eve
     assert response.status_code == 201
     # Lock acquired once by OrderViewSet.create, not nested inside OrderCreateSerializer.create.
     assert lock_events == ['acquire']
+
+
+def test_download_selected_data_stays_on_anonymization_page(client, owner, ended_event):
+    order = make_order(ended_event)
+    other_event = Event.objects.create(
+        organizer=ended_event.organizer, name='Other event', slug='other', date_from=now()
+    )
+    make_order(other_event, code='OTHER')
+    open_session(client, owner)
+    page = client.get(url(ended_event))
+    assert b'data-asynctask-download' in page.content
+    assert b'type="checkbox" name="categories"' in page.content
+
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': ['contacts', 'waiting_list', 'invoice_spreadsheet']},
+    )
+    result = response.json()
+    assert result['success'], result
+    download = client.get(result['redirect'])
+    assert download.status_code == 200
+    assert download.headers['Content-Disposition'].startswith('attachment;')
+    assert download.headers['Content-Type'] == 'application/zip'
+    with ZipFile(BytesIO(b''.join(download.streaming_content))) as archive:
+        [workbook] = [name for name in archive.namelist() if name.endswith('.xlsx')]
+        assert set(archive.namelist()) == {
+            'phone-by-order.json',
+            'emails-by-order.json',
+            'emails-by-attendee.json',
+            'attendee-info.json',
+            'waiting-list.json',
+            workbook,
+        }
+        assert archive.read(workbook).startswith(b'PK')
+        assert json.loads(archive.read('emails-by-order.json')) == {order.code: order.email}
+
+    assert not runs(ended_event)
+    client.logout()
+    open_session(client, owner)
+    assert client.get(result['redirect']).status_code == 404
+
+
+@pytest.mark.parametrize('categories', [[], ['unknown'], ['contacts', 'unknown']])
+def test_download_rejects_invalid_categories(client, owner, ended_event, mocker, categories):
+    start = mocker.patch('eventyay.control.views.event.export_anonymization_data.apply_async')
+    open_session(client, owner)
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': categories},
+    )
+    assert response.json()['success'] is False
+    assert response.json()['redirect'] == url(ended_event)
+    start.assert_not_called()
+
+
+def test_non_core_team_member_with_order_permission_cannot_use_picker(client, helper, ended_event):
+    helper.teams.update(can_view_orders=True)
+    open_session(client, helper)
+    response = client.post(url(ended_event, 'anonymize/export'), {'categories': ['contacts']})
+    assert response.status_code == 403
+
+
+def test_download_pdf_and_billing_categories(client, owner, ended_event):
+    order = make_order(ended_event)
+    pdf = b'%PDF-1.4 invoice'
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        invoice = Invoice.objects.create(
+            order=order,
+            organizer=ended_event.organizer,
+            event=ended_event,
+            prefix='INV-',
+            invoice_no='0001',
+            full_invoice_no='INV-0001',
+        )
+        invoice.file.save('invoice.pdf', ContentFile(pdf))
+
+    open_session(client, owner)
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': ['invoice_pdfs', 'billing']},
+    )
+    result = response.json()
+    assert result['success'], result
+    download = client.get(result['redirect'])
+    with ZipFile(BytesIO(b''.join(download.streaming_content))) as archive:
+        assert set(archive.namelist()) == {f'{invoice.number}-{order.code}.pdf', 'invoice-addresses.json'}
+        assert archive.read(f'{invoice.number}-{order.code}.pdf') == pdf

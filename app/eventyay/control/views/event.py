@@ -7,6 +7,7 @@ import operator
 import re
 import tempfile
 from collections import OrderedDict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import groupby
@@ -15,7 +16,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files import File
 from django.db import transaction
 from django.db.models import ProtectedError, Q
@@ -49,6 +50,7 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.common.sanitizers import sanitize_email_html
 from eventyay.timezones import localize_datetime
 from eventyay.base.models import (
+    CachedFile,
     Event,
     EventAnonymizationRun,
     Invoice,
@@ -63,6 +65,7 @@ from eventyay.base.models.event import EventMetaValue
 from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
+from eventyay.base.services.anonymization_export import export_anonymization_data
 from eventyay.base.services.event_anonymization import (
     anonymization_available_from,
     anonymize_event,
@@ -78,7 +81,9 @@ from eventyay.base.templatetags.rich_text import (
     is_tiptap_email_html,
     markdown_compile_email,
 )
+from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.forms.event import (
+    AnonymizationExportForm,
     CancelSettingsForm,
     CommentForm,
     EventAnonymizeForm,
@@ -1287,7 +1292,17 @@ class EventDelete(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixi
         return reverse('eventyay_common:dashboard')
 
 
-class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixin, FormView):
+class EventAnonymizationAccessMixin(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
+            raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
+        return super().dispatch(request, *args, **kwargs)
+
+
+class EventAnonymize(EventAnonymizationAccessMixin, FormView):
     """
     Anonymize the buyer and attendee identity of every order of the event.
 
@@ -1299,14 +1314,6 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
     permission = 'can_change_event_settings'
     template_name = 'pretixcontrol/event/anonymize.html'
     form_class = EventAnonymizeForm
-
-    def dispatch(self, request, *args, **kwargs):
-        if not (
-            is_event_core_team_member(request.user, request.event)
-            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
-        ):
-            raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
-        return super().dispatch(request, *args, **kwargs)
 
     @cached_property
     def run(self):
@@ -1340,6 +1347,7 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
             remaining_order_count=orders.filter(is_anonymized=False).count(),
             position_count=OrderPosition.all.filter(order__event=event, order__is_anonymized=False).count(),
             invoice_count=Invoice.objects.filter(event=event, order__is_anonymized=False).count(),
+            export_form=AnonymizationExportForm(),
             finished=finished,
             running=running,
         )
@@ -1404,6 +1412,37 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
             messages.error(
                 self.request, _('The anonymization could not be started. Please try again in a few minutes.')
             )
+
+
+class EventAnonymizationExport(EventAnonymizationAccessMixin, AsyncAction, View):
+    permission = 'can_view_orders'
+    task = export_anonymization_data
+    known_errortypes = ['ValidationError', 'ExportError']
+
+    def post(self, request, *args, **kwargs):
+        form = AnonymizationExportForm(request.POST)
+        if not form.is_valid():
+            return self.error(ValidationError(' '.join(form.errors['categories'])))
+        created = now()
+        cached_file = CachedFile.objects.create(
+            date=created,
+            expires=created + timedelta(hours=1),
+            session_key=request.session.session_key,
+            web_download=True,
+        )
+        return self.do(request.event.pk, str(cached_file.pk), form.cleaned_data['categories'])
+
+    def get_success_message(self, value):
+        return None
+
+    def get_success_url(self, value):
+        return reverse('cachedfile.download', kwargs={'id': value})
+
+    def get_error_url(self):
+        return reverse(
+            'control:event.anonymize',
+            kwargs={'organizer': self.request.organizer.slug, 'event': self.request.event.slug},
+        )
 
 
 def _csv_text(value):

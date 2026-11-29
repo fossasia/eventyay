@@ -2205,6 +2205,21 @@ class MeetupEventWizardBasicsForm(EventWizardBasicsForm):
         return cleaned_data
 
 
+class AnonymizationExportForm(forms.Form):
+    categories = forms.MultipleChoiceField(
+        label=_('Data to download'),
+        widget=forms.CheckboxSelectMultiple,
+        choices=(
+            ('contacts', _('Order and attendee contact details')),
+            ('billing', _('Billing addresses')),
+            ('invoice_pdfs', _('Invoice PDFs')),
+            ('invoice_spreadsheet', _('Invoice spreadsheet')),
+            ('waiting_list', _('Waiting list')),
+        ),
+        error_messages={'required': _('Select at least one category to download.')},
+    )
+
+
 class EventAnonymizeForm(EventDeleteForm):
     invoices_downloaded = forms.BooleanField(
         label=_('I have downloaded the invoices I need'),
