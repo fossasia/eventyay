@@ -8,7 +8,13 @@
         <div class="panel panel-default">
             <div class="panel-heading"><h2 class="panel-title">{% trans "Anonymization status" %}</h2></div>
             <div class="panel-body">
-                {% if finished %}
+                {% if run.restored_at %}
+                    <p class="text-success">
+                        {% blocktrans trimmed with date=run.restored_at|date:'SHORT_DATETIME_FORMAT' %}
+                            The original ticketing data was restored on {{ date }}.
+                        {% endblocktrans %}
+                    </p>
+                {% elif finished %}
                     <p class="text-success">
                         <span class="fa fa-check" aria-hidden="true"></span>
                         {% blocktrans trimmed with date=run.finished|date:"SHORT_DATETIME_FORMAT" %}
@@ -81,10 +87,11 @@
                     </div>
                 </form>
             {% endif %}
-            <p><strong>{% trans "This cannot be undone." %}</strong></p>
+            <p><strong>{% trans "Without an encrypted copy, anonymization is permanent." %}</strong></p>
             <form action="" method="post">
                 {% csrf_token %}
                 {% bootstrap_form_errors form layout="inline" %}
+                {% if not run and form.keep_trash %}{% bootstrap_field form.keep_trash layout="inline" %}{% endif %}
                 {% bootstrap_field form.invoices_downloaded layout="inline" %}
                 <p>
                     {% blocktrans trimmed with name=request.event.name %}

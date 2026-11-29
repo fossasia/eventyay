@@ -1381,7 +1381,11 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
             Event.objects.select_for_update().filter(pk=event.pk).first()
             run, created = EventAnonymizationRun.objects.get_or_create(
                 event=event,
-                defaults={'trigger': EventAnonymizationRun.Trigger.MANUAL, 'requested_by': self.request.user},
+                defaults={
+                    'trigger': EventAnonymizationRun.Trigger.MANUAL,
+                    'requested_by': self.request.user,
+                    'keep_trash': form.cleaned_data.get('keep_trash', False),
+                },
             )
             if not created and run.status != EventAnonymizationRun.Status.FAILED and not is_anonymization_run_stalled(run):
                 messages.error(

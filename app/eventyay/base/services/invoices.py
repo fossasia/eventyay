@@ -318,18 +318,19 @@ def generate_invoice(order: Order, trigger_pdf=True):
 
 @app.task(base=TransactionAwareTask)
 def invoice_pdf_task(invoice: int):
-    with scopes_disabled():
-        i = Invoice.objects.get(pk=invoice)
-    with scope(organizer=i.order.event.organizer):
-        if i.shredded:
-            return None
-        if i.file:
-            i.file.delete()
-        with language(i.locale, i.event.settings.region):
-            fname, ftype, fcontent = i.event.invoice_renderer.generate(i)
-            i.file.save(fname, ContentFile(fcontent))
-            i.save()
-            return i.file.name
+    with transaction.atomic():
+        with scopes_disabled():
+            i = Invoice.objects.select_for_update().get(pk=invoice)
+        with scope(event=i.event, organizer=i.event.organizer):
+            if i.shredded:
+                return None
+            if i.file:
+                i.file.delete(save=False)
+            with language(i.locale, i.event.settings.region):
+                fname, ftype, fcontent = i.event.invoice_renderer.generate(i)
+                i.file.save(fname, ContentFile(fcontent), save=False)
+                i.save(update_fields=['file'])
+                return i.file.name
 
 
 def invoice_qualified(order: Order):

@@ -117,18 +117,22 @@ def test_wrong_name_or_missing_invoice_confirmation_is_rejected(client, owner, e
     assert not runs(ended_event)
 
 
+@pytest.mark.parametrize('keep_trash', [False, True])
 def test_valid_request_starts_the_run_after_commit(
-    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks, keep_trash
 ):
     start = mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
     open_session(client, owner)
+    assert 'name="keep_trash"' in client.get(url(ended_event)).content.decode()
+    payload = valid_post(ended_event, keep_trash='on') if keep_trash else valid_post(ended_event)
     with django_capture_on_commit_callbacks(execute=True):
-        response = client.post(url(ended_event), valid_post(ended_event))
+        response = client.post(url(ended_event), payload)
         start.assert_not_called()
     assert response.status_code == 302
     start.assert_called_once_with(args=(ended_event.pk, 'manual', owner.pk))
     [run] = runs(ended_event)
     assert run.status == run.Status.RUNNING and run.requested_by == owner
+    assert run.keep_trash is keep_trash
     assert ended_event.logentry_set.filter(
         action_type='eventyay.event.ticketing_data.anonymization.requested', user=owner
     ).exists()

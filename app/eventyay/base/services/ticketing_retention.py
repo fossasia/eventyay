@@ -119,7 +119,11 @@ def process_retention(event_id: int) -> None:
                     policy.save(update_fields=['warning_for'])
                 return
             if run is None:
-                run = EventAnonymizationRun.objects.create(event=event, trigger=EventAnonymizationRun.Trigger.AUTOMATIC)
+                run = EventAnonymizationRun.objects.create(
+                    event=event,
+                    trigger=EventAnonymizationRun.Trigger.AUTOMATIC,
+                    keep_trash=policy.keep_trash and GlobalSettingsObject().settings.ticketing_retention_allow_trash,
+                )
                 event.log_action('eventyay.event.ticketing_data.anonymization.requested')
 
     result = anonymize_event.apply(

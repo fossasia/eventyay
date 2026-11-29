@@ -8,12 +8,20 @@ class EventRetentionForm(forms.ModelForm):
     enabled = forms.BooleanField(label=_('Automatically anonymize ticketing data'), required=False)
     days = forms.TypedChoiceField(label=_('Days to keep ticketing data after the event'), coerce=int)
 
+    keep_trash = forms.BooleanField(
+        required=False,
+        label=_('Keep an encrypted copy in trash'),
+        help_text=_('Only a platform administrator can restore this copy before it expires.'),
+    )
+
     class Meta:
         model = EventDataRetention
-        fields = ('enabled', 'days')
+        fields = ('enabled', 'days', 'keep_trash')
 
     def __init__(self, *args, platform_settings, **kwargs):
         super().__init__(*args, **kwargs)
+        if not platform_settings.ticketing_retention_allow_trash:
+            self.fields.pop('keep_trash')
         periods = set(platform_settings.ticketing_retention_periods)
         if self.instance.pk:
             periods.add(self.instance.days)

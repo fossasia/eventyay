@@ -2221,7 +2221,17 @@ class AnonymizationExportForm(forms.Form):
 
 
 class EventAnonymizeForm(EventDeleteForm):
+    keep_trash = forms.BooleanField(
+        required=False,
+        label=_('Keep an encrypted copy in trash'),
+        help_text=_('Only a platform administrator can restore the original identity data during this period.'),
+    )
     invoices_downloaded = forms.BooleanField(
         label=_('I have downloaded the invoices I need'),
         error_messages={'required': _('Please confirm that you have downloaded the invoices you need.')},
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not GlobalSettingsObject().settings.ticketing_retention_allow_trash:
+            self.fields.pop('keep_trash')

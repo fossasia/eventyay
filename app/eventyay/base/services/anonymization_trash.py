@@ -1,0 +1,135 @@
+import json
+import logging
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+from django.db.models import Q
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+from django.utils.timezone import now
+from django.utils.translation import gettext_lazy as _
+from django_scopes import scope, scopes_disabled
+
+from eventyay.base.models import EventAnonymizationRun, EventAnonymizationSnapshotPart
+from eventyay.base.settings import GlobalSettingsObject
+from eventyay.base.signals import periodic_task
+
+
+logger = logging.getLogger(__name__)
+EVENT_PART = 0
+SNAPSHOT_VERSION = 1
+
+
+def trash_storage() -> FileSystemStorage:
+    return FileSystemStorage(
+        location=Path(settings.DATA_DIR) / 'private' / 'anonymization-trash',
+        file_permissions_mode=0o600,
+        directory_permissions_mode=0o700,
+    )
+
+
+def initialize_snapshot(run: EventAnonymizationRun) -> None:
+    """Reserve the private directory and key before any order transaction writes to storage."""
+    if run.keep_trash and run.snapshot_expires is None:
+        run.snapshot_path = uuid4().hex
+        run.snapshot_key = Fernet.generate_key().decode('ascii')
+        run.snapshot_expires = now() + timedelta(days=GlobalSettingsObject().settings.ticketing_retention_trash_days)
+        run.save(update_fields=['snapshot_path', 'snapshot_key', 'snapshot_expires'])
+
+
+def snapshot_is_live(run: EventAnonymizationRun) -> bool:
+    return bool(run.snapshot_key and run.snapshot_expires and run.snapshot_expires > now())
+
+
+def part_path(run: EventAnonymizationRun, order_id: int) -> str:
+    return f'{run.snapshot_path}/{order_id}.fernet'
+
+
+def save_part(run: EventAnonymizationRun, order_id: int, data: dict) -> None:
+    # Only the transaction holding the run lock writes files. A leftover file without
+    # a committed part can be safely replaced after an interrupted attempt.
+    EventAnonymizationSnapshotPart.objects.create(run=run, order_id=order_id)
+    payload = {'version': SNAPSHOT_VERSION, 'run': run.pk, 'event': run.event_id, 'order': order_id, 'data': data}
+    encrypted = Fernet(run.snapshot_key).encrypt(json.dumps(payload, cls=DjangoJSONEncoder).encode())
+    storage = trash_storage()
+    path = part_path(run, order_id)
+    storage.delete(path)
+    storage.save(path, ContentFile(encrypted))
+
+
+def read_part(run: EventAnonymizationRun, order_id: int) -> dict:
+    try:
+        with trash_storage().open(part_path(run, order_id), 'rb') as handle:
+            payload = json.loads(Fernet(run.snapshot_key).decrypt(handle.read()))
+        if (
+            payload['version'] == SNAPSHOT_VERSION
+            and payload['run'] == run.pk
+            and payload['event'] == run.event_id
+            and payload['order'] == order_id
+            and isinstance(payload['data'], dict)
+        ):
+            return payload['data']
+    except (OSError, InvalidToken, ValueError, KeyError, TypeError):
+        pass
+    raise ValidationError(_('The encrypted copy is missing or cannot be read.'))
+
+
+def delete_snapshot_files(path: str) -> None:
+    storage = trash_storage()
+    try:
+        directories, files = storage.listdir(path)
+    except FileNotFoundError:
+        return
+    if directories:
+        raise OSError('Unexpected directory in anonymization trash')
+    for name in files:
+        storage.delete(f'{path}/{name}')
+    storage.delete(path)
+
+
+def purge_snapshot(event_id: int, run_id: int) -> None:
+    with scope(event=event_id):
+        with transaction.atomic():
+            run = EventAnonymizationRun.objects.select_for_update().filter(pk=run_id, event_id=event_id).first()
+            if not run or not run.snapshot_path or (not run.restored_at and snapshot_is_live(run)):
+                return
+            # Revoke access before storage cleanup. If deletion fails, the path is kept for the next pass.
+            run.snapshot_key = ''
+            run.save(update_fields=['snapshot_key'])
+            EventAnonymizationSnapshotPart.objects.filter(run=run).delete()
+
+        with transaction.atomic():
+            run = EventAnonymizationRun.objects.select_for_update().filter(pk=run_id, event_id=event_id).first()
+            if run and run.snapshot_path:
+                delete_snapshot_files(run.snapshot_path)
+                run.snapshot_path = ''
+                run.save(update_fields=['snapshot_path'])
+
+
+@receiver(periodic_task, dispatch_uid='purge_event_anonymization_trash')
+def purge_expired_snapshots(sender, **kwargs) -> None:
+    with scopes_disabled():
+        candidates = list(
+            EventAnonymizationRun.objects.filter(Q(snapshot_expires__lte=now()) | Q(restored_at__isnull=False))
+            .exclude(snapshot_path='')
+            .values_list('event_id', 'pk')
+        )
+    for event_id, run_id in candidates:
+        try:
+            purge_snapshot(event_id, run_id)
+        except OSError:
+            logger.exception('Could not clean up the encrypted copy for anonymization run %s', run_id)
+
+
+@receiver(post_delete, sender=EventAnonymizationRun)
+def delete_removed_run_snapshot(sender, instance, **kwargs) -> None:
+    if instance.snapshot_path:
+        transaction.on_commit(lambda: delete_snapshot_files(instance.snapshot_path), robust=True)
