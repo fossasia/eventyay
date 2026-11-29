@@ -1347,7 +1347,9 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
             remaining_order_count=orders.filter(is_anonymized=False).count(),
             position_count=OrderPosition.all.filter(order__event=event, order__is_anonymized=False).count(),
             invoice_count=Invoice.objects.filter(event=event, order__is_anonymized=False).count(),
-            export_form=AnonymizationExportForm(),
+            export_form=AnonymizationExportForm()
+            if self.run is None or self.run.status == EventAnonymizationRun.Status.FAILED
+            else None,
             finished=finished,
             running=running,
         )
@@ -1426,7 +1428,9 @@ class EventAnonymizationExport(EventAnonymizationAccessMixin, AsyncAction, View)
         created = now()
         cached_file = CachedFile.objects.create(
             date=created,
-            expires=created + timedelta(hours=1),
+            expires=created + timedelta(hours=24),
+            filename=f'{request.event.slug}-ticketing-data.zip',
+            type='application/zip',
             session_key=request.session.session_key,
             web_download=True,
         )

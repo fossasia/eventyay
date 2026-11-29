@@ -210,9 +210,11 @@ def anonymize_event(
             if run is None:
                 return None
         else:
-            run, _created = EventAnonymizationRun.objects.get_or_create(
-                event=event, defaults={'trigger': trigger, 'requested_by_id': user}
-            )
+            with transaction.atomic():
+                Event.objects.select_for_update(no_key=True).get(pk=event.pk)
+                run, _created = EventAnonymizationRun.objects.get_or_create(
+                    event=event, defaults={'trigger': trigger, 'requested_by_id': user}
+                )
         mark_anonymization_run_active(run.pk)
         try:
             anonymizers = event.get_ticketing_anonymizers()

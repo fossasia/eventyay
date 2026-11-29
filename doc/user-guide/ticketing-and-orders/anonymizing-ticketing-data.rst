@@ -81,6 +81,7 @@ On the whole-event anonymization page, select the categories you want under **Do
 You can include order and attendee contact details, billing addresses, invoice PDFs, the invoice spreadsheet,
 and the waiting list. **Download selected data** saves them in one ZIP archive while keeping you on the page.
 Keep the archive private and confirm that you downloaded the records you need before anonymizing.
+For contact details, billing addresses, or waiting lists with more than 10,000 records, use the event export page.
 Single-order anonymization does not provide invoice downloads or ask for confirmation, so download any needed invoices
 separately before confirming a single-order anonymization.
 
