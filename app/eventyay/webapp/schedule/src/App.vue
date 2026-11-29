@@ -2216,8 +2216,13 @@ export default {
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
-			&.gap::before
+			&.gap::before,
+			.gap-dots
 				display: none
+		.timeline.gap
+			background: none !important
+			border-top: 1px solid #ccc !important
+			border-bottom: none !important
 		.c-linear-schedule-session .time-box,
 		.break .time-box
 			-webkit-print-color-adjust: exact

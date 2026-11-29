@@ -15,7 +15,12 @@
 	.grid-viewport(ref="gridViewport", @scroll="onViewportScroll")
 		.grid(:style="gridStyle")
 			template(v-for="slice of visibleTimeslices")
-				.timeslice(:ref="slice.name", :class="getSliceClasses(slice)", :data-slice-day="slice.date.clone().tz(timezone).format('YYYY-MM-DD')", :style="getSliceStyle(slice)") {{ getSliceLabel(slice) }}
+				.timeslice(:ref="slice.name", :class="getSliceClasses(slice)", :data-slice-day="slice.date.clone().tz(timezone).format('YYYY-MM-DD')", :style="getSliceStyle(slice)")
+					span.timeslice-label {{ getSliceLabel(slice) }}
+					span.gap-dots(v-if="slice.gap", aria-hidden="true")
+						span.dot
+						span.dot
+						span.dot
 				.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
 			.now(v-if="nowSlice", ref="now", :style="nowLineStyle")
 				.now-arrow
@@ -55,7 +60,12 @@
 						span.room-name {{ getLocalizedString(room.name) }}
 				.print-grid(:style="getPrintChunkGridStyle(chunk)")
 					template(v-for="slice of visibleTimeslices")
-						.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)") {{ getSliceLabel(slice) }}
+						.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)")
+							span.timeslice-label {{ getSliceLabel(slice) }}
+							span.gap-dots(v-if="slice.gap", aria-hidden="true")
+								span.dot
+								span.dot
+								span.dot
 						.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
 					template(v-for="session of getChunkSessions(chunk)")
 						component(
@@ -409,7 +419,7 @@ export default {
 				const next = this.timeslices[index + 1]
 				let height = baseSliceHeight
 				if (slice.gap) {
-					height = 100 * (minimumSliceMins / 30)
+					height = 56 * (minimumSliceMins / 30)
 				} else if (slice.datebreak) {
 					height = 36 * (minimumSliceMins / 30)
 				} else if (next) {
@@ -556,7 +566,7 @@ export default {
 				const next = this.timeslices[index + 1]
 				let height = 60
 				if (slice.gap) {
-					height = 100
+					height = 56
 				} else if (slice.datebreak) {
 					height = 36
 				} else if (next) {
@@ -640,7 +650,7 @@ export default {
 			return {'grid-area': `${slice.name} / 1 / auto / auto`}
 		},
 		getTimelineStyle (slice) {
-			if (slice.datebreak) {
+			if (slice.datebreak || slice.gap) {
 				return {
 					'grid-row': slice.name,
 					'grid-column': '1 / -1',
@@ -1020,18 +1030,25 @@ export default {
 			max-height: 100%
 			align-content: start
 		&.gap
-			&::before
-				content: ''
-				display: block
-				width: 6px
-				height: calc(100% - 30px - 12px)
-				position: absolute
-				top: 30px
-				left: 50%
-				background-image: radial-gradient(circle closest-side, $clr-grey-500 calc(100% - .5px), transparent 100%)
-				background-position: 0 0
-				background-size: 5px 15px
-				background-repeat: repeat-y
+			display: flex
+			flex-direction: column
+			align-items: center
+			justify-content: flex-start
+			padding: 4px 6px 0
+			.timeslice-label
+				line-height: 1.2
+			.gap-dots
+				display: flex
+				flex-direction: column
+				align-items: center
+				gap: 4px
+				margin-top: 5px
+				pointer-events: none
+				.dot
+					width: 4px
+					height: 4px
+					border-radius: 50%
+					background-color: $clr-grey-700
 
 	.timeline
 		height: 1px
@@ -1044,6 +1061,15 @@ export default {
 			z-index: 21
 			top: 0
 			left: 0
+		&.gap
+			height: 100%
+			top: 0
+			left: 0
+			background: repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.02), rgba(0, 0, 0, 0.02) 10px, rgba(0, 0, 0, 0.045) 10px, rgba(0, 0, 0, 0.045) 20px)
+			border-top: 1px solid $clr-dividers-light
+			border-bottom: none
+			pointer-events: none
+			z-index: 1
 	.now
 		z-index: 22
 		position: relative
@@ -1077,6 +1103,15 @@ export default {
 	.timeslice
 		padding: 4px 6px 0 10px
 		font-size: 12px
+		&.gap
+			padding: 2px 4px 0
+			.gap-dots
+				gap: 2.5px
+				margin-top: 2px
+				.dot
+					width: 3px
+					height: 3px
+					background-color: $clr-grey-700
 	.rooms-bar .rooms-inner > .room
 		font-size: 14px
 		padding: 4px 2px
@@ -1094,6 +1129,15 @@ export default {
 	.timeslice
 		padding: 12px 14px 0 20px
 		font-size: 16px
+		&.gap
+			padding: 8px 8px 0
+			.gap-dots
+				gap: 5px
+				margin-top: 6px
+				.dot
+					width: 4.5px
+					height: 4.5px
+					background-color: $clr-grey-700
 	.rooms-bar .rooms-inner > .room
 		font-size: 20px
 		padding: 12px 6px
