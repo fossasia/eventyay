@@ -401,12 +401,27 @@
                         <div class="danger-card">
                             <div class="danger-card-content">
                                 <strong>{% trans "Anonymize ticketing data" %}</strong>
-                                <p>{% blocktrans trimmed %}Replace buyer and attendee names, emails and addresses of all orders after the event is over. Orders, totals, answers and check-ins are kept.{% endblocktrans %}</p>
+                                {% if ticketing_anonymization_run and ticketing_anonymization_run.status == 'completed' %}
+                                    <p class="text-success">
+                                        <span class="fa fa-check" aria-hidden="true"></span>
+                                        {% blocktrans trimmed with date=ticketing_anonymization_run.finished|date:"SHORT_DATETIME_FORMAT" %}
+                                            This event's ticketing data was anonymized on {{ date }}.
+                                        {% endblocktrans %}
+                                    </p>
+                                {% else %}
+                                    <p>{% blocktrans trimmed %}Replace buyer and attendee names, emails and addresses of all orders after the event is over. Orders, totals, answers and check-ins are kept.{% endblocktrans %}</p>
+                                {% endif %}
                             </div>
                             <div class="danger-card-action">
-                                <a href="{% url 'control:event.anonymize' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default text-danger danger-action-btn">
-                                    {% trans "Anonymize data" %}
-                                </a>
+                                {% if ticketing_anonymization_run and ticketing_anonymization_run.status == 'completed' %}
+                                    <a href="{% url 'control:event.anonymize' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default danger-action-btn">
+                                        {% trans "View status" %}
+                                    </a>
+                                {% else %}
+                                    <a href="{% url 'control:event.anonymize' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default text-danger danger-action-btn">
+                                        {% trans "Anonymize data" %}
+                                    </a>
+                                {% endif %}
                             </div>
                         </div>
                     </div>
