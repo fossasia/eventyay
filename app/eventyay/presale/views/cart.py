@@ -31,6 +31,7 @@ from eventyay.base.models import (
     SubEvent,
     Voucher,
 )
+from eventyay.base.models.product import LIMIT_ONE_PER_USER_ENABLED_VALUES
 from eventyay.base.services.cart import (
     CartError,
     add_products_to_cart,
@@ -528,7 +529,7 @@ class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
                         order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID],
                         product_id__in=product_ids,
                         product__meta_values__property__name='limit_one_per_user',
-                        product__meta_values__value__in=['1', 'True', 'true'],
+                        product__meta_values__value__in=LIMIT_ONE_PER_USER_ENABLED_VALUES,
                     ).exists()
                     if exists:
                         return self.error(CartError(

@@ -59,6 +59,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.event import SubEvent
 from eventyay.base.models.product import (
+    LIMIT_ONE_PER_USER_ENABLED_VALUES,
     ProductBundle,
     ProductMetaValue,
     SubEventProduct,
@@ -271,7 +272,7 @@ def get_grouped_products(
             product_id__in=product_ids,
             property__event=event,
             property__name='limit_one_per_user',
-            value__in=['1', 'True', 'true'],
+            value__in=LIMIT_ONE_PER_USER_ENABLED_VALUES,
         ).values_list('product_id', flat=True)
     )
 

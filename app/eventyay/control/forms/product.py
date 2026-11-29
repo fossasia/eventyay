@@ -37,7 +37,13 @@ from eventyay.base.models import (
     QuestionOption,
     Quota,
 )
-from eventyay.base.models.product import ProductAddOn, ProductBundle, ProductMetaValue, default_product_available_until
+from eventyay.base.models.product import (
+    LIMIT_ONE_PER_USER_ENABLED_VALUES,
+    ProductAddOn,
+    ProductBundle,
+    ProductMetaValue,
+    default_product_available_until,
+)
 from eventyay.base.signals import product_copy_data
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField, SplitDateTimeField, SplitDateTimePickerWidget
@@ -779,7 +785,7 @@ class ProductUpdateForm(I18nModelForm):
         )
         try:
             mv = self.instance.meta_values.select_related('property').get(property__name='limit_one_per_user')
-            self.fields['limit_one_per_user'].initial = mv.value in (True, 'True', 'true', '1', 1)
+            self.fields['limit_one_per_user'].initial = mv.value in (True, 1, *LIMIT_ONE_PER_USER_ENABLED_VALUES)
         except Exception:
             self.fields['limit_one_per_user'].initial = False
         self.fields['sales_channels'] = forms.MultipleChoiceField(
