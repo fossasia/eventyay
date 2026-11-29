@@ -33,9 +33,9 @@ class EventRetention(EventPermissionRequiredMixin, RecentAuthenticationRequiredM
         policy = EventDataRetention.objects.filter(event=event).first() or EventDataRetention(event=event)
         run = EventAnonymizationRun.objects.filter(event=event).first()
         platform_settings = GlobalSettingsObject().settings
-        base, due = retention_dates(event, policy)
+        _, due = retention_dates(event, policy)
         cap = platform_settings.ticketing_retention_postpone_cap_days
-        remaining_days = None if cap is None or due is None else cap + (base - due) // timedelta(days=1)
+        remaining_days = None if cap is None or due is None else max(0, cap - policy.postponed_days)
         can_postpone = (
             not run
             and policy.enabled
@@ -91,7 +91,8 @@ class EventRetention(EventPermissionRequiredMixin, RecentAuthenticationRequiredM
             if not form.is_valid():
                 return self.render_to_response(context)
             policy.postponed_until = context['due'] + timedelta(days=form.cleaned_data['days'])
-            policy.save(update_fields=['postponed_until'])
+            policy.postponed_days += form.cleaned_data['days']
+            policy.save(update_fields=['postponed_until', 'postponed_days'])
             event.log_action(
                 'eventyay.event.ticketing_data.retention.postponed',
                 user=request.user,

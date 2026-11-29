@@ -3988,6 +3988,7 @@ class EventDataRetention(models.Model):
     enabled = models.BooleanField(default=False)
     days = models.PositiveIntegerField(default=90)
     postponed_until = models.DateTimeField(null=True)
+    postponed_days = models.PositiveIntegerField(default=0)
     warning_for = models.DateTimeField(null=True)
     final_warning_for = models.DateTimeField(null=True)
     completion_sent = models.DateTimeField(null=True)

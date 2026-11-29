@@ -67,6 +67,8 @@ def get_meetup_event_navigation(request: HttpRequest):
                 'icon': 'wrench',
             }
         )
+        if is_event_core_team_member(request.user, event):
+            nav.append(event_retention_nav_item(event, url))
 
     if has_orders_perm:
         nav.append(
