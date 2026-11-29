@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from django.core.mail import EmailMessage
@@ -12,7 +14,13 @@ from django.utils.translation import override
 from django_scopes import scope
 
 from eventyay.base.models import Event, EventAnonymizationRun, EventDataRetention, Invoice, Order, OrderPosition, User
-from eventyay.base.services.event_anonymization import anonymize_event, ticketing_retention_dates
+from eventyay.base.services.event_anonymization import (
+    ANONYMIZATION_RUN_QUEUE_TIMEOUT,
+    anonymize_event,
+    is_anonymization_run_stalled,
+    mark_anonymization_run_active,
+    ticketing_retention_dates,
+)
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import periodic_task, ticketing_data_restored
 from eventyay.celery_app import app
@@ -62,19 +70,45 @@ def send_retention_warning(event: Event, due: datetime, final: bool) -> None:
         EmailMessage(subject=subject, body=body, bcc=recipients).send()
 
 
+def send_retention_completion(event: Event) -> None:
+    recipients = retention_recipients(event)
+    if recipients:
+        with override(event.settings.locale):
+            EmailMessage(
+                subject=_('Ticketing anonymization complete'),
+                body=_('Ticketing data for %(event)s has been anonymized.') % {'event': event.name},
+                bcc=recipients,
+            ).send()
+
+
+def deliver_retention_email(
+    event: Event, policy_id: int, field: str, reserved_at: datetime, send: Callable[[], None]
+) -> None:
+    with scope(event=event, organizer=event.organizer):
+        try:
+            send()
+        except OSError:
+            # Release only this reservation so the scheduler can retry a failed delivery.
+            reset = {field: None}
+            if field == 'completion_sent':
+                reset['enabled'] = True
+            EventDataRetention.objects.filter(pk=policy_id, **{field: reserved_at}).update(**reset)
+            raise
+
+
+def reserve_retention_email(
+    event: Event, policy: EventDataRetention, field: str, reserved_at: datetime, send: Callable[[], None]
+) -> None:
+    setattr(policy, field, reserved_at)
+    policy.save(update_fields=[field])
+    transaction.on_commit(partial(deliver_retention_email, event, policy.pk, field, reserved_at, send))
+
+
 def complete_retention(event: Event, policy: EventDataRetention, run: EventAnonymizationRun) -> None:
     if run.trigger == EventAnonymizationRun.Trigger.AUTOMATIC and policy.completion_sent is None:
-        recipients = retention_recipients(event)
-        if recipients:
-            with override(event.settings.locale):
-                EmailMessage(
-                    subject=_('Ticketing anonymization complete'),
-                    body=_('Ticketing data for %(event)s has been anonymized.') % {'event': event.name},
-                    bcc=recipients,
-                ).send()
-        policy.completion_sent = now()
+        reserve_retention_email(event, policy, 'completion_sent', now(), partial(send_retention_completion, event))
     policy.enabled = False
-    policy.save(update_fields=['completion_sent', 'enabled'])
+    policy.save(update_fields=['enabled'])
 
 
 @app.task(queue='longrunning', acks_late=True, reject_on_worker_lost=True)
@@ -88,10 +122,8 @@ def process_retention(event_id: int) -> None:
             if policy is None:
                 return
             run = EventAnonymizationRun.objects.filter(event=event).first()
-            if run and run.status == EventAnonymizationRun.Status.COMPLETED:
+            if run and (run.trigger == run.Trigger.MANUAL or run.status == run.Status.COMPLETED):
                 complete_retention(event, policy, run)
-                return
-            if run and run.trigger != EventAnonymizationRun.Trigger.AUTOMATIC:
                 return
 
             _, due = retention_dates(event, policy)
@@ -100,18 +132,18 @@ def process_retention(event_id: int) -> None:
                 return
             if current < due:
                 if current >= due - timedelta(days=1) and policy.final_warning_for != due:
-                    send_retention_warning(event, due, final=True)
-                    policy.final_warning_for = due
-                    policy.save(update_fields=['final_warning_for'])
+                    reserve_retention_email(
+                        event, policy, 'final_warning_for', due, partial(send_retention_warning, event, due, final=True)
+                    )
                 elif (
                     due - timedelta(days=GlobalSettingsObject().settings.ticketing_retention_warning_days)
                     <= current
                     < due - timedelta(days=1)
                     and policy.warning_for != due
                 ):
-                    send_retention_warning(event, due, final=False)
-                    policy.warning_for = due
-                    policy.save(update_fields=['warning_for'])
+                    reserve_retention_email(
+                        event, policy, 'warning_for', due, partial(send_retention_warning, event, due, final=False)
+                    )
                 return
             if run is None:
                 run = EventAnonymizationRun.objects.create(
@@ -120,6 +152,15 @@ def process_retention(event_id: int) -> None:
                     keep_trash=policy.keep_trash and GlobalSettingsObject().settings.ticketing_retention_allow_trash,
                 )
                 event.log_action('eventyay.event.ticketing_data.anonymization.requested')
+            elif run.status == run.Status.RUNNING and not is_anonymization_run_stalled(run):
+                return
+            else:
+                run.status = run.Status.RUNNING
+                run.started = current
+                run.error = ''
+                run.finished = None
+                run.save(update_fields=['status', 'started', 'error', 'finished'])
+            mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
 
     result = anonymize_event.apply(
         args=(event_id, EventAnonymizationRun.Trigger.AUTOMATIC), kwargs={'run_id': run.pk}, throw=False

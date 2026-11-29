@@ -419,7 +419,9 @@ def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
     with scopes_disabled():
         candidates = list(
             EventAnonymizationRun.objects.filter(
-                status=EventAnonymizationRun.Status.RUNNING, started__lte=cutoff
+                trigger=EventAnonymizationRun.Trigger.MANUAL,
+                status=EventAnonymizationRun.Status.RUNNING,
+                started__lte=cutoff,
             ).values_list('event_id', 'pk')
         )
     for event_id, run_pk in candidates:

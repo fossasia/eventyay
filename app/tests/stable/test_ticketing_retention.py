@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import RequestFactory
 from django.urls import resolve, reverse
 from django.utils.timezone import now
@@ -11,7 +12,12 @@ from django_scopes import scope
 
 from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import EventAnonymizationRun, EventDataRetention, Order, Team, User
-from eventyay.base.services.event_anonymization import anonymize_event
+from eventyay.base.models.auth import StaffSession
+from eventyay.base.services.event_anonymization import (
+    anonymize_event,
+    clear_anonymization_run_active,
+    recover_stalled_anonymization_runs,
+)
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.ticketing_retention import process_retention, retention_dates, schedule_retention
 from eventyay.base.settings import GlobalSettingsObject
@@ -53,7 +59,9 @@ def settings_url(event):
     return reverse('control:event.retention', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
 
 
-def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox, mocker):
+def test_sends_reminders_and_anonymizes_only_when_due(
+    policy, owner, mailoutbox, mocker, django_capture_on_commit_callbacks
+):
     event = policy.event
     clock = mocker.patch('eventyay.base.services.ticketing_retention.now')
     anonymization_clock = mocker.patch('eventyay.base.services.event_anonymization.now')
@@ -69,8 +77,9 @@ def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox,
     assert not mailoutbox
 
     clock.return_value = due - timedelta(days=14)
-    process_retention(event.pk)
-    process_retention(event.pk)
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+        process_retention(event.pk)
     assert len(mailoutbox) == 1
     assert mailoutbox[0].bcc == [owner.email]
     assert '1 orders' in mailoutbox[0].body
@@ -78,8 +87,9 @@ def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox,
     assert '/data-retention/#postpone' in mailoutbox[0].body
 
     clock.return_value = due - timedelta(hours=24)
-    process_retention(event.pk)
-    process_retention(event.pk)
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+        process_retention(event.pk)
     with scope(event=event, organizer=event.organizer):
         assert not EventAnonymizationRun.objects.filter(event=event).exists()
         order.refresh_from_db()
@@ -89,8 +99,9 @@ def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox,
 
     clock.return_value = due
     anonymization_clock.return_value = due
-    process_retention(event.pk)
-    process_retention(event.pk)
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+        process_retention(event.pk)
     with scope(event=event, organizer=event.organizer):
         run = EventAnonymizationRun.objects.get(event=event)
         order.refresh_from_db()
@@ -101,6 +112,42 @@ def test_sends_reminders_and_anonymizes_only_when_due(policy, owner, mailoutbox,
     assert not policy.enabled
     assert len(mailoutbox) == 3
     assert 'complete' in mailoutbox[2].subject
+
+
+def test_reminder_is_queued_on_commit_and_a_send_failure_can_retry(policy, mocker, django_capture_on_commit_callbacks):
+    event = policy.event
+    GlobalSettingsObject().settings.set('ticketing_retention_warning_days', 7)
+    _, due = retention_dates(event, policy)
+    clock = mocker.patch('eventyay.base.services.ticketing_retention.now', return_value=due - timedelta(days=14))
+    send = mocker.patch('eventyay.base.services.ticketing_retention.send_retention_warning')
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+    send.assert_not_called()
+
+    clock.return_value = due - timedelta(days=7)
+    with django_capture_on_commit_callbacks(execute=True):
+        with transaction.atomic():
+            process_retention(event.pk)
+            transaction.set_rollback(True)
+    send.assert_not_called()
+
+    send.side_effect = OSError('SMTP unavailable')
+    with pytest.raises(OSError, match='SMTP unavailable'):
+        with django_capture_on_commit_callbacks(execute=True):
+            process_retention(event.pk)
+            send.assert_not_called()
+    send.assert_called_once_with(event, due, final=False)
+    with scope(event=event):
+        policy.refresh_from_db()
+        assert policy.warning_for is None
+
+    send.reset_mock(side_effect=True)
+    with django_capture_on_commit_callbacks(execute=True):
+        process_retention(event.pk)
+    send.assert_called_once_with(event, due, final=False)
+    with scope(event=event):
+        policy.refresh_from_db()
+        assert policy.warning_for == due
 
 
 def test_schedule_recalculates_after_last_subevent_changes(policy, mocker, mailoutbox, owner):
@@ -157,6 +204,85 @@ def test_automatic_run_rechecks_deadline_after_event_end_moves(policy):
     with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
     assert not order.is_anonymized
+
+
+def test_failed_manual_run_disables_automatic_policy(policy, mocker):
+    event = policy.event
+    with scope(event=event):
+        run = EventAnonymizationRun.objects.create(
+            event=event, trigger=EventAnonymizationRun.Trigger.MANUAL, status=EventAnonymizationRun.Status.FAILED
+        )
+    process_retention(event.pk)
+
+    with scope(event=event):
+        policy.refresh_from_db()
+        run.refresh_from_db()
+    assert not policy.enabled
+    assert run.status == run.Status.FAILED
+
+    cache.clear()
+    delay = mocker.patch.object(process_retention, 'delay')
+    schedule_retention(None)
+    delay.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ('status', 'last_order_id', 'editable'),
+    [
+        (EventAnonymizationRun.Status.FAILED, 0, True),
+        (EventAnonymizationRun.Status.RUNNING, 0, True),
+        (EventAnonymizationRun.Status.FAILED, 42, False),
+        (EventAnonymizationRun.Status.COMPLETED, 0, False),
+    ],
+)
+def test_retention_settings_after_deadline_moves(policy, client, owner, status, last_order_id, editable):
+    event = policy.event
+    login(client, owner)
+    with scope(event=event):
+        run = EventAnonymizationRun.objects.create(
+            event=event, trigger=EventAnonymizationRun.Trigger.AUTOMATIC, status=status, last_order_id=last_order_id
+        )
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(started=now() - timedelta(hours=1))
+
+    url = settings_url(event)
+    response = client.get(url)
+    assert response.context['policy_locked'] is not editable
+    assert response.context['can_postpone'] is editable
+    assert ('name="action" value="save"' in response.content.decode()) is editable
+    assert client.post(url, {'action': 'save', 'days': policy.days}).status_code == 302
+
+    with scope(event=event):
+        policy.refresh_from_db()
+        assert policy.enabled is not editable
+        assert EventAnonymizationRun.objects.filter(pk=run.pk).exists() is not editable
+
+
+def test_only_retention_scheduler_reclaims_stalled_automatic_run_when_due(policy, mocker):
+    event = policy.event
+    with scope(event=event):
+        run = EventAnonymizationRun.objects.create(event=event, trigger=EventAnonymizationRun.Trigger.AUTOMATIC)
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(started=now() - timedelta(hours=1))
+        _, due = retention_dates(event, policy)
+
+    cache.clear()
+    recover = mocker.patch.object(anonymize_event, 'apply_async')
+    recover_stalled_anonymization_runs(None)
+    recover.assert_not_called()
+
+    apply = mocker.patch.object(anonymize_event, 'apply')
+    clock = mocker.patch('eventyay.base.services.ticketing_retention.now', return_value=due - timedelta(days=2))
+    process_retention(event.pk)
+    apply.assert_not_called()
+
+    clock.return_value = due
+    try:
+        process_retention(event.pk)
+        process_retention(event.pk)
+    finally:
+        clear_anonymization_run_active(run.pk)
+    apply.assert_called_once_with(
+        args=(event.pk, EventAnonymizationRun.Trigger.AUTOMATIC), kwargs={'run_id': run.pk}, throw=False
+    )
 
 
 def test_scheduler_enqueues_enabled_policies(policy, mocker):
@@ -234,15 +360,19 @@ def test_retention_is_not_in_the_ticket_settings_navigation(event, owner):
     assert 'Data retention' not in labels
 
 
-def test_core_team_finds_retention_in_the_danger_zone(event, owner, client):
+@pytest.mark.parametrize('event_type', [None, MEETUP_EVENT_TYPE])
+def test_core_team_finds_retention_in_the_danger_zone(event, owner, client, event_type):
+    if event_type is not None:
+        event.settings.set(EVENT_TYPE_SETTING, event_type)
     login(client, owner)
     page = client.get(f'/common/event/{event.organizer.slug}/{event.slug}/settings/').content.decode()
     assert settings_url(event) in page and 'Automatic anonymization' in page
     other = User.objects.create_user('no-core@example.com', 'x')
     login(client, other)
-    assert settings_url(event) not in client.get(
-        f'/common/event/{event.organizer.slug}/{event.slug}/settings/'
-    ).content.decode()
+    assert (
+        settings_url(event)
+        not in client.get(f'/common/event/{event.organizer.slug}/{event.slug}/settings/').content.decode()
+    )
 
 
 def test_restore_disables_automatic_anonymization(policy):
@@ -258,8 +388,6 @@ def test_restore_disables_automatic_anonymization(policy):
 
 
 def test_active_staff_session_can_open_data_retention_page(client, event):
-    from eventyay.base.models.auth import StaffSession
-
     staff = User.objects.create_user('retention-staff@example.com', is_staff=True)
     url = f'/control/event/{event.organizer.slug}/{event.slug}/settings/data-retention/'
 
@@ -267,4 +395,9 @@ def test_active_staff_session_can_open_data_retention_page(client, event):
     assert client.get(url).status_code == 403
 
     StaffSession.objects.create(user=staff, session_key=client.session.session_key)
+    response = client.get(
+        reverse('control:event.anonymize', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    )
+    assert response.status_code == 200
+    assert url in response.content.decode()
     assert client.get(url).status_code == 200

@@ -13,7 +13,7 @@
         <a class="btn btn-default" href="{% url 'control:event.orders.invoice_downloads' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-download" aria-hidden="true"></span> {% trans "Download invoices" %}</a>
     </div>
 
-            {% if run %}
+            {% if policy_locked %}
                 <div class="panel panel-default">
                     <div class="panel-heading"><h2 class="panel-title">{% trans 'Anonymization status' %}</h2></div>
                     <div class="panel-body">
