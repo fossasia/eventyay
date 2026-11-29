@@ -491,3 +491,97 @@ def test_export_cleans_up_stored_archive_if_save_fails(ended_event, mocker):
     assert not cached_file.file.storage.exists(saved_names[0])
     cached_file.refresh_from_db()
     assert not cached_file.file
+
+
+def test_stalled_run_recovery_coordinates_with_manual_resume(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    from django.core.cache import cache
+
+    from eventyay.base.services.event_anonymization import (
+        ANONYMIZATION_RUN_QUEUE_TIMEOUT,
+        clear_anonymization_run_active,
+        recover_stalled_anonymization_runs,
+    )
+
+    cache.clear()
+    reconciler_start = mocker.patch('eventyay.base.services.event_anonymization.anonymize_event.apply_async')
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(event=ended_event, trigger='manual', status='running')
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(started=now() - timedelta(minutes=5))
+    clear_anonymization_run_active(run.pk)
+
+    mark_active = mocker.spy(cache, 'set')
+    open_session(client, owner)
+    # Reconciler claims the run (even before on_commit queues it); manual resume must not also queue it.
+    with django_capture_on_commit_callbacks(execute=True):
+        recover_stalled_anonymization_runs(sender=None)
+        client.post(url(ended_event), valid_post(ended_event))
+
+    reconciler_start.assert_called_once()
+    assert any(
+        call.kwargs.get('timeout') == ANONYMIZATION_RUN_QUEUE_TIMEOUT for call in mark_active.call_args_list
+    )
+
+
+def test_queued_and_active_runs_survive_past_five_minute_marker_window(
+    client, owner, ended_event, mocker, monkeypatch, django_capture_on_commit_callbacks
+):
+    import time
+
+    from django.core.cache import cache
+
+    from eventyay.base.services import event_anonymization
+    from eventyay.base.services.event_anonymization import (
+        ANONYMIZATION_RUN_ACTIVE_TIMEOUT,
+        ANONYMIZATION_RUN_QUEUE_TIMEOUT,
+        anonymize_event,
+        is_anonymization_run_stalled,
+    )
+
+    cache.clear()
+    queue_start = mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    set_spy = mocker.spy(cache, 'set')
+    open_session(client, owner)
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), valid_post(ended_event))
+    queue_start.assert_called_once()
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.get(event=ended_event)
+    assert any(
+        call.args[0] == f'eventyay:anonymization_run_active:{run.pk}'
+        and call.kwargs.get('timeout') == ANONYMIZATION_RUN_QUEUE_TIMEOUT
+        for call in set_spy.call_args_list
+    )
+    assert ANONYMIZATION_RUN_QUEUE_TIMEOUT > ANONYMIZATION_RUN_ACTIVE_TIMEOUT
+    assert not is_anonymization_run_stalled(run)
+
+    # While anonymize_event is actively running, the heartbeat keeps refreshing the active marker.
+    monkeypatch.setattr(event_anonymization, 'ANONYMIZATION_RUN_HEARTBEAT_INTERVAL', 0.01)
+    set_spy.reset_mock()
+
+    def slow_records(event):
+        time.sleep(0.05)
+        return {}
+
+    monkeypatch.setattr(event_anonymization, 'anonymize_event_records', slow_records)
+    anonymize_event.apply(args=(ended_event.pk, 'manual', owner.pk), throw=True).get()
+    assert any(
+        call.args[0] == f'eventyay:anonymization_run_active:{run.pk}'
+        and call.kwargs.get('timeout') == ANONYMIZATION_RUN_ACTIVE_TIMEOUT
+        for call in set_spy.call_args_list
+    )
+    assert cache.get(f'eventyay:anonymization_run_active:{run.pk}') is None
+
+
+def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_event):
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        EventAnonymizationRun.objects.create(
+            event=ended_event, trigger='manual', status='completed', finished=now()
+        )
+    client.force_login(owner)
+    settings_url = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
+    html = client.get(settings_url).content.decode()
+    assert 'ticketing data was anonymized on' in html
+    assert 'View status' in html
