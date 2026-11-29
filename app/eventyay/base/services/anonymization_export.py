@@ -58,54 +58,64 @@ DATA_EXPORTS = {
 
 @app.task(base=ProfiledEventTask, throws=(ExportError,), queue='longrunning')
 def export_anonymization_data(event: Event, file_id: str, categories: list[str]) -> str:
-    with (
-        scope(event=event, organizer=event.organizer),
-        transaction.atomic(),
-        language(event.settings.locale, event.settings.region),
-        override(event.settings.timezone),
-        TemporaryFile() as output,
-    ):
-        cached_file = CachedFile.objects.select_for_update().filter(pk=file_id).first()
-        if cached_file is None:
-            raise ExportError(gettext('This download request expired. Please try again.'))
-        if cached_file.file:
-            return str(cached_file.pk)
+    saved_storage = None
+    saved_name = None
+    try:
+        with (
+            scope(event=event, organizer=event.organizer),
+            transaction.atomic(),
+            language(event.settings.locale, event.settings.region),
+            override(event.settings.timezone),
+            TemporaryFile() as output,
+        ):
+            cached_file = CachedFile.objects.select_for_update().filter(pk=file_id).first()
+            if cached_file is None:
+                raise ExportError(gettext('This download request expired. Please try again.'))
+            if cached_file.file:
+                return str(cached_file.pk)
 
-        # The event lock serializes admission. The run lock also covers processing and retries.
-        Event.objects.select_for_update(no_key=True).get(pk=event.pk)
-        run = EventAnonymizationRun.objects.select_for_update().filter(event=event).first()
-        if run and run.status != EventAnonymizationRun.Status.FAILED:
-            raise ExportError(gettext('Ticketing data cannot be downloaded once anonymization has started.'))
+            # The event lock serializes admission. The run lock also covers processing and retries.
+            Event.objects.select_for_update(no_key=True).get(pk=event.pk)
+            run = EventAnonymizationRun.objects.select_for_update().filter(event=event).first()
+            if run and run.status != EventAnonymizationRun.Status.FAILED:
+                raise ExportError(gettext('Ticketing data cannot be downloaded once anonymization has started.'))
 
-        check_json_size(event, categories)
-        with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
-            for category, exporters in DATA_EXPORTS.items():
-                if category in categories:
-                    for exporter in exporters:
-                        for filename, _, content in exporter(event).generate_files():
-                            archive.writestr(filename, content)
+            check_json_size(event, categories)
+            with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
+                for category, exporters in DATA_EXPORTS.items():
+                    if category in categories:
+                        for exporter in exporters:
+                            for filename, _, content in exporter(event).generate_files():
+                                archive.writestr(filename, content)
 
-            if 'invoice_pdfs' in categories:
-                with TemporaryFile() as invoices:
-                    if InvoiceExporter(event).render({}, output_file=invoices):
-                        with ZipFile(invoices) as pdfs:
-                            for filename in pdfs.namelist():
-                                with pdfs.open(filename) as source, archive.open(filename, 'w') as destination:
-                                    copyfileobj(source, destination)
+                if 'invoice_pdfs' in categories:
+                    with TemporaryFile() as invoices:
+                        if InvoiceExporter(event).render({}, output_file=invoices):
+                            with ZipFile(invoices) as pdfs:
+                                for filename in pdfs.namelist():
+                                    with pdfs.open(filename) as source, archive.open(filename, 'w') as destination:
+                                        copyfileobj(source, destination)
 
-            if 'invoice_spreadsheet' in categories:
-                with TemporaryFile() as workbook:
-                    filename, _, _ = AnonymizationInvoiceDataExporter(event).render(
-                        {'_format': 'xlsx'}, output_file=workbook
-                    )
-                    workbook.seek(0)
-                    with archive.open(filename, 'w', force_zip64=True) as destination:
-                        copyfileobj(workbook, destination)
+                if 'invoice_spreadsheet' in categories:
+                    with TemporaryFile() as workbook:
+                        filename, _, _ = AnonymizationInvoiceDataExporter(event).render(
+                            {'_format': 'xlsx'}, output_file=workbook
+                        )
+                        workbook.seek(0)
+                        with archive.open(filename, 'w', force_zip64=True) as destination:
+                            copyfileobj(workbook, destination)
 
-            if not archive.namelist():
-                raise ExportError(gettext('There are no files for the selected categories.'))
+                if not archive.namelist():
+                    raise ExportError(gettext('There are no files for the selected categories.'))
 
-        output.seek(0)
-        cached_file.expires = now() + timedelta(hours=1)
-        cached_file.file.save(cached_file.filename, output)
-    return str(cached_file.pk)
+            output.seek(0)
+            cached_file.expires = now() + timedelta(hours=1)
+            cached_file.file.save(cached_file.filename, output, save=False)
+            saved_storage = cached_file.file.storage
+            saved_name = cached_file.file.name
+            cached_file.save(update_fields=['expires', 'file'])
+        return str(cached_file.pk)
+    except BaseException:
+        if saved_storage is not None and saved_name:
+            saved_storage.delete(saved_name)
+        raise

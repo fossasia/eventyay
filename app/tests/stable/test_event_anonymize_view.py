@@ -462,3 +462,32 @@ def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_even
     CachedFile.objects.filter(pk=cached_file.pk).update(expires=now() - timedelta(seconds=1))
     assert client.get(result['redirect']).status_code == 404
     assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
+
+
+def test_export_cleans_up_stored_archive_if_save_fails(ended_event, mocker):
+    make_order(ended_event)
+    cached_file = CachedFile.objects.create(
+        expires=now() + timedelta(hours=24),
+        filename='ticketing-data.zip',
+        type='application/zip',
+        web_download=True,
+        session_key='session-key',
+    )
+    saved_names = []
+    original_save = cached_file.file.storage.save
+
+    def record_save(name, content, max_length=None):
+        stored = original_save(name, content, max_length=max_length)
+        saved_names.append(stored)
+        return stored
+
+    mocker.patch.object(cached_file.file.storage, 'save', side_effect=record_save)
+    mocker.patch.object(CachedFile, 'save', side_effect=RuntimeError('db save failed'))
+
+    with pytest.raises(RuntimeError, match='db save failed'):
+        export_anonymization_data.apply(args=(ended_event.pk, str(cached_file.pk), ['contacts']), throw=True).get()
+
+    assert len(saved_names) == 1
+    assert not cached_file.file.storage.exists(saved_names[0])
+    cached_file.refresh_from_db()
+    assert not cached_file.file
