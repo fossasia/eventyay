@@ -1,12 +1,18 @@
 from datetime import timedelta
 
 import pytest
+from django.conf import settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Order, OrderPosition, Product
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueFilter
+
+
+@pytest.fixture(autouse=True)
+def set_authenticated_client_host(authenticated_client):
+    authenticated_client.defaults['HTTP_HOST'] = settings.SITE_NETLOC
 
 
 @pytest.fixture
