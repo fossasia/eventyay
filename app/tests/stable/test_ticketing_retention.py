@@ -2,6 +2,7 @@ import time
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from django.urls import resolve, reverse
@@ -159,6 +160,8 @@ def test_automatic_run_rechecks_deadline_after_event_end_moves(policy):
 
 
 def test_scheduler_enqueues_enabled_policies(policy, mocker):
+    # The hourly job remembers its last success in the cache, which outlives a test run.
+    cache.clear()
     delay = mocker.patch.object(process_retention, 'delay')
     schedule_retention(None)
     delay.assert_called_once_with(policy.event_id)
@@ -219,7 +222,7 @@ def test_changing_retention_period_does_not_restore_postponement_budget(policy, 
     assert policy.postponed_days == 5
 
 
-def test_core_team_members_can_find_retention_for_meetups(event, owner):
+def test_retention_is_not_in_the_ticket_settings_navigation(event, owner):
     event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
     request = RequestFactory().get(settings_url(event))
     request.event = event
@@ -228,12 +231,18 @@ def test_core_team_members_can_find_retention_for_meetups(event, owner):
     request.resolver_match = resolve(settings_url(event))
     with scope(event=event, organizer=event.organizer):
         labels = [str(item['label']) for item in get_event_navigation(request)]
-    assert 'Data retention' in labels
-
-    request.user = User.objects.create_user('meetup-settings@example.com')
-    with scope(event=event, organizer=event.organizer):
-        labels = [str(item['label']) for item in get_event_navigation(request)]
     assert 'Data retention' not in labels
+
+
+def test_core_team_finds_retention_in_the_danger_zone(event, owner, client):
+    login(client, owner)
+    page = client.get(f'/common/event/{event.organizer.slug}/{event.slug}/settings/').content.decode()
+    assert settings_url(event) in page and 'Automatic anonymization' in page
+    other = User.objects.create_user('no-core@example.com', 'x')
+    login(client, other)
+    assert settings_url(event) not in client.get(
+        f'/common/event/{event.organizer.slug}/{event.slug}/settings/'
+    ).content.decode()
 
 
 def test_restore_disables_automatic_anonymization(policy):

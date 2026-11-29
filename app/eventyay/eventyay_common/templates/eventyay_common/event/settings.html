@@ -427,6 +427,23 @@
                     </div>
                     {% endif %}
 
+                    {% if can_anonymize_ticketing %}
+                    <!-- Automatic anonymization (data retention) -->
+                    <div class="col-md-6">
+                        <div class="danger-card">
+                            <div class="danger-card-content">
+                                <strong>{% trans "Automatic anonymization" %}</strong>
+                                <p>{% blocktrans trimmed %}Choose how long ticketing data is kept after the event, keep an encrypted copy in trash, and postpone a scheduled run.{% endblocktrans %}</p>
+                            </div>
+                            <div class="danger-card-action">
+                                <a href="{% url 'control:event.retention' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default danger-action-btn">
+                                    {% trans "Data retention" %}
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+
                     <!-- Delete talk data -->
                     {% if is_talk_event_created %}
                     <div class="col-md-6">
