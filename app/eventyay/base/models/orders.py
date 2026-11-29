@@ -59,6 +59,7 @@ from eventyay.base.services.locking import NoLockManager
 from eventyay.base.services.system_questions import product_has_system_questions
 from eventyay.base.settings import PERSON_NAME_SCHEMES
 from eventyay.base.signals import order_gracefully_delete
+from eventyay.helpers.anonymization import is_anonymized_email
 from eventyay.helpers.placeholders import escape_stray_braces
 
 from ...helpers.countries import CachedCountries, FastCountryField
@@ -211,6 +212,7 @@ class Order(LockModel, LoggedModel):
     require_approval = models.BooleanField(default=False)
     sales_channel = models.CharField(max_length=190, default='web')
     email_known_to_work = models.BooleanField(default=False, verbose_name=_('E-mail address verified'))
+    is_anonymized = models.BooleanField(default=False)
 
     objects = ScopedManager(SecureOrderQuerySet.as_manager().__class__, organizer='event__organizer')
 
@@ -947,7 +949,7 @@ class Order(LockModel, LoggedModel):
         Returns True if a user with this email is allowed to modify the order,
         based on the event's 'allow_modifications' setting.
         """
-        if not self.can_modify_answers or not email:
+        if self.is_anonymized or not self.can_modify_answers or not email:
             return False
 
         setting = self.event.settings.allow_modifications
@@ -1175,6 +1177,8 @@ class Order(LockModel, LoggedModel):
             recipient = self.email
             if position and position.attendee_email:
                 recipient = position.attendee_email
+            if is_anonymized_email(recipient):
+                return
 
             try:
                 email_content = render_mail(template, context)
@@ -2625,7 +2629,7 @@ class OrderPosition(AbstractPosition):
             render_mail,
         )
 
-        if not self.attendee_email:
+        if not self.attendee_email or is_anonymized_email(self.attendee_email):
             return
 
         for k, v in self.event.meta_data.items():
