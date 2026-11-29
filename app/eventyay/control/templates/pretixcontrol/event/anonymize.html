@@ -5,8 +5,12 @@
 {% block content %}
     {% trans "Anonymize ticketing data" as header_title %}
     {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
-    <p><a href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a></p>
-    <p><a href="{% url 'control:event.retention' organizer=request.organizer.slug event=request.event.slug %}">{% trans "Automatic anonymization settings" %}</a></p>
+    <div class="row"><div class="col-xs-12">
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.retention' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-clock-o" aria-hidden="true"></span> {% trans "Automatic anonymization settings" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.orders.invoice_downloads' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-download" aria-hidden="true"></span> {% trans "Download invoices" %}</a>
+    </div>
     {% if run %}
         <div class="panel panel-default">
             <div class="panel-heading"><h2 class="panel-title">{% trans "Anonymization status" %}</h2></div>
@@ -110,4 +114,5 @@
             </form>
         {% endif %}
     {% endif %}
+    </div></div>
 {% endblock %}

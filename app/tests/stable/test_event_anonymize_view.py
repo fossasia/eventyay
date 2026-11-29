@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import timedelta
 from io import BytesIO
@@ -642,3 +643,5 @@ def test_pages_use_the_unified_event_navigation(client, owner, ended_event, name
     open_session(client, owner)
     page = client.get(f'/control/event/{ended_event.organizer.slug}/{ended_event.slug}/{name}').content.decode()
     assert 'id="event-nav"' in page and 'fa-home' in page and 'fa-ticket' in page
+    # The sidebar opens "Event settings" because its "General" entry is marked active.
+    assert re.search(r'<a href="[^"]*/common/event/[^"]*/settings/"\s*class="active"', page)
