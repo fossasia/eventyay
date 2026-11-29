@@ -1,5 +1,8 @@
 import json
+import logging
+import threading
 from datetime import timedelta
+from functools import partial
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -10,6 +13,7 @@ from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.anonymizer import BaseTicketingAnonymizer
 from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Invoice, Order, User, WaitingListEntry
@@ -24,12 +28,16 @@ from eventyay.helpers.periodic import minimum_interval
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueToUser
 
 
+logger = logging.getLogger(__name__)
+
 ANONYMIZATION_RUN_ACTIVE_TIMEOUT = 300
+ANONYMIZATION_RUN_QUEUE_TIMEOUT = 1800
+ANONYMIZATION_RUN_HEARTBEAT_INTERVAL = 60
 ANONYMIZATION_RUN_STALL_GRACE = timedelta(minutes=2)
 
 
-def mark_anonymization_run_active(run_pk: int) -> None:
-    cache.set(f'eventyay:anonymization_run_active:{run_pk}', True, timeout=ANONYMIZATION_RUN_ACTIVE_TIMEOUT)
+def mark_anonymization_run_active(run_pk: int, timeout: int = ANONYMIZATION_RUN_ACTIVE_TIMEOUT) -> None:
+    cache.set(f'eventyay:anonymization_run_active:{run_pk}', True, timeout=timeout)
 
 
 def clear_anonymization_run_active(run_pk: int) -> None:
@@ -200,6 +208,14 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
             event=event, defaults={'trigger': trigger, 'requested_by_id': user}
         )
         mark_anonymization_run_active(run.pk)
+        stop_heartbeat = threading.Event()
+
+        def _heartbeat() -> None:
+            while not stop_heartbeat.wait(ANONYMIZATION_RUN_HEARTBEAT_INTERVAL):
+                mark_anonymization_run_active(run.pk)
+
+        heartbeat = threading.Thread(target=_heartbeat, daemon=True)
+        heartbeat.start()
         try:
             anonymizers = event.get_ticketing_anonymizers()
             flush_pending_file_deletions(run)
@@ -238,7 +254,35 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
                     event.log_action('eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by)
                     return run.pk
         finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=1)
             clear_anonymization_run_active(run.pk)
+
+
+def _queue_recovered_run(event_id: int, run_pk: int, trigger: str, user_id: int | None) -> None:
+    try:
+        anonymize_event.apply_async(args=(event_id, trigger, user_id))
+    except BrokerOperationalError:
+        logger.exception('Could not re-queue stalled anonymization run %s for event %s', run_pk, event_id)
+        clear_anonymization_run_active(run_pk)
+        with scope(event=event_id):
+            EventAnonymizationRun.objects.filter(pk=run_pk, status=EventAnonymizationRun.Status.RUNNING).update(
+                status=EventAnonymizationRun.Status.FAILED, error='QueueUnavailable', finished=now()
+            )
+
+
+def claim_stalled_anonymization_run(event_id: int, run_pk: int) -> bool:
+    with scope(event=event_id), transaction.atomic():
+        # Match EventAnonymize.form_valid lock order so manual resume and recovery serialize cleanly.
+        Event.objects.select_for_update().filter(pk=event_id).first()
+        run = EventAnonymizationRun.objects.select_for_update().filter(pk=run_pk).first()
+        if run is None or not is_anonymization_run_stalled(run):
+            return False
+        run.started = now()
+        run.save(update_fields=['started'])
+        mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
+        transaction.on_commit(partial(_queue_recovered_run, run.event_id, run.pk, run.trigger, run.requested_by_id))
+        return True
 
 
 @receiver(periodic_task, dispatch_uid='event_anonymization.recover_stalled')
@@ -246,11 +290,10 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
 def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
     cutoff = now() - ANONYMIZATION_RUN_STALL_GRACE
     with scopes_disabled():
-        stalled_runs = EventAnonymizationRun.objects.filter(
-            status=EventAnonymizationRun.Status.RUNNING, started__lte=cutoff
-        ).select_related('event')
-        for run in stalled_runs.iterator():
-            if not is_anonymization_run_stalled(run):
-                continue
-            mark_anonymization_run_active(run.pk)
-            anonymize_event.apply_async(args=(run.event_id, run.trigger, run.requested_by_id))
+        candidates = list(
+            EventAnonymizationRun.objects.filter(
+                status=EventAnonymizationRun.Status.RUNNING, started__lte=cutoff
+            ).values_list('event_id', 'pk')
+        )
+    for event_id, run_pk in candidates:
+        claim_stalled_anonymization_run(event_id, run_pk)
