@@ -8,8 +8,8 @@ Anonymizing ticketing data removes the names, email addresses, phone numbers and
 from an event while keeping what you need for your statistics and bookkeeping.
 
 Records are not deleted. Orders, ticket counts, totals, payments, check-ins and the answers to your questions stay in
-place; the buyer and attendee identifiers on them are removed, and old invoice PDFs are deleted and generated again
-without buyer details.
+place; the buyer and attendee identifiers on them are removed, and old invoice PDFs are regenerated
+with redacted buyer fields.
 
 .. warning::
 
@@ -37,12 +37,14 @@ What is anonymized and what stays
      - Name, company, address, VAT ID and internal reference are removed.
      - Nothing; the address is cleared.
    * - Invoices
-     - Buyer details are replaced and the PDF is regenerated without them. The old PDF file is deleted.
-     - Invoice number, date, line items, amounts and taxes.
+     - Buyer details are replaced and the PDF is regenerated with redacted buyer fields. The old PDF file is deleted.
+     - Invoice number, date, line items, amounts and taxes. Line descriptions can still contain answers to
+       questions configured to print on invoices.
    * - Payments
      - Identifying data stored for the payment provider, such as account holder names, is removed. Bank transfer
        transactions lose the payer's details.
-     - Amounts, payment state and the provider reference IDs needed to reconcile with your provider.
+     - Amounts and payment state. Retained payment references depend on the provider. Export any references
+       you need for reconciliation before anonymizing.
    * - Questions and answers
      - Nothing. Free-text answers are kept as they are.
      - Everything.
@@ -58,7 +60,8 @@ What is anonymized and what stays
      - Whole-event anonymization clears attendee profiles, names, email addresses, token IDs and client IDs.
      - Team and organizer accounts are preserved. Single-order anonymization leaves video accounts intact.
    * - Logs
-     - Contact details in the order and waiting list history are masked.
+     - Contact details in order history are masked. Whole-event anonymization also masks contact details in
+       waiting-list voucher logs.
      - The history itself.
 
 Anonymizing does not change who is linked to an order by email address. Because an anonymized order has a placeholder
