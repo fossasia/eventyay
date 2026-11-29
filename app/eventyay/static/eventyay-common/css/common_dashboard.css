@@ -815,19 +815,6 @@ body:has(.td-dashboard) #page-content {
   .td-kpi-grid {
     grid-template-columns: repeat(2,minmax(0,1fr))
   }
-}
-@media (max-width:767px) {
-  .modern-dashboard {
-    gap: 12px;
-    padding-bottom: 12px
-  }
-  .td-dashboard {
-    padding: 4px 0 24px
-  }
-  .td-action-grid,
-  .td-kpi-grid {
-    grid-template-columns: 1fr
-  }
   .td-quick-section {
     align-items: flex-start;
     flex-direction: column
@@ -846,6 +833,19 @@ body:has(.td-dashboard) #page-content {
     flex-shrink: 0;
     width: 14px;
     text-align: center
+  }
+}
+@media (max-width:767px) {
+  .modern-dashboard {
+    gap: 12px;
+    padding-bottom: 12px
+  }
+  .td-dashboard {
+    padding: 4px 0 24px
+  }
+  .td-action-grid,
+  .td-kpi-grid {
+    grid-template-columns: 1fr
   }
   .td-section-heading {
     flex-wrap: wrap;
