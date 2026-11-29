@@ -324,12 +324,21 @@ def invoice_pdf_task(invoice: int):
         with scope(event=i.event, organizer=i.event.organizer):
             if i.shredded:
                 return None
-            if i.file:
-                i.file.delete(save=False)
+            old_storage = i.file.storage if i.file else None
+            old_name = i.file.name if i.file else ''
             with language(i.locale, i.event.settings.region):
                 fname, ftype, fcontent = i.event.invoice_renderer.generate(i)
                 i.file.save(fname, ContentFile(fcontent), save=False)
-                i.save(update_fields=['file'])
+                new_storage = i.file.storage
+                new_name = i.file.name
+                try:
+                    i.save(update_fields=['file'])
+                except BaseException:
+                    if new_name and new_name != old_name:
+                        new_storage.delete(new_name)
+                    raise
+                if old_name and old_name != new_name:
+                    transaction.on_commit(lambda storage=old_storage, name=old_name: storage.delete(name))
                 return i.file.name
 
 

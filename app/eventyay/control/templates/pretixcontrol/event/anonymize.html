@@ -91,7 +91,7 @@
             <form action="" method="post">
                 {% csrf_token %}
                 {% bootstrap_form_errors form layout="inline" %}
-                {% if not run and form.keep_trash %}{% bootstrap_field form.keep_trash layout="inline" %}{% endif %}
+                {% if form.keep_trash %}{% bootstrap_field form.keep_trash layout="inline" %}{% endif %}
                 {% bootstrap_field form.invoices_downloaded layout="inline" %}
                 <p>
                     {% blocktrans trimmed with name=request.event.name %}

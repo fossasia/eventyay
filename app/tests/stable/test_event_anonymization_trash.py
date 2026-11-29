@@ -349,3 +349,32 @@ def test_scheduled_trash_respects_platform_settings_and_restore_disables_retenti
             assert not run.snapshot_path
         policy.refresh_from_db()
         assert not policy.enabled
+
+
+def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker):
+    from django.core.files.base import ContentFile
+
+    from eventyay.base.models import Invoice
+    from eventyay.base.services.invoices import invoice_pdf_task
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        order = make_order(ended_event)
+        invoice = Invoice.objects.create(
+            organizer=ended_event.organizer, event=ended_event, order=order, invoice_no='0001'
+        )
+        invoice.file.save('original.pdf', ContentFile(b'%PDF-1.4 original'), save=True)
+        original_name = invoice.file.name
+
+    mocker.patch.object(
+        type(ended_event.invoice_renderer),
+        'generate',
+        side_effect=RuntimeError('render failed'),
+    )
+
+    with pytest.raises(RuntimeError, match='render failed'):
+        invoice_pdf_task.apply(args=(invoice.pk,), throw=True).get()
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        invoice.refresh_from_db()
+        assert invoice.file.name == original_name
+        assert invoice.file.storage.exists(original_name)

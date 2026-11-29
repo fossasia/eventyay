@@ -598,3 +598,40 @@ def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_e
     html = client.get(settings_url).content.decode()
     assert 'ticketing data was anonymized on' in html
     assert 'View status' in html
+
+
+def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    open_session(client, owner)
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(
+            event=ended_event,
+            trigger='manual',
+            status='failed',
+            error='QueueUnavailable',
+            keep_trash=False,
+        )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True
+
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(
+            status='failed', last_order_id=42, keep_trash=True
+        )
+
+    html = client.get(url(ended_event)).content.decode()
+    assert 'cannot be changed after anonymization has already made progress' in html
+
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), valid_post(ended_event))
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True

@@ -2221,6 +2221,10 @@ class AnonymizationExportForm(forms.Form):
     )
 
 
+def can_change_run_keep_trash(run) -> bool:
+    return run.last_order_id == 0 and not run.counts and not run.pending_file_deletions and not run.snapshot_path
+
+
 class EventAnonymizeForm(EventDeleteForm):
     keep_trash = forms.BooleanField(
         required=False,
@@ -2231,7 +2235,7 @@ class EventAnonymizeForm(EventDeleteForm):
         error_messages={'required': _('Please confirm that you have downloaded the invoices you need.')},
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, run=None, **kwargs):
         super().__init__(*args, **kwargs)
         platform_settings = GlobalSettingsObject().settings
         if not platform_settings.ticketing_retention_allow_trash:
@@ -2240,3 +2244,10 @@ class EventAnonymizeForm(EventDeleteForm):
             self.fields['keep_trash'].label = KEEP_TRASH_LABEL % {
                 'days': platform_settings.ticketing_retention_trash_days
             }
+            if run is not None:
+                self.fields['keep_trash'].initial = run.keep_trash
+                if not can_change_run_keep_trash(run):
+                    self.fields['keep_trash'].disabled = True
+                    self.fields['keep_trash'].help_text = _(
+                        'This choice cannot be changed after anonymization has already made progress.'
+                    )
