@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('base', '0100_event_data_retention_postponed_days'),
+        ('base', '0099_event_data_retention'),
     ]
 
     operations = [
