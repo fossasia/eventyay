@@ -55,8 +55,8 @@ What is anonymized and what stays
        active carts keep their data.
      - The entries themselves.
    * - Video platform accounts
-     - Profile and name are cleared for attendees of the event. Team members and organizers are not touched.
-     - Everything else on the platform is not changed.
+     - Whole-event anonymization clears attendee profiles, names, email addresses, token IDs and client IDs.
+     - Team and organizer accounts are preserved. Single-order anonymization leaves video accounts intact.
    * - Logs
      - Contact details in the order and waiting list history are masked.
      - The history itself.
@@ -86,7 +86,8 @@ Anonymizing a single order
 
 On an order's page, a team member with the *Can change orders* permission can choose **Anonymize**. This is useful
 for a single deletion request. It anonymizes only that order and works at any time after the event has ended.
-An anonymized order can no longer be edited.
+Personal details on an anonymized order are locked. You can still update operational fields such as the
+check-in attention flag.
 
 Anonymizing a whole event
 -------------------------
