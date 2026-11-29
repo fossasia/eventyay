@@ -5,7 +5,7 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import CharField, Exists, Min, OuterRef, Q, Subquery, Value
+from django.db.models import CharField, F, Min, Q, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -96,46 +96,59 @@ def attendees_select2(request, **kwargs):
             )
         )
 
+        matching_positions = positions
         if query:
-            matching_positions = positions.filter(
+            matching_positions = matching_positions.filter(
                 Q(attendee_name_cached__icontains=query) |
                 Q(attendee_email__icontains=query) |
                 Q(order__email__icontains=query) |
                 Q(order__code__icontains=query)
             )
-            matching_groups = matching_positions.order_by().values('order_id', 'recipient_email').distinct()
-            positions = positions.filter(
-                Exists(
-                    matching_groups.filter(
-                        order_id=OuterRef('order_id'),
-                        recipient_email=OuterRef('recipient_email'),
-                    )
-                )
-            )
-
-        representative_ids = (
-            positions.order_by()
+        matching_groups = (
+            matching_positions.order_by()
             .values('order_id', 'recipient_email')
-            .annotate(first_position_id=Min('pk'))
-            .values('first_position_id')
+            .annotate(order_code=Min('order__code'))
+            .order_by('order_code', 'recipient_email', 'order_id')
         )
-        qs = OrderPosition.objects.filter(
-            pk__in=Subquery(representative_ids),
-            order__event=request.event,
-            canceled=False,
-        ).select_related('order')
-        qs = qs.order_by('attendee_name_cached', 'order__code', 'pk')
-
         pagesize = 20
         offset = (page - 1) * pagesize
-        page_positions = list(qs[offset : offset + pagesize + 1])
-        more = len(page_positions) > pagesize
+        page_groups = list(matching_groups[offset : offset + pagesize + 1])
+        more = len(page_groups) > pagesize
+        page_groups = page_groups[:pagesize]
+
+        group_filter = Q()
+        for group in page_groups:
+            group_filter |= Q(order_id=group['order_id'], recipient_email=group['recipient_email'])
+
+        representatives = {}
+        if page_groups:
+            representative_positions = (
+                positions.filter(group_filter)
+                .annotate(display_name=NullIf(Trim('attendee_name_cached'), Value('')))
+                .order_by(
+                    'order_id',
+                    'recipient_email',
+                    F('display_name').asc(nulls_last=True),
+                    'pk',
+                )
+                .distinct('order_id', 'recipient_email')
+                .select_related('order')
+            )
+            representatives = {
+                (position.order_id, position.recipient_email): position
+                for position in representative_positions
+            }
+
         results = []
-        for op in page_positions[:pagesize]:
+        for group in page_groups:
+            op = representatives[(group['order_id'], group['recipient_email'])]
             email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
+            text = f'{email or op.order.code} {{{op.order.code}}}'
+            if op.attendee_name_cached:
+                text += f' — {op.attendee_name_cached}'
             results.append({
                 'id': op.pk,
-                'text': f'{email or op.order.code} {{{op.order.code}}}',
+                'text': text,
             })
 
     doc = {

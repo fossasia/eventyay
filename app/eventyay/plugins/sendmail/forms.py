@@ -39,7 +39,13 @@ from eventyay.control.forms import CachedFileField, SplitDateTimeField
 from eventyay.control.forms.widgets import Select2, Select2Multiple
 from eventyay.helpers.timezone import attach_timezone_to_naive_clock_time, get_browser_timezone
 from eventyay.orga.forms.mails import TalkSplitDateTimePickerWidget
-from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue, EmailQueueToUser, TicketMailTemplate
+from eventyay.plugins.sendmail.models import (
+    ComposingFor,
+    EmailQueue,
+    EmailQueueToUser,
+    TicketMailTemplate,
+    normalize_recipient_email,
+)
 
 
 MAIL_SEND_ORDER_PLACED_ATTENDEE_HELP = _( 'If the order contains attendees with email addresses different from the person who orders the ' 'tickets, the following email will be sent out to the attendees.' )
@@ -605,13 +611,24 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
             if recipients_mode == 'individual'
             else None
         )
+        selected_groups = None
+        if individual_positions is not None:
+            selected_groups = {
+                (order.pk, normalize_recipient_email(pos.attendee_email, order.email))
+                for order in orders
+                for pos in order.all_positions.all()
+                if pos.pk in individual_positions and not pos.canceled
+            }
         recipients = {}
 
         for order in orders:
             for pos in order.all_positions.all():
                 if pos.canceled:
                     continue
-                if individual_positions is not None and pos.pk not in individual_positions:
+                if selected_groups is not None and (
+                    order.pk,
+                    normalize_recipient_email(pos.attendee_email, order.email),
+                ) not in selected_groups:
                     continue
                 attendee_email = (pos.attendee_email or '').strip().lower()
                 if attendee_email:
@@ -642,7 +659,10 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                             'directly_selected': recipients_mode == 'individual',
                         },
                     )
-                    if not any(item['title'].startswith(order.code) for item in entry['submissions']):
+                    if not any(
+                        item['title'] == order.code or item['title'].startswith(f'{order.code} – ')
+                        for item in entry['submissions']
+                    ):
                         entry['submissions'].append(
                             {
                                 'title': order.code,
@@ -661,7 +681,10 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                         'directly_selected': False,
                     },
                 )
-                if not any(item['title'].startswith(order.code) for item in entry['submissions']):
+                if not any(
+                    item['title'] == order.code or item['title'].startswith(f'{order.code} – ')
+                    for item in entry['submissions']
+                ):
                     entry['submissions'].append(
                         {
                             'title': order.code,

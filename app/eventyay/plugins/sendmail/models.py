@@ -23,6 +23,11 @@ from eventyay.common.exceptions import SendMailException
 logger = logging.getLogger(__name__)
 
 
+def normalize_recipient_email(attendee_email: str | None, order_email: str | None) -> str:
+    """Return the normalized email used to group attendee positions."""
+    return (attendee_email or '').strip().lower() or (order_email or '').strip().lower()
+
+
 class TicketMailTemplate(models.Model):
     """
     Organiser-defined reusable email template for the Ticket message center.
@@ -451,14 +456,26 @@ class EmailQueue(models.Model):
             "products": set()
         })
 
+        individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
+        selected_groups = None
+        if individual_positions is not None:
+            selected_groups = {
+                (order.pk, normalize_recipient_email(pos.attendee_email, order.email))
+                for order in orders
+                for pos in order.all_positions.all()
+                if pos.pk in individual_positions and not pos.canceled
+            }
+
         for order in orders:
-            individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
             order_email = (order.email or "").strip().lower()
 
             for pos in order.all_positions.all():
                 if pos.canceled:
                     continue
-                if individual_positions is not None and pos.pk not in individual_positions:
+                if selected_groups is not None and (
+                    order.pk,
+                    normalize_recipient_email(pos.attendee_email, order.email),
+                ) not in selected_groups:
                     continue
                 pos_email = (pos.attendee_email or "").strip().lower()
                 if pos_email:

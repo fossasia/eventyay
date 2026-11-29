@@ -51,16 +51,15 @@ def test_attendees_select2_searches_name_email_order_email_and_code(
     url = attendees_select2_url(event)
     response = authenticated_client.get(url, {'query': 'ada@example.org'})
     assert response.status_code == 200
-    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE}'}]
+    assert response.json()['results'] == [
+        {'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE} — Ada Lovelace'}
+    ]
 
     response = authenticated_client.get(url, {'query': 'Lovelace'})
     assert [result['id'] for result in response.json()['results']] == [attendee_position.pk]
 
     response = authenticated_client.get(url, {'query': 'buyer@example.org'})
-    assert {result['id'] for result in response.json()['results']} == {
-        attendee_position.pk,
-        buyer_position.pk,
-    }
+    assert {result['id'] for result in response.json()['results']} == {attendee_position.pk, buyer_position.pk}
 
     response = authenticated_client.get(url, {'query': 'ABCDE'})
     assert {result['id'] for result in response.json()['results']} == {
@@ -88,7 +87,12 @@ def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
                 )
             )
 
-    expected = [{'id': min(position.pk for position in positions), 'text': 'buyer@example.org {ABCDE}'}]
+    expected = [
+        {
+            'id': min(position.pk for position in positions),
+            'text': 'buyer@example.org {ABCDE} — Taylor 1',
+        }
+    ]
     url = attendees_select2_url(event)
     for query in ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4'):
         response = authenticated_client.get(url, {'query': query})
@@ -118,7 +122,7 @@ def test_attendees_select2_searches_positions_without_any_email(
         )
 
     url = attendees_select2_url(event)
-    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE}'}]
+    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE} — No Contact One'}]
     for query in ('No Contact Two', 'ABCDE'):
         response = authenticated_client.get(url, {'query': query})
         assert response.status_code == 200
@@ -138,6 +142,12 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
             attendee_email='attendee@example.org',
         )
         buyer_position = OrderPosition.objects.create(order=order, product=product, price=13)
+        empty_email_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_email='',
+        )
 
     recipients_url = reverse(
         'control:event.mail.recipients',
@@ -172,5 +182,5 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
     assert filters.individual_attendees == [attendee_position.pk, buyer_position.pk]
     assert recipients == {
         'attendee@example.org': {attendee_position.pk},
-        'buyer@example.org': {buyer_position.pk},
+        'buyer@example.org': {buyer_position.pk, empty_email_position.pk},
     }
