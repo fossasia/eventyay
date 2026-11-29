@@ -25,6 +25,7 @@ from django.views.generic import FormView, ListView, TemplateView, UpdateView, V
 from django_context_decorator import context
 from django_scopes import scope
 
+from eventyay.agenda.views.utils import clear_schedule_caches
 from eventyay.base.models import (
     Feedback,
     LogEntry,
@@ -421,6 +422,8 @@ class SubmissionSpeakers(ReviewerSubmissionFilter, SubmissionViewMixin, FormView
             user=self.request.user,
             send_immediately=form.cleaned_data.get('send_immediately', True),
         )
+        clear_schedule_caches(self.request.event, submission=self.object)
+        self.request.event.cache.set('rebuild_schedule_export', True, None)
         delivered = invitation.mail_state == SpeakerInvitationMailStates.SENT
         if invitation.mail_state == SpeakerInvitationMailStates.QUEUED:
             delivered = None

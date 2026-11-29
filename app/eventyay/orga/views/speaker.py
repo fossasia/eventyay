@@ -300,12 +300,16 @@ class SpeakerSessionMixin:
     def selected_session_ids(self):
         return [pk for pk in self.request.POST.getlist('existing_session_id') if str(pk).strip()]
 
+    @cached_property
+    def adding_session(self):
+        return self.request.method == 'POST' and self.request.POST.get('add_session') == 'on'
+
     @context
     @cached_property
     def session_form(self):
         form = SubmissionForm(
-            data=self.request.POST if self.request.method == 'POST' else None,
-            files=self.request.FILES if self.request.method == 'POST' else None,
+            data=self.request.POST if self.adding_session else None,
+            files=self.request.FILES if self.adding_session else None,
             event=self.request.event,
             prefix='session',
         )
@@ -315,14 +319,15 @@ class SpeakerSessionMixin:
                 form.fields['track'].queryset = form.fields['track'].queryset.filter(
                     pk__in=[track.pk for track in allowed_tracks]
                 )
+                form.fields['track'].required = True
         return form
 
     @context
     @cached_property
     def session_questions_form(self):
         return TalkQuestionsForm(
-            data=self.request.POST if self.request.method == 'POST' else None,
-            files=self.request.FILES if self.request.method == 'POST' else None,
+            data=self.request.POST if self.adding_session else None,
+            files=self.request.FILES if self.adding_session else None,
             target='submission',
             event=self.request.event,
             prefix='session_questions',
@@ -330,7 +335,7 @@ class SpeakerSessionMixin:
         )
 
     def clean_session_options(self, form):
-        add_session = self.request.POST.get('add_session') == 'on'
+        add_session = self.adding_session
         session_pks = []
         for value in self.request.POST.getlist('existing_session_id'):
             raw_pk = str(value).strip()

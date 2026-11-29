@@ -9,7 +9,7 @@
             {% with speaker=entry.user %}
             <li class="list-group-item d-flex flex-wrap align-items-center justify-content-between">
                 <span>
-                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=speaker.code %}">{{ speaker.get_display_name }}</a>
+                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=speaker.code %}">{% if can_view_speaker_emails %}{{ speaker.get_display_name }}{% else %}{{ speaker.fullname|default:_("Unnamed speaker") }}{% endif %}</a>
                     {% if can_view_speaker_emails and speaker.email %}
                         <small class="text-muted ml-2">{{ speaker.email }}</small>
                     {% endif %}
