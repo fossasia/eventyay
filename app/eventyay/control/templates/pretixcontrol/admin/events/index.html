@@ -13,7 +13,6 @@
 {% block content %}
     <h1>{% trans "Events" %}</h1>
     <p>{% trans "The list below shows all events you have administrative access to. Click on the event name to access event details." %}</p>
-    <p><a href="{% url 'eventyay_admin:admin.events.anonymization' %}">{% trans "Ticketing data anonymization" %}</a></p>
     {% if events|length == 0 and not filter_form.filtered %}
         <div class="empty-collection">
             <p>

@@ -70,7 +70,11 @@ urlpatterns = [
     url(r'^$', admin.AdminDashboard.as_view(), name='admin.dashboard'),
     url(r'^organizers/$', admin.OrganizerList.as_view(), name='admin.organizers'),
     url(r'^events/$', admin.AdminEventList.as_view(), name='admin.events'),
-    path('events/anonymization/', anonymization.AnonymizationRunList.as_view(), name='admin.events.anonymization'),
+    path(
+        'events/anonymization/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.events.anonymization',
+    ),
     path(
         'events/anonymization/<int:pk>/restore/',
         anonymization.AnonymizationRunRestore.as_view(),

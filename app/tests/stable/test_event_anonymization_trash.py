@@ -280,7 +280,9 @@ def test_admin_restore_requires_active_staff_session_and_post(ended_event, clien
         run = make_run(event)
         order = make_order(event)
         run_anonymization(event)
-    index = reverse('eventyay_admin:admin.events.anonymization')
+    index = reverse('eventyay_admin:admin.global.ticketing')
+    legacy = reverse('eventyay_admin:admin.events.anonymization')
+    retention = f'{index}#tab-data-retention'
     action = reverse('eventyay_admin:admin.events.anonymization.restore', kwargs={'pk': run.pk})
 
     regular = User.objects.create_user('regular@example.org')
@@ -296,7 +298,11 @@ def test_admin_restore_requires_active_staff_session_and_post(ended_event, clien
     session_key = client.session.session_key
     StaffSession.objects.create(user=admin, session_key=session_key)
     response = client.get(index)
-    assert response.status_code == 200 and action in response.content.decode()
+    assert client.get(legacy).url == retention
+    assert response.status_code == 200
+    assert 'id="tab-data-retention"' in response.content.decode()
+    assert 'form="restore-trash-form"' in response.content.decode()
+    assert f'formaction="{action}"' in response.content.decode()
     assert 'buyer@example.org' not in response.content.decode()
     assert client.get(action).status_code == 405
 
@@ -307,7 +313,7 @@ def test_admin_restore_requires_active_staff_session_and_post(ended_event, clien
     with scope(event=event):
         order.refresh_from_db()
         assert order.is_anonymized
-    assert client.post(action).url == index
+    assert client.post(action).url == retention
     with scope(event=event):
         order.refresh_from_db()
         assert order.email == 'buyer@example.org'

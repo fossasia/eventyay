@@ -43,7 +43,7 @@ left without an active member: removing or anonymizing its last active member is
 Restoring an encrypted copy
 ---------------------------
 
-Open **Admin → Events → Ticketing data anonymization** in an active staff session. Choose **Restore** beside a
+Open **Admin → Global settings → Ticketing → Data retention** in an active staff session. Choose **Restore** beside a
 completed run with an unexpired copy. Eventyay restores the identity fields captured by the run, records the restore
 in the event log, disables automatic anonymization for that event, and removes the copy. Orders anonymized before
 the run are outside the copy.
