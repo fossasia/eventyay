@@ -104,6 +104,7 @@ class EventRetention(EventPermissionRequiredMixin, RecentAuthenticationRequiredM
             form = context['form']
             if not form.is_valid():
                 return self.render_to_response(context)
+            policy.email_claimed_until = None
             form.save()
             if context['run']:
                 context['run'].delete()
@@ -117,7 +118,8 @@ class EventRetention(EventPermissionRequiredMixin, RecentAuthenticationRequiredM
                 return self.render_to_response(context)
             policy.postponed_until = context['due'] + timedelta(days=form.cleaned_data['days'])
             policy.postponed_days += form.cleaned_data['days']
-            policy.save(update_fields=['postponed_until', 'postponed_days'])
+            policy.email_claimed_until = None
+            policy.save(update_fields=['postponed_until', 'postponed_days', 'email_claimed_until'])
             if context['run']:
                 context['run'].delete()
             event.log_action(
