@@ -30,6 +30,8 @@ class Migration(migrations.Migration):
                 ("final_warning_for", models.DateTimeField(null=True)),
                 ("completion_sent", models.DateTimeField(null=True)),
                 ("keep_trash", models.BooleanField(default=False)),
+                ("postponed_days", models.PositiveIntegerField(default=0)),
+                ("email_claimed_until", models.DateTimeField(null=True)),
                 (
                     "event",
                     models.OneToOneField(
