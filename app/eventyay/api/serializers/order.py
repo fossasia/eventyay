@@ -934,7 +934,7 @@ class PriceCalcSerializer(serializers.Serializer):
 class AnswerCreateSerializer(AnswerSerializer):
     """Serializer for creating answers, allowing optional answer string for choice-based questions."""
 
-    answer = serializers.CharField(required=False, allow_blank=True, default='')
+    answer = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
 
 
 class OrderFeeCreateSerializer(I18nAwareModelSerializer):

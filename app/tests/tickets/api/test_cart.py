@@ -9,13 +9,13 @@ from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
-from eventyay.api.serializers.cart import CartPositionCreateSerializer
+from eventyay.api.serializers.cart import CartPositionCreateSerializer, CartPositionSerializer
 from eventyay.api.views.cart import CartPositionViewSet
 from eventyay.base.models import Question, SeatingPlan
 from eventyay.base.models.orders import CartPosition
 
 
-UTC = datetime.UTC
+UTC = datetime.timezone.utc
 
 
 @pytest.fixture
@@ -921,6 +921,24 @@ def test_cartpos_create_choice_answer_without_answer(token_client, organizer, ev
 
 
 @pytest.mark.django_db
+def test_cartpos_create_text_answer_with_null_answer(token_client, organizer, event, item, quota, question):
+    """Test that a null text answer is accepted and stored as an empty answer."""
+    res = copy.deepcopy(CARTPOS_CREATE_PAYLOAD)
+    res['product'] = item.pk
+    res['answers'] = [{'question': question.pk, 'answer': None, 'options': []}]
+    resp = token_client.post(
+        f'/api/v1/organizers/{organizer.slug}/events/{event.slug}/cartpositions/',
+        format='json',
+        data=res,
+    )
+    assert resp.status_code == 201
+
+    with scope(organizer=organizer, event=event):
+        answ = CartPosition.objects.get(pk=resp.data['id']).answers.first()
+    assert answ.answer == ''
+
+
+@pytest.mark.django_db
 def test_cartpos_create_serializer_text_answer_without_answer(event, item, quota, question):
     """Test that serializer create handles non-choice answers omitting answer field."""
     serializer = CartPositionCreateSerializer(context={'event': event})
@@ -937,8 +955,22 @@ def test_cartpos_create_serializer_text_answer_without_answer(event, item, quota
 
 
 @pytest.mark.django_db
+def test_cartpos_create_serializer_handles_null_answers(event, item, quota):
+    """Test that a null answer collection is treated as no answers."""
+    serializer = CartPositionCreateSerializer(context={'event': event})
+    validated_data = {
+        'product': item,
+        'price': Decimal('23.00'),
+        'answers': None,
+    }
+    with scope(organizer=event.organizer, event=event):
+        cp = serializer.create(validated_data)
+        assert cp.answers.count() == 0
+
+
+@pytest.mark.django_db
 def test_cartpos_viewset_queryset_prefetch(event, item, question, django_assert_num_queries):
-    """Test that CartPositionViewSet.get_queryset prefetches answers and answers__options without N+1 queries."""
+    """Test that cart position serialization prefetches nested answer data without N+1 queries."""
     question.type = Question.TYPE_CHOICE
     question.save()
     opt = question.options.first()
@@ -962,12 +994,9 @@ def test_cartpos_viewset_queryset_prefetch(event, item, question, django_assert_
 
     with scope(organizer=event.organizer, event=event):
         qs = view.get_queryset()
-        assert 'answers' in qs._prefetch_related_lookups
-        assert 'answers__options' in qs._prefetch_related_lookups
-        assert 'seat' in qs.query.select_related
+        with django_assert_num_queries(4):
+            data = CartPositionSerializer(qs, many=True, context={'event': event}).data
 
-        # Iterating positions, answers, and options executes a bounded number of queries (3 total)
-        # without additional N+1 queries for each position's answer options.
-        with django_assert_num_queries(3):
-            data = [[list(ans.options.all()) for ans in cp.answers.all()] for cp in qs]
-            assert len(data) >= 2
+    assert len(data) == 2
+    assert all(position['answers'] for position in data)
+    assert all(position['answers'][0]['options'] == [opt.pk] for position in data)

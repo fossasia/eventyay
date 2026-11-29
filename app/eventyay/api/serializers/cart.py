@@ -49,7 +49,7 @@ class CartPositionSerializer(I18nAwareModelSerializer):
 class CartPositionCreateSerializer(I18nAwareModelSerializer):
     """Serializer for validating and creating new CartPosition instances."""
 
-    answers = AnswerCreateSerializer(many=True, required=False)
+    answers = AnswerCreateSerializer(many=True, required=False, allow_null=True)
     expires = serializers.DateTimeField(required=False)
     attendee_name = serializers.CharField(required=False, allow_null=True)
     seat = serializers.CharField(required=False, allow_null=True)
@@ -75,7 +75,7 @@ class CartPositionCreateSerializer(I18nAwareModelSerializer):
 
     def create(self, validated_data):
         """Create a cart position within an event lock, allocating quotas, seats, and optional answers."""
-        answers_data = validated_data.pop('answers', [])
+        answers_data = validated_data.pop('answers', None) or []
         if not validated_data.get('cart_id'):
             cid = f'{get_random_string(48)}@api'
             while CartPosition.objects.filter(cart_id=cid).exists():
@@ -152,7 +152,8 @@ class CartPositionCreateSerializer(I18nAwareModelSerializer):
                 answ.answer = 'file://' + answ.file.name
                 answ.save()
             else:
-                answ_data.setdefault('answer', '')
+                if answ_data.get('answer') is None:
+                    answ_data['answer'] = ''
                 answ = cp.answers.create(**answ_data)
                 if options:
                     answ.options.add(*options)
