@@ -1,11 +1,9 @@
 import collections
 import datetime as dt
 import json
-import logging
 
 from asgiref.sync import async_to_sync
 import dateutil.parser
-from celery.exceptions import TaskError
 from django.apps import apps
 from django.conf import settings
 from django.contrib import messages
@@ -26,6 +24,7 @@ from i18nfield.utils import I18nJSONEncoder
 
 from eventyay.agenda.management.commands.export_schedule_html import get_export_zip_path
 from eventyay.agenda.tasks import export_schedule_html
+from eventyay.agenda.views.utils import clear_schedule_caches
 from eventyay.base.models import Availability, Room, TalkSlot
 from eventyay.base.models.room import (
     ROOM_DELETE_LINKED_SESSIONS_MESSAGE,
@@ -50,8 +49,6 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.base.services.event import notify_event_change
 from eventyay.base.services.room import soft_delete_room
 from eventyay.talk_rules.tracks import apply_track_limit_to_slots, filter_schedule_talk_data, get_allowed_tracks
-
-logger = logging.getLogger(__name__)
 
 
 class ScheduleView(EventPermissionRequired, TemplateView):
@@ -215,25 +212,29 @@ class ScheduleToggleView(EventPermissionRequired, View):
             messages.success(request, _('The schedule is now public.'))
         else:
             messages.success(request, _('The public schedule has been unpublished.'))
-        # Trigger tickets to hidden/unhidden schedule menu
-        try:
-            from eventyay.orga.tasks import trigger_public_schedule
+        return redirect(request.event.orga_urls.schedule)
 
-            trigger_public_schedule.apply_async(
-                kwargs={
-                    'is_show_schedule': is_public,
-                    'event_slug': request.event.slug,
-                    'organiser_slug': request.event.organizer.slug,
-                    'user_email': request.user.email,
-                },
-                ignore_result=True,
-            )
-        except (TaskError, ConnectionError):
-            log_event('talk', 'connection.schedule_public', OUTCOME_FAILURE, error_code='enqueue_failed', event_id=getattr(self.request.event, 'pk', None), backend='tickets_api')
-            logger.warning('Could not enqueue schedule visibility sync')
-        except Exception:
-            log_event('talk', 'connection.schedule_public', OUTCOME_FAILURE, error_code='enqueue_failed', event_id=getattr(self.request.event, 'pk', None), backend='tickets_api')
-            logger.exception('Unexpected error enqueueing schedule visibility sync')
+
+class ScheduleToggleAcceptedView(EventPermissionRequired, View):
+    permission_required = 'base.update_event'
+
+    @staticmethod
+    def _set_show_accepted_publicly(event, is_shown):
+        """Persist whether accepted sessions are publicly visible."""
+        flags = dict(event.feature_flags_as_mapping())
+        flags['show_accepted_publicly'] = is_shown
+        event.feature_flags = flags
+        event.save(update_fields=['feature_flags'])
+        clear_schedule_caches(event)
+        log_event('talk', 'feature_flag', OUTCOME_SUCCESS, event_id=event.pk, flag_name='show_accepted_publicly')
+
+    def post(self, request, *args, **kwargs):
+        is_shown = not request.event.get_feature_flag('show_accepted_publicly')
+        self._set_show_accepted_publicly(request.event, is_shown)
+        if is_shown:
+            messages.success(request, _('Accepted sessions are now publicly visible.'))
+        else:
+            messages.success(request, _('Unscheduled accepted sessions are now hidden from the public.'))
         return redirect(request.event.orga_urls.schedule)
 
 

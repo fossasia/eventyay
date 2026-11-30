@@ -34,7 +34,7 @@
     "@eslint/js": "^10.0.1",
     "@types/lodash": "^4.17.27",
     "@types/markdown-it": "^14.2.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@vitejs/plugin-vue": "^6.0.11",
@@ -54,7 +54,7 @@
     "typescript": "^6.0.3",
     "vite": "^8.3.8",
     "vite-bundle-visualizer": "^1.2.1",
-    "vite-plugin-checker": "^1.0.0",
+    "vite-plugin-checker": "^1.1.0",
     "vue-tsc": "^3.3.14"
   },
   "bugs": {
