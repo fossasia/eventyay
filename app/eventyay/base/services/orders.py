@@ -572,7 +572,7 @@ def _cancel_order(
     ):
         try:
             with transaction.atomic():
-                p.payment_provider.cancel_payment(p)
+                p.cancel()
                 order.log_action(
                     'eventyay.event.order.payment.canceled',
                     {
@@ -1906,7 +1906,7 @@ class OrderChangeManager:
             elif self.open_payment:
                 try:
                     with transaction.atomic():
-                        self.open_payment.payment_provider.cancel_payment(self.open_payment)
+                        self.open_payment.cancel()
                         self.order.log_action(
                             'eventyay.event.order.payment.canceled',
                             {
@@ -1931,7 +1931,7 @@ class OrderChangeManager:
             if self.open_payment:
                 try:
                     with transaction.atomic():
-                        self.open_payment.payment_provider.cancel_payment(self.open_payment)
+                        self.open_payment.cancel()
                         self.order.log_action(
                             'eventyay.event.order.payment.canceled',
                             {
@@ -2571,6 +2571,7 @@ class OrderChangeManager:
                 or (
                     self.open_payment is not None
                     and self.event.settings.invoice_generate == 'paid'
+                    and self.open_payment.payment_provider
                     and self.open_payment.payment_provider.requires_invoice_immediately
                 )
             ):
@@ -3083,7 +3084,7 @@ def change_payment_provider(
 
     if open_payment:
         try:
-            open_payment.payment_provider.cancel_payment(open_payment)
+            open_payment.cancel()
             order.log_action(
                 'eventyay.event.order.payment.canceled',
                 {

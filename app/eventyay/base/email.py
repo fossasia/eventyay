@@ -503,7 +503,7 @@ def get_email_context(**kwargs):
 
 
 def _placeholder_payment(order, payment):
-    if not payment:
+    if not payment or not payment.payment_provider:
         return None
     if 'payment' in inspect.signature(payment.payment_provider.order_pending_mail_render).parameters:
         return str(payment.payment_provider.order_pending_mail_render(order, payment))
