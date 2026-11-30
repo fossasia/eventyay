@@ -610,7 +610,7 @@ class JanusCallModule(BaseModule):
     async def _add_pending_admission(self):
         pending_user = {
             "id": str(self.consumer.user.pk),
-            "display_name": self.consumer.user.profile.get("display_name") or "",
+            "display_name": self.consumer.user.get_public_display_name(),
             "joined_at": int(time.time()),
         }
         async with aredis(self._waiting_room_key(self.room.pk)) as redis:
@@ -670,11 +670,11 @@ class JanusCallModule(BaseModule):
                     state = {
                         "raised": True,
                         "raised_at": int(time.time()),
-                        "display_name": user.profile.get("display_name") or "",
+                        "display_name": user.get_public_display_name(),
                     }
                 else:
                     state["raised"] = True
-                    state["display_name"] = user.profile.get("display_name") or ""
+                    state["display_name"] = user.get_public_display_name()
                 await redis.hset(redis_key, user_id, json.dumps(state))
                 await redis.expire(redis_key, 3600 * 24)
                 return state
@@ -684,7 +684,7 @@ class JanusCallModule(BaseModule):
             return {
                 "raised": False,
                 "raised_at": None,
-                "display_name": user.profile.get("display_name") or "",
+                "display_name": user.get_public_display_name(),
             }
 
     async def _raised_hands(self, room_id):
@@ -776,17 +776,20 @@ class JanusCallModule(BaseModule):
 
     async def _get_or_create_janus_room(self, redis_key, audiobridge=False, user=None):
         user = user or self.consumer.user
-        display_name = (
-            (user.profile or {}).get("display_name")
-            or getattr(user, "fullname", None)
-            or (user.email.split("@")[0] if getattr(user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(user, "profile") and isinstance(user.profile, dict):
-            if not user.profile.get("display_name"):
-                user.profile["display_name"] = display_name
-        elif not getattr(user, "profile", None):
-            user.profile = {"display_name": display_name}
+        if user.show_publicly:
+            display_name = (
+                (user.profile or {}).get("display_name")
+                or getattr(user, "fullname", None)
+                or (user.email.split("@")[0] if getattr(user, "email", None) else None)
+                or "Attendee"
+            )
+            if hasattr(user, "profile") and isinstance(user.profile, dict):
+                if not user.profile.get("display_name"):
+                    user.profile["display_name"] = display_name
+            elif not getattr(user, "profile", None):
+                user.profile = {"display_name": display_name}
+        else:
+            display_name = user.get_public_display_name()
 
         cache_key = f"januscall:{redis_key}"
         user_secret_token = hashlib.sha256(

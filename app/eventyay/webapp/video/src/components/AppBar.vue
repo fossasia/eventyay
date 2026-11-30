@@ -71,7 +71,7 @@
 					.profile-dropdown(v-if="profileMenuOpen", role="menu", @click.stop)
 						.visibility-row(v-if="!isAnonymous")
 							span.visibility-label {{ $t('Profile visibility') }}
-							span.visibility-badge(:class="isPublic ? 'badge-public' : 'badge-private'") {{ isPublic ? $t('Public') : $t('Private') }}
+							span.visibility-badge(:class="isPublic ? 'badge-public' : 'badge-private'") {{ isPublic ? $t('Public') : $t('Anonymous') }}
 						div.menu-separator(v-if="!isAnonymous")
 						template(v-for="item in menuItems", :key="item.key")
 							div.menu-separator(v-if="item.separatorBefore")
@@ -110,8 +110,7 @@ const ICON_CLASSES = {
 	admin: 'fa fa-cog',
 	logout: 'fa fa-sign-out',
 	tickets: 'fa fa-ticket',
-	control: 'fa fa-cogs',
-	profile: 'fa fa-user-circle'
+	control: 'fa fa-cogs'
 }
 
 const PROFILE_MENU_ITEM_DEFS = [
@@ -120,8 +119,7 @@ const PROFILE_MENU_ITEM_DEFS = [
 	{ key: 'sessions', externalPath: 'common/sessions/', icon: 'tickets' },
 	{ key: 'events', externalPath: 'common/events/', icon: 'events' },
 	{ key: 'organizers', externalPath: 'common/organizers/', icon: 'organizers' },
-	{ key: 'profile', route: { name: 'preferences' }, separatorBefore: true, icon: 'profile' },
-	{ key: 'account', externalPath: 'common/account/general', icon: 'account' },
+	{ key: 'account', externalPath: 'common/account/general', separatorBefore: true, icon: 'account' },
 	{ key: 'admin', externalPath: 'admin/', icon: 'admin', adminOnly: true },
 	{ key: 'logout', action: 'logout', icon: 'logout', separatorBefore: true }
 ]
@@ -246,7 +244,6 @@ const menuItems = computed(() => {
 		sessions: i18n.t('My Sessions'),
 		events: i18n.t('My Events'),
 		organizers: i18n.t('Organizers'),
-		profile: i18n.t('Profile'),
 		account: i18n.t('Account'),
 		admin: i18n.t('Admin'),
 		logout: i18n.t('Logout'),

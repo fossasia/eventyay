@@ -177,7 +177,7 @@ def talk_starrers(request, event, slug, **kwargs):
         missing_thumb_user_ids = []
         for fav in qs.select_related('user').order_by('-id')[offset:offset + limit]:
             user = fav.user
-            display_name = user.get_display_name() if user else ''
+            display_name = user.get_public_display_name() if user else ''
             is_public_user = bool(
                 user and user.show_publicly and not user.deleted and user.code and not is_email_like(display_name)
             )

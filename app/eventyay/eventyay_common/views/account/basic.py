@@ -23,6 +23,7 @@ from django_scopes import scopes_disabled
 from eventyay.base.forms.user import UserSettingsForm
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.notifications import get_all_notification_types
+from eventyay.base.services.user import sync_platform_profile_to_video_users
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_enforce_ui_language_cookie_name,
@@ -40,6 +41,34 @@ PASSWORD_RESET_INTENT = 'password_reset'
 
 # Pre-computed set of valid language codes for efficient validation
 VALID_LANGUAGE_CODES = {code for code, __ in settings.LANGUAGES}
+
+
+def clear_user_profile_picture(user: User) -> None:
+    """Delete a user's stored profile picture and thumbnails without saving."""
+    if user.profile_picture:
+        user.profile_picture.delete(save=False)
+    if user.profile_picture_thumbnail:
+        user.profile_picture_thumbnail.delete(save=False)
+    if user.profile_picture_thumbnail_tiny:
+        user.profile_picture_thumbnail_tiny.delete(save=False)
+    user.profile_picture = None
+    user.profile_picture_thumbnail = None
+    user.profile_picture_thumbnail_tiny = None
+
+
+def apply_profile_picture_to_profile(user: User, form) -> dict:
+    """Process uploaded/cleared profile picture and return updated user.profile dict."""
+    cleared = bool(form.cleaned_data.get('clear_profile_picture'))
+    if 'profile_picture' in form.changed_data and user.profile_picture and not cleared:
+        user.process_image('profile_picture', generate_thumbnail=True)
+    profile = dict(user.profile or {}) if isinstance(user.profile, dict) else {}
+    if cleared:
+        profile.pop('avatar', None)
+    elif user.has_profile_picture:
+        pic_url = user.get_profile_picture_url()
+        if pic_url:
+            profile['avatar'] = {'url': pic_url}
+    return profile
 
 
 def get_social_account_provider_label(user: User) -> str:
@@ -109,15 +138,7 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
                     data[k] = form.cleaned_data[k]
 
         if form.cleaned_data.get('clear_profile_picture'):
-            if self.object.profile_picture:
-                self.object.profile_picture.delete(save=False)
-            if self.object.profile_picture_thumbnail:
-                self.object.profile_picture_thumbnail.delete(save=False)
-            if self.object.profile_picture_thumbnail_tiny:
-                self.object.profile_picture_thumbnail_tiny.delete(save=False)
-            self.object.profile_picture = None
-            self.object.profile_picture_thumbnail = None
-            self.object.profile_picture_thumbnail_tiny = None
+            clear_user_profile_picture(self.object)
             data['profile_picture'] = False
 
         msgs = []
@@ -136,8 +157,15 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
 
         sup = super().form_valid(form)
 
-        if 'profile_picture' in form.changed_data and self.object.profile_picture and not form.cleaned_data.get('clear_profile_picture'):
-            self.object.process_image('profile_picture', generate_thumbnail=True)
+        if any(k in form.changed_data for k in ('profile_picture', 'clear_profile_picture', 'fullname')):
+            profile = apply_profile_picture_to_profile(self.object, form)
+            if profile != self.object.profile:
+                self.object.profile = profile
+                self.object.save(update_fields=['profile'])
+            sync_platform_profile_to_video_users(
+                self.object,
+                clear_missing_avatar=bool(form.cleaned_data.get('clear_profile_picture')),
+            )
 
         self.request.user.log_action('eventyay.user.settings.changed', user=self.request.user, data=data)
 

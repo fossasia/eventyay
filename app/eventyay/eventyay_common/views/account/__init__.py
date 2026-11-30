@@ -6,6 +6,7 @@ from .basic import (
     DummyView,
     LanguageSwitchView,
 )
+from .public_profile import PublicProfileView
 from .two_factor_auth import (
     TwoFactorAuthSettingsView,
     TwoFactorAuthEnableView,

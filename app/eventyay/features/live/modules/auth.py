@@ -39,6 +39,7 @@ from eventyay.base.services.user import (
     set_user_banned,
     set_user_free,
     set_user_silenced,
+    sync_video_profile_to_platform_user,
     unblock_user,
     update_user,
     user_broadcast,
@@ -362,6 +363,7 @@ class AuthModule(BaseModule):
             user.serialize_public(
                 trait_badges_map=self._event_config().get("trait_badges_map"),
                 include_client_state=True,
+                include_personal_data=True,
             ),
             user.pk,
             self.consumer.socket_id,
@@ -386,6 +388,7 @@ class AuthModule(BaseModule):
 
             user.show_publicly = value
             user.save(update_fields=["show_publicly"])
+            sync_video_profile_to_platform_user(user, sync_visibility=True)
             return list(
                 RoomView.objects.filter(user=user, end__isnull=True)
                 .values_list("room_id", flat=True)
@@ -789,6 +792,7 @@ class AuthModule(BaseModule):
             user.serialize_public(
                 trait_badges_map=self._event_config().get("trait_badges_map"),
                 include_client_state=True,
+                include_personal_data=True,
             ),
             user.pk,
             self.consumer.socket_id,

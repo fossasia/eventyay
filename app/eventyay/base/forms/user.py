@@ -19,13 +19,45 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.helpers.timezone import format_timezone_name
 
 
-class UserSettingsForm(forms.ModelForm):
-    error_messages = {
-        'pw_current': _('Please enter your current password if you want to change your password.'),
-        'pw_current_wrong': _('The current password you entered was not correct.'),
-        'pw_mismatch': _('Please enter the same password twice'),
-        'rate_limit': _('For security reasons, please wait 5 minutes before you try again.'),
-    }
+def optimize_profile_picture(pic, data):
+    """Crop and optimize an uploaded profile picture if it is an UploadedFile."""
+    if not pic or not isinstance(pic, UploadedFile):
+        return pic
+    try:
+        crop_x = float(data.get('profile_picture_crop_x', ''))
+        crop_y = float(data.get('profile_picture_crop_y', ''))
+        crop_w = float(data.get('profile_picture_crop_w', ''))
+        crop_h = float(data.get('profile_picture_crop_h', ''))
+        if not all(-float('inf') < value < float('inf') for value in (crop_x, crop_y, crop_w, crop_h)):
+            raise ValueError('Invalid crop coordinates')
+        if abs(crop_w - crop_h) > 1:
+            raise forms.ValidationError(_('Crop dimensions must be square'))
+        crop_x = int(crop_x)
+        crop_y = int(crop_y)
+        crop_w = round(crop_w)
+        crop_h = round(crop_h)
+        if crop_w <= 0 or crop_h <= 0:
+            raise ValueError('Invalid crop dimensions')
+        crop_h = crop_w
+        crop_box = (crop_x, crop_y, crop_x + crop_w, crop_y + crop_h)
+    except (ValueError, TypeError, OverflowError):
+        crop_box = None
+
+    try:
+        result = optimize_uploaded_image(pic, 'profile_picture', crop_box)
+        base_name = os.path.splitext(pic.name)[0]
+        return SimpleUploadedFile(
+            f"{base_name}.{result.optimized_ext}",
+            result.optimized.read(),
+            content_type=f"image/{result.optimized_ext}",
+        )
+    except OSError:
+        logging.getLogger(__name__).exception("Failed to process profile picture")
+        raise forms.ValidationError(_('Failed to process image.'))
+
+
+class ProfilePictureFormMixin(forms.ModelForm):
+    """Shared profile picture upload, crop, and removal fields/validation."""
 
     profile_picture = forms.ImageField(
         required=False,
@@ -38,6 +70,29 @@ class UserSettingsForm(forms.ModelForm):
         required=False,
         label=_('Remove profile picture'),
     )
+
+    def clean_profile_picture(self):
+        return optimize_profile_picture(self.cleaned_data.get('profile_picture'), self.data)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        has_new_upload = bool(self.files and self.files.get('profile_picture'))
+        if cleaned_data.get('clear_profile_picture') and has_new_upload:
+            raise forms.ValidationError(
+                _('Cannot upload a new profile picture and remove the existing one at the same time.')
+            )
+        if cleaned_data.get('clear_profile_picture'):
+            cleaned_data['profile_picture'] = None
+        return cleaned_data
+
+
+class UserSettingsForm(ProfilePictureFormMixin):
+    error_messages = {
+        'pw_current': _('Please enter your current password if you want to change your password.'),
+        'pw_current_wrong': _('The current password you entered was not correct.'),
+        'pw_mismatch': _('Please enter the same password twice'),
+        'rate_limit': _('For security reasons, please wait 5 minutes before you try again.'),
+    }
     old_pw = forms.CharField(
         max_length=255,
         required=False,
@@ -138,54 +193,8 @@ class UserSettingsForm(forms.ModelForm):
         if password1 and password1 != password2:
             raise forms.ValidationError(self.error_messages['pw_mismatch'], code='pw_mismatch')
 
-    def clean_profile_picture(self):
-        pic = self.cleaned_data.get('profile_picture')
-        if pic and isinstance(pic, UploadedFile):
-            try:
-                crop_x = float(self.data.get('profile_picture_crop_x', ''))
-                crop_y = float(self.data.get('profile_picture_crop_y', ''))
-                crop_w = float(self.data.get('profile_picture_crop_w', ''))
-                crop_h = float(self.data.get('profile_picture_crop_h', ''))
-                if not all(-float('inf') < value < float('inf') for value in (crop_x, crop_y, crop_w, crop_h)):
-                    raise ValueError('Invalid crop coordinates')
-                if abs(crop_w - crop_h) > 1:
-                    raise forms.ValidationError(_('Crop dimensions must be square'))
-                crop_x = int(crop_x)
-                crop_y = int(crop_y)
-                crop_w = round(crop_w)
-                crop_h = round(crop_h)
-                if crop_w <= 0 or crop_h <= 0:
-                    raise ValueError('Invalid crop dimensions')
-                # Force a perfect square for the final crop box
-                crop_h = crop_w
-                crop_box = (crop_x, crop_y, crop_x + crop_w, crop_y + crop_h)
-            except (ValueError, TypeError, OverflowError):
-                crop_box = None
-
-            try:
-                result = optimize_uploaded_image(pic, 'profile_picture', crop_box)
-                base_name = os.path.splitext(pic.name)[0]
-                pic = SimpleUploadedFile(
-                    f"{base_name}.{result.optimized_ext}",
-                    result.optimized.read(),
-                    content_type=f"image/{result.optimized_ext}"
-                )
-            except OSError:
-                logging.getLogger(__name__).exception("Failed to process profile picture")
-                raise forms.ValidationError(_('Failed to process image.'))
-        return pic
-
     def clean(self):
         cleaned_data = super().clean()
-        has_new_profile_picture_upload = bool(self.files and self.files.get('profile_picture'))
-        if cleaned_data.get('clear_profile_picture') and has_new_profile_picture_upload:
-            raise forms.ValidationError(
-                _('Cannot upload a new profile picture and remove the existing one at the same time.')
-            )
-
-        if cleaned_data.get('clear_profile_picture'):
-            cleaned_data['profile_picture'] = None
-
         password1 = cleaned_data.get('new_pw')
         old_pw = cleaned_data.get('old_pw')
 
@@ -198,6 +207,49 @@ class UserSettingsForm(forms.ModelForm):
         if password1 and not self.errors:
             self.instance.set_password(password1)
 
+        return cleaned_data
+
+
+class PublicProfileForm(ProfilePictureFormMixin):
+    VISIBILITY_PUBLIC = 'public'
+    VISIBILITY_ANONYMOUS = 'anonymous'
+
+    display_name = forms.CharField(
+        max_length=255,
+        required=False,
+        label=_('Display name'),
+        help_text=_('Name shown to other participants across events when your profile is public.'),
+    )
+    visibility = forms.ChoiceField(
+        label=_('Profile visibility'),
+        widget=forms.RadioSelect,
+        choices=(
+            (VISIBILITY_PUBLIC, _('Public profile')),
+            (VISIBILITY_ANONYMOUS, _('Anonymous')),
+        ),
+    )
+
+    class Meta:
+        model = User
+        fields = ['profile_picture']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        profile = self.instance.profile if isinstance(self.instance.profile, dict) else {}
+        self.fields['display_name'].initial = (
+            profile.get('display_name') or self.instance.fullname or ''
+        )
+        self.fields['visibility'].initial = (
+            self.VISIBILITY_PUBLIC if self.instance.show_publicly else self.VISIBILITY_ANONYMOUS
+        )
+
+    def clean_display_name(self):
+        return (self.cleaned_data.get('display_name') or '').strip()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get('visibility') == self.VISIBILITY_PUBLIC and not cleaned_data.get('display_name'):
+            self.add_error('display_name', forms.ValidationError(_('Display name cannot be empty.')))
         return cleaned_data
 
 

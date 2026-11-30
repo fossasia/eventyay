@@ -19,6 +19,7 @@ from lxml import etree
 from yarl import URL
 
 from eventyay.base.models import BBBCall, BBBServer
+from eventyay.base.models.auth import public_profile
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 
@@ -365,9 +366,14 @@ class BBBService:
         if req is False:
             return
 
+        show_publicly = bool(getattr(user, "show_publicly", True)) if user else True
+        effective_profile = public_profile(
+            getattr(user, "profile", None) or {},
+            show_publicly=show_publicly,
+        )
         avatar = {}
-        if user and getattr(user, "profile", None) and isinstance(user.profile, dict):
-            avatar_url = user.profile.get("avatar", {}).get("url")
+        if isinstance(effective_profile, dict):
+            avatar_url = (effective_profile.get("avatar") or {}).get("url")
             if avatar_url:
                 avatar = {"avatarURL": avatar_url}
 
@@ -375,11 +381,10 @@ class BBBService:
             "http://" if settings.DEBUG else "https://"
         )  # TODO: better determinator?
         domain = self.event.domain or settings.SITE_NETLOC
-        user_profile = getattr(user, "profile", None) or {}
         display_name = (
-            user_profile.get("display_name")
-            or getattr(user, "fullname", None)
-            or (user.email.split("@")[0] if getattr(user, "email", None) else None)
+            (effective_profile.get("display_name") if isinstance(effective_profile, dict) else None)
+            or (getattr(user, "fullname", None) if show_publicly else None)
+            or (user.email.split("@")[0] if show_publicly and getattr(user, "email", None) else None)
             or "Attendee"
         )
         user_id = str(user.pk) if user else "anonymous"
@@ -439,8 +444,12 @@ class BBBService:
         if await self._get(create_url, disable_ssl=getattr(server, "disable_ssl", False)) is False:
             return
 
-        if user.profile.get("avatar", {}).get("url"):
-            avatar = {"avatarURL": user.profile.get("avatar", {}).get("url")}
+        effective_profile = public_profile(
+            getattr(user, "profile", None) or {},
+            show_publicly=bool(getattr(user, "show_publicly", True)),
+        )
+        if isinstance(effective_profile, dict) and (effective_profile.get("avatar") or {}).get("url"):
+            avatar = {"avatarURL": effective_profile["avatar"]["url"]}
         else:
             avatar = {}
 
@@ -452,7 +461,7 @@ class BBBService:
             "join",
             {
                 "meetingID": create_params["meetingID"],
-                "fullName": escape_name(user.profile.get("display_name", "")),
+                "fullName": escape_name(effective_profile.get("display_name", "") if isinstance(effective_profile, dict) else ""),
                 **avatar,
                 "userID": str(user.pk),
                 "password": create_params["moderatorPW"],

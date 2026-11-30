@@ -221,8 +221,10 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
 
 
-def public_profile(profile):
-    """Return the profile without server-only keys; non-dict values are returned unchanged."""
+def public_profile(profile, *, show_publicly: bool = True):
+    """Return the profile without server-only keys, masking identifying fields when anonymous."""
+    if not show_publicly:
+        return {'display_name': str(_('Anonymous attendee'))}
     if not isinstance(profile, dict):
         return profile
     return {k: v for k, v in profile.items() if k not in PRIVATE_PROFILE_KEYS}
@@ -836,6 +838,16 @@ class User(
         """Returns a user's name or 'Unnamed user'."""
         return str(self.fullname) if self.fullname else str(self)
 
+    def get_public_display_name(self) -> str:
+        """Return public attendee display name, respecting anonymous mode."""
+        if not self.show_publicly:
+            return str(_('Anonymous attendee'))
+        if isinstance(self.profile, dict):
+            display_name = str(self.profile.get('display_name') or '').strip()
+            if display_name:
+                return display_name
+        return self.get_display_name()
+
     # Override to add caching.
     def has_perm(self, perm: str, obj: Self | None = None) -> bool:
         cached_result = self.permission_cache.get((perm, obj))
@@ -1291,7 +1303,10 @@ the eventyay team"""
         # For performance reasons, it does not use this method directly.
         d = {
             "id": str(self.id),
-            "profile": public_profile(self.profile),
+            "profile": public_profile(
+                self.profile,
+                show_publicly=bool(self.show_publicly) or include_admin_info or include_personal_data,
+            ),
             "pretalx_id": self.pretalx_id,
             "deleted": self.deleted,
             "badges": (

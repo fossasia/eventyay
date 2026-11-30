@@ -241,17 +241,21 @@ class JitsiModule(BaseModule):
         module_required="call.jitsi",
     )
     async def room_config(self, body):
-        display_name = (
-            (self.consumer.user.profile or {}).get("display_name")
-            or getattr(self.consumer.user, "fullname", None)
-            or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
-            if not self.consumer.user.profile.get("display_name"):
-                self.consumer.user.profile["display_name"] = display_name
-        elif not getattr(self.consumer.user, "profile", None):
-            self.consumer.user.profile = {"display_name": display_name}
+        show_publicly = bool(self.consumer.user.show_publicly)
+        if show_publicly:
+            display_name = (
+                (self.consumer.user.profile or {}).get("display_name")
+                or getattr(self.consumer.user, "fullname", None)
+                or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
+                or "Attendee"
+            )
+            if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
+                if not self.consumer.user.profile.get("display_name"):
+                    self.consumer.user.profile["display_name"] = display_name
+            elif not getattr(self.consumer.user, "profile", None):
+                self.consumer.user.profile = {"display_name": display_name}
+        else:
+            display_name = self.consumer.user.get_public_display_name()
 
         try:
             server_model = await database_sync_to_async(choose_server_for_room)(
@@ -274,6 +278,17 @@ class JitsiModule(BaseModule):
         is_moderator = await self.can_moderate_room()
         logger.info("Jitsi room_config user=%s room=%s jitsi_room=%s moderator=%s domain=%s server=%s", self.consumer.user.pk, self.room.id, room_name, is_moderator, domain, server_model.pk)
 
+        user_email = (
+            (
+                getattr(self.consumer.user, "email", "")
+                or (self.consumer.user.profile or {}).get("email")
+                or ""
+            )
+            if show_publicly
+            else ""
+        )
+        user_avatar = get_safe_avatar_url(self.consumer.user.profile) if show_publicly else ""
+
         has_jwt = bool(server_model.app_id and server_model.app_secret)
         jwt_token = None
         if has_jwt:
@@ -283,14 +298,9 @@ class JitsiModule(BaseModule):
                 room_name=room_name,
                 display_name=display_name,
                 is_moderator=is_moderator,
+                user_email=user_email,
+                user_avatar=user_avatar,
             )
-
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
 
         result = {
             "domain": domain,
@@ -362,6 +372,8 @@ class JitsiModule(BaseModule):
         room_name,
         display_name,
         is_moderator,
+        user_email="",
+        user_avatar="",
     ):
         app_id = server.app_id
         app_secret = server.app_secret
@@ -369,12 +381,6 @@ class JitsiModule(BaseModule):
             raise ConsumerException("jitsi.missing_jwt_config")
 
         now = int(time.time())
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
         payload = {
             "aud": "jitsi",
             "iss": app_id,

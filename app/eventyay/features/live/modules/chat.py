@@ -306,7 +306,7 @@ class ChatModule(BaseModule):
         module_required="chat.native",
     )
     async def join(self, body):
-        if not self.consumer.user.profile.get("display_name"):
+        if self.consumer.user.show_publicly and not self.consumer.user.profile.get("display_name"):
             raise ConsumerException("channel.join.missing_profile")
 
         volatile_config = self.module_config.get("volatile", False)

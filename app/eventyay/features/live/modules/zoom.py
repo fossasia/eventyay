@@ -22,7 +22,7 @@ class ZoomModule(BaseModule):
         module_required="call.zoom",
     )
     async def room_url(self, body):
-        if not self.consumer.user.profile.get("display_name"):
+        if self.consumer.user.show_publicly and not self.consumer.user.profile.get("display_name"):
             raise ConsumerException("bbb.join.missing_profile")
 
         raw_meeting = (self.module_config.get("meeting_number") or "").strip()
@@ -67,7 +67,7 @@ class ZoomModule(BaseModule):
             {
                 "mn": int(meeting_number),
                 "pw": password,
-                "un": self.consumer.user.profile.get("display_name"),
+                "un": self.consumer.user.get_public_display_name(),
                 "ho": bool(False),
                 "ui": str(self.consumer.user.pk),
                 "dc": self.module_config.get("disable_chat", False),

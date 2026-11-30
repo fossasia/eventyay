@@ -371,6 +371,107 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
     user.save(update_fields=["profile"])
 
 
+def build_public_profile_payload(platform_user: User) -> dict:
+    """Build the non-private public profile dict from a platform User."""
+    raw = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    payload = {k: v for k, v in raw.items() if k not in PRIVATE_PROFILE_KEYS}
+    if not payload.get("display_name") and platform_user.fullname:
+        payload["display_name"] = platform_user.fullname
+    if platform_user.has_profile_picture:
+        pic_url = platform_user.get_profile_picture_url()
+        if pic_url:
+            payload["avatar"] = {"url": pic_url}
+    return payload
+
+
+def sync_platform_profile_to_video_users(
+    platform_user: User,
+    video_users=None,
+    *,
+    clear_missing_avatar: bool = False,
+):
+    """Propagate platform user's public profile and visibility to event-scoped Video rows."""
+    if not isinstance(platform_user, User) or not platform_user.email:
+        return
+    src = build_public_profile_payload(platform_user)
+    show_publicly = bool(platform_user.show_publicly)
+
+    if video_users is None:
+        uid = encode_email(platform_user.email)
+        rows = list(
+            User.objects.filter(event__isnull=False, deleted=False).filter(
+                Q(token_id=uid) | Q(token_id=f"{uid}:orga")
+            )
+        )
+    else:
+        rows = list(video_users)
+
+    dirty = []
+    for row in rows:
+        existing = dict(row.profile or {}) if isinstance(row.profile, dict) else {}
+        updated = dict(existing)
+        updated.update(src)
+        if clear_missing_avatar and "avatar" not in src:
+            updated.pop("avatar", None)
+        if updated != existing or bool(row.show_publicly) != show_publicly:
+            row.profile = updated
+            row.show_publicly = show_publicly
+            dirty.append(row)
+
+    if dirty:
+        User.objects.bulk_update(dirty, ["profile", "show_publicly"])
+    # ponytail: Python loop + bulk_update; switch to raw JSONB update if users join >100 events
+
+
+def _resolve_platform_user_for_video_user(video_user: User) -> User | None:
+    if not getattr(video_user, "token_id", None):
+        return None
+    base_uid = video_user.token_id.split(":", 1)[0]
+    raw_profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    email = (raw_profile.get("contact_email") or video_user.email or "").strip()
+    if not email:
+        return None
+    platform_user = User.objects.filter(
+        event__isnull=True, deleted=False, email__iexact=email
+    ).first()
+    if not platform_user or encode_email(platform_user.email) != base_uid:
+        return None
+    return platform_user
+
+
+def sync_video_profile_to_platform_user(
+    video_user: User,
+    *,
+    sync_profile: bool = False,
+    sync_visibility: bool = False,
+):
+    """Propagate a self-service Video profile/visibility update to the platform User and sibling events."""
+    platform_user = _resolve_platform_user_for_video_user(video_user)
+    if not platform_user:
+        return
+    raw_profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+
+    update_fields = []
+    if sync_profile:
+        p = dict(platform_user.profile or {}) if isinstance(platform_user.profile, dict) else {}
+        changed = False
+        for key in ("display_name", "avatar", "greeted"):
+            if key in raw_profile and p.get(key) != raw_profile[key]:
+                p[key] = raw_profile[key]
+                changed = True
+        if changed:
+            platform_user.profile = p
+            update_fields.append("profile")
+
+    if sync_visibility and bool(platform_user.show_publicly) != bool(video_user.show_publicly):
+        platform_user.show_publicly = bool(video_user.show_publicly)
+        update_fields.append("show_publicly")
+
+    if update_fields:
+        platform_user.save(update_fields=update_fields)
+        sync_platform_profile_to_video_users(platform_user)
+
+
 def _latest_paid_ticket_row_for_email(event_id, email):
     """Return the latest paid ticket row for an order email on this event."""
     normalized = (email or "").strip()
@@ -646,6 +747,7 @@ def get_public_users(
         "id",
         "type",
         "profile",
+        "show_publicly",
         "deleted",
         "moderation_state",
         "token_id",
@@ -669,7 +771,10 @@ def get_public_users(
     return [
         dict(
             id=str(u["id"]),
-            profile=public_profile(u["profile"]),
+            profile=public_profile(
+                u["profile"],
+                show_publicly=bool(u["show_publicly"]) or include_admin_info,
+            ),
             pretalx_id=u["pretalx_id"],
             deleted=u["deleted"],
             inactive=(
@@ -749,14 +854,18 @@ def get_user(
 
         user = get_user_by_token_id(event.id, token_id)
         if not user:
+            profile = build_public_profile_payload(with_platform_user) if isinstance(with_platform_user, User) else {}
+            profile.setdefault(
+                'display_name',
+                with_platform_user.fullname or with_platform_user.email.split('@')[0],
+            )
+            profile['contact_email'] = with_platform_user.email
             user = create_user(
                 event_id=event.id,
                 token_id=token_id,
                 traits=token_traits,
-                profile={
-                    'display_name': with_platform_user.fullname or with_platform_user.email.split('@')[0],
-                    'contact_email': with_platform_user.email,
-                },
+                profile=profile,
+                show_publicly=bool(getattr(with_platform_user, 'show_publicly', False)),
             )
             return user
     elif with_token:
@@ -808,6 +917,12 @@ def get_user(
                 user = get_user_by_id(event.id, user.id)
             if token_id:
                 apply_video_jwt_contact_to_profile(user, event.id, token_id)
+            if with_platform_user:
+                sync_platform_profile_to_video_users(with_platform_user, [user])
+            elif token_id:
+                platform_user = _resolve_platform_user_for_video_user(user)
+                if platform_user:
+                    sync_platform_profile_to_video_users(platform_user, [user])
         return user
 
     traits = token_traits if with_token else None
@@ -832,6 +947,9 @@ def get_user(
             traits=traits,
             pretalx_id=with_token.get("pretalx_id") if with_token else None,
         )
+        platform_user = _resolve_platform_user_for_video_user(user)
+        if platform_user:
+            sync_platform_profile_to_video_users(platform_user, [user])
     else:
         user = create_user(
             event_id=event.id,
@@ -851,8 +969,11 @@ def create_user(
     profile=None,
     pretalx_id=None,
     anonymous_invite=None,
+    show_publicly=None,
 ):
     kwargs = {}
+    if show_publicly is not None:
+        kwargs["show_publicly"] = bool(show_publicly)
     if anonymous_invite:
         kwargs.update(
             {
@@ -962,6 +1083,8 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
+        if not is_admin and "profile" in save_fields:
+            sync_video_profile_to_platform_user(user, sync_profile=True)
 
     return (
         user.serialize_public(
@@ -1217,17 +1340,17 @@ def list_users(
     include_admin_info=False,
     include_private=False,
 ) -> object:
-    qs = (
-        User.objects.filter(
-            event_id=event_id,
-            deleted=False,
-            type=User.UserType.PERSON,
-        )
-        .exclude(profile__display_name__isnull=True)
-        .exclude(profile__display_name__exact="")
+    qs = User.objects.filter(
+        event_id=event_id,
+        deleted=False,
+        type=User.UserType.PERSON,
     )
     if not include_private:
-        qs = qs.filter(show_publicly=True)
+        qs = (
+            qs.filter(show_publicly=True)
+            .exclude(profile__display_name__isnull=True)
+            .exclude(profile__display_name__exact="")
+        )
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
     if badge:
@@ -1275,6 +1398,7 @@ def list_users(
         value_fields = (
             "id",
             "profile",
+            "show_publicly",
             "traits",
             "last_login",
             "moderation_state",
@@ -1303,7 +1427,10 @@ def list_users(
                 (
                     dict(
                         id=str(u["id"]),
-                        profile=public_profile(u["profile"]),
+                        profile=public_profile(
+                            u["profile"],
+                            show_publicly=bool(u["show_publicly"]) or include_admin_info,
+                        ),
                         pretalx_id=u["pretalx_id"],
                         inactive=u["last_login"] is None
                         or u["last_login"] < now() - timedelta(hours=36),
@@ -1329,7 +1456,9 @@ def list_users(
                     for u in p.object_list
                 ),
                 key=lambda u: (
-                    u["profile"]["display_name"].lower(),
+                    (u["profile"].get("display_name") or "").lower()
+                    if isinstance(u["profile"], dict)
+                    else "",
                     int(u["inactive"] or 0),
                 ),
             ),

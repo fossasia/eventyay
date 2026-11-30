@@ -46,7 +46,7 @@ class PublicStarredScheduleView(TemplateView):
                 deleted=False,
                 show_publicly=True,
             )
-            .only('id', 'code', 'fullname', 'nick', 'avatar', 'show_publicly', 'deleted')
+            .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
             .first()
         )
         if not user:
@@ -77,7 +77,7 @@ class PublicStarredScheduleView(TemplateView):
     def page_title(self) -> str:
         if not can_view_schedule(self.request.user, self.request.event):
             return _('Starred sessions')
-        display_name = self.public_user.get_display_name()
+        display_name = self.public_user.get_public_display_name()
         if is_email_like(display_name):
             display_name = _('Anonymous (name not shared)')
         return _('%(name)s’s starred sessions') % {'name': display_name}
@@ -92,7 +92,7 @@ class PublicStarredScheduleDataView(View):
                 deleted=False,
                 show_publicly=True,
             )
-            .only('id', 'code', 'show_publicly', 'deleted')
+            .only('id', 'code', 'fullname', 'profile', 'show_publicly', 'deleted')
             .first()
         )
         if not user:
@@ -109,7 +109,7 @@ class PublicStarredScheduleDataView(View):
             return JsonResponse({'name': None, 'favs': favs, 'show_starred_by': False})
 
         user = self.public_user
-        display_name = user.get_display_name() or user.code
+        display_name = user.get_public_display_name() or user.code
         if is_email_like(display_name):
             display_name = None  # don't leak email
         return JsonResponse({'name': display_name, 'favs': favs})

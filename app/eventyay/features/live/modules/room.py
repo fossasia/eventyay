@@ -543,7 +543,7 @@ class RoomModule(BaseModule):
                     "room": str(body["room"]),
                     "context": "januscall",
                     "user": str(self.consumer.user.id),
-                    "display_name": self.consumer.user.profile.get("display_name") or "",
+                    "display_name": self.consumer.user.get_public_display_name(),
                 },
             )
             return

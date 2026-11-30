@@ -71,7 +71,7 @@ class BBBModule(BaseModule):
     @command("call_url")
     async def call_url(self, body):
         service = BBBService(self.consumer.event)
-        if not self.consumer.user.profile.get("display_name"):
+        if self.consumer.user.show_publicly and not self.consumer.user.profile.get("display_name"):
             raise ConsumerException("bbb.join.missing_profile")
         url = await self._get_join_url(
             service.get_join_url_for_call_id(

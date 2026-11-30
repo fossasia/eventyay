@@ -1,0 +1,155 @@
+{% extends 'eventyay_common/base.html' %}
+{% load i18n %}
+{% load bootstrap3 %}
+{% load static %}
+{% block title %}{{ _('Public profile') }}{% endblock %}
+
+{% block custom_header %}
+  <link type='text/css' rel='stylesheet' href="{% static 'vendored/cropperjs/cropper.min.css' %}">
+  <style>
+    .public-profile-form .visibility-option {
+      margin-bottom: 10px;
+      padding: 10px 12px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+    }
+    .public-profile-form .visibility-option label {
+      font-weight: 600;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .public-profile-form .visibility-option p {
+      margin: 0 0 0 20px;
+      color: #555;
+      font-size: 13px;
+    }
+    .public-profile-form .preview-card {
+      padding: 12px 16px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      background: #fafafa;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .public-profile-form .preview-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #6b7280;
+      flex-shrink: 0;
+    }
+    .public-profile-form .preview-anon {
+      display: none;
+    }
+    .public-profile-form:has(input[name='visibility'][value='anonymous']:checked) .preview-public {
+      display: none;
+    }
+    .public-profile-form:has(input[name='visibility'][value='anonymous']:checked) .preview-anon {
+      display: flex;
+    }
+  </style>
+{% endblock %}
+
+{% block nav_top_header %}
+  <a href="{% url 'eventyay_common:account' %}" class='dropdown-toggle'>
+    <span class='fa-stack fa-lg'>
+      <i class='fa fa-circle fa-stack-2x'></i>
+      <i class='fa fa-user fa-stack-1x fa-inverse'></i>
+    </span>
+    <div class='context-indicator'>
+      <span class='context-name'>{{ _('Account') }}</span>
+    </div>
+  </a>
+{% endblock nav_top_header %}
+
+{% block content %}
+  <h1>{{ _('Public profile') }}</h1>
+  <p class='help-block'>
+    {{ _('Manage how your attendee profile appears across events. Event-specific speaker profiles remain separately configurable.') }}
+  </p>
+  <form action='' method='post' enctype='multipart/form-data' class='form-horizontal public-profile-form'>
+    {% csrf_token %}
+    {% bootstrap_form_errors form %}
+    <fieldset>
+      <legend>{{ _('Public profile settings') }}</legend>
+      {% bootstrap_field form.display_name layout='horizontal' %}
+      {% if request.user.get_profile_picture_url %}
+        <div class='form-group'>
+          <div class='col-md-9 col-md-offset-3'>
+            <div class='user-avatar-preview'>
+              <a href='{{ request.user.get_profile_picture_url }}' data-lightbox='{{ request.user.get_profile_picture_url }}'>
+                <img src='{{ request.user.get_profile_picture_url }}' class='user-avatar-preview-image' alt="{{ _('Profile picture') }}" />
+              </a>
+            </div>
+          </div>
+        </div>
+      {% endif %}
+      {% bootstrap_field form.profile_picture layout='horizontal' %}
+      {% if request.user.profile_picture %}
+        {% bootstrap_field form.clear_profile_picture layout='horizontal' %}
+      {% endif %}
+    </fieldset>
+    <fieldset>
+      <legend>{{ _('Profile visibility') }}</legend>
+      <div class='form-group'>
+        <div class='col-md-3 control-label'>{{ _('Profile visibility') }}</div>
+        <div class='col-md-9'>
+          <div class='visibility-option'>
+            <label>
+              <input type='radio' name='visibility' value='public' {% if form.visibility.value == 'public' %}checked{% endif %}>
+              {{ _('Public profile') }}
+            </label>
+            <p>{{ _('Display your public profile information to other participants.') }}</p>
+          </div>
+          <div class='visibility-option'>
+            <label>
+              <input type='radio' name='visibility' value='anonymous' {% if form.visibility.value != 'public' %}checked{% endif %}>
+              {{ _('Anonymous') }}
+            </label>
+            <p>{{ _('Participate without displaying your name, photo or other identifying profile information publicly.') }}</p>
+            <p>{{ _('Event organizers can still identify your account for event administration and moderation purposes.') }}</p>
+          </div>
+          {% for error in form.visibility.errors %}
+            <div class='help-block text-danger'>{{ error }}</div>
+          {% endfor %}
+        </div>
+      </div>
+      <div class='form-group'>
+        <div class='col-md-3 control-label'>{{ _('Public display preview') }}</div>
+        <div class='col-md-9'>
+          <div class='preview-card preview-public'>
+            {% if request.user.get_profile_picture_url %}
+              <img src='{{ request.user.get_profile_picture_url }}' class='preview-avatar' alt='' />
+            {% else %}
+              <span class='preview-avatar' aria-hidden='true'><i class='fa fa-user'></i></span>
+            {% endif %}
+            <div>
+              <strong>{{ form.display_name.value|default:request.user.get_display_name }}</strong>
+              <div class='text-muted'>{{ _('Visible to other participants') }}</div>
+            </div>
+          </div>
+          <div class='preview-card preview-anon'>
+            <span class='preview-avatar' aria-hidden='true'><i class='fa fa-user-secret'></i></span>
+            <div>
+              <strong>{{ _('Anonymous attendee') }}</strong>
+              <div class='text-muted'>{{ _('Profile information hidden') }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+    <div class='form-group submit-group'>
+      <button type='submit' class='btn btn-primary btn-save'>
+        {{ _('Save') }}
+      </button>
+    </div>
+  </form>
+
+  {% include 'eventyay_common/account/includes/cropper_modal.html' %}
+{% endblock content %}

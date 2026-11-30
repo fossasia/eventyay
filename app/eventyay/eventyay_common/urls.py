@@ -172,6 +172,7 @@ urlpatterns = [
     path('sessions/', MySessionsView.as_view(), name='sessions'),
     path('account/', RedirectView.as_view(pattern_name='eventyay_common:account.general'), name='account'),
     path('account/general', account.GeneralSettingsView.as_view(), name='account.general'),
+    path('account/public-profile', account.PublicProfileView.as_view(), name='account.public-profile'),
     path('account/email', EmailAddressManagementView.as_view(), name='account.email'),
     path('account/notifications', account.NotificationSettingsView.as_view(), name='account.notifications'),
     path(
