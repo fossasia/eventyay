@@ -1,7 +1,7 @@
 import json
 import logging
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 
 from django.core.cache import cache
@@ -16,7 +16,16 @@ from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.anonymizer import BaseTicketingAnonymizer
-from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Invoice, Order, User, WaitingListEntry
+from eventyay.base.models import (
+    CartPosition,
+    Event,
+    EventAnonymizationRun,
+    EventDataRetention,
+    Invoice,
+    Order,
+    User,
+    WaitingListEntry,
+)
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.shredder import shred_log_fields
@@ -52,13 +61,27 @@ def is_anonymization_run_stalled(run: EventAnonymizationRun) -> bool:
     )
 
 
-def anonymization_available_from(event: Event):
-    """When ticketing data of ``event`` may be anonymized, or None if the event has no end date."""
+def ticketing_event_end(event: Event):
+    """The latest end of the event and its sub-events, using start times when needed."""
     end = event.date_to or event.date_from
     if event.has_subevents:
         last = event.subevents.aggregate(last=Max(Coalesce('date_to', 'date_from')))['last']
         if last:
             end = max(end, last) if end else last
+    return end
+
+
+def ticketing_retention_dates(event: Event, policy: EventDataRetention) -> tuple[datetime | None, datetime | None]:
+    end = ticketing_event_end(event)
+    if end is None:
+        return None, None
+    base = end + timedelta(days=policy.days)
+    return base, max(base, policy.postponed_until or base)
+
+
+def anonymization_available_from(event: Event):
+    """When ticketing data of ``event`` may be anonymized, or None if the event has no end date."""
+    end = ticketing_event_end(event)
     if end is None:
         return None
     days = GlobalSettingsObject().settings.get('ticketing_retention_manual_min_days', default='14', as_type=int)
@@ -69,6 +92,28 @@ def check_event_end(event: Event) -> None:
     available_from = anonymization_available_from(event)
     if available_from is None or now() < available_from:
         raise ValidationError(_('The waiting period after this event has not ended.'))
+
+
+def lock_event_end(event: Event) -> None:
+    if event.has_subevents:
+        list(event.subevents.select_for_update().values_list('pk', flat=True))
+
+
+def check_automatic_retention_deadline(event: Event) -> None:
+    policy = EventDataRetention.objects.filter(event=event, enabled=True).first()
+    if policy is None:
+        raise ValidationError(_('Automatic ticketing anonymization is no longer enabled.'))
+    due = ticketing_retention_dates(event, policy)[1]
+    if due is None or now() < due:
+        raise ValidationError(_('The automatic ticketing anonymization deadline has not arrived.'))
+
+
+def check_anonymization_deadline(event: Event, run: EventAnonymizationRun) -> None:
+    lock_event_end(event)
+    if run.trigger == EventAnonymizationRun.Trigger.AUTOMATIC:
+        check_automatic_retention_deadline(event)
+    else:
+        check_event_end(event)
 
 
 def clean_cart_meta_info(raw_meta: str | None) -> str | None:
@@ -165,6 +210,8 @@ def process_order_ids(
 ) -> tuple[EventAnonymizationRun, bool]:
     for pk in order_ids:
         with transaction.atomic():
+            locked_event = Event.objects.select_for_update().get(pk=event.pk)
+            check_anonymization_deadline(locked_event, run)
             run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
             if run.status == run.Status.COMPLETED:
                 return run, True
@@ -193,20 +240,40 @@ class AnonymizationTask(EventTask):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         event_id = kwargs.get('event_id') or kwargs.get('event') or args[0]
         with scope(event=event_id):
-            EventAnonymizationRun.objects.filter(event_id=event_id, status=EventAnonymizationRun.Status.RUNNING).update(
-                status=EventAnonymizationRun.Status.FAILED, error=type(exc).__name__, finished=now()
-            )
+            runs = EventAnonymizationRun.objects.filter(event_id=event_id, status=EventAnonymizationRun.Status.RUNNING)
+            if kwargs.get('run_id') is not None:
+                runs = runs.filter(pk=kwargs['run_id'])
+            runs.update(status=EventAnonymizationRun.Status.FAILED, error=type(exc).__name__, finished=now())
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
 @app.task(base=AnonymizationTask, queue='longrunning', acks_late=True, reject_on_worker_lost=True)
-def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
+def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None) -> int | None:
     trigger = EventAnonymizationRun.Trigger(trigger)
     with scope(event=event, organizer=event.organizer):
-        check_event_end(event)
-        run, _created = EventAnonymizationRun.objects.get_or_create(
-            event=event, defaults={'trigger': trigger, 'requested_by_id': user}
-        )
+        if run_id is not None:
+            run = EventAnonymizationRun.objects.filter(event=event, pk=run_id, trigger=trigger).first()
+            if run is None:
+                return None
+            if run.status == run.Status.COMPLETED:
+                return run.pk
+        else:
+            with transaction.atomic():
+                locked_event = Event.objects.select_for_update().get(pk=event.pk)
+                existing_run = EventAnonymizationRun.objects.filter(event=event).first()
+                if existing_run and existing_run.status == existing_run.Status.COMPLETED:
+                    return existing_run.pk
+                if existing_run is not None:
+                    check_anonymization_deadline(locked_event, existing_run)
+                elif trigger == EventAnonymizationRun.Trigger.AUTOMATIC:
+                    lock_event_end(locked_event)
+                    check_automatic_retention_deadline(locked_event)
+                else:
+                    lock_event_end(locked_event)
+                    check_event_end(locked_event)
+                run, _created = EventAnonymizationRun.objects.get_or_create(
+                    event=event, defaults={'trigger': trigger, 'requested_by_id': user}
+                )
         mark_anonymization_run_active(run.pk)
         stop_heartbeat = threading.Event()
 
@@ -241,17 +308,21 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
                 # Orders are created and imported under the event lock, so taking it here means the check below
                 # cannot pass while an order is still being committed.
                 with event.lock(blocking=True, blocking_timeout=30), transaction.atomic():
+                    locked_event = Event.objects.select_for_update().get(pk=event.pk)
+                    check_anonymization_deadline(locked_event, run)
                     run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
                     if run.status == run.Status.COMPLETED:
                         return run.pk
                     if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
                         continue
-                    run.counts.update(anonymize_event_records(event))
+                    run.counts.update(anonymize_event_records(locked_event))
                     run.status = run.Status.COMPLETED
                     run.finished = now()
                     run.error = ''
                     run.save()
-                    event.log_action('eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by)
+                    locked_event.log_action(
+                        'eventyay.event.ticketing_data.anonymized', data=run.counts, user=run.requested_by
+                    )
                     return run.pk
         finally:
             stop_heartbeat.set()
@@ -261,7 +332,7 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None) -> int:
 
 def _queue_recovered_run(event_id: int, run_pk: int, trigger: str, user_id: int | None) -> None:
     try:
-        anonymize_event.apply_async(args=(event_id, trigger, user_id))
+        anonymize_event.apply_async(args=(event_id, trigger, user_id), kwargs={'run_id': run_pk})
     except BrokerOperationalError:
         logger.exception('Could not re-queue stalled anonymization run %s for event %s', run_pk, event_id)
         clear_anonymization_run_active(run_pk)
@@ -292,7 +363,9 @@ def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
     with scopes_disabled():
         candidates = list(
             EventAnonymizationRun.objects.filter(
-                status=EventAnonymizationRun.Status.RUNNING, started__lte=cutoff
+                trigger=EventAnonymizationRun.Trigger.MANUAL,
+                status=EventAnonymizationRun.Status.RUNNING,
+                started__lte=cutoff,
             ).values_list('event_id', 'pk')
         )
     for event_id, run_pk in candidates:

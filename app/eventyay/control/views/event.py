@@ -1389,13 +1389,13 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
                 run.save(update_fields=['status', 'started', 'error', 'finished'])
             mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
             event.log_action('eventyay.event.ticketing_data.anonymization.requested', user=self.request.user)
-            transaction.on_commit(partial(self._queue_run, run.pk, self.request.user.pk))
+            transaction.on_commit(partial(self._queue_run, run.pk, run.trigger, self.request.user.pk))
         return redirect(self.get_success_url())
 
-    def _queue_run(self, run_pk: int, user_pk: int) -> None:
+    def _queue_run(self, run_pk: int, trigger: str, user_pk: int) -> None:
         event = self.request.event
         try:
-            anonymize_event.apply_async(args=(event.pk, EventAnonymizationRun.Trigger.MANUAL, user_pk))
+            anonymize_event.apply_async(args=(event.pk, trigger, user_pk), kwargs={'run_id': run_pk})
             messages.success(self.request, _('The ticketing data of this event is being anonymized.'))
         except BrokerOperationalError:
             logger.exception('Could not queue the anonymization of event %s', event.pk)

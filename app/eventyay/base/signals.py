@@ -904,3 +904,7 @@ def is_legacy_billing_collection_disabled(organizer) -> bool:
         if response is True:
             return True
     return False
+
+
+ticketing_data_restored = django.dispatch.Signal()
+"""Sent with the event and run when encrypted ticketing data is restored."""

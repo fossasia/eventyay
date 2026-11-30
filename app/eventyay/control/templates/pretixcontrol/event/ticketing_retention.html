@@ -1,0 +1,38 @@
+{% extends 'pretixcontrol/event/base.html' %}
+{% load i18n bootstrap3 tz %}
+{% block title %}{% trans 'Data retention' %}{% endblock %}
+{% block content %}
+  <p><a href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans 'Back to the danger zone' %}</a></p>
+  <h1>{% trans 'Data retention' %}</h1>
+  <p><a href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'Anonymize ticketing data now' %}</a></p>
+  {% if policy_locked %}
+    <p>{% trans 'An anonymization run has already started for this event.' %}</p>
+    <p><a href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'View anonymization status' %}</a></p>
+  {% else %}
+    <p>{% trans 'Automatic anonymization removes personal information from orders, tickets and invoices after the event. Tax rules may require you to download and keep complete invoices.' %}</p>
+    <p><a href="{% url 'control:event.orders.invoice_downloads' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'Download invoices' %}</a></p>
+    {% if due %}
+      {% timezone request.event.settings.timezone %}
+        <p>{% blocktrans trimmed with date=due|date:'DATETIME_FORMAT' %}Anonymization is scheduled for {{ date }}.{% endblocktrans %}</p>
+      {% endtimezone %}
+    {% endif %}
+    <form method="post" class="form-horizontal">
+      {% csrf_token %}
+      {% bootstrap_form form layout='horizontal' %}
+      <button class="btn btn-primary" name="action" value="save">{% trans 'Save' %}</button>
+    </form>
+    {% if can_postpone %}
+      <h2 id="postpone">{% trans 'Postpone anonymization' %}</h2>
+      {% if remaining_days != None %}
+        <p>{% blocktrans trimmed count days=remaining_days %}You can postpone by up to {{ days }} more day.{% plural %}You can postpone by up to {{ days }} more days.{% endblocktrans %}</p>
+      {% endif %}
+      <form method="post" class="form-horizontal">
+        {% csrf_token %}
+        {% bootstrap_form postpone_form layout='horizontal' %}
+        <button class="btn btn-default" name="action" value="postpone">{% trans 'Postpone' %}</button>
+      </form>
+    {% elif due %}
+      <p id="postpone">{% trans 'Postponement is unavailable for this schedule.' %}</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}
