@@ -51,7 +51,7 @@ import Hls from 'hls.js'
 import mux from 'mux-embed'
 import config from 'config'
 import theme from 'theme'
-import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS } from 'lib/stage-streams'
+import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS, shouldAutoStartStream } from 'lib/stage-streams'
 import {logOperational} from 'lib/operationalLog'
 
 const RETRY_INTERVAL = 5000
@@ -172,8 +172,7 @@ export default {
 			return this.module.config.alternatives?.length > 0
 		},
 		streamAutoStart() {
-			const currentStream = this.room?.currentStream
-			return (currentStream ? currentStream.config?.autoStart : this.module?.config?.autoStart) !== false
+			return shouldAutoStartStream(this.module?.config, this.room?.currentStream)
 		}
 	},
 	watch: {
@@ -187,7 +186,7 @@ export default {
 				if (newId !== oldId || newUrl !== oldUrl) {
 					if (newStream && newStream.stream_type === STREAM_TYPE_HLS) {
 						this.offline = false
-						const shouldAutoStart = newStream.config?.autoStart !== false
+						const shouldAutoStart = shouldAutoStartStream(this.module?.config, newStream)
 						this.playing = shouldAutoStart
 						this.playbackRequested = shouldAutoStart
 					}

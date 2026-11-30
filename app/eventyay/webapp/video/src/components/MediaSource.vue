@@ -54,6 +54,7 @@ import {
 	STREAM_TYPE_HLS,
 	STREAM_TYPE_VIMEO,
 	STREAM_TYPE_YOUTUBE,
+	shouldAutoStartStream,
 } from 'lib/stage-streams';
 import { getVimeoEmbedUrl, parseVimeoUrl } from 'lib/vimeo';
 import { isRoomVisibleToAttendee } from 'lib/video-providers';
@@ -183,10 +184,7 @@ const module = computed(() => {
 });
 
 function getEffectiveStreamAutoStart() {
-	const currentStream = props.room?.currentStream;
-	const moduleConfig = module.value?.config || {};
-	const streamConfig = currentStream?.config || {};
-	return (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false;
+	return shouldAutoStartStream(module.value?.config, props.room?.currentStream);
 }
 
 const mainPlayerPaused = ref(!getEffectiveStreamAutoStart());
@@ -597,7 +595,7 @@ function getVimeoConfig() {
 	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
 	return {
 		...raw,
-		autoStart: (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
 	};
 }
 
@@ -639,7 +637,7 @@ function getYoutubeConfig() {
 	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
 	return youtubePlaybackConfig({
 		...raw,
-		autoStart: (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
 	});
 }
 
