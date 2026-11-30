@@ -37,6 +37,9 @@ def set_word_limit(event, field, max_length):
         ('<p>half<strong>bold</strong> word</p>', True, 2),
         ('a < b > c', True, 5),
         ('<p></p>', True, 0),
+        ('<title>Talk</title><p>one two</p>', True, 3),
+        ('<p>x <title>y</title> z</p>', True, 3),
+        ('<p>a<title>b</title></p>', True, 2),
         ('one\x85two', False, 2),
     ],
 )

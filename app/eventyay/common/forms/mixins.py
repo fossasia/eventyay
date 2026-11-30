@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 WORD_BREAK_TAGS = frozenset(
     {
         'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
-        'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'tr', 'ul',
+        'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'title', 'tr', 'ul',
     }
 )
 

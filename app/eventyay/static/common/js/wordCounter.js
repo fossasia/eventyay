@@ -12,7 +12,7 @@ const NEAR_LIMIT_RATIO = 0.9
 // Same tag set as WORD_BREAK_TAGS in common/forms/mixins.py.
 const WORD_BREAK_TAGS = new Set([
   'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
-  'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'tr', 'ul',
+  'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'title', 'tr', 'ul',
 ])
 
 // The characters Python's str.split() splits on, which differ slightly from JS \s.
@@ -34,7 +34,9 @@ function visibleText(html) {
       }
     }
   }
-  walk(doc.body)
+  // Walk <head> too: the parser moves elements such as <title> there, and the
+  // server counts their text where it was typed.
+  walk(doc.documentElement)
   return parts.join('')
 }
 
