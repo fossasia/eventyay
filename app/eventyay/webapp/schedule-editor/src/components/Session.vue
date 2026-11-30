@@ -30,16 +30,24 @@
 			p(v-for="warning of warnings") {{ warning.message }}
 	button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
 		i.fa.fa-times(aria-hidden="true")
-	.break-stretch-handle.handle-left(
-		v-if="isBreak && !isDragClone && session.start && canEdit",
-		@pointerdown.stop="onStretchStart('left', $event)",
-		:title="$t('Drag to stretch break')"
-	)
-	.break-stretch-handle.handle-right(
-		v-if="isBreak && !isDragClone && session.start && canEdit",
-		@pointerdown.stop="onStretchStart('right', $event)",
-		:title="$t('Drag to stretch break')"
-	)
+	template(v-if="showStretchHandles")
+		.break-hover-frame(aria-hidden="true")
+		button.break-stretch-handle(
+			v-for="side in STRETCH_SIDES",
+			:key="side",
+			:class="`handle-${side}`",
+			type="button",
+			@pointerdown.stop="onStretchStart(side, $event)",
+			@click.stop,
+			@keydown.left.prevent.stop="onStretchKey(side, -1)",
+			@keydown.right.prevent.stop="onStretchKey(side, 1)",
+			:aria-label="side === 'left' ? $t('Drag left edge to extend break across rooms') : $t('Drag right edge to extend break across rooms')",
+			:title="$t('Drag to stretch break')"
+		)
+			svg.break-corner-arc(v-for="corner in STRETCH_CORNERS", :key="corner", :class="corner", viewBox="0 0 12 12", width="12", height="12", aria-hidden="true")
+				path.arc-outline(:d="CORNER_ARC_PATH")
+				path.arc-fill(:d="CORNER_ARC_PATH")
+			span.break-stretch-indicator(aria-hidden="true")
 </template>
 
 <script lang="ts" setup>
@@ -94,18 +102,28 @@ const props = defineProps<{
   overrideStart?: Moment | null
   allowUnschedule?: boolean
   canEdit?: boolean
+  canStretch?: boolean
+  isStretching?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'startDragging', payload: { session: Session; event: PointerEvent }): void
   (e: 'stretchBreak', payload: { session: Session; event: PointerEvent; direction: 'left' | 'right' }): void
+  (e: 'stretchBreakStep', payload: { session: Session; direction: 'left' | 'right'; delta: -1 | 1 }): void
   (e: 'editSession', payload: Session): void
   (e: 'deleteSession', payload: Session): void
   (e: 'unscheduleSession', payload: Session): void
 }>()
 
+const STRETCH_SIDES = ['left', 'right'] as const
+const STRETCH_CORNERS = ['corner-top', 'corner-bottom'] as const
+const CORNER_ARC_PATH = 'M 2 8.5 L 2 8 A 6 6 0 0 1 8 2 L 8.5 2'
+
 const mode = resolveMode()
 const isBreak = computed(() => resolveSessionKind(mode, props.session) === 'break')
+const showStretchHandles = computed(() =>
+  Boolean(isBreak.value && !props.isDragClone && props.session.start && props.canEdit && props.canStretch)
+)
 const showUnschedule = computed(() => Boolean(props.allowUnschedule && !isBreak.value && !props.isDragClone && props.session.code))
 
 const sessionType = computed<string>(() => {
@@ -151,6 +169,7 @@ const classes = computed(() => {
 
   if (props.isDragged) cls.push('dragging')
   if (props.isDragClone) cls.push('clone')
+  if (props.isStretching) cls.push('is-stretching')
   if (isShortSession.value) cls.push('short-session')
 
   return cls
@@ -223,6 +242,10 @@ function onStretchStart(direction: 'left' | 'right', event: PointerEvent): void 
   if (!event.isPrimary || event.button !== 0) return
   emit('stretchBreak', { session: props.session, event, direction })
 }
+
+function onStretchKey(direction: 'left' | 'right', delta: -1 | 1): void {
+  emit('stretchBreakStep', { session: props.session, direction, delta })
+}
 </script>
 
 <style lang="stylus">
@@ -251,6 +274,17 @@ sessionTextExpand()
 	word-break: break-word
 	text-overflow: clip
 
+stretchHandleActive(borderAlpha)
+	.break-stretch-indicator
+		background-color: #e5e7eb
+		border-color: rgba(0, 0, 0, borderAlpha)
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14)
+	.break-corner-arc
+		.arc-outline
+			stroke: rgba(0, 0, 0, borderAlpha)
+		.arc-fill
+			stroke: #e5e7eb
+
 .c-linear-schedule-session
 	display: flex
 	min-width: 300px
@@ -268,22 +302,117 @@ sessionTextExpand()
 	&.dragging
 		opacity: 0.3
 		cursor: inherit
+	.break-hover-frame
+		position: absolute
+		inset: 0
+		border: 1px solid rgba(0, 0, 0, 0.1)
+		border-radius: 6px
+		pointer-events: none
+		z-index: 9
+		opacity: 0
+		transition: opacity 0.15s ease
 	.break-stretch-handle
 		position: absolute
-		top: 0
-		bottom: 0
+		top: -2px
+		bottom: -2px
 		width: 14px
+		box-sizing: border-box
+		padding: 0
+		margin: 0
+		border: none
+		background: transparent
+		appearance: none
 		cursor: ew-resize
 		touch-action: none
 		z-index: 10
-		background: transparent
+		opacity: 0
+		transition: opacity 0.15s ease
+		&::before
+			content: ''
+			position: absolute
+			inset: -4px
+			cursor: ew-resize
+		.break-stretch-indicator
+			position: absolute
+			top: 50%
+			width: 3.5px
+			height: 14px
+			box-sizing: border-box
+			border-radius: 999px
+			background-color: rgba(248, 250, 252, 0.94)
+			border: 1px solid rgba(0, 0, 0, 0.15)
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06)
+			pointer-events: none
+			transform: translateY(-50%) scaleY(0.85)
+			transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease
+		.break-corner-arc
+			position: absolute
+			width: 12px
+			height: 12px
+			pointer-events: none
+			overflow: visible
+			.arc-outline
+				fill: none
+				stroke: rgba(0, 0, 0, 0.15)
+				stroke-width: 3.4
+				stroke-linecap: round
+				transition: stroke 0.15s ease
+			.arc-fill
+				fill: none
+				stroke: rgba(248, 250, 252, 0.94)
+				stroke-width: 1.8
+				stroke-linecap: round
+				transition: stroke 0.15s ease
 		&.handle-left
-			left: 0
+			left: -2px
+			.break-stretch-indicator
+				left: 0.25px
+			.break-corner-arc.corner-top
+				top: 0
+				left: 0
+			.break-corner-arc.corner-bottom
+				bottom: 0
+				left: 0
+				transform: scaleY(-1)
 		&.handle-right
-			right: 0
+			right: -2px
+			.break-stretch-indicator
+				right: 0.25px
+			.break-corner-arc.corner-top
+				top: 0
+				right: 0
+				transform: scaleX(-1)
+			.break-corner-arc.corner-bottom
+				bottom: 0
+				right: 0
+				transform: scale(-1)
+		&:hover,
+		&:focus-visible
+			stretchHandleActive(0.34)
+			.break-stretch-indicator
+				transform: translateY(-50%) scaleY(1.08)
+		&:focus-visible
+			outline: 2px solid rgba(55, 65, 81, 0.6)
+			outline-offset: 0
+			border-radius: 6px
 	&.isbreak
 		background-color: $clr-grey-200
 		border-radius: 6px
+		&:hover:not(.dragging):not(.clone),
+		&:focus-within:not(.dragging):not(.clone),
+		&.is-stretching
+			overflow: visible
+			.break-hover-frame
+				opacity: 1
+			.break-stretch-handle
+				opacity: 1
+				.break-stretch-indicator
+					transform: translateY(-50%) scaleY(1)
+		&.is-stretching
+			z-index: 50
+			cursor: ew-resize
+			.break-stretch-handle
+				stretchHandleActive(0.38)
 		.time-box
 			background-color: $clr-grey-500
 			.start
@@ -293,6 +422,7 @@ sessionTextExpand()
 		.info
 			justify-content: center
 			align-items: center
+			border-radius: 0 6px 6px 0
 			.title
 				font-size: 20px
 				color: $clr-secondary-text-light
@@ -533,6 +663,8 @@ html.rtl
 		&.isbreak
 			.time-box
 				border-radius: 0 6px 6px 0
+			.info
+				border-radius: 6px 0 0 6px
 		&.istalk
 			.info
 				border-left: 1px solid $clr-dividers-light
@@ -570,9 +702,16 @@ html.rtl
 			right: auto
 			left: 4px
 
+@media (max-width: 767px), (hover: none), (pointer: coarse)
+	.c-linear-schedule-session .break-stretch-handle,
+	.c-linear-schedule-session .break-hover-frame
+		display: none
+
 @media print
 	.c-linear-schedule-session .unschedule-btn,
-	.c-linear-schedule-session .warning-tooltip
+	.c-linear-schedule-session .warning-tooltip,
+	.c-linear-schedule-session .break-stretch-handle,
+	.c-linear-schedule-session .break-hover-frame
 		display: none
 	.c-linear-schedule-session.isbreak
 		border: 2px solid $clr-grey-300

@@ -19,24 +19,27 @@
 				:isDragClone="true",
 				:overrideStart="hoverSlice ? hoverSlice.time : null"
 			)
-		template(v-for="session of visibleSessions", :key="session.id")
+		template(v-for="session of breakGrouping.renderedSessions", :key="session.id")
 			session(
 				v-if="hasValidPosition(session)"
 				:session="session",
 				:canEdit="canEdit",
+				:canStretch="canStretch",
+				:isStretching="Boolean(stretchingBreak && String(stretchingBreak.session.id) === String(session.id))",
 				:warnings="warningsFor(session)",
-				:isDragged="draggedSession && (session.id === draggedSession.id)",
+				:isDragged="draggedSession && (String(session.id) === String(draggedSession.id))",
 				:style="sessionStyles.get(session.id)",
 				:showRoom="false",
 				v-bind="talkSessionBindings",
 				@startDragging="startDragging($event)",
 				@stretchBreak="startStretchingBreak($event)",
-				@editSession="emit('editSession', $event)",
+				@stretchBreakStep="stepStretchingBreak($event)",
+				@editSession="emit('editSession', enrichSessionForAction($event))",
 				@deleteSession="emit('deleteSession', $event)",
 				@assignMembers="emit('assignMembers', $event)",
 				v-on="talkSessionListeners",
 			)
-		.stretch-conflict-indicator(v-if="stretchingBreak && stretchConflicted", :style="stretchConflictIndicatorStyle")
+		.stretch-conflict-indicator(v-for="(conflictStyle, conflictIdx) of stretchConflictIndicatorStyles", :key="conflictIdx", :style="conflictStyle")
 			i.fa.fa-ban(aria-hidden="true")
 		.availability(v-for="availability of visibleAvailabilities", :key="availabilityKey(availability)", :style="availabilityStyles.get(availabilityKey(availability))", :class="availability.active ? ['active'] : []")
 	#hidden-rooms.no-print(v-if="hiddenRooms.length")
@@ -85,7 +88,15 @@ interface SessionDatum {
   state?: string
   track?: { name: string | Record<string, string>; color?: string }
   abstract?: string
-  [key: string]: string | number | boolean | Record<string, string> | Speaker[] | Room | Moment | { name: string | Record<string, string>; color?: string } | undefined
+  groupSessions?: SessionDatum[]
+  [key: string]: string | number | boolean | Record<string, string> | Speaker[] | Room | Moment | { name: string | Record<string, string>; color?: string } | SessionDatum[] | undefined
+}
+
+interface BreakGroup {
+  sessions: SessionDatum[]
+  rooms: Room[]
+  startRoomIndex: number
+  endRoomIndex: number
 }
 
 interface Availability {
@@ -140,6 +151,9 @@ interface DragStartData {
   y: number
   session: SessionDatum
   now: Moment
+  grabRoomOffset: number
+  spanCount: number
+  groupIds: Set<string>
 }
 
 interface DragEventPayload {
@@ -163,6 +177,7 @@ const props = defineProps<{
   timeDensityMinutes: number
   allowOverlap?: boolean
   canEdit?: boolean
+  canStretch?: boolean
   isUnassigning?: boolean
 }>()
 
@@ -195,17 +210,22 @@ const hiddenRooms = ref<Room[]>([])
 const timesliceRefs = ref<HTMLElement[]>([])
 const stretchingBreak = ref<{
   session: SessionDatum
+  spanSessions: SessionDatum[]
+  spanRooms: Room[]
   direction: 'left' | 'right'
-  originRoomId: string | number
+  anchorRoomId: string | number
   pointerId: number
-  isRtl?: boolean
+  isRtl: boolean
+  sourceSignature: string
+  sourceRoomId: string
+  sourceSpanKey: string
 } | null>(null)
 const stretchTargetRoomId = ref<string | number | null>(null)
 
-const stretchOriginRoomIndex = computed(() => {
+const stretchAnchorRoomIndex = computed(() => {
   if (!stretchingBreak.value) return -1
   return visibleRooms.value.findIndex(
-    (r) => String(r.id) === String(stretchingBreak.value?.originRoomId)
+    (r) => String(r.id) === String(stretchingBreak.value?.anchorRoomId)
   )
 })
 
@@ -235,6 +255,13 @@ watch(() => props.draggedSession, (val) => {
   if (!val) {
     hoverSlice.value = null
     cachedGrid = null
+    dragStart.value = null
+  }
+})
+
+watch(() => props.canStretch, (allowed) => {
+  if (!allowed) {
+    cancelStretching()
   }
 })
 
@@ -308,17 +335,36 @@ const sessionsByRoom = computed(() => {
   return map
 })
 
+const areRoomsContiguous = (startRoomIdx: number, endRoomIdx: number): boolean => {
+  for (let i = startRoomIdx; i < endRoomIdx; i++) {
+    const currAllIdx = props.rooms.findIndex((r) => String(r.id) === String(visibleRooms.value[i]?.id))
+    const nextAllIdx = props.rooms.findIndex((r) => String(r.id) === String(visibleRooms.value[i + 1]?.id))
+    if (currAllIdx === -1 || nextAllIdx !== currAllIdx + 1) return false
+  }
+  return true
+}
+
 const hoverSliceLegal = computed(() => {
   if (!hoverSlice.value || !hoverSlice.value.room || !props.draggedSession) return false
   if (props.allowOverlap) return true
   const start = hoverSlice.value.time.valueOf()
   const end = start + props.draggedSession.duration * 60_000
-  const sessionId = String(props.draggedSession.id)
-  const list = sessionsByRoom.value.get(String(hoverSlice.value.room.id))
-  if (!list) return true
-  for (const session of list) {
-    if (String(session.id) === sessionId) continue
-    if (session.start < end && session.end > start) return false
+  const spanCount = dragStart.value?.spanCount ?? 1
+  const grabOffset = dragStart.value?.grabRoomOffset ?? 0
+  const groupIds = dragStart.value?.groupIds ?? new Set([String(props.draggedSession.id)])
+  const startRoomIdx = hoverSlice.value.roomIndex - grabOffset
+  const endRoomIdx = startRoomIdx + spanCount - 1
+  if (startRoomIdx < 0 || endRoomIdx >= visibleRooms.value.length) return false
+  if (spanCount > 1 && !areRoomsContiguous(startRoomIdx, endRoomIdx)) return false
+
+  for (let i = startRoomIdx; i <= endRoomIdx; i++) {
+    const targetRoom = visibleRooms.value[i]
+    const list = sessionsByRoom.value.get(String(targetRoom.id))
+    if (!list) continue
+    for (const session of list) {
+      if (groupIds.has(String(session.id))) continue
+      if (session.start < end && session.end > start) return false
+    }
   }
   return true
 })
@@ -496,44 +542,56 @@ const gridStyle = computed(() => {
   }
 })
 
-const stretchConflicted = computed(() => {
-  if (props.allowOverlap) return false
-  if (!stretchingBreak.value || stretchTargetRoomId.value === null) return false
-  const s = stretchingBreak.value.session
-  if (!s.start || !s.end) return false
-  const startMs = moment(s.start).valueOf()
-  const endMs = moment(s.end).valueOf()
-  const origin = stretchOriginRoomIndex.value
-  const target = stretchTargetRoomIndex.value
-  if (origin === -1 || target === -1) return false
-  const minIdx = Math.min(origin, target)
-  const maxIdx = Math.max(origin, target)
-
+const findSpanConflicts = (
+  startIdx: number,
+  endIdx: number,
+  startMs: number,
+  endMs: number,
+  excludedIds: Set<string>,
+): number[] => {
+  if (props.allowOverlap) return []
+  const minIdx = Math.min(startIdx, endIdx)
+  const maxIdx = Math.max(startIdx, endIdx)
+  const conflicting: number[] = []
   for (let i = minIdx; i <= maxIdx; i++) {
-    if (i === origin) continue
     const room = visibleRooms.value[i]
     if (!room) continue
     const list = sessionsByRoom.value.get(String(room.id))
     if (!list) continue
     const hasConflict = list.some(
-      (item) => String(item.id) !== String(s.id) && item.start < endMs && item.end > startMs
+      (item) => !excludedIds.has(String(item.id)) && item.start < endMs && item.end > startMs
     )
-    if (hasConflict) return true
+    if (hasConflict) conflicting.push(i)
   }
-  return false
+  return conflicting
+}
+
+const stretchConflictIndices = computed<number[]>(() => {
+  if (props.allowOverlap) return []
+  if (!stretchingBreak.value || stretchTargetRoomId.value === null) return []
+  const s = stretchingBreak.value.session
+  if (!s.start || !s.end) return []
+  const anchor = stretchAnchorRoomIndex.value
+  const target = stretchTargetRoomIndex.value
+  if (anchor === -1 || target === -1) return []
+  const spanIds = new Set(stretchingBreak.value.spanSessions.map((item) => String(item.id)))
+  return findSpanConflicts(anchor, target, moment(s.start).valueOf(), moment(s.end).valueOf(), spanIds)
 })
 
-const stretchConflictIndicatorStyle = computed<Record<string, string | number>>(() => {
-  if (!stretchingBreak.value || stretchTargetRoomId.value === null) return {}
+const stretchConflicted = computed(() => stretchConflictIndices.value.length > 0)
+
+const stretchConflictIndicatorStyles = computed<Record<string, string | number>[]>(() => {
+  if (!stretchingBreak.value || !stretchConflictIndices.value.length) return []
   const s = stretchingBreak.value.session
-  if (!s.start || !s.end) return {}
-  const targetIndex = stretchTargetRoomIndex.value
-  if (targetIndex === -1) return {}
-  const targetCol = targetIndex + 2
-  return {
-    'grid-row': gridRowSpan(moment(s.start), moment(s.end)),
-    'grid-column': `${targetCol} / ${targetCol + 1}`,
-  }
+  if (!s.start || !s.end) return []
+  const rowSpan = gridRowSpan(moment(s.start), moment(s.end))
+  return stretchConflictIndices.value.map((roomIdx) => {
+    const col = roomIdx + 2
+    return {
+      'grid-row': rowSpan,
+      'grid-column': `${col} / ${col + 1}`,
+    }
+  })
 })
 
 const gridClasses = computed(() => {
@@ -607,6 +665,120 @@ const visibleSessions = computed(() => {
   return props.sessions.filter(session => !hiddenRooms.value.includes(session.room))
 })
 
+const getRoomIdsForSession = (session: SessionDatum): string => {
+  return typeof session.room === 'object' && session.room !== null ? String(session.room.id) : String(session.room)
+}
+
+const getBreakTitleKey = (title: unknown): string => {
+  if (typeof title === 'string') return JSON.stringify([['en', title]])
+  if (title && typeof title === 'object') {
+    const entries = Object.entries(title as Record<string, unknown>)
+      .filter(([, v]) => v != null && String(v) !== '')
+      .map(([k, v]) => [k, String(v)] as [string, string])
+      .sort(([a], [b]) => a.localeCompare(b))
+    return JSON.stringify(entries)
+  }
+  return ''
+}
+
+const getBreakSignature = (session: SessionDatum): string | null => {
+  if (props.allowOverlap || session.code || !session.room || !session.start || !session.end) {
+    return null
+  }
+  return `${session.start.valueOf()}|${session.end.valueOf()}|${getBreakTitleKey(session.title)}`
+}
+
+const breakGrouping = computed(() => {
+  const groupByLeadId = new Map<string, BreakGroup>()
+  const leadIdByMemberId = new Map<string, string>()
+
+  if (props.allowOverlap) {
+    return {
+      renderedSessions: visibleSessions.value,
+      groupByLeadId,
+      leadIdByMemberId,
+    }
+  }
+
+  const allRoomIndexById = new Map<string, number>()
+  props.rooms.forEach((room, idx) => {
+    allRoomIndexById.set(String(room.id), idx)
+  })
+
+  const breaksByRoomId = new Map<string, SessionDatum[]>()
+  for (const session of visibleSessions.value) {
+    if (!hasValidPosition(session) || getBreakSignature(session) === null) continue
+    const key = getRoomIdsForSession(session)
+    const list = breaksByRoomId.get(key)
+    if (list) list.push(session)
+    else breaksByRoomId.set(key, [session])
+  }
+
+  const consumedIds = new Set<string>()
+  for (let roomIdx = 0; roomIdx < visibleRooms.value.length; roomIdx++) {
+    const room = visibleRooms.value[roomIdx]
+    const roomBreaks = breaksByRoomId.get(String(room.id))
+    if (!roomBreaks) continue
+    for (const session of roomBreaks) {
+      const leadId = String(session.id)
+      if (consumedIds.has(leadId)) continue
+      const sig = getBreakSignature(session)
+      if (!sig) continue
+
+      const groupSessions: SessionDatum[] = [session]
+      const groupRooms: Room[] = [room]
+      let prevAllIdx = allRoomIndexById.get(String(room.id)) ?? -1
+
+      for (let nextIdx = roomIdx + 1; nextIdx < visibleRooms.value.length; nextIdx++) {
+        const nextRoom = visibleRooms.value[nextIdx]
+        const nextAllIdx = allRoomIndexById.get(String(nextRoom.id)) ?? -1
+        if (prevAllIdx === -1 || nextAllIdx !== prevAllIdx + 1) break
+        const nextBreaks = breaksByRoomId.get(String(nextRoom.id))
+        const match = nextBreaks?.find(
+          (candidate) => !consumedIds.has(String(candidate.id)) && getBreakSignature(candidate) === sig
+        )
+        if (!match) break
+        consumedIds.add(String(match.id))
+        groupSessions.push(match)
+        groupRooms.push(nextRoom)
+        prevAllIdx = nextAllIdx
+      }
+
+      consumedIds.add(leadId)
+      const group: BreakGroup = {
+        sessions: groupSessions,
+        rooms: groupRooms,
+        startRoomIndex: roomIdx,
+        endRoomIndex: roomIdx + groupRooms.length - 1,
+      }
+      groupByLeadId.set(leadId, group)
+      for (const member of groupSessions) {
+        leadIdByMemberId.set(String(member.id), leadId)
+      }
+    }
+  }
+
+  const renderedSessions = visibleSessions.value.filter((session) => {
+    const id = String(session.id)
+    return !leadIdByMemberId.has(id) || groupByLeadId.has(id)
+  })
+
+  return {
+    renderedSessions,
+    groupByLeadId,
+    leadIdByMemberId,
+  }
+})
+
+const enrichSessionForAction = (session: SessionDatum): SessionDatum => {
+  const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+  if (!group || group.sessions.length <= 1) return session
+  return {
+    ...session,
+    groupSessions: group.sessions,
+  }
+}
+
 const visibleAvailabilities = computed(() => {
   const result: Availability[] = []
   for (const avail of availabilitySlices.value) {
@@ -631,14 +803,62 @@ const setTimesliceRef = (el: HTMLElement | null) => {
 const startDragging = ({ session, event }: DragEventPayload) => {
   refreshGridOffset()
   dragPointerY = event.clientY
+  const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+  const spanCount = group ? group.rooms.length : 1
+  let grabRoomOffset = 0
+  if (group && spanCount > 1) {
+    const slot = getTimeAndRoomFromPoint(event.clientX, event.clientY)
+    const pointerRoomIdx = slot?.roomIndex ?? cachedGrid?.rooms.find((r) => event.clientX >= r.left && event.clientX < r.right)?.roomIndex
+    if (pointerRoomIdx !== undefined) {
+      grabRoomOffset = Math.max(0, Math.min(spanCount - 1, pointerRoomIdx - group.startRoomIndex))
+    }
+  }
+  const actionSession = enrichSessionForAction(session)
   dragStart.value = {
     x: event.clientX,
     y: event.clientY,
-    session,
+    session: actionSession,
     now: moment(),
+    grabRoomOffset,
+    spanCount,
+    groupIds: new Set((group ? group.sessions : [session]).map((s) => String(s.id))),
   }
-  emit('startDragging', { event, session })
+  emit('startDragging', { event, session: actionSession })
 }
+
+const buildStretchDropPayload = (
+  leadSession: SessionDatum,
+  spanSessions: SessionDatum[],
+  spanRooms: Room[],
+  startIdx: number,
+  endIdx: number,
+  conflicted: boolean,
+) => {
+  if (conflicted) {
+    return {
+      session: leadSession,
+      targetRooms: [] as Room[],
+      removeSessions: [] as SessionDatum[],
+      conflicted: true,
+    }
+  }
+  const minIdx = Math.min(startIdx, endIdx)
+  const maxIdx = Math.max(startIdx, endIdx)
+  const newRooms = visibleRooms.value.slice(minIdx, maxIdx + 1)
+  const oldRoomIds = new Set(spanRooms.map((r) => String(r.id)))
+  const newRoomIds = new Set(newRooms.map((r) => String(r.id)))
+  const targetRooms = newRooms.filter((r) => !oldRoomIds.has(String(r.id)))
+  const removeSessions = spanSessions.filter((s) => !newRoomIds.has(getRoomIdsForSession(s)))
+  return {
+    session: leadSession,
+    targetRooms,
+    removeSessions,
+    conflicted: false,
+  }
+}
+
+const isStretchEnabled = (): boolean =>
+  Boolean(props.canStretch) && !window.matchMedia?.('(hover: none), (pointer: coarse)').matches
 
 const startStretchingBreak = ({
   session,
@@ -649,18 +869,40 @@ const startStretchingBreak = ({
   event: PointerEvent
   direction: 'left' | 'right'
 }) => {
-  const roomId = typeof session.room === 'object' && session.room !== null ? session.room.id : session.room
-  const originRoom = visibleRooms.value.find((r) => String(r.id) === String(roomId))
+  if (!isStretchEnabled()) return
+  const roomId = getRoomIdsForSession(session)
+  const originRoom = visibleRooms.value.find((r) => String(r.id) === roomId)
   if (!originRoom) return
+  const sourceSignature = getBreakSignature(session)
+  if (!sourceSignature) return
+  const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+  const spanRooms = group ? group.rooms : [originRoom]
+  const spanSessions = group ? group.sessions : [session]
+  const firstRoom = spanRooms[0]
+  const lastRoom = spanRooms[spanRooms.length - 1]
+  const rtl = getIsRtl()
+  const anchorFirst = (direction === 'right') !== rtl
+  const anchorRoomId = (anchorFirst ? firstRoom : lastRoom).id
+  const initialTargetRoomId = (anchorFirst ? lastRoom : firstRoom).id
+
   refreshGridOffset()
   stretchingBreak.value = {
-    session,
+    session: {
+      ...session,
+      start: moment(session.start),
+      end: moment(session.end),
+    },
+    spanSessions,
+    spanRooms,
     direction,
-    originRoomId: originRoom.id,
+    anchorRoomId,
     pointerId: event.pointerId,
-    isRtl: getIsRtl(),
+    isRtl: rtl,
+    sourceSignature,
+    sourceRoomId: roomId,
+    sourceSpanKey: spanSessions.map((s) => `${s.id}:${getRoomIdsForSession(s)}`).join('|'),
   }
-  stretchTargetRoomId.value = originRoom.id
+  stretchTargetRoomId.value = initialTargetRoomId
 }
 
 const updateStretchRoom = (clientX: number, clientY: number) => {
@@ -670,23 +912,18 @@ const updateStretchRoom = (clientX: number, clientY: number) => {
     syncCachedGridToScroll()
     const r = cachedGrid.rooms.find((room) => clientX >= room.left && clientX < room.right)
     if (r) {
-      const rtl = stretchingBreak.value.isRtl ?? getIsRtl()
-      const origin = stretchOriginRoomIndex.value
-      if (origin === -1) return
+      const rtl = stretchingBreak.value.isRtl
+      const anchor = stretchAnchorRoomIndex.value
+      if (anchor === -1) return
       const currentTargetIndex = visibleRooms.value.findIndex(
         (room) => String(room.id) === String(r.room.id)
       )
       if (currentTargetIndex === -1) return
 
-      if (stretchingBreak.value.direction === 'left') {
-        const isDisallowed = rtl ? currentTargetIndex < origin : currentTargetIndex > origin
-        stretchTargetRoomId.value = isDisallowed ? stretchingBreak.value.originRoomId : r.room.id
-      } else if (stretchingBreak.value.direction === 'right') {
-        const isDisallowed = rtl ? currentTargetIndex > origin : currentTargetIndex < origin
-        stretchTargetRoomId.value = isDisallowed ? stretchingBreak.value.originRoomId : r.room.id
-      } else {
-        stretchTargetRoomId.value = r.room.id
-      }
+      const disallowPastAnchor = (stretchingBreak.value.direction === 'left') !== rtl
+        ? currentTargetIndex > anchor
+        : currentTargetIndex < anchor
+      stretchTargetRoomId.value = disallowPastAnchor ? stretchingBreak.value.anchorRoomId : r.room.id
     }
   }
 }
@@ -696,35 +933,23 @@ const stopStretching = (event?: PointerEvent) => {
   if (event && event.pointerId !== undefined && event.pointerId !== stretchingBreak.value.pointerId) {
     return
   }
-  const { session } = stretchingBreak.value
-  const originIndex = stretchOriginRoomIndex.value
+  if (!hasValidStretchSource(stretchingBreak.value)) {
+    cancelStretching()
+    return
+  }
+  const { session, spanSessions, spanRooms } = stretchingBreak.value
+  const anchorIndex = stretchAnchorRoomIndex.value
   const targetIndex = stretchTargetRoomIndex.value
   const conflicted = stretchConflicted.value
 
-  const targetRooms: Room[] = []
-  if (
-    originIndex !== -1 &&
-    targetIndex !== -1 &&
-    targetIndex !== originIndex &&
-    !conflicted
-  ) {
-    const minIdx = Math.min(originIndex, targetIndex)
-    const maxIdx = Math.max(originIndex, targetIndex)
-    for (let i = minIdx; i <= maxIdx; i++) {
-      if (i !== originIndex && visibleRooms.value[i]) {
-        targetRooms.push(visibleRooms.value[i])
-      }
+  if (anchorIndex !== -1 && targetIndex !== -1) {
+    const newRooms = visibleRooms.value.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+    const oldRoomIds = new Set(spanRooms.map((r) => String(r.id)))
+    const hasChanged = newRooms.length !== spanRooms.length || newRooms.some((r) => !oldRoomIds.has(String(r.id)))
+    if (hasChanged) {
+      emit('stretchBreakDrop', buildStretchDropPayload(session, spanSessions, spanRooms, anchorIndex, targetIndex, conflicted))
     }
   }
-
-  const hasStretchedToDifferentRoom =
-    originIndex !== -1 && targetIndex !== -1 && targetIndex !== originIndex
-
-  emit('stretchBreakDrop', {
-    session,
-    targetRooms,
-    conflicted: conflicted && hasStretchedToDifferentRoom,
-  })
 
   stretchingBreak.value = null
   stretchTargetRoomId.value = null
@@ -741,56 +966,135 @@ const cancelStretching = (event?: PointerEvent) => {
   cachedGrid = null
 }
 
+const hasValidStretchSource = (current: NonNullable<typeof stretchingBreak.value>): boolean => {
+  const leadId = String(current.session.id)
+  const liveSession = breakGrouping.value.renderedSessions.find((s) => String(s.id) === leadId)
+  if (!liveSession) return false
+  const liveGroup = breakGrouping.value.groupByLeadId.get(leadId)
+  const liveSpan = liveGroup ? liveGroup.sessions : [liveSession]
+  const liveSpanKey = liveSpan.map((s) => `${s.id}:${getRoomIdsForSession(s)}`).join('|')
+  return (
+    getBreakSignature(liveSession) === current.sourceSignature &&
+    getRoomIdsForSession(liveSession) === current.sourceRoomId &&
+    liveSpanKey === current.sourceSpanKey &&
+    stretchAnchorRoomIndex.value !== -1
+  )
+}
+
+watch([breakGrouping, visibleRooms], () => {
+  if (stretchingBreak.value && !hasValidStretchSource(stretchingBreak.value)) {
+    cancelStretching()
+  }
+})
+
+const stepStretchingBreak = ({
+  session,
+  direction,
+  delta,
+}: {
+  session: SessionDatum
+  direction: 'left' | 'right'
+  delta: -1 | 1
+}) => {
+  if (!isStretchEnabled() || !session.start || !session.end) return
+  const roomId = getRoomIdsForSession(session)
+  const originRoom = visibleRooms.value.find((r) => String(r.id) === roomId)
+  if (!originRoom) return
+  const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+  const spanRooms = group ? group.rooms : [originRoom]
+  const spanSessions = group ? group.sessions : [session]
+  const firstIdx = visibleRooms.value.findIndex((r) => String(r.id) === String(spanRooms[0].id))
+  const lastIdx = visibleRooms.value.findIndex((r) => String(r.id) === String(spanRooms[spanRooms.length - 1].id))
+  if (firstIdx === -1 || lastIdx === -1) return
+
+  const rtl = getIsRtl()
+  const idxDelta = rtl ? -delta : delta
+  let newFirst = firstIdx
+  let newLast = lastIdx
+
+  if ((direction === 'left' && !rtl) || (direction === 'right' && rtl)) {
+    newFirst = Math.max(0, Math.min(lastIdx, firstIdx + idxDelta))
+  } else {
+    newLast = Math.max(firstIdx, Math.min(visibleRooms.value.length - 1, lastIdx + idxDelta))
+  }
+  if (newFirst === firstIdx && newLast === lastIdx) return
+
+  const spanIds = new Set(spanSessions.map((s) => String(s.id)))
+  const conflicted = findSpanConflicts(
+    newFirst,
+    newLast,
+    moment(session.start).valueOf(),
+    moment(session.end).valueOf(),
+    spanIds,
+  ).length > 0
+  const payload = buildStretchDropPayload(session, spanSessions, spanRooms, newFirst, newLast, conflicted)
+  if (conflicted || payload.targetRooms.length > 0 || payload.removeSessions.length > 0) {
+    emit('stretchBreakDrop', payload)
+  }
+}
+
 const stopDragging = (event: PointerEvent) => {
   if (stretchingBreak.value) {
     stopStretching(event)
     return
   }
-  if (dragStart.value && props.draggedSession) {
-    const distance = Math.abs(dragStart.value.x - event.clientX) + Math.abs(dragStart.value.y - event.clientY)
-    const timeDiff = moment().diff(dragStart.value.now, 'ms')
-    const session = dragStart.value.session
-    dragStart.value = null
+  const activeDrag = dragStart.value
+  try {
+    if (activeDrag && props.draggedSession) {
+      const distance = Math.abs(activeDrag.x - event.clientX) + Math.abs(activeDrag.y - event.clientY)
+      const timeDiff = moment().diff(activeDrag.now, 'ms')
+      const session = activeDrag.session
 
-    if (distance < 6 && timeDiff < 300) {
-      emit('editSession', session)
-      return
-    }
-  }
-
-  if (!props.draggedSession) return
-  if (pointerRaf !== null) {
-    cancelAnimationFrame(pointerRaf)
-    pointerRaf = null
-  }
-  updateHoverSlice(event)
-  if (!hoverSlice.value || !hoverSliceLegal.value) return
-  const start = hoverSlice.value.time
-  const end = hoverSlice.value.time.clone().add(props.draggedSession.duration, 'm')
-
-  if (!props.draggedSession.id) {
-    // Create a new session object with the correct room format
-    const newSessionData: SessionDatum = {
-      ...props.draggedSession,
-      start: moment(start.format()),
-      end: moment(end.format()),
-      room: { 
-        id: hoverSlice.value.room.id,
-        name: hoverSlice.value.room.name
+      if (distance < 6 && timeDiff < 300) {
+        dragStart.value = null
+        emit('editSession', session)
+        return
       }
     }
-    
-    emit('createSession', { session: newSessionData })
-  } else {
-    emit('rescheduleSession', {
-      session: props.draggedSession,
-      start: start.format(),
-      end: end.format(),
-      room: hoverSlice.value.room,
-    })
+
+    if (!props.draggedSession) return
+    if (pointerRaf !== null) {
+      cancelAnimationFrame(pointerRaf)
+      pointerRaf = null
+    }
+    updateHoverSlice(event)
+    if (!hoverSlice.value || !hoverSliceLegal.value) return
+    const start = hoverSlice.value.time
+    const end = hoverSlice.value.time.clone().add(props.draggedSession.duration, 'm')
+
+    if (!props.draggedSession.id) {
+      // Create a new session object with the correct room format
+      const newSessionData: SessionDatum = {
+        ...props.draggedSession,
+        start: moment(start.format()),
+        end: moment(end.format()),
+        room: { 
+          id: hoverSlice.value.room.id,
+          name: hoverSlice.value.room.name
+        }
+      }
+      
+      emit('createSession', { session: newSessionData })
+    } else {
+      const spanCount = activeDrag?.spanCount ?? 1
+      const grabOffset = activeDrag?.grabRoomOffset ?? 0
+      const startRoomIdx = hoverSlice.value.roomIndex - grabOffset
+      const targetRooms = spanCount > 1
+        ? visibleRooms.value.slice(startRoomIdx, startRoomIdx + spanCount)
+        : [hoverSlice.value.room]
+      emit('rescheduleSession', {
+        session: props.draggedSession,
+        start: start.format(),
+        end: end.format(),
+        room: targetRooms[0] ?? hoverSlice.value.room,
+        rooms: targetRooms,
+      })
+    }
+    cachedGrid = null
+    hoverSlice.value = null
+  } finally {
+    dragStart.value = null
   }
-  cachedGrid = null
-  hoverSlice.value = null
 }
 
 const expandTimeslice = (slice: Timeslice) => {
@@ -940,14 +1244,22 @@ const layoutPreview = (slot: HoverSlice | null) => {
     return
   }
   const end = slot.time.clone().add(slot.duration, 'minutes')
-  let col = slot.roomIndex + 2
+  const spanCount = dragStart.value?.spanCount ?? 1
+  const grabOffset = dragStart.value?.grabRoomOffset ?? 0
+  const maxStart = Math.max(0, visibleRooms.value.length - spanCount)
+  const startRoomIdx = Math.max(0, Math.min(maxStart, slot.roomIndex - grabOffset))
+  let colStart = startRoomIdx + 2
+  let colEnd = colStart + spanCount
   if (props.allowOverlap) {
     const layout = shiftColumnLayout.value.get(slot.room.id)
-    if (layout) col = layout.colStart
+    if (layout) {
+      colStart = layout.colStart
+      colEnd = colStart + 1
+    }
   }
   previewStyle.value = {
     'grid-row': gridRowSpan(slot.time, end),
-    'grid-column': `${col} / ${col + 1}`,
+    'grid-column': `${colStart} / ${colEnd}`,
   }
 }
 
@@ -1085,18 +1397,18 @@ const getRoomHeaderStyle = (room: { id: number | string }, fallbackIndex: number
 
 const sessionStyles = computed(() => {
   const map = new Map<number | string, Record<string, string | number>>()
-  const originIndex = stretchOriginRoomIndex.value
+  const anchorIndex = stretchAnchorRoomIndex.value
   const targetIndex = stretchTargetRoomIndex.value
   const isStretching =
     stretchingBreak.value &&
-    originIndex !== -1 &&
+    anchorIndex !== -1 &&
     targetIndex !== -1
-  const originCol = originIndex + 2
+  const anchorCol = anchorIndex + 2
   const targetCol = targetIndex + 2
-  const colStart = Math.min(originCol, targetCol)
-  const colEnd = Math.max(originCol, targetCol) + 1
+  const stretchColStart = Math.min(anchorCol, targetCol)
+  const stretchColEnd = Math.max(anchorCol, targetCol) + 1
 
-  for (const session of visibleSessions.value) {
+  for (const session of breakGrouping.value.renderedSessions) {
     const base = getSessionStyle(session)
     if (
       isStretching &&
@@ -1104,11 +1416,19 @@ const sessionStyles = computed(() => {
     ) {
       map.set(session.id, {
         ...base,
-        'grid-column': `${colStart} / ${colEnd}`,
+        'grid-column': `${stretchColStart} / ${stretchColEnd}`,
         'z-index': 50,
       })
     } else {
-      map.set(session.id, base)
+      const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+      if (group && group.rooms.length > 1) {
+        map.set(session.id, {
+          ...base,
+          'grid-column': `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`,
+        })
+      } else {
+        map.set(session.id, base)
+      }
     }
   }
   return map
@@ -1313,6 +1633,10 @@ onUnmounted(() => {
 				pointer-events: none
 				box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08)
 				border-radius: 6px
+		&.is-stretching-break
+			cursor: ew-resize
+			.c-linear-schedule-session
+				cursor: ew-resize
 		&.illegal-hover
 			cursor: not-allowed
 			.c-linear-schedule-session
