@@ -887,4 +887,35 @@ class TestShowAcceptedPubliclyEndToEnd:
         assert pending["room"] is None
         assert pending["schedule_pending"] is True
 
+    @pytest.mark.django_db
+    def test_set_state_atomic_updates_wip_slot_before_commit(self, event, client, django_capture_on_commit_callbacks):
+        from eventyay.base.models import Submission, TalkSlot
+
+        with scope(event=event):
+            sub_type = event.submission_types.first()
+            sub = Submission.objects.create(
+                title="Atomic Slot Test Talk",
+                event=event,
+                submission_type=sub_type,
+            )
+            sub.accept()
+            wip_slot = TalkSlot.objects.get(submission=sub, schedule=event.wip_schedule)
+            assert not wip_slot.is_visible
+
+            commit_observed_slot_visible = []
+
+            from django.db import transaction
+
+            def on_commit_check():
+                slot = TalkSlot.objects.get(submission=sub, schedule=event.wip_schedule)
+                commit_observed_slot_visible.append(slot.is_visible)
+
+            # On commit callback registered before confirm must see the slot's updated visibility
+            with django_capture_on_commit_callbacks(execute=True):
+                transaction.on_commit(on_commit_check)
+                sub.confirm()
+
+            assert commit_observed_slot_visible == [True]
+            wip_slot.refresh_from_db()
+            assert wip_slot.is_visible is True
 

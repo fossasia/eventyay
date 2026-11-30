@@ -520,9 +520,10 @@ class Submission(GenerateCode, PretalxModel):
         valid_next_states = SubmissionStates.valid_next_states.get(self.state, [])
 
         if self.state == new_state:
-            self.pending_state = None
-            self.save(update_fields=['state', 'pending_state'])
-            self.update_talk_slots()
+            with transaction.atomic():
+                self.pending_state = None
+                self.save(update_fields=['state', 'pending_state'])
+                self.update_talk_slots()
             return
         if force or new_state in valid_next_states:
             old_state = self.state
@@ -535,8 +536,9 @@ class Submission(GenerateCode, PretalxModel):
             if new_state in SubmissionStates.terminal_states:
                 self.is_featured = False
                 update_fields.append('is_featured')
-            self.save(update_fields=update_fields)
-            self.update_talk_slots()
+            with transaction.atomic():
+                self.save(update_fields=update_fields)
+                self.update_talk_slots()
             submission_state_change.send_robust(
                 self.event,
                 submission=self,
