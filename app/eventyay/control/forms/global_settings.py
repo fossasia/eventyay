@@ -22,28 +22,6 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 
 logger = logging.getLogger(__name__)
 
-PAYPAL_CONNECT_ENDPOINT_CHOICES = (
-    ('live', _('Live')),
-    ('sandbox', _('Sandbox')),
-)
-
-# PayPal Connect settings that the ticketing settings template renders by name.
-PAYPAL_CONNECT_TEMPLATE_FIELDS = frozenset(
-    {
-        'payment_paypal_connect_client_id',
-        'payment_paypal_connect_secret_key',
-        'payment_paypal_connect_endpoint',
-    }
-)
-
-
-def paypal_connect_endpoint_choice(value: str | None) -> str:
-    """Map stored PayPal endpoint values (including legacy URLs) to live/sandbox."""
-    raw = (value or 'live').strip().lower()
-    if raw in {'sandbox', 'test'} or 'sandbox' in raw:
-        return 'sandbox'
-    return 'live'
-
 
 class GlobalSettingsForm(SettingsForm):
     auto_fields = [
@@ -801,9 +779,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
         parts = [part.strip() for part in self.cleaned_data['ticketing_retention_periods'].split(',')]
         field = forms.IntegerField(min_value=1)
         return sorted({field.clean(part) for part in parts})
-
-    def clean_payment_paypal_connect_endpoint(self):
-        return paypal_connect_endpoint_choice(self.cleaned_data.get('payment_paypal_connect_endpoint'))
 
 
 class SSOConfigForm(SettingsForm):

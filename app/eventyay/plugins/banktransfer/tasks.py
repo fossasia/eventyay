@@ -74,7 +74,7 @@ def cancel_old_payments(order):
     ):
         try:
             with transaction.atomic():
-                p.payment_provider.cancel_payment(p)
+                p.cancel()
                 order.log_action(
                     'eventyay.event.order.payment.canceled',
                     {

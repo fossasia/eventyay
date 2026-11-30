@@ -540,7 +540,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 ):
                     try:
                         with transaction.atomic():
-                            p.payment_provider.cancel_payment(p)
+                            p.cancel()
                             order.log_action(
                                 'eventyay.event.order.payment.canceled',
                                 {
@@ -1702,7 +1702,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
         try:
             with transaction.atomic():
-                payment.payment_provider.cancel_payment(payment)
+                payment.cancel()
                 payment.order.log_action(
                     'eventyay.event.order.payment.canceled',
                     {

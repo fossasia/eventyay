@@ -64,7 +64,7 @@
                 {% for group_key, group_label, field_names in form.field_groups %}
                     {% if group_key == "payment-gateways" %}
                         {% for field_name in field_names %}
-                            {% if not "payment_stripe_connect_" in field_name and not "payment_paypal_connect_" in field_name %}
+                            {% if not "payment_stripe_connect_" in field_name %}
                                 {% with form|getitem:field_name as field %}
                                     {% bootstrap_field field layout='control' %}
                                 {% endwith %}

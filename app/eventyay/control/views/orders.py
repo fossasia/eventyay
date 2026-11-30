@@ -886,7 +886,7 @@ class OrderPaymentCancel(OrderView):
         ):
             try:
                 with transaction.atomic():
-                    self.payment.payment_provider.cancel_payment(self.payment)
+                    self.payment.cancel()
                     self.order.log_action(
                         'eventyay.event.order.payment.canceled',
                         {
@@ -1547,7 +1547,7 @@ class OrderTransition(OrderView):
                 ):
                     try:
                         with transaction.atomic():
-                            p.payment_provider.cancel_payment(p)
+                            p.cancel()
                             self.order.log_action(
                                 'eventyay.event.order.payment.canceled',
                                 {
