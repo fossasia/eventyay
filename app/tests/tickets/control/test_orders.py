@@ -2864,9 +2864,12 @@ def test_refund_propose_higher_payment(client, env):
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_refund_amount_does_not_match_or_invalid(client, env):
     with scopes_disabled():
         p = env[2].payments.last()
+        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
+        p.save()
         p.confirm()
     client.login(email='dummy@dummy.dummy', password='dummy')
     resp = client.post(
@@ -2913,7 +2916,7 @@ def test_refund_amount_does_not_match_or_invalid(client, env):
         follow=True,
     )
     assert b'alert-danger' in resp.content
-    assert b'do not match the' in resp.content
+    assert b'invalid number' in resp.content
     resp = client.post(
         '/control/event/dummy/dummy/orders/FOO/refund',
         {
@@ -3232,6 +3235,7 @@ def test_approve_cancellation_request(client, env):
     doc = BeautifulSoup(response.content.decode(), 'lxml')
     assert doc.select('input[name=refund-new-giftcard]')[0]['value'] == '10.00'
     assert not env[2].cancellation_requests.exists()
+
 
 
 @pytest.mark.django_db
