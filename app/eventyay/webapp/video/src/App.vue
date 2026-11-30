@@ -31,7 +31,7 @@
 			media-source(v-if="call", ref="channelCallSource", :call="call", :background="call.channel !== $route.params.channelId", :key="call.id", @close="$store.dispatch('chat/leaveCall')")
 			#media-source-iframes
 			notifications(:hasBackgroundMedia="isStreamInBackground")
-			.disconnected-warning(v-if="!connected && !dismissedDisconnectedWarning")
+			.disconnected-warning(v-if="showDisconnectedWarning && !dismissedDisconnectedWarning")
 				.warning-content
 					.mdi.mdi-sync.mdi-spin.warning-icon
 					.warning-text
@@ -47,8 +47,8 @@
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 	.connecting(v-else-if="!currentFatalError", :class="{'is-organizer': isAdminRoute || isOrganizerArea}")
 		bunt-progress-circular(size="huge")
-		.details(v-if="socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
-		.details(v-if="socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
+		.details(v-if="showDisconnectedWarning && socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
+		.details(v-if="showDisconnectedWarning && socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
 </template>
 <script>
@@ -64,6 +64,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { createConnectionWarning } from 'lib/connectionWarning'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -153,6 +154,7 @@ export default {
 			shareStarredSessions: !!window.eventyay?.showPublicly,
 			greetingDismissed: false,
 			dismissedDisconnectedWarning: false,
+			showDisconnectedWarning: false,
 		}
 	},
 	computed: {
@@ -318,12 +320,17 @@ export default {
 	},
 	created() {
 		this.previousRouteName = this.$route?.name ?? null
+		this.connectionWarning = createConnectionWarning(show => {
+			this.showDisconnectedWarning = show
+		})
+		this.connectionWarning.update(this.connected)
 	},
 	watch: {
 		connected(val) {
 			if (val) {
 				this.dismissedDisconnectedWarning = false
 			}
+			this.connectionWarning.update(val)
 		},
 		'$route': {
 			handler(to, from) {
@@ -367,6 +374,7 @@ export default {
 		window.addEventListener('keydown', this.onKeydown, true)
 	},
 	beforeUnmount() {
+		this.connectionWarning.cancel()
 		window.removeEventListener('resize', this.onResize)
 		window.removeEventListener('focus', this.onFocus)
 		window.removeEventListener('pointerdown', this.onGlobalPointerDown, true)
