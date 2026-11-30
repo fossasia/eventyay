@@ -113,6 +113,12 @@ Steps:
 
    docker compose up -d --build
 
+Run migrations:
+
+.. code-block:: bash
+
+   docker exec -ti eventyay-next-web python manage.py migrate
+
 Create an admin user:
 
 .. code-block:: bash
