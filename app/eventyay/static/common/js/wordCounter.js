@@ -1,29 +1,46 @@
 /**
  * Live word counter for CfP fields that have a word limit.
  *
- * RequestRequire (common/forms/mixins.py) marks those fields with
- * data-word-counter-* attributes. The count follows the same rule as
- * RequestRequire.count_words, so the number shown here is the number the
- * server validates.
+ * common/forms/mixins.py marks those fields with data-word-counter-*
+ * attributes. Words are counted like count_words() there, so the number
+ * shown here is the number the server validates.
  */
 
 const SELECTOR = '[data-word-counter-text]'
 const NEAR_LIMIT_RATIO = 0.9
 
-const entityDecoder = document.createElement('textarea')
+// Same tag set as WORD_BREAK_TAGS in common/forms/mixins.py.
+const WORD_BREAK_TAGS = new Set([
+  'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+  'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'tr', 'ul',
+])
 
-/**
- * @param {string} value
- * @param {boolean} isHtml whether value is Tiptap HTML rather than plain text
- * @returns {number}
- */
-function countWords(value, isHtml) {
-  let text = value || ''
-  if (isHtml) {
-    entityDecoder.innerHTML = text.replace(/<[^>]*>/g, ' ')
-    text = entityDecoder.value
+// The characters Python's str.split() splits on, which differ slightly from JS \s.
+const WHITESPACE_RE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/
+
+function visibleText(html) {
+  // DOMParser builds an inert document: no scripts run and nothing is fetched.
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const parts = []
+  const walk = (node) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        parts.push(child.data)
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const breaksWords = WORD_BREAK_TAGS.has(child.localName)
+        if (breaksWords) parts.push(' ')
+        walk(child)
+        if (breaksWords) parts.push(' ')
+      }
+    }
   }
-  return text.split(/\s+/).filter(Boolean).length
+  walk(doc.body)
+  return parts.join('')
+}
+
+function countWords(value, isHtml) {
+  const text = isHtml ? visibleText(value || '') : value || ''
+  return text.split(WHITESPACE_RE).filter(Boolean).length
 }
 
 function render(field, counter) {
@@ -35,13 +52,23 @@ function render(field, counter) {
 }
 
 function bindEditor(field, update) {
-  const editor = field.__eventyayTiptapEditor
-  if (editor) {
+  const bind = () => {
+    const editor = field.__eventyayTiptapEditor
+    if (!editor) return
     editor.on('update', update)
+    update()
+  }
+  if (field.__eventyayTiptapEditor) {
+    bind()
     return
   }
-  // The editor bundle is lazy-loaded and may mount after this module runs.
-  window.addEventListener('eventyay:tiptap-ready', () => bindEditor(field, update), { once: true })
+  // The editor bundle is lazy-loaded. mountEditor() sets data-tiptap-mounted and
+  // creates the editor in the same task, so the editor exists when this fires.
+  const observer = new MutationObserver(() => {
+    observer.disconnect()
+    bind()
+  })
+  observer.observe(field, { attributes: true, attributeFilter: ['data-tiptap-mounted'] })
 }
 
 function attach(field) {
