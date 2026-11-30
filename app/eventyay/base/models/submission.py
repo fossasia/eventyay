@@ -1359,7 +1359,7 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
             # Public coming-soon pages read unscheduled accepted sessions.
             # A state change also drops a session that just left an accepted state.
             update_fields = kwargs.get('update_fields')
-            state_changed = update_fields is not None and 'state' in update_fields
+            state_changed = update_fields is None or 'state' in update_fields
             should_bump = instance.state in SubmissionStates.accepted_states or state_changed
     if should_bump:
         bump_schedule_cache_version_on_commit(event_id)

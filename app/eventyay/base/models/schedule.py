@@ -242,9 +242,10 @@ def compact_index_payload(schedule, compact_index, view_tz_name, show_content_lo
     rooms = event.rooms.filter(pk__in=compact_index['room_ids'], deleted=False, is_unscheduled=False)
     tracks = event.tracks.filter(pk__in=compact_index['track_ids'])
     locales = list(event.content_locales if show_content_locale else [])
-    for locale in compact_index['locales']:
-        if locale not in locales:
-            locales.append(locale)
+    if show_content_locale:
+        for locale in compact_index['locales']:
+            if locale not in locales:
+                locales.append(locale)
     return {
         'talks': [],
         'speakers': [],
@@ -1128,7 +1129,7 @@ class Schedule(PretalxModel):
                 if st_name and str(st_name) not in seen_types:
                     seen_types.add(str(st_name))
                     compact_index['session_types'].append(st_name)
-                if locale and locale not in seen_locales:
+                if show_content_locale and locale and locale not in seen_locales:
                     seen_locales.add(locale)
                     compact_index['locales'].append(locale)
 

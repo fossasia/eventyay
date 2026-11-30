@@ -581,6 +581,7 @@ export default {
 		scheduleCoverageComplete () {
 			if (!this.schedule?.compact) return true
 			if (this.schedule.view_timezone !== this.currentTimezone) return false
+			if (!this.schedule.days?.length) return true
 			const targetDay = this.selectedDay || this.currentDay
 			const days = this.scheduleNeedsEveryDay ? this.schedule.days : [targetDay]
 			return !!days?.length && days.every(day => this.loadedScheduleDays[day]

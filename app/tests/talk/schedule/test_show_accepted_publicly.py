@@ -302,6 +302,36 @@ class TestShowAcceptedPubliclyVisibility:
             assert pending_sub.code not in codes_other
 
     @pytest.mark.django_db
+    def test_build_data_compact_locales_hidden_when_feature_disabled(self, event, user):
+        with scope(event=event):
+            sub_type = SubmissionType.objects.create(event=event, name="Talk")
+            sub = Submission.objects.create(
+                title="Pending French Talk",
+                event=event,
+                submission_type=sub_type,
+                abstract="Abstract",
+                content_locale="fr",
+            )
+            sub.speakers.add(user)
+            sub.accept()
+
+            event.feature_flags["show_accepted_publicly"] = True
+            event.save()
+            event.cfp.fields = dict(event.cfp.fields)
+            event.cfp.fields["content_locale"] = {"visibility": "required", "public": False}
+            event.cfp.save()
+
+            schedule = event.wip_schedule
+            index_data = schedule.build_data(compact=True, index_only=True, respect_public_visibility=True)
+            assert "fr" not in index_data["content_locales"]
+            assert len(index_data["content_locales"]) == 0
+
+            event.cfp.fields["content_locale"] = {"visibility": "required", "public": True}
+            event.cfp.save()
+            index_data = schedule.build_data(compact=True, index_only=True, respect_public_visibility=True)
+            assert "fr" in index_data["content_locales"]
+
+    @pytest.mark.django_db
     def test_filter_updated_includes_newly_accepted_submission(self, event, user):
         with scope(event=event):
             sub_type = SubmissionType.objects.create(event=event, name="Talk")

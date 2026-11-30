@@ -962,9 +962,7 @@ def build_schedule_json(
     language = get_language() or ''
     cache_public_wip = respect_public_visibility and not schedule.version
     if schedule.version or cache_public_wip:
-        version_part = ''
-        if cache_public_wip:
-            version_part = f':ver={get_schedule_cache_version(schedule.event_id)}'
+        version_part = f':ver={get_schedule_cache_version(schedule.event_id)}'
         cache_key = (
             f'eagenda:schedule:{schedule.pk}:{int(featured)}:{settings_part}:'
             f'compact={int(compact)}:text={int(include_text)}:'
