@@ -780,7 +780,7 @@ class Order(LockModel, LoggedModel):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
-            if p.payment_provider:
+            if p.payment_provider and self.event.allows_refund(p.provider, original=True):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')

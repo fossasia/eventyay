@@ -109,6 +109,7 @@
                             </td>
                         </tr>
                     {% endfor %}
+                    {% if allow_manual %}
                     <tr>
                         <td><strong>{% trans "Transfer to other order" %}</strong></td>
                         <td>
@@ -125,6 +126,8 @@
                             </div>
                         </td>
                     </tr>
+                    {% endif %}
+                    {% if allow_giftcard %}
                     <tr>
                         <td>
                             <strong>{% trans "Create a new gift card" %}</strong>
@@ -150,6 +153,8 @@
                             </div>
                         </td>
                     </tr>
+                    {% endif %}
+                    {% if allow_manual %}
                     <tr>
                         <td><strong>{% trans "Manual refund" %}</strong></td>
                         <td>
@@ -178,12 +183,20 @@
                             </div>
                         </td>
                     </tr>
+                    {% endif %}
                     </tbody>
                 </table>
             </div>
         </fieldset>
         <p>&nbsp;</p>
 
+        <p><strong>{% trans "Refund amount" %}</strong> {{ refund_amount|money:request.event.currency }}</p>
+        <input type="hidden" name="refund_revision" value="{{ refund_revision }}">
+        <label for="refund-internal-note">{% trans "Internal refund note" %}</label>
+        <textarea class="form-control" name="internal_note" id="refund-internal-note"></textarea>
+        {% if order.email %}
+            <label><input type="checkbox" name="notify_attendee"> {% trans "Email the attendee a refund status update" %}</label>
+        {% endif %}
         <input type="hidden" name="start-action" value="{{ start_form.cleaned_data.action }}">
         <input type="hidden" name="start-mode" value="{{ start_form.cleaned_data.mode }}">
         <input type="hidden" name="start-partial_amount" value="{{ partial_amount }}">

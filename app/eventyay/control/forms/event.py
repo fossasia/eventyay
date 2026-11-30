@@ -1084,6 +1084,14 @@ class CancelSettingsForm(SettingsForm):
 
 
 class PaymentSettingsForm(SettingsForm):
+    refund_original_method = forms.BooleanField(label=_('Enable refunds through the original payment method'), required=False)
+    refund_specific_methods = forms.BooleanField(label=_('Enable refunds through specific payment methods'), required=False)
+    refund_methods = forms.MultipleChoiceField(
+        label=_('Permitted methods'), required=False, widget=forms.CheckboxSelectMultiple,
+        choices=[('stripe', _('Stripe')), ('giftcard', _('Gift card')), ('manual', _('Manual refund'))],
+        help_text=_('Stripe can refund only the original Stripe payment.'),
+    )
+
     auto_fields = [
         'payment_term_mode',
         'payment_term_days',

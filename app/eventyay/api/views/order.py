@@ -1616,6 +1616,8 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            if not payment.payment_provider or not payment.order.event.allows_refund(payment.provider, original=True):
+                return Response({'detail': 'Refund method unavailable.'}, status=status.HTTP_400_BAD_REQUEST)
             full_refund_possible = payment.payment_provider.payment_refund_supported(payment)
             partial_refund_possible = payment.payment_provider.payment_partial_refund_supported(payment)
             available_amount = payment.amount - payment.refunded_amount

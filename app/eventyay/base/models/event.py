@@ -2094,6 +2094,17 @@ class Event(
             if has_channel:
                 Channel.objects.create(room=r, event=self)
 
+    def allows_refund(self, provider: str, *, original: bool = False) -> bool:
+        if original and self.settings.refund_original_method:
+            return True
+        if not self.settings.refund_specific_methods:
+            return False
+        if provider == 'stripe' or provider.startswith('stripe_'):
+            return original and 'stripe' in self.settings.refund_methods
+        if provider in ('banktransfer', 'offsetting', 'manual'):
+            return 'manual' in self.settings.refund_methods
+        return provider == 'giftcard' and 'giftcard' in self.settings.refund_methods
+
     def get_payment_providers(self, cached=False) -> dict:
         """
         Returns a dictionary of initialized payment providers mapped by their identifiers.

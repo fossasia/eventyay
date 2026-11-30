@@ -1178,7 +1178,9 @@ class OrderRefundView(OrderView):
             full_refund = self.start_form.cleaned_data.get('partial_amount')
         full_refund = round_decimal(full_refund, self.request.event.currency)
 
-        if self.request.GET.get('giftcard', 'false') == 'true':
+        allow_giftcard = self.order.event.allows_refund('giftcard')
+        allow_manual = self.order.event.allows_refund('manual')
+        if self.request.GET.get('giftcard', 'false') == 'true' and allow_giftcard:
             proposals = {None: full_refund}
             giftcard_proposal = full_refund
         else:
@@ -1188,7 +1190,12 @@ class OrderRefundView(OrderView):
         for p in payments:
             p.propose_refund = proposals.get(p, 0)
 
+        payments = [p for p in payments if self.order.event.allows_refund(p.provider, original=True)]
+        revision = self.order.refunds.count()
         if 'perform' in self.request.POST:
+            if self.request.POST.get('refund_revision') != str(revision):
+                messages.error(self.request, _('The refund history changed. Review the current balance before continuing.'))
+                return self._redirect_back()
             refund_selected = Decimal('0.00')
             refunds = []
             completed_giftcard = None
@@ -1282,7 +1289,12 @@ class OrderRefundView(OrderView):
                             )
                         )
 
+            if (giftcard_value and not allow_giftcard) or ((manual_value or offsetting_value) and not allow_manual):
+                messages.error(self.request, _('This refund method is disabled in the event payment settings.'))
+                is_valid = False
             for identifier, prov in self.request.event.get_payment_providers().items():
+                if not self.order.event.allows_refund(identifier):
+                    continue
                 prof_value = self.request.POST.get(f'newrefund-{identifier}', '0') or '0'
                 prof_value = formats.sanitize_separators(prof_value)
                 try:
@@ -1418,6 +1430,20 @@ class OrderRefundView(OrderView):
                         any_success = True
 
                 if any_success:
+                    note = self.request.POST.get('internal_note', '').strip()
+                    if note:
+                        self.order.log_action('eventyay.event.order.refund.note', {'note': note}, user=self.request.user)
+                    if self.request.POST.get('notify_attendee') and self.order.email:
+                        with language(self.order.locale, self.order.event.settings.region):
+                            summary = '\n'.join(
+                                f'{money_filter(r.amount, self.order.event.currency)} — {r.get_state_display()}'
+                                for r in refunds
+                            )
+                            transaction.on_commit(partial(
+                                self.order.send_mail, gettext('Refund update for your order'),
+                                LazyI18nString(gettext('Your refund status:') + '\n' + summary),
+                                context={}, user=self.request.user,
+                            ), robust=True)
                     if self.start_form.cleaned_data.get('action') == 'mark_refunded':
                         mark_order_refunded(self.order, user=self.request.user)
                     elif self.start_form.cleaned_data.get('action') == 'mark_pending':
@@ -1474,6 +1500,8 @@ class OrderRefundView(OrderView):
 
         new_refunds = []
         for identifier, prov in self.request.event.get_payment_providers().items():
+            if not self.order.event.allows_refund(identifier):
+                continue
             form = prov.new_refund_control_form_render(self.request, self.order)
             if form:
                 new_refunds.append((prov, form))
@@ -1488,6 +1516,10 @@ class OrderRefundView(OrderView):
             {
                 'payments': payments,
                 'new_refunds': new_refunds,
+                'allow_manual': allow_manual,
+                'allow_giftcard': allow_giftcard,
+                'refund_revision': revision,
+                'refund_amount': full_refund,
                 'remainder': to_refund,
                 'order': self.order,
                 'comment': comment,
@@ -1501,7 +1533,9 @@ class OrderRefundView(OrderView):
             },
         )
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
+        self.order = get_object_or_404(self.request.event.orders.select_for_update(), code=self.kwargs['code'].upper())
         if self.start_form.is_valid():
             return self.choose_form()
         return self.get(*args, **kwargs)

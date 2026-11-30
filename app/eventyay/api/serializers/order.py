@@ -1772,6 +1772,9 @@ class OrderRefundCreateSerializer(I18nAwareModelSerializer):
         else:
             p = None
 
+        provider = validated_data['provider']
+        if not self.context['order'].event.allows_refund(provider, original=bool(p and p.provider == provider)):
+            raise ValidationError({'provider': 'Refund method unavailable.'})
         order = OrderRefund(order=self.context['order'], payment=p, **validated_data)
         order.save()
         return order

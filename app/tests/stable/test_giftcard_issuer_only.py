@@ -165,7 +165,7 @@ def test_manual_gift_card_refund_allocation(organizer_client, paid_order, alloca
     response = organizer_client.post(
         f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund',
         {'start-mode': 'partial', 'start-partial_amount': '5.00', 'start-action': 'do_nothing',
-         'perform': 'on', 'refund-new-giftcard': allocated},
+         'perform': 'on', 'refund_revision': '0', 'refund-new-giftcard': allocated},
     )
     assert response.status_code in (200, 302)
     if expected:
@@ -261,3 +261,31 @@ def test_failed_gift_card_refund_leaves_no_orphaned_card(organizer_client, paid_
     refund = paid_order.refunds.get()
     assert refund.state == refund.REFUND_STATE_FAILED
     assert refund.info_data == {}
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_organizer_refund_policy_and_repeated_submission(organizer_client, paid_order):
+    event = paid_order.event
+    event.settings.refund_original_method = False
+    event.settings.refund_methods = ['manual']
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    data = {'start-mode': 'partial', 'start-partial_amount': '3.00', 'start-action': 'do_nothing'}
+    preview = organizer_client.post(url, data)
+    assert preview.status_code == 200
+    assert b'name="refund-manual"' in preview.content
+    assert b'name="refund-new-giftcard"' not in preview.content
+    assert preview.context['refund_amount'] == 3
+    perform = {**data, 'perform': 'on', 'refund_revision': '0'}
+    organizer_client.post(url, {**perform, 'refund-new-giftcard': '3'})
+    assert not paid_order.refunds.exists()
+    manual = {**perform, 'refund-manual': '3', 'internal_note': 'Finance will transfer on Friday'}
+    organizer_client.post(url, manual)
+    organizer_client.post(url, manual)
+    refund = paid_order.refunds.get()
+    assert refund.provider == 'manual'
+    assert refund.amount == 3
+    assert refund.state == 'created'
+    assert paid_order.payment_refund_sum == 7
+    assert paid_order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
+>>>>>>> 04d7d60915 (Configure organizer refund methods and guard repeated submissions)

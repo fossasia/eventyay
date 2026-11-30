@@ -542,6 +542,9 @@ DEFAULT_SETTINGS = {
             ),
         ),
     },
+    'refund_original_method': {'default': 'True', 'type': bool},
+    'refund_specific_methods': {'default': 'True', 'type': bool},
+    'refund_methods': {'default': ['stripe', 'giftcard', 'manual'], 'type': list},
     'payment_explanation': {
         'default': '',
         'type': LazyI18nString,
