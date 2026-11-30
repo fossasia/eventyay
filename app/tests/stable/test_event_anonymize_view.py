@@ -138,7 +138,7 @@ def test_valid_request_starts_the_run_after_commit(
         action_type='eventyay.event.ticketing_data.anonymization.requested', user=owner
     ).exists()
     html = client.get(url(ended_event)).content.decode()
-    assert 'Anonymization is in progress' in html
+    assert 'Anonymization is in progress. Your data is being deleted.' in html
     assert 'are still waiting' not in html
 
 
@@ -214,7 +214,7 @@ def test_end_to_end_anonymizes_orders(client, owner, ended_event, django_capture
         assert order.is_anonymized and order.email.endswith('@eventyay.invalid')
         assert EventAnonymizationRun.objects.get(event=ended_event).status == 'completed'
     html = client.get(url(ended_event)).content.decode()
-    assert 'Your ticketing data is being anonymized and deleted.' in html
+    assert 'Anonymization is in progress. Your data is being deleted.' in html
     assert 'was anonymized on' not in html
 
 
@@ -604,7 +604,7 @@ def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_e
     client.force_login(owner)
     settings_url = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
     html = client.get(settings_url).content.decode()
-    assert "ticketing data is being anonymized and deleted." in html
+    assert 'Anonymization is in progress. Your data is being deleted.' in html
     assert 'was anonymized on' not in html
     assert 'View status' in html
 

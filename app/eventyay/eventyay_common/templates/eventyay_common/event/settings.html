@@ -401,10 +401,10 @@
                         <div class="danger-card">
                             <div class="danger-card-content">
                                 <strong>{% trans "Anonymize ticketing data" %}</strong>
-                                {% if ticketing_anonymization_run and ticketing_anonymization_run.status == 'completed' %}
-                                    <p class="text-success">
-                                        <span class="fa fa-check" aria-hidden="true"></span>
-                                        {% trans "This event's ticketing data is being anonymized and deleted." %}
+                                {% if ticketing_anonymization_run.status == 'completed' or ticketing_anonymization_run.status == 'running' %}
+                                    <p>
+                                        <span class="fa fa-cog fa-spin" aria-hidden="true"></span>
+                                        {% trans "Anonymization is in progress. Your data is being deleted." %}
                                     </p>
                                 {% else %}
                                     <p>{% blocktrans trimmed %}Replace buyer and attendee names, emails and addresses of all orders after the event is over. Orders, totals, answers and check-ins are kept.{% endblocktrans %}</p>
