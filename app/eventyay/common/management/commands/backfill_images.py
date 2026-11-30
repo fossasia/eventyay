@@ -102,6 +102,8 @@ def _plugin_target_problem(target):
     model, field_name = target[:2]
     if not isinstance(model, type) or not issubclass(model, Model):
         return f'{model!r} is not a model'
+    if not isinstance(field_name, str):
+        return f'field name {field_name!r} is not a string'
     try:
         field = model._meta.get_field(field_name)
     except FieldDoesNotExist:
@@ -226,7 +228,7 @@ class Command(BaseCommand):
                 if model:
                     # Lock only this row: a model's default ordering can join nullable relations
                     # (Product orders by category__position), which FOR UPDATE can't lock.
-                    instance = model.objects.select_for_update(of=('self',)).filter(pk=pk).first()
+                    instance = model._default_manager.select_for_update(of=('self',)).filter(pk=pk).first()
                     if not instance:
                         stats['skipped'] += 1
                         return
@@ -299,7 +301,7 @@ class Command(BaseCommand):
                     continue
                 model, field_name, generate_thumbnail, *target_options = target
                 raster_only = bool(target_options and target_options[0])
-                queryset = model.objects.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
+                queryset = model._default_manager.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
                 for instance in queryset.iterator(chunk_size=200):
                     image = getattr(instance, field_name)
                     success = process_image_field(

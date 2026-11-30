@@ -101,12 +101,13 @@ def test_malformed_plugin_targets_are_ignored(plugin_targets, extra_receiver):
             'not_a_model': (object, 'picture', False),
             'missing_field': (Room, 'no_such_field', False),
             'not_a_file_field': (Room, 'name', False),
+            'field_name_not_a_string': (Room, ['picture'], False),
         }
 
     extra_receiver(malformed_receiver)
     targets = get_image_targets()
 
-    assert not {'too_short', 'not_a_tuple', 'not_a_model', 'missing_field', 'not_a_file_field'} & set(targets)
+    assert not set(malformed_receiver(sender=None)) & set(targets)
     assert 'plugin_room_picture' in targets
 
 
@@ -207,3 +208,12 @@ def test_product_pictures_can_be_locked_for_processing(product_with_picture):
     output = dry_run('--model', 'product')
 
     assert f'WOULD compress Product pk={product_with_picture.pk}' in output
+
+
+def test_a_plugin_model_without_an_objects_manager_is_processed(plugin_targets, room_with_picture, monkeypatch):
+    # A plugin model may name its default manager something other than `objects`.
+    monkeypatch.delattr(Room, 'objects')
+
+    output = dry_run('--model', 'plugin_room_picture')
+
+    assert f'WOULD compress Room pk={room_with_picture.pk}' in output
