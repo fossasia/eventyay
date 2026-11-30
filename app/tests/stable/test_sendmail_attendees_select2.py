@@ -58,9 +58,7 @@ def test_attendees_select2_searches_name_email_order_email_and_code(
     url = attendees_select2_url(event)
     response = authenticated_client.get(url, {'query': 'ada@example.org'})
     assert response.status_code == 200
-    assert response.json()['results'] == [
-        {'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE} — Ada Lovelace'}
-    ]
+    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE}'}]
 
     response = authenticated_client.get(url, {'query': 'Lovelace'})
     assert [result['id'] for result in response.json()['results']] == [attendee_position.pk]
@@ -94,12 +92,7 @@ def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
                 )
             )
 
-    expected = [
-        {
-            'id': min(position.pk for position in positions),
-            'text': 'buyer@example.org {ABCDE} — Taylor 1',
-        }
-    ]
+    expected = [{'id': min(position.pk for position in positions), 'text': 'buyer@example.org {ABCDE}'}]
     url = attendees_select2_url(event)
     for query in ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4'):
         response = authenticated_client.get(url, {'query': query})
@@ -129,7 +122,7 @@ def test_attendees_select2_searches_positions_without_any_email(
         )
 
     url = attendees_select2_url(event)
-    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE} — No Contact One'}]
+    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE}'}]
     for query in ('No Contact Two', 'ABCDE'):
         response = authenticated_client.get(url, {'query': query})
         assert response.status_code == 200

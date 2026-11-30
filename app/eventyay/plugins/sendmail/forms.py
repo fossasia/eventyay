@@ -50,6 +50,14 @@ from eventyay.plugins.sendmail.models import (
 
 MAIL_SEND_ORDER_PLACED_ATTENDEE_HELP = _( 'If the order contains attendees with email addresses different from the person who orders the ' 'tickets, the following email will be sent out to the attendees.' )
 
+
+def has_order_submission(submissions, order_code):
+    return any(
+        item['title'] == order_code or item['title'].startswith(f'{order_code} – ')
+        for item in submissions
+    )
+
+
 # Talk-style single-template edit: each key is one row on the templates list.
 SYSTEM_MAIL_TEMPLATES = {
     'order_placed': {
@@ -659,10 +667,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                             'directly_selected': recipients_mode == 'individual',
                         },
                     )
-                    if not any(
-                        item['title'] == order.code or item['title'].startswith(f'{order.code} – ')
-                        for item in entry['submissions']
-                    ):
+                    if not has_order_submission(entry['submissions'], order.code):
                         entry['submissions'].append(
                             {
                                 'title': order.code,
@@ -681,10 +686,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                         'directly_selected': False,
                     },
                 )
-                if not any(
-                    item['title'] == order.code or item['title'].startswith(f'{order.code} – ')
-                    for item in entry['submissions']
-                ):
+                if not has_order_submission(entry['submissions'], order.code):
                     entry['submissions'].append(
                         {
                             'title': order.code,

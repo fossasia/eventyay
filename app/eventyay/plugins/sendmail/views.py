@@ -143,12 +143,9 @@ def attendees_select2(request, **kwargs):
         for group in page_groups:
             op = representatives[(group['order_id'], group['recipient_email'])]
             email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
-            text = f'{email or op.order.code} {{{op.order.code}}}'
-            if op.attendee_name_cached:
-                text += f' — {op.attendee_name_cached}'
             results.append({
                 'id': op.pk,
-                'text': text,
+                'text': f'{email or op.order.code} {{{op.order.code}}}',
             })
 
     doc = {
