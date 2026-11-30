@@ -392,7 +392,11 @@ def resend_team_invite(invite, *, locale=None, log_kwargs=None):
 
 
 def _lock_open_invite(invite, user):
-    invite = TeamInvite.all_objects.select_for_update().select_related('team__organizer').get(pk=invite.pk)
+    invite = (
+        TeamInvite.all_objects.select_related('team__organizer')
+        .select_for_update(of=('self', 'team'))
+        .get(pk=invite.pk)
+    )
     if invite.is_expired:
         raise TeamInviteError(
             _('This invitation has expired. Please contact the event organizer if you still want to join the team.')
@@ -406,9 +410,13 @@ def _lock_open_invite(invite, user):
     return invite
 
 
-def accept_team_invite(invite, user):
-    """Add ``user`` to the invited team. Only the intended recipient can accept an open invite."""
+def accept_team_invite(invite: TeamInvite, user: User) -> TeamInvite:
+    """Add the active recipient of an open invite to the invited team."""
     with transaction.atomic():
+        # Match user deactivation's lock order so its membership check sees the committed invite response.
+        user = User.objects.select_for_update(no_key=True).filter(pk=user.pk, is_active=True).first()
+        if user is None:
+            raise TeamInviteError(_('You must have an active account to accept this invitation.'))
         invite = _lock_open_invite(invite, user)
         team = invite.team
         team.members.add(user)
