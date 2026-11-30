@@ -1,6 +1,8 @@
 <template lang="pug">
-.c-landing-page(:style="landingStyle", :class="{'has-header-image': hasHeaderBackground}")
-	.landing-top-bg
+.c-landing-page(:style="landingStyle")
+	.landing-top-bg.header(:class="eventHeader.pattern")
+		img.header-image(v-if="heroBackgroundImage", :src="heroBackgroundImage", alt="")
+		.header-image-overlay
 	.landing-scroll(v-scrollbar.y="")
 		header.landing-header
 			a.event-home-back(
@@ -15,11 +17,12 @@
 					span.event-home-back-label(aria-hidden="true") {{ homeBackLink.label }}
 			.event-hero
 				.event-hero-overlay
-					.event-brand
+					.event-brand(:class="{'event-brand--has-logo': heroImage, 'event-brand--logo-large': eventHeader.logo_large}")
 						.event-logo(v-if="heroImage")
 							a(:href="presaleHomeUrl")
 								img#event-logo.hero-logo(:src="heroImage", :alt="eventTitle")
-						.event-hero-text(v-if="eventTitle || eventStartLine || showEventEndLine")
+						.event-hero-text(v-if="eventHeader.text_html", v-html="eventHeader.text_html")
+						.event-hero-text(v-else-if="eventTitle || eventStartLine || showEventEndLine")
 							a.event-title.event-public-text-link(v-if="eventTitle", :href="presaleHomeUrl") {{ eventTitle }}
 							a.event-date-line.event-public-text-link(v-if="eventStartLine", :href="presaleHomeUrl") {{ eventStartLine }}
 							a.event-date-line.event-public-text-link(v-if="showEventEndLine", :href="presaleHomeUrl") {{ eventEndLine }}
@@ -83,6 +86,8 @@ import SpeakersList from '@schedule/components/SpeakersList.vue'
 import MarkdownContent from 'components/MarkdownContent'
 import RichTextContent from 'components/RichTextContent'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import '../../../../static/common/css/event_header.css'
+import '../../../../static/common/css/headers-uncompressed.css'
 
 export default {
 	components: { MarkdownContent, Session, RichTextContent, SpeakersList },
@@ -147,22 +152,14 @@ export default {
 				return '/media/'
 			}
 		},
+		eventHeader() {
+			return config?.theme?.header || this.world?.theme?.header || {}
+		},
 		heroImage() {
-			return this.resolveMediaUrl(
-				this.landingConfig.header_image
-				|| this.world?.visible_logo_url
-				|| config?.visibleLogoUrl
-			)
+			return this.resolveMediaUrl(this.eventHeader.logo_url ?? config?.visibleLogoUrl)
 		},
 		heroBackgroundImage() {
-			return this.resolveMediaUrl(
-				this.landingConfig.header_background_image
-				|| this.world?.visible_header_image_url
-				|| config?.visibleHeaderImageUrl
-			)
-		},
-		hasHeaderBackground() {
-			return !!this.heroBackgroundImage
+			return this.resolveMediaUrl(this.eventHeader.image_url ?? config?.visibleHeaderImageUrl)
 		},
 		eventTimezone() {
 			return this.world?.timezone
@@ -183,16 +180,14 @@ export default {
 				|| null
 		},
 		landingStyle() {
-			const themeColors = config?.theme?.colors || {}
+			const themeColors = config?.theme?.colors || this.world?.theme?.colors || {}
 			const headerBackground = themeColors.header_background
 				|| themeColors.primary
-				|| this.landingConfig.header_background_color
 				|| '#2185d0'
 			const headerText = themeColors.header_text || '#ffffff'
 			return {
-				'--landing-hero-background-color': headerBackground,
-				'--landing-hero-text-color': headerText,
-				'--landing-hero-background-image': this.heroBackgroundImage ? `url('${this.heroBackgroundImage}')` : 'none'
+				'--color-header-background': headerBackground,
+				'--color-header-text': headerText
 			}
 		},
 		presaleHomeUrl() {
@@ -442,16 +437,11 @@ export default {
 		height: calc(320px - 48px)
 		z-index: 0
 		pointer-events: none
-		background-color: var(--landing-hero-background-color)
-		background-image: var(--landing-hero-background-image)
-		background-repeat: no-repeat
-		background-size: cover
-		background-position: center
-	&.has-header-image .landing-top-bg::after
-		content: ''
-		position: absolute
-		inset: 0
-		background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 40%, rgba(0,0,0,0.15) 100%)
+		background-color: var(--color-header-background)
+		.header-image
+			object-fit: cover
+			width: 100%
+			height: 100%
 	.landing-scroll
 		flex: auto
 		min-height: 0
@@ -467,19 +457,22 @@ export default {
 		max-width: 1600px
 		margin: 0 auto
 		padding: calc(1.5rem + 24px) 15px 0
-		padding-left: calc(15px + 1.75rem)
+		--size-spacer: 16px
+		--event-header-font-size: 16px
+		line-height: 1.5
+		font-family: var(--font-family)
 		box-sizing: border-box
 	.event-home-back
 		align-self: flex-start
 		display: inline-block
 		margin: 0 0 6px
-		padding-left: 0
+		padding-left: var(--size-spacer)
 		box-sizing: border-box
 		text-decoration: none
-		color: var(--landing-hero-text-color, var(--color-header-text, #fff))
+		color: var(--color-header-text, #fff)
 		&:hover,
 		&:focus-visible
-			color: var(--landing-hero-text-color, var(--color-header-text, #fff))
+			color: var(--color-header-text, #fff)
 			text-decoration: none
 	.event-home-back-pill
 		display: inline-flex
@@ -520,50 +513,6 @@ export default {
 	.event-home-back.event-home-back--expanded .event-home-back-label
 		max-width: 12em
 		opacity: 1
-	.event-hero
-		display: flex
-		align-items: center
-		margin: 1rem 0 3.5rem
-		min-height: 100px
-	.event-hero-overlay
-		display: flex
-		width: 100%
-		padding: 0
-		box-sizing: border-box
-		min-height: 100px
-		align-items: center
-	.event-brand
-		display: flex
-		align-items: center
-		gap: 2rem
-		flex-wrap: nowrap
-		text-align: left
-		min-width: 0
-		width: 100%
-	.event-logo a
-		display: block
-		text-decoration: none
-	.event-hero-text
-		color: var(--landing-hero-text-color, var(--color-header-text, #fff))
-		display: flex
-		flex-direction: column
-		gap: 2px
-		min-width: 0
-	.event-hero-text .event-title
-		font-size: 3rem
-		font-weight: 700
-		line-height: 1.2
-		word-break: break-word
-		overflow-wrap: break-word
-		min-width: 0
-		text-align: left
-		margin: 0
-	.event-date-line
-		font-size: 1rem
-		line-height: 1.3
-		opacity: 0.96
-		margin: 0
-		color: var(--landing-hero-text-color, var(--color-header-text, #fff))
 	.event-public-text-link
 		color: inherit
 		text-decoration: none
@@ -572,13 +521,6 @@ export default {
 		&:focus-visible
 			color: inherit
 			text-decoration: none
-	.hero-logo,
-	#event-logo
-		height: auto
-		max-height: 140px
-		max-width: 240px
-		width: auto
-		object-fit: contain
 	.content-card
 		position: relative
 		z-index: 2
@@ -697,45 +639,21 @@ export default {
 				margin-left: 12px
 				flex-shrink: 0
 
-	+below('s')
+	@media (max-width: 768px)
 		.landing-top-bg
 			height: calc(480px - 48px)
 		.landing-header
-			padding-left: 12px
+			padding-left: 0
 			padding-right: 0
 			padding-top: 24px
 		.event-home-back
-			padding-left: 0
+			padding-left: 12px
 		.event-home-back .event-home-back-icon
 			font-size: 19px
 		.event-home-back .event-home-back-label
 			font-size: 13.5px
-		.event-hero
-			margin: 0.25rem 0 1.5rem
-		.event-hero-overlay
-			align-items: flex-start
-			min-height: auto
-			flex-direction: column
-			display: flex
-		.event-brand
-			display: flex
-			flex-direction: column
-			gap: 1rem
-			align-items: flex-start
-		.event-hero-text .event-title
-			font-size: 2rem
-		.event-date-line
-			font-size: 0.9rem
-		.hero-logo,
-		#event-logo
-			max-width: min(72vw, 280px)
-			max-height: 120px
 		.content
 			padding: 16px 8px
 		.section-header h3
 			font-size: 20px
-
-	@media (max-width: 576px)
-		.event-hero-text .event-title
-			font-size: 1.6rem
 </style>
