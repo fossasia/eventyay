@@ -237,7 +237,7 @@ export default {
 			return getCanManageShifts(this.scheduleData)
 		},
 		canSelfSignup () {
-			return getCanSelfSignup(this.scheduleData)
+			return getCanSelfSignup(this.scheduleData, this.now)
 		},
 		hasStarted () {
 			return hasShiftStarted(this.session, this.now)

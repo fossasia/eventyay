@@ -59,3 +59,12 @@ test('hasShiftStarted is true once the start time is reached', () => {
 	assert.equal(hasShiftStarted({ start: null }, now), false)
 	assert.equal(hasShiftStarted({ start: moment('2030-05-01T09:00:00Z') }, null), false)
 })
+
+test('getCanSelfSignup turns false once the close time passes', () => {
+	const closesAt = '2030-05-01T10:00:00+00:00'
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }, moment('2030-05-01T09:59:00Z')), true)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }, moment('2030-05-01T10:00:00Z')), false)
+	assert.equal(getCanSelfSignup({ schedule: { can_self_signup: true, self_signup_closes_at: closesAt } }, moment('2030-05-01T11:00:00Z')), false)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: null }, moment('2030-05-01T11:00:00Z')), true)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }), true)
+})
