@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0098_event_anonymization_run'),
+        ('base', '0100_ticketing_encrypted_trash'),
     ]
 
     operations = [
