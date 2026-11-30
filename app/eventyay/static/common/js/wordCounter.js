@@ -79,10 +79,13 @@ function attach(field) {
   counter.className = 'form-text word-counter'
   counter.dataset.wordCounter = 'true'
   if (field.id) counter.id = `${field.id}_wordcounter`
-  ;(field.closest('[data-tiptap-wrapper]') || field).after(counter)
+  const wrapper = field.closest('[data-tiptap-wrapper]')
+  ;(wrapper || field).after(counter)
 
   const update = () => render(field, counter)
-  field.addEventListener('input', update)
+  // On the wrapper, input also bubbles up from the toolbar's HTML source textarea,
+  // whose own handler has already copied its value into the field by then.
+  ;(wrapper || field).addEventListener('input', update)
   if ('tiptapProfile' in field.dataset) bindEditor(field, update)
   update()
 }
