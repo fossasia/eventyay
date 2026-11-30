@@ -1360,6 +1360,7 @@ class OrderRefundView(OrderView):
                         )
 
             any_success = False
+            any_failed = False
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
                 for r in refunds:
@@ -1397,6 +1398,7 @@ class OrderRefundView(OrderView):
                             else:
                                 r.payment_provider.execute_refund(r)
                         except PaymentException as e:
+                            any_failed = True
                             if is_new_giftcard:
                                 r.info = prev_info
                             r.state = OrderRefund.REFUND_STATE_FAILED
@@ -1411,6 +1413,7 @@ class OrderRefundView(OrderView):
                             )
                         else:
                             if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
+                                any_failed = True
                                 messages.error(self.request, _('The payment provider declined the refund.'))
                                 continue
                             any_success = True
@@ -1451,9 +1454,12 @@ class OrderRefundView(OrderView):
                             LazyI18nString(gettext('Your refund status:') + '\n' + summary),
                             context={}, user=self.request.user,
                         ), robust=True)
-                if any_success:
+                if any_success and not any_failed:
                     if self.start_form.cleaned_data.get('action') == 'mark_refunded':
-                        mark_order_refunded(self.order, user=self.request.user)
+                        try:
+                            mark_order_refunded(self.order, user=self.request.user)
+                        except OrderError as e:
+                            messages.error(self.request, str(e))
                     elif self.start_form.cleaned_data.get('action') == 'mark_pending':
                         if not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
                             self.order.status = Order.STATUS_PENDING

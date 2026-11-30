@@ -318,3 +318,80 @@ def test_manual_refund_notification_and_private_note(organizer_client, paid_orde
     body = str(send_mail.call_args.args[1])
     assert 'done' in body
     assert 'Private note' not in body
+
+
+@pytest.mark.django_db
+def test_api_records_external_or_completed_refund_for_any_provider(paid_order):
+    from eventyay.api.serializers.order import OrderRefundCreateSerializer
+
+    serializer = OrderRefundCreateSerializer(
+        data={
+            'state': 'done',
+            'source': 'external',
+            'amount': '5.00',
+            'provider': 'paypal',
+        },
+        context={'order': paid_order},
+    )
+    assert serializer.is_valid(), serializer.errors
+    refund = serializer.save()
+    assert refund.provider == 'paypal'
+    assert refund.state == 'done'
+
+    blocked = OrderRefundCreateSerializer(
+        data={
+            'state': 'created',
+            'source': 'admin',
+            'amount': '5.00',
+            'provider': 'paypal',
+        },
+        context={'order': paid_order},
+    )
+    assert blocked.is_valid(), blocked.errors
+    with pytest.raises(Exception) as exc_info:
+        blocked.save()
+    assert 'Refund method unavailable.' in str(exc_info.value)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_manual_refund_persists_when_cancellation_fails(organizer_client, paid_order):
+    from eventyay.base.models import Order
+    from eventyay.base.services.orders import OrderError
+
+    event = paid_order.event
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    with patch('eventyay.control.views.orders.mark_order_refunded', side_effect=OrderError('Cannot cancel order')):
+        response = organizer_client.post(url, {
+            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on', 'refund_revision': '0',
+            'refund-manual': '10', 'manual_state': 'done',
+        })
+    assert response.status_code == 302
+    paid_order.refresh_from_db()
+    assert paid_order.status == Order.STATUS_PAID
+    assert paid_order.refunds.filter(provider='manual', state='done', amount=10).exists()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_split_refund_does_not_cancel_order_when_one_part_fails(organizer_client, paid_order, own_card):
+    from eventyay.base.models import Order
+    from eventyay.base.payment import GiftCardPayment, PaymentException
+
+    event = paid_order.event
+    payment = paid_order.payments.create(provider='giftcard', amount=5, state='confirmed')
+    payment.info_data = {'gift_card': own_card.pk}
+    payment.save()
+    paid_order.total = 15
+    paid_order.save(update_fields=['total'])
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    with patch.object(GiftCardPayment, 'execute_refund', side_effect=PaymentException('Card refund failed')):
+        response = organizer_client.post(url, {
+            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on', 'refund_revision': '0',
+            f'refund-{payment.pk}': '5', 'refund-manual': '10', 'manual_state': 'done',
+        })
+    assert response.status_code == 302
+    paid_order.refresh_from_db()
+    assert paid_order.status == Order.STATUS_PAID
+    assert paid_order.refunds.filter(provider='manual', state='done', amount=10).exists()
+    assert paid_order.refunds.filter(provider='giftcard', state='failed', amount=5).exists()
