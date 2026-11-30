@@ -288,4 +288,33 @@ def test_organizer_refund_policy_and_repeated_submission(organizer_client, paid_
     assert refund.state == 'created'
     assert paid_order.payment_refund_sum == 7
     assert paid_order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
->>>>>>> 04d7d60915 (Configure organizer refund methods and guard repeated submissions)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_settings_page(organizer_client, event):
+    response = organizer_client.get(f'/control/event/{event.organizer.slug}/{event.slug}/settings/payment')
+    assert response.status_code == 200
+    assert b'Refund settings' in response.content
+    assert list(response.context['form']['refund_methods'].value()) == ['stripe', 'giftcard', 'manual']
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_manual_refund_notification_and_private_note(organizer_client, paid_order, django_capture_on_commit_callbacks):
+    paid_order.email = 'buyer@example.org'
+    paid_order.save(update_fields=['email'])
+    event = paid_order.event
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    with patch.object(Order, 'send_mail') as send_mail, django_capture_on_commit_callbacks(execute=True):
+        response = organizer_client.post(url, {
+            'start-mode': 'full', 'start-action': 'do_nothing', 'perform': 'on', 'refund_revision': '0',
+            'refund-manual': '10', 'manual_state': 'done', 'notify_attendee': 'on', 'internal_note': 'Private note',
+        })
+    assert response.status_code == 302
+    assert paid_order.refunds.get().execution_date
+    assert paid_order.payment_refund_sum == 0
+    send_mail.assert_called_once()
+    body = str(send_mail.call_args.args[1])
+    assert 'done' in body
+    assert 'Private note' not in body

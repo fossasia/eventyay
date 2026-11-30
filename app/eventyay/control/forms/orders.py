@@ -573,7 +573,6 @@ class OrderRefundForm(forms.Form):
         ),
     )
     mode = forms.ChoiceField(
-        required=False,
         widget=forms.RadioSelect,
         choices=(
             ('full', 'Full refund'),

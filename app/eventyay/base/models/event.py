@@ -2105,6 +2105,12 @@ class Event(
             return 'manual' in self.settings.refund_methods
         return provider == 'giftcard' and 'giftcard' in self.settings.refund_methods
 
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        if self.allows_refund('giftcard'):
+            return self.settings.cancel_allow_user_paid_refund_as_giftcard
+        return 'off'
+
     def get_payment_providers(self, cached=False) -> dict:
         """
         Returns a dictionary of initialized payment providers mapped by their identifiers.
