@@ -27,6 +27,7 @@ from eventyay.base.models import (
     Membership,
     User,
 )
+from eventyay.base.models.auth import public_profile
 from eventyay.base.models.chat import ChatEventNotification
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
@@ -268,6 +269,7 @@ class ChatService:
                 id__lt=before_id,
                 channel=channel,
             )
+            .select_related("sender")
             .prefetch_related("reactions")
             .order_by("-id")[: min(count, 1000)]
         )
@@ -291,7 +293,30 @@ class ChatService:
             )
             for u in User.objects.filter(event=self.event, id__in=user_ids)
         }
-        return [e.serialize_public() for e in reversed(events)], users
+        serialized_events = []
+        for e in reversed(events):
+            data = e.serialize_public()
+            if (
+                e.event_type == "channel.member"
+                and isinstance(data.get("content"), dict)
+                and isinstance(data["content"].get("user"), dict)
+            ):
+                if e.sender:
+                    member_user = e.sender.serialize_public(
+                        include_admin_info=include_admin_info,
+                        trait_badges_map=trait_badges_map,
+                    )
+                else:
+                    member_user = {
+                        **data["content"]["user"],
+                        "profile": public_profile(
+                            data["content"]["user"].get("profile"),
+                            show_publicly=False,
+                        ),
+                    }
+                data["content"] = {**data["content"], "user": member_user}
+            serialized_events.append(data)
+        return serialized_events, users
 
     @database_sync_to_async
     def _store_event(self, channel, id, event_type, content, sender, replaces=None):

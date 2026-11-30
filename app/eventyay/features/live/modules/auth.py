@@ -10,7 +10,9 @@ from channels.db import database_sync_to_async
 from django.conf import settings
 from django.core.signing import dumps
 from django.db import DatabaseError
+from django.db.models import Q
 from django.urls import reverse
+from django_scopes import scopes_disabled
 from sentry_sdk import set_user
 
 from eventyay.base.models import User
@@ -27,6 +29,7 @@ from eventyay.base.services.connections import (
 )
 from eventyay.base.services.user import (
     AuthError,
+    _resolve_platform_user_for_video_user,
     block_user,
     delete_user,
     end_view,
@@ -44,6 +47,7 @@ from eventyay.base.services.user import (
     update_user,
     user_broadcast,
 )
+from eventyay.eventyay_common.utils import encode_email
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
 from eventyay.features.importers.tasks import conftool_update_schedule
@@ -383,36 +387,67 @@ class AuthModule(BaseModule):
 
         old_show_publicly = bool(self.consumer.user.show_publicly)
 
-        def _save_and_get_active_room_ids(user, value):
+        def _save_and_get_active_room_entries(user, value):
             from eventyay.base.models.room import RoomView
 
             user.show_publicly = value
             user.save(update_fields=["show_publicly"])
             sync_video_profile_to_platform_user(user, sync_visibility=True)
-            return list(
-                RoomView.objects.filter(user=user, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
 
-        active_room_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
-            self.consumer.user, show_publicly
-        )
+            target_users = [user]
+            platform_user = _resolve_platform_user_for_video_user(user)
+            if platform_user and platform_user.email:
+                uid = encode_email(platform_user.email)
+                sibling_users = list(
+                    User.objects.filter(event__isnull=False, deleted=False)
+                    .filter(Q(token_id=uid) | Q(token_id=f"{uid}:orga"))
+                    .exclude(pk=user.pk)
+                )
+                target_users.extend(sibling_users)
 
-        if old_show_publicly != show_publicly and active_room_ids:
+            with scopes_disabled():
+                views = (
+                    RoomView.objects.filter(user__in=target_users, end__isnull=True)
+                    .select_related("user", "room__event")
+                    .order_by("room_id")
+                )
+                seen_pairs = set()
+                active_entries = []
+                for view in views:
+                    pair = (str(view.room_id), str(view.user_id))
+                    if pair in seen_pairs:
+                        continue
+                    seen_pairs.add(pair)
+                    event_cfg = (
+                        view.room.event.config
+                        if isinstance(view.room.event.config, dict)
+                        else {}
+                    )
+                    active_entries.append(
+                        (
+                            str(view.room_id),
+                            str(view.user_id),
+                            view.user.serialize_public(
+                                trait_badges_map=event_cfg.get("trait_badges_map")
+                            ),
+                        )
+                    )
+                return active_entries
+
+        active_room_entries = await database_sync_to_async(
+            _save_and_get_active_room_entries
+        )(self.consumer.user, show_publicly)
+
+        if old_show_publicly != show_publicly and active_room_entries:
             from eventyay.features.live.channels import GROUP_ROOM_VIEWERS
 
-            for room_id in active_room_ids:
+            for room_id, target_user_id, serialized_user in active_room_entries:
                 if show_publicly:
                     await self.consumer.channel_layer.group_send(
                         GROUP_ROOM_VIEWERS.format(id=room_id),
                         {
                             "type": "room.viewer.added",
-                            "user": self.consumer.user.serialize_public(
-                                trait_badges_map=self._event_config().get(
-                                    "trait_badges_map"
-                                )
-                            ),
+                            "user": serialized_user,
                             "_show_publicly": True,
                             "_room": str(room_id),
                         },
@@ -422,7 +457,7 @@ class AuthModule(BaseModule):
                         GROUP_ROOM_VIEWERS.format(id=room_id),
                         {
                             "type": "room.viewer.removed",
-                            "user_id": str(self.consumer.user.id),
+                            "user_id": target_user_id,
                             "_show_publicly": False,
                             "_visibility_changed": True,
                             "_room": str(room_id),
@@ -446,6 +481,7 @@ class AuthModule(BaseModule):
             user.serialize_public(
                 trait_badges_map=self._event_config().get("trait_badges_map"),
                 include_client_state=user.type == User.UserType.KIOSK,
+                include_personal_data=True,
             ),
             user.pk,
             self.consumer.socket_id,

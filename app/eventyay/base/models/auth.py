@@ -846,7 +846,10 @@ class User(
             display_name = str(self.profile.get('display_name') or '').strip()
             if display_name:
                 return display_name
-        return self.get_display_name()
+        fullname = str(self.fullname or '').strip()
+        if fullname:
+            return fullname
+        return str(_('Anonymous attendee'))
 
     # Override to add caching.
     def has_perm(self, perm: str, obj: Self | None = None) -> bool:

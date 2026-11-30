@@ -9,6 +9,7 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Submission, User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.user import sync_platform_profile_to_video_users
 from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
 from eventyay.common.image import process_image
@@ -38,6 +39,24 @@ def task_process_image(*, model: str, pk: int, field: str, generate_thumbnail: b
 
         if not process_image(image=image, generate_thumbnail=generate_thumbnail):
             logger.error('Could not process image %s', image.name)
+            return
+
+        if model == 'User' and field == 'profile_picture' and instance.event_id is None:
+            with transaction.atomic():
+                locked_user = (
+                    User.objects.select_for_update()
+                    .filter(pk=pk, event__isnull=True, deleted=False)
+                    .first()
+                )
+                if locked_user and locked_user.has_profile_picture:
+                    pic_url = locked_user.get_profile_picture_url()
+                    if pic_url:
+                        profile = dict(locked_user.profile or {}) if isinstance(locked_user.profile, dict) else {}
+                        if profile.get('avatar') != {'url': pic_url}:
+                            profile['avatar'] = {'url': pic_url}
+                            locked_user.profile = profile
+                            locked_user.save(update_fields=['profile'])
+                        sync_platform_profile_to_video_users(locked_user)
 
 
 @app.task(name='pretalx.cleanup_file')

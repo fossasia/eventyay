@@ -241,7 +241,7 @@ class JitsiModule(BaseModule):
         module_required="call.jitsi",
     )
     async def room_config(self, body):
-        show_publicly = bool(self.consumer.user.show_publicly)
+        show_publicly = bool(getattr(self.consumer.user, "show_publicly", True))
         if show_publicly:
             display_name = (
                 (self.consumer.user.profile or {}).get("display_name")
@@ -255,7 +255,11 @@ class JitsiModule(BaseModule):
             elif not getattr(self.consumer.user, "profile", None):
                 self.consumer.user.profile = {"display_name": display_name}
         else:
-            display_name = self.consumer.user.get_public_display_name()
+            display_name = (
+                self.consumer.user.get_public_display_name()
+                if hasattr(self.consumer.user, "get_public_display_name")
+                else "Anonymous attendee"
+            )
 
         try:
             server_model = await database_sync_to_async(choose_server_for_room)(

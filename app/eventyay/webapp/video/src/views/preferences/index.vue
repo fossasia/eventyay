@@ -119,4 +119,7 @@ export default {
 		font-weight: 500
 	#btn-save
 		themed-button-primary()
+	+below('s')
+		.inputs
+			width: auto
 </style>

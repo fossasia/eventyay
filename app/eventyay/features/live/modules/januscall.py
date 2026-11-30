@@ -635,6 +635,14 @@ class JanusCallModule(BaseModule):
         self.waiting_admission_rooms[str(self.room.pk)] = self.room
         return pending_user
 
+    def _resolve_public_display_names(self, user_ids):
+        if not user_ids:
+            return {}
+        return {
+            str(u.pk): u.get_public_display_name()
+            for u in User.objects.filter(event=self.consumer.event, pk__in=user_ids)
+        }
+
     async def _pending_admissions(self):
         async with aredis(self._waiting_room_key(self.room.pk)) as redis:
             raw_users = await redis.hvals(self._waiting_room_key(self.room.pk))
@@ -645,6 +653,14 @@ class JanusCallModule(BaseModule):
                 users.append(json.loads(raw_user.decode()))
             except (json.JSONDecodeError, AttributeError, UnicodeDecodeError):
                 continue
+        user_ids = [u["id"] for u in users if u.get("id")]
+        display_names = await database_sync_to_async(self._resolve_public_display_names)(user_ids)
+        for user in users:
+            uid = user.get("id")
+            if uid in display_names:
+                user["display_name"] = display_names[uid]
+            elif not user.get("display_name"):
+                user["display_name"] = "Anonymous attendee"
         return sorted(users, key=lambda user: user.get("joined_at", 0))
 
     async def _is_hand_raised(self, room_id, user_id):
@@ -707,6 +723,12 @@ class JanusCallModule(BaseModule):
                     "display_name": state.get("display_name") or "",
                 }
             )
+        user_ids = [hand["user"] for hand in hands if hand.get("user")]
+        display_names = await database_sync_to_async(self._resolve_public_display_names)(user_ids)
+        for hand in hands:
+            uid = hand.get("user")
+            if uid in display_names:
+                hand["display_name"] = display_names[uid]
         return sorted(hands, key=lambda hand: hand.get("raised_at") or 0)
 
     async def _get_raise_hand_target(self, user_id):

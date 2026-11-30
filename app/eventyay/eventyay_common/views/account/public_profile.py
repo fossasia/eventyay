@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import UpdateView
@@ -30,25 +31,30 @@ class PublicProfileView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
         return super().form_invalid(form)
 
     def form_valid(self, form):
-        cleared = bool(form.cleaned_data.get('clear_profile_picture'))
-        if cleared:
-            clear_user_profile_picture(self.object)
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=self.request.user.pk)
+            self.object = locked_user
+            form.instance = locked_user
 
-        response = super().form_valid(form)
-        profile = apply_profile_picture_to_profile(self.object, form)
+            cleared = bool(form.cleaned_data.get('clear_profile_picture'))
+            if cleared:
+                clear_user_profile_picture(self.object)
 
-        display_name = form.cleaned_data.get('display_name', '')
-        if display_name:
-            profile['display_name'] = display_name
-        else:
-            profile.pop('display_name', None)
+            response = super().form_valid(form)
+            profile = apply_profile_picture_to_profile(self.object, form)
 
-        show_publicly = form.cleaned_data.get('visibility') == PublicProfileForm.VISIBILITY_PUBLIC
-        self.object.profile = profile
-        self.object.show_publicly = show_publicly
-        self.object.save(update_fields=['profile', 'show_publicly'])
+            display_name = form.cleaned_data.get('display_name', '')
+            if display_name:
+                profile['display_name'] = display_name
+            else:
+                profile.pop('display_name', None)
 
-        sync_platform_profile_to_video_users(self.object, clear_missing_avatar=cleared)
+            show_publicly = form.cleaned_data.get('visibility') == PublicProfileForm.VISIBILITY_PUBLIC
+            self.object.profile = profile
+            self.object.show_publicly = show_publicly
+            self.object.save(update_fields=['profile', 'show_publicly'])
+
+            sync_platform_profile_to_video_users(self.object, clear_missing_avatar=cleared)
         self.request.user.log_action(
             'eventyay.user.settings.changed',
             user=self.request.user,

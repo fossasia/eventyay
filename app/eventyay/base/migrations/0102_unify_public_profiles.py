@@ -1,6 +1,7 @@
 import hashlib
 
 from django.db import migrations
+from django.db.models import F
 
 
 def _encode_email(email: str) -> str:
@@ -10,7 +11,7 @@ def _encode_email(email: str) -> str:
 def forwards(apps, schema_editor):
     User = apps.get_model('base', 'User')
     AuditLog = apps.get_model('base', 'AuditLog')
-    private_keys = {'contact_email'}
+    allowed_keys = {'display_name', 'avatar', 'greeted'}
 
     platform_users = (
         User.objects.filter(event__isnull=True, deleted=False)
@@ -25,7 +26,7 @@ def forwards(apps, schema_editor):
                 event_id__isnull=False,
                 deleted=False,
                 token_id__in=(uid, f'{uid}:orga'),
-            ).order_by('-last_login', '-id')
+            ).order_by(F('last_login').desc(nulls_last=True), '-id')
         )
         if not video_rows:
             continue
@@ -40,7 +41,7 @@ def forwards(apps, schema_editor):
                 any_public = True
             row_profile = row.profile if isinstance(row.profile, dict) else {}
             for key, value in row_profile.items():
-                if key in private_keys or value in (None, '', {}):
+                if key not in allowed_keys or value in (None, '', {}):
                     continue
                 if key not in merged:
                     merged[key] = value

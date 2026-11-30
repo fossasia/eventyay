@@ -371,10 +371,13 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
     user.save(update_fields=["profile"])
 
 
+SHARED_PROFILE_KEYS = frozenset({"display_name", "avatar", "greeted"})
+
+
 def build_public_profile_payload(platform_user: User) -> dict:
-    """Build the non-private public profile dict from a platform User."""
+    """Build the shared public profile dict from a platform User."""
     raw = platform_user.profile if isinstance(platform_user.profile, dict) else {}
-    payload = {k: v for k, v in raw.items() if k not in PRIVATE_PROFILE_KEYS}
+    payload = {k: v for k, v in raw.items() if k in SHARED_PROFILE_KEYS}
     if not payload.get("display_name") and platform_user.fullname:
         payload["display_name"] = platform_user.fullname
     if platform_user.has_profile_picture:
@@ -446,30 +449,41 @@ def sync_video_profile_to_platform_user(
     sync_visibility: bool = False,
 ):
     """Propagate a self-service Video profile/visibility update to the platform User and sibling events."""
-    platform_user = _resolve_platform_user_for_video_user(video_user)
-    if not platform_user:
+    resolved = _resolve_platform_user_for_video_user(video_user)
+    if not resolved:
         return
     raw_profile = video_user.profile if isinstance(video_user.profile, dict) else {}
 
-    update_fields = []
-    if sync_profile:
-        p = dict(platform_user.profile or {}) if isinstance(platform_user.profile, dict) else {}
-        changed = False
-        for key in ("display_name", "avatar", "greeted"):
-            if key in raw_profile and p.get(key) != raw_profile[key]:
-                p[key] = raw_profile[key]
-                changed = True
-        if changed:
-            platform_user.profile = p
-            update_fields.append("profile")
+    with atomic():
+        platform_user = (
+            User.objects.select_for_update()
+            .filter(pk=resolved.pk, event__isnull=True, deleted=False)
+            .first()
+        )
+        if not platform_user:
+            return
 
-    if sync_visibility and bool(platform_user.show_publicly) != bool(video_user.show_publicly):
-        platform_user.show_publicly = bool(video_user.show_publicly)
-        update_fields.append("show_publicly")
+        update_fields = []
+        if sync_profile:
+            p = dict(platform_user.profile or {}) if isinstance(platform_user.profile, dict) else {}
+            changed = False
+            for key in SHARED_PROFILE_KEYS:
+                if key == "avatar" and platform_user.has_profile_picture:
+                    continue
+                if key in raw_profile and p.get(key) != raw_profile[key]:
+                    p[key] = raw_profile[key]
+                    changed = True
+            if changed:
+                platform_user.profile = p
+                update_fields.append("profile")
 
-    if update_fields:
-        platform_user.save(update_fields=update_fields)
-        sync_platform_profile_to_video_users(platform_user)
+        if sync_visibility and bool(platform_user.show_publicly) != bool(video_user.show_publicly):
+            platform_user.show_publicly = bool(video_user.show_publicly)
+            update_fields.append("show_publicly")
+
+        if update_fields:
+            platform_user.save(update_fields=update_fields)
+            sync_platform_profile_to_video_users(platform_user)
 
 
 def _latest_paid_ticket_row_for_email(event_id, email):

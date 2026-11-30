@@ -130,7 +130,7 @@
               <span class='preview-avatar' aria-hidden='true'><i class='fa fa-user'></i></span>
             {% endif %}
             <div>
-              <strong>{{ form.display_name.value|default:request.user.get_display_name }}</strong>
+              <strong data-public-profile-preview-name data-fallback-name='{{ request.user.get_display_name }}'>{{ form.display_name.value|default:request.user.get_display_name }}</strong>
               <div class='text-muted'>{{ _('Visible to other participants') }}</div>
             </div>
           </div>
@@ -152,4 +152,5 @@
   </form>
 
   {% include 'eventyay_common/account/includes/cropper_modal.html' %}
+  <script type='module' src="{% static 'eventyay-common/js/ui/public-profile-preview.js' %}"></script>
 {% endblock content %}

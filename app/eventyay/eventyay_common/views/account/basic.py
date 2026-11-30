@@ -61,6 +61,10 @@ def apply_profile_picture_to_profile(user: User, form) -> dict:
     cleared = bool(form.cleaned_data.get('clear_profile_picture'))
     if 'profile_picture' in form.changed_data and user.profile_picture and not cleared:
         user.process_image('profile_picture', generate_thumbnail=True)
+        if user.pk:
+            user.refresh_from_db(
+                fields=['profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny']
+            )
     profile = dict(user.profile or {}) if isinstance(user.profile, dict) else {}
     if cleared:
         profile.pop('avatar', None)
