@@ -15,7 +15,6 @@ from .views import (
     event,
     exporters,
     feedback,
-    loungemesh,
     mail,
     oauth,
     order,
@@ -74,6 +73,7 @@ event_router = routers.DefaultRouter()
 event_router.register(r'subevents', event.SubEventViewSet, basename='subevents')
 event_router.register(r'clone', event.CloneEventViewSet, basename='clone')
 event_router.register(r'products', product.ProductViewSet)
+event_router.register(r'items', product.ProductViewSet, basename='item')
 event_router.register(r'categories', product.ProductCategoryViewSet)
 event_router.register(r'questions', product.QuestionViewSet)
 event_router.register(r'quotas', product.QuotaViewSet)
@@ -188,6 +188,10 @@ urlpatterns = [
         include(product_router.urls),
     ),
     path(
+        'organizers/<orgslug:organizer>/events/<slug:event>/items/<slug:product>/',
+        include(product_router.urls),
+    ),
+    path(
         'organizers/<orgslug:organizer>/events/<slug:event>/questions/<slug:question>/',
         include(question_router.urls),
     ),
@@ -276,16 +280,6 @@ urlpatterns = [
     path(
         'events/<slug:event>/favourite-talk/',
         submission.SubmissionFavouriteDeprecatedView.as_view(),
-    ),
-    path(
-        'loungemesh/token/',
-        loungemesh.LoungeMeshTokenExchangeView.as_view(),
-        name='loungemesh.token',
-    ),
-    path(
-        'loungemesh/token/refresh/',
-        loungemesh.LoungeMeshTokenRefreshView.as_view(),
-        name='loungemesh.token.refresh',
     ),
     path('events/<slug:event>/', include(event_router.urls)),
 ]
