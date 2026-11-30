@@ -187,6 +187,11 @@ urlpatterns = [
                 url(r'^live/$', event.EventLive.as_view(), name='event.live'),
                 url(r'^delete/$', event.EventDelete.as_view(), name='event.delete'),
                 url(r'^anonymize/$', event.EventAnonymize.as_view(), name='event.anonymize'),
+                url(
+                    r'^anonymize/export/$',
+                    event.EventAnonymizationExport.as_view(),
+                    name='event.anonymize.export',
+                ),
                 url(r'^requiredactions/$', event.EventActions.as_view(), name='event.requiredactions'),
                 url(
                     r'^requiredactions/(?P<id>\d+)/discard$',

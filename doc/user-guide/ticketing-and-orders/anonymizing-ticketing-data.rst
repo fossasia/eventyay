@@ -80,7 +80,11 @@ Open the event's invoice downloads page (``…/orders/invoice-downloads/``) to d
 * **Invoice PDFs** – a ZIP archive with one PDF per invoice.
 * **Invoice spreadsheet** – an Excel workbook with invoice details and line items.
 
-The whole-event anonymization page links to this page and asks you to confirm that you downloaded what you need.
+On the whole-event anonymization page, select the categories you want under **Download ticketing data**.
+You can include order and attendee contact details, billing addresses, invoice PDFs, the invoice spreadsheet,
+and the waiting list. **Download selected data** saves them in one ZIP archive while keeping you on the page.
+Keep the archive private and confirm that you downloaded the records you need before anonymizing.
+For contact details, billing addresses, or waiting lists with more than 10,000 records, use the event export page.
 Single-order anonymization does not provide invoice downloads or ask for confirmation, so download any needed invoices
 separately before confirming a single-order anonymization.
 

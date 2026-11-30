@@ -1,13 +1,19 @@
+import json
 import time
 from datetime import timedelta
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
+from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
-from eventyay.base.models import EventAnonymizationRun, Order, Team, User
+from eventyay.base.models import CachedFile, Event, EventAnonymizationRun, Invoice, Order, Team, User
 from eventyay.base.models.auth import StaffSession
+from eventyay.base.services.anonymization_export import export_anonymization_data
+from eventyay.base.services.cleanup import clean_cached_files
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.settings import GlobalSettingsObject
 
@@ -287,6 +293,204 @@ def test_api_order_create_holds_event_lock_until_commit(client, owner, ended_eve
     assert response.status_code == 201
     # Lock acquired once by OrderViewSet.create, not nested inside OrderCreateSerializer.create.
     assert lock_events == ['acquire']
+
+
+def test_download_selected_data_stays_on_anonymization_page(client, owner, ended_event):
+    order = make_order(ended_event)
+    other_event = Event.objects.create(
+        organizer=ended_event.organizer, name='Other event', slug='other', date_from=now()
+    )
+    make_order(other_event, code='OTHER')
+    open_session(client, owner)
+    page = client.get(url(ended_event))
+    assert b'data-asynctask-download' in page.content
+    assert b'type="checkbox" name="categories"' in page.content
+
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': ['contacts', 'waiting_list', 'invoice_spreadsheet']},
+    )
+    result = response.json()
+    assert result['success'], result
+    download = client.get(result['redirect'])
+    assert download.status_code == 200
+    assert download.headers['Content-Disposition'].startswith('attachment;')
+    assert download.headers['Content-Type'] == 'application/zip'
+    with ZipFile(BytesIO(b''.join(download.streaming_content))) as archive:
+        [workbook] = [name for name in archive.namelist() if name.endswith('.xlsx')]
+        assert set(archive.namelist()) == {
+            'phone-by-order.json',
+            'emails-by-order.json',
+            'emails-by-attendee.json',
+            'attendee-info.json',
+            'waiting-list.json',
+            workbook,
+        }
+        assert archive.read(workbook).startswith(b'PK')
+        assert json.loads(archive.read('emails-by-order.json')) == {order.code: order.email}
+
+    assert not runs(ended_event)
+    client.logout()
+    open_session(client, owner)
+    assert client.get(result['redirect']).status_code == 404
+
+
+@pytest.mark.parametrize('categories', [[], ['unknown'], ['contacts', 'unknown']])
+def test_download_rejects_invalid_categories(client, owner, ended_event, mocker, categories):
+    start = mocker.patch('eventyay.control.views.event.export_anonymization_data.apply_async')
+    open_session(client, owner)
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': categories},
+    )
+    assert response.json()['success'] is False
+    assert response.json()['redirect'] == url(ended_event)
+    start.assert_not_called()
+
+
+def test_non_core_team_member_with_order_permission_cannot_use_picker(client, helper, ended_event):
+    helper.teams.update(can_view_orders=True)
+    open_session(client, helper)
+    response = client.post(url(ended_event, 'anonymize/export'), {'categories': ['contacts']})
+    assert response.status_code == 403
+
+
+def test_download_pdf_and_billing_categories(client, owner, ended_event):
+    order = make_order(ended_event)
+    pdf = b'%PDF-1.4 invoice'
+    shredded_marker = 'SHREDDED-PRIVATE-INVOICE'
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        invoice = Invoice.objects.create(
+            order=order,
+            organizer=ended_event.organizer,
+            event=ended_event,
+            prefix='INV-',
+            invoice_no='0001',
+            full_invoice_no='INV-0001',
+        )
+        invoice.file.save('invoice.pdf', ContentFile(pdf))
+        Invoice.objects.create(
+            order=order,
+            organizer=ended_event.organizer,
+            event=ended_event,
+            prefix='INV-',
+            invoice_no='0002',
+            full_invoice_no='INV-0002',
+            invoice_to_name=shredded_marker,
+            shredded=True,
+        )
+
+    open_session(client, owner)
+    response = client.post(
+        url(ended_event, 'anonymize/export'),
+        {'ajax': '1', 'categories': ['invoice_pdfs', 'billing', 'invoice_spreadsheet']},
+    )
+    result = response.json()
+    assert result['success'], result
+    download = client.get(result['redirect'])
+    with ZipFile(BytesIO(b''.join(download.streaming_content))) as archive:
+        [workbook] = [name for name in archive.namelist() if name.endswith('.xlsx')]
+        assert set(archive.namelist()) == {f'{invoice.number}-{order.code}.pdf', 'invoice-addresses.json', workbook}
+        assert archive.read(f'{invoice.number}-{order.code}.pdf') == pdf
+        with ZipFile(BytesIO(archive.read(workbook))) as xlsx:
+            worksheet = xlsx.read('xl/worksheets/sheet1.xml')
+            assert b'INV-0001' in worksheet
+            assert b'INV-0002' not in worksheet
+            assert shredded_marker.encode() not in worksheet
+
+
+def test_export_does_not_replace_completed_archive(client, owner, ended_event, mocker):
+    make_order(ended_event)
+    open_session(client, owner)
+    response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
+    result = response.json()
+    assert result['success'], result
+    cached_file = CachedFile.objects.get(session_key=client.session.session_key)
+    original_name = cached_file.file.name
+    storage_save = mocker.patch.object(cached_file.file.storage, 'save')
+    export_anonymization_data.apply(args=(ended_event.pk, str(cached_file.pk), ['contacts']), throw=True).get()
+    cached_file.refresh_from_db()
+    assert cached_file.file.name == original_name
+    storage_save.assert_not_called()
+
+
+def test_export_rejects_running_anonymization(client, owner, ended_event):
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        EventAnonymizationRun.objects.create(event=ended_event, trigger='manual', requested_by=owner)
+    open_session(client, owner)
+    response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
+    assert response.json()['success'] is False
+    assert 'once anonymization has started' in response.json()['message']
+    assert not CachedFile.objects.get(session_key=client.session.session_key).file
+
+
+def test_large_json_export_requests_use_existing_export_page(client, owner, ended_event, monkeypatch):
+    make_order(ended_event)
+    monkeypatch.setattr('eventyay.base.services.anonymization_export.MAX_JSON_EXPORT_ROWS', 0)
+    open_session(client, owner)
+    response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
+    assert response.json()['success'] is False
+    assert 'event export page' in response.json()['message']
+
+
+def test_archive_expires_one_hour_after_completion(client, owner, ended_event, mocker):
+    make_order(ended_event)
+    earlier = now() - timedelta(hours=2)
+    mocker.patch('eventyay.control.views.event.now', return_value=earlier)
+    queue = mocker.patch('eventyay.control.views.event.EventAnonymizationExport.do')
+    queue.return_value = client.get(url(ended_event))
+    open_session(client, owner)
+    client.post(url(ended_event, 'anonymize/export'), {'categories': ['contacts']})
+    _, file_id, _ = queue.call_args.args
+
+    clean_cached_files(sender=None)
+    assert CachedFile.objects.filter(pk=file_id).exists()
+
+    export_anonymization_data.apply(args=(ended_event.pk, file_id, ['contacts']), throw=True).get()
+    cached_file = CachedFile.objects.get(pk=file_id)
+    assert now() + timedelta(minutes=59) < cached_file.expires <= now() + timedelta(hours=1)
+
+
+def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_event):
+    make_order(ended_event)
+    open_session(client, owner)
+    response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
+    result = response.json()
+    assert result['success'], result
+    assert client.get(result['redirect']).status_code == 200
+    cached_file = CachedFile.objects.get(session_key=client.session.session_key)
+    CachedFile.objects.filter(pk=cached_file.pk).update(expires=now() - timedelta(seconds=1))
+    assert client.get(result['redirect']).status_code == 404
+    assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
+
+
+def test_export_cleans_up_stored_archive_if_save_fails(ended_event, mocker):
+    make_order(ended_event)
+    cached_file = CachedFile.objects.create(
+        expires=now() + timedelta(hours=24),
+        filename='ticketing-data.zip',
+        type='application/zip',
+        web_download=True,
+        session_key='session-key',
+    )
+    saved_names = []
+    original_save = cached_file.file.storage.save
+
+    def record_save(name, content, max_length=None):
+        stored = original_save(name, content, max_length=max_length)
+        saved_names.append(stored)
+        return stored
+
+    mocker.patch.object(cached_file.file.storage, 'save', side_effect=record_save)
+    mocker.patch.object(CachedFile, 'save', side_effect=RuntimeError('db save failed'))
+
+    with pytest.raises(RuntimeError, match='db save failed'):
+        export_anonymization_data.apply(args=(ended_event.pk, str(cached_file.pk), ['contacts']), throw=True).get()
+
+    assert len(saved_names) == 1
+    assert not cached_file.file.storage.exists(saved_names[0])
+    cached_file.refresh_from_db()
+    assert not cached_file.file
 
 
 def test_stalled_run_recovery_coordinates_with_manual_resume(

@@ -67,12 +67,22 @@
                     responsible for meeting these requirements.
                 {% endblocktrans %}
             </div>
-            <p>
-                <a class="btn btn-default" target="_blank" rel="noopener"
-                   href="{% url 'control:event.orders.invoice_downloads' event=request.event.slug organizer=request.organizer.slug %}">
-                    <span class="fa fa-download" aria-hidden="true"></span> {% trans "Download invoices" %}
-                </a>
-            </p>
+            {% if export_form %}
+                <form action="{% url 'control:event.anonymize.export' event=request.event.slug organizer=request.organizer.slug %}"
+                      method="post" data-asynctask data-asynctask-download data-asynctask-long>
+                    {% csrf_token %}
+                    <fieldset>
+                        <legend>{% trans "Download ticketing data" %}</legend>
+                        <p>{% trans "Choose the data to include in the ZIP archive. Keep the archive private." %}</p>
+                        {% bootstrap_field export_form.categories show_label=False %}
+                    </fieldset>
+                    <div class="form-group">
+                        <button type="submit" class="btn btn-default">
+                            <span class="fa fa-download" aria-hidden="true"></span> {% trans "Download selected data" %}
+                        </button>
+                    </div>
+                </form>
+            {% endif %}
             <p><strong>{% trans "This cannot be undone." %}</strong></p>
             <form action="" method="post">
                 {% csrf_token %}
