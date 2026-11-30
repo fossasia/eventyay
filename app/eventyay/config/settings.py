@@ -378,7 +378,7 @@ _OURS_APPS = (
 )
 
 EVENTYAY_PLUGINS_DEFAULT = conf.plugins_default
-EVENTYAY_PLUGINS_EXCLUDE = conf.plugins_exclude
+EVENTYAY_PLUGINS_EXCLUDE = (*conf.plugins_exclude, 'eventyay_paypal', 'eventyay_bitpay')
 
 eps = importlib_metadata.entry_points()
 

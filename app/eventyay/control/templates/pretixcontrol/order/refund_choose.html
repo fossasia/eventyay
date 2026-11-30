@@ -42,7 +42,7 @@
                     <tbody>
                     {% for p in payments %}
                         <tr>
-                            <td>{{ p.full_id }}<br/>{{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }}<br/>{{ p.payment_provider.verbose_name }}</td>
+                            <td>{{ p.full_id }}<br/>{{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }}<br/>{{ p.payment_provider.verbose_name|default:p.provider }}</td>
                             <td class="payment-details">{{ p.html_info|default_if_none:""|safe }}</td>
                             <td>{{ p.available_amount|money:request.event.currency }}</td>
                             <td class="text-right flip refund-amount">

@@ -99,9 +99,7 @@ dependencies = [
     "elementpath>=5.1.4",
     "emoji>=2.15.0",
     "et-xmlfile>=2.0.0",
-    "eventyay-paypal",
     "eventyay-stripe",
-    "eventyay-bitpay",
     "eventyay-socialmedia",
     "exhibition",
     "eventyay-teamshifts",
@@ -316,9 +314,7 @@ environments = [
 ]
 
 [tool.uv.sources]
-eventyay-paypal = { git = "https://github.com/fossasia/eventyay-paypal.git", branch = "main" }
 eventyay-stripe = { git = "https://github.com/fossasia/eventyay-stripe.git", branch = "main" }
-eventyay-bitpay = { git = "https://github.com/fossasia/eventyay-bitpay.git", branch = "main" }
 eventyay-socialmedia = { git = "https://github.com/fossasia/eventyay-socialmedia.git", branch = "main" }
 exhibition = { git = "https://github.com/fossasia/eventyay-exhibition.git", branch = "main" }
 eventyay-teamshifts = { git = "https://github.com/fossasia/eventyay-teamshifts.git", branch = "main" }

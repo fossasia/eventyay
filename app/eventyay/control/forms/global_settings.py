@@ -757,33 +757,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
         self.fields = OrderedDict(
             list(self.fields.items())
             + [
-                # PayPal
-                (
-                    'payment_paypal_connect_client_id',
-                    forms.CharField(
-                        label=_('Client ID'),
-                        required=False,
-                        help_text=_('PayPal Connect client ID for payment processing.'),
-                    ),
-                ),
-                (
-                    'payment_paypal_connect_secret_key',
-                    SecretKeySettingsField(
-                        label=_('Secret key'),
-                        required=False,
-                        help_text=_('PayPal Connect secret key for payment processing.'),
-                    ),
-                ),
-                (
-                    'payment_paypal_connect_endpoint',
-                    forms.ChoiceField(
-                        label=_('Endpoint'),
-                        required=False,
-                        initial='live',
-                        choices=PAYPAL_CONNECT_ENDPOINT_CHOICES,
-                        help_text=_('Use Sandbox to test PayPal payments without charging real money.'),
-                    ),
-                ),
                 # Cart
                 (
                     'reservation_time',
@@ -807,12 +780,7 @@ class GlobalTicketingSettingsForm(SettingsForm):
         )
 
         responses = register_global_settings.send(self)
-        payment_gateway_fields = [
-            # PayPal
-            'payment_paypal_connect_client_id',
-            'payment_paypal_connect_secret_key',
-            'payment_paypal_connect_endpoint',
-        ]
+        payment_gateway_fields = []
         for r, response in sorted(responses, key=lambda r: str(r[0])):
             for key, value in response.items():
                 if key.startswith('payment_'):
@@ -821,15 +789,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
                     if key not in payment_gateway_fields:
                         payment_gateway_fields.append(key)
 
-        # The PayPal section of the template renders the fields above explicitly, so any
-        # further PayPal Connect setting registered by the plugin needs to be listed here
-        # to be shown at all.
-        self.paypal_extra_fields = [
-            key
-            for key in payment_gateway_fields
-            if key.startswith('payment_paypal_connect_') and key not in PAYPAL_CONNECT_TEMPLATE_FIELDS
-        ]
-
         self.field_groups = [
             ('payment-gateways', _('Payment Gateways'), payment_gateway_fields),
             ('cart', _('Cart'), [
@@ -837,17 +796,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
                 'max_products_per_order',
             ]),
         ]
-        self.initial['payment_paypal_connect_endpoint'] = paypal_connect_endpoint_choice(
-            self.initial.get('payment_paypal_connect_endpoint')
-            or self.obj.settings.get('payment_paypal_connect_endpoint')
-        )
-        if self.is_bound:
-            data = self.data.copy()
-            data['payment_paypal_connect_endpoint'] = paypal_connect_endpoint_choice(
-                data.get('payment_paypal_connect_endpoint')
-                or self.initial.get('payment_paypal_connect_endpoint')
-            )
-            self.data = data
 
     def clean_ticketing_retention_periods(self) -> list[int]:
         parts = [part.strip() for part in self.cleaned_data['ticketing_retention_periods'].split(',')]

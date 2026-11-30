@@ -275,19 +275,6 @@ wheels = [
 ]
 
 [[package]]
-name = "btcpay-python"
-version = "1.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "ecdsa" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2d/f1/a6895262e8c3e566a0237e6bd75535b44a6ce4e3b6a00f85df77e509803d/btcpay-python-1.3.0.tar.gz", hash = "sha256:216eec935b3365067574ef847da6e1c105bb66669fa5bdd15e506e05c236b9ca", size = 6038, upload-time = "2020-10-03T14:59:58.599Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/27/e5d8db7ce8f25ff4334ffa3f2598a256457d0d86c62043245ff239b22ef6/btcpay_python-1.3.0-py3-none-any.whl", hash = "sha256:a6db9e537d844448d98c221c88e464ad377302fe03a11e5a193e164f674a0469", size = 5161, upload-time = "2020-10-03T14:59:57.504Z" },
-]
-
-[[package]]
 name = "cbor2"
 version = "6.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1175,18 +1162,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ecdsa"
-version = "0.19.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "six" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/c0/1f/924e3caae75f471eae4b26bd13b698f6af2c44279f67af317439c2f4c46a/ecdsa-0.19.1.tar.gz", hash = "sha256:478cba7b62555866fcb3bb3fe985e06decbdb68ef55713c4e5ab98c57d508e61", size = 201793, upload-time = "2025-03-13T11:52:43.25Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/a3/460c57f094a4a165c84a1341c373b0a4f5ec6ac244b998d5021aade89b77/ecdsa-0.19.1-py2.py3-none-any.whl", hash = "sha256:30638e27cf77b7e15c4c4cc1973720149e1033827cfd00661ca5c8cc0cdb24c3", size = 150607, upload-time = "2025-03-13T11:52:41.757Z" },
-]
-
-[[package]]
 name = "elementpath"
 version = "5.1.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1226,14 +1201,6 @@ wheels = [
 ]
 
 [[package]]
-name = "eventyay-bitpay"
-version = "1.5.2"
-source = { git = "https://github.com/fossasia/eventyay-bitpay.git?branch=main#35b29ffa04586953986e3a3afcd99253d3bfa404" }
-dependencies = [
-    { name = "btcpay-python" },
-]
-
-[[package]]
 name = "eventyay-business"
 version = "1.0.0"
 source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#09b18932673965352ed4aa2f8378e88dda4957c8" }
@@ -1258,11 +1225,6 @@ dependencies = [
     { name = "cryptography" },
     { name = "requests" },
 ]
-
-[[package]]
-name = "eventyay-paypal"
-version = "1.2.1"
-source = { git = "https://github.com/fossasia/eventyay-paypal.git?branch=main#1a3624216730eba5fbc723f150a08172dadf1388" }
 
 [[package]]
 name = "eventyay-socialmedia"
@@ -1371,11 +1333,9 @@ dependencies = [
     { name = "elementpath" },
     { name = "emoji" },
     { name = "et-xmlfile" },
-    { name = "eventyay-bitpay" },
     { name = "eventyay-business" },
     { name = "eventyay-hubspot" },
     { name = "eventyay-interpretation" },
-    { name = "eventyay-paypal" },
     { name = "eventyay-socialmedia" },
     { name = "eventyay-stripe" },
     { name = "eventyay-teamshifts" },
@@ -1611,11 +1571,9 @@ requires-dist = [
     { name = "elementpath", specifier = ">=5.1.4" },
     { name = "emoji", specifier = ">=2.15.0" },
     { name = "et-xmlfile", specifier = ">=2.0.0" },
-    { name = "eventyay-bitpay", git = "https://github.com/fossasia/eventyay-bitpay.git?branch=main" },
     { name = "eventyay-business", git = "https://github.com/fossasia/eventyay-business.git?branch=main" },
     { name = "eventyay-hubspot", git = "https://github.com/fossasia/eventyay-hubspot.git?branch=main" },
     { name = "eventyay-interpretation", git = "https://github.com/fossasia/eventyay-interpretation.git?branch=main" },
-    { name = "eventyay-paypal", git = "https://github.com/fossasia/eventyay-paypal.git?branch=main" },
     { name = "eventyay-socialmedia", git = "https://github.com/fossasia/eventyay-socialmedia.git?branch=main" },
     { name = "eventyay-stripe", git = "https://github.com/fossasia/eventyay-stripe.git?branch=main" },
     { name = "eventyay-teamshifts", git = "https://github.com/fossasia/eventyay-teamshifts.git?branch=main" },
