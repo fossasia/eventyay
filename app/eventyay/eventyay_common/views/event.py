@@ -54,6 +54,7 @@ from eventyay.base.meetup import (
 from eventyay.base.models import Event, EventAnonymizationRun, EventMetaValue, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.anonymization_trash import snapshot_is_live
 from eventyay.base.services.notifications import notify_organizer_followers
 from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.models.cfp import default_fields
@@ -794,11 +795,14 @@ class EventUpdate(
         context['can_anonymize_ticketing'] = can_anonymize_ticketing
         if can_anonymize_ticketing:
             with scope(event=self.object):
-                context['ticketing_anonymization_run'] = EventAnonymizationRun.objects.filter(
-                    event=self.object
-                ).first()
+                run = EventAnonymizationRun.objects.filter(event=self.object).first()
+                context['ticketing_anonymization_run'] = run
+                context['ticketing_anonymization_in_trash'] = bool(
+                    run and run.status == EventAnonymizationRun.Status.COMPLETED and snapshot_is_live(run)
+                )
         else:
             context['ticketing_anonymization_run'] = None
+            context['ticketing_anonymization_in_trash'] = False
         from eventyay.base.gmail.models import GmailOAuthCredential
 
         context['gmail_migration_pending'] = not GmailOAuthCredential.is_table_available()

@@ -21,10 +21,15 @@
                             The original ticketing data was restored on {{ date }}.
                         {% endblocktrans %}
                     </p>
-                {% elif finished or running %}
+                {% elif running or in_trash %}
                     <p>
                         <span class="fa fa-cog fa-spin" aria-hidden="true"></span>
-                        {% trans "Anonymization is in progress. Your data is being deleted." %}
+                        {% trans "We are anonymizing your data, your data will be anonymized soon." %}
+                    </p>
+                {% elif finished %}
+                    <p class="text-success">
+                        <span class="fa fa-check" aria-hidden="true"></span>
+                        {% trans "Your data was anonymized." %}
                     </p>
                 {% else %}
                     <p class="text-danger">
