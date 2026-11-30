@@ -171,6 +171,8 @@ def test_manual_gift_card_refund_allocation(organizer_client, paid_order, alloca
     if expected:
         refund = paid_order.refunds.get()
         card = event.organizer.issued_gift_cards.get()
+        assert refund.state == OrderRefund.REFUND_STATE_DONE
+        assert card.value == expected
         GiftCardPayment(event).execute_refund(refund)
         assert card.value == expected
         assert refund.gift_card_transactions.count() == 1
@@ -206,3 +208,15 @@ def test_partial_refund_to_original_gift_card(paid_order, own_card):
     GiftCardPayment(paid_order.event).execute_refund(refund)
     assert own_card.value == 15
     assert refund.info_data['gift_card'] == own_card.pk
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_zero_decimal_refund_preview(organizer_client, paid_order):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'do_nothing'})
+    assert preview.status_code == 200
+    assert b'value="10.00"' not in preview.content
