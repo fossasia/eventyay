@@ -1429,7 +1429,7 @@ class GiftCardPayment(BasePaymentProvider):
 
     @transaction.atomic()
     def execute_refund(self, refund: OrderRefund):
-        refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update())
+        refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=('self',)))
         if refund.state == OrderRefund.REFUND_STATE_DONE:
             return
         if refund.state != OrderRefund.REFUND_STATE_CREATED or refund.amount <= 0:
@@ -1437,6 +1437,8 @@ class GiftCardPayment(BasePaymentProvider):
         card_id = refund.info_data.get('gift_card')
         if refund.payment_id:
             card_id = refund.payment.info_data.get('gift_card')
+        if isinstance(card_id, bool):
+            raise PaymentException(_('No eligible gift card was found for this refund.'))
         event = refund.order.event
         try:
             gc = GiftCard.objects.select_for_update().get(
