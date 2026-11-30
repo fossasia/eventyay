@@ -1,11 +1,18 @@
-{% extends 'pretixcontrol/event/base.html' %}
+{% extends 'eventyay_common/event/base.html' %}
 {% load i18n %}
 
 {% block title %}{% translate 'Download invoices' %}{% endblock %}
 
 {% block content %}
-  <h1>{% translate 'Download invoices' %}</h1>
-  <p>{% translate 'Download any invoices you need to keep before anonymization replaces buyer details.' %}</p>
+    {% trans "Download invoices" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+  <div class="row"><div class="col-xs-12">
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% translate "Back to the danger zone" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-eraser" aria-hidden="true"></span> {% translate "Anonymize ticketing data" %}</a>
+    </div>
+  <p class="lead">{% translate 'Download any invoices you need to keep before anonymization replaces buyer details.' %}</p>
+  </div></div>
   {% url 'control:event.orders.import_export.export_do' event=request.event.slug organizer=request.organizer.slug as export_url %}
   <div class="row">
     <div class="col-sm-6 col-lg-4">
