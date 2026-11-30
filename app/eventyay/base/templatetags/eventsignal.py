@@ -1,5 +1,7 @@
 import importlib
+import logging
 from html.parser import HTMLParser
+from typing import TypedDict
 from urllib.parse import urlparse
 
 from django import template
@@ -8,7 +10,15 @@ from django.utils.safestring import mark_safe
 from eventyay.base.models import Event
 from eventyay.control.navigation import global_nav_label_key
 
+
+logger = logging.getLogger(__name__)
 register = template.Library()
+
+
+class DropdownLink(TypedDict):
+    href: str
+    icon: str
+    label: str
 
 
 @register.simple_tag
@@ -93,7 +103,13 @@ def sorted_signal_responses(signame: str, request, **kwargs) -> list[str]:
     sigstr = signame.rsplit('.', 1)
     sigmod = importlib.import_module(sigstr[0])
     signal = getattr(sigmod, sigstr[1])
-    responses = [str(response) for _receiver, response in signal.send(request, **kwargs) if response]
+    responses: list[str] = []
+    for receiver, response in signal.send_robust(request, **kwargs):
+        if isinstance(response, Exception):
+            logger.exception('Error invoking signal receiver %r for %s', receiver, signame, exc_info=response)
+            continue
+        if response:
+            responses.append(str(response))
     responses.sort(key=lambda response: global_nav_label_key(visible_text(response)))
     return responses
 
@@ -106,7 +122,7 @@ class _DropdownLinkParser(HTMLParser):
         self.href = ''
         self.icon = ''
         self.in_anchor = False
-        self.hidden_depth = 0
+        self._tag_stack: list[tuple[str, bool]] = []
         self.parts: list[str] = []
 
     def handle_starttag(self, tag, attrs):
@@ -114,31 +130,42 @@ class _DropdownLinkParser(HTMLParser):
         if tag == 'a' and not self.in_anchor and not self.href:
             self.href = (attr_map.get('href') or '').strip()
             self.in_anchor = True
+            self._tag_stack.clear()
             return
         if not self.in_anchor:
             return
         if tag == 'i' and not self.icon:
             self.icon = (attr_map.get('class') or '').strip()
+        if tag in _VisibleTextParser.VOID_TAGS:
+            if tag == 'br' and not any(is_hidden for _, is_hidden in self._tag_stack):
+                self.parts.append(' ')
+            return
         classes = set((attr_map.get('class') or '').split())
-        if (
+        is_hidden = (
             'hidden' in attr_map
             or attr_map.get('aria-hidden') == 'true'
             or bool(classes & _VisibleTextParser.HIDDEN_CLASSES)
-        ):
-            self.hidden_depth += 1
+        )
+        self._tag_stack.append((tag, is_hidden))
 
     def handle_endtag(self, tag):
         if tag == 'a' and self.in_anchor:
             self.in_anchor = False
-        elif self.in_anchor and self.hidden_depth > 0 and tag not in _VisibleTextParser.VOID_TAGS:
-            self.hidden_depth -= 1
+            self._tag_stack.clear()
+            return
+        if not self.in_anchor or tag in _VisibleTextParser.VOID_TAGS:
+            return
+        for idx in range(len(self._tag_stack) - 1, -1, -1):
+            if self._tag_stack[idx][0] == tag:
+                del self._tag_stack[idx:]
+                break
 
     def handle_data(self, data):
-        if self.in_anchor and self.hidden_depth == 0:
+        if self.in_anchor and not any(is_hidden for _, is_hidden in self._tag_stack):
             self.parts.append(data)
 
 
-def parse_dropdown_link(html: str) -> dict[str, str] | None:
+def parse_dropdown_link(html: str) -> DropdownLink | None:
     """Parse a single ``<a class="dropdown-item" ...>`` snippet into structured link data."""
     parser = _DropdownLinkParser()
     parser.feed(str(html))
@@ -155,9 +182,9 @@ def parse_dropdown_link(html: str) -> dict[str, str] | None:
     }
 
 
-def get_sorted_dropdown_links(signame: str, request, **kwargs) -> list[dict[str, str]]:
+def get_sorted_dropdown_links(signame: str, request, **kwargs) -> list[DropdownLink]:
     """Return structured, sorted dropdown link dicts from ``signame`` for JS components."""
-    links: list[dict[str, str]] = []
+    links: list[DropdownLink] = []
     for response in sorted_signal_responses(signame, request, **kwargs):
         parsed = parse_dropdown_link(response)
         if parsed:

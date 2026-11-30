@@ -37,7 +37,10 @@ from eventyay.agenda.views.utils import (
     redirect_to_presale_with_warning,
     starred_sharing_payload,
 )
-from eventyay.base.services.user import sync_platform_show_publicly_to_video_users
+from eventyay.base.services.user import (
+    broadcast_visibility_change_sync,
+    set_visibility_for_platform_or_video_user,
+)
 from eventyay.common.signals import register_my_data_exporters
 from eventyay.common.urls import get_base_url
 from eventyay.common.views.helpers import build_login_url_with_next
@@ -504,9 +507,12 @@ def starred_sharing_preference(request, event, **kwargs):
         if not isinstance(show_publicly, bool):
             return JsonResponse({'detail': str(_('Expected boolean show_publicly.'))}, status=400)
 
+        summary = set_visibility_for_platform_or_video_user(
+            platform_user=request.user,
+            show_publicly=show_publicly,
+        )
         request.user.show_publicly = show_publicly
-        request.user.save(update_fields=['show_publicly'])
-        sync_platform_show_publicly_to_video_users(request.user)
+        broadcast_visibility_change_sync(summary)
         response = JsonResponse(starred_sharing_payload(request.user, request.event))
 
     response['Cache-Control'] = 'no-store'

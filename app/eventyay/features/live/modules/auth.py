@@ -28,21 +28,21 @@ from eventyay.base.services.connections import (
 from eventyay.base.services.user import (
     AuthError,
     block_user,
+    broadcast_visibility_change,
     delete_user,
     end_view,
     get_account_label_for_video_user,
     get_blocked_users,
+    get_profile_update_sync_state,
     get_public_user,
     get_public_users,
     get_user_by_id,
-    linked_video_users_qs,
     list_users,
     login,
-    resolve_platform_user_for_video_user,
     set_user_banned,
     set_user_free,
     set_user_silenced,
-    sync_platform_show_publicly_to_video_users,
+    set_visibility_for_platform_or_video_user,
     unblock_user,
     update_user,
     user_broadcast,
@@ -365,33 +365,26 @@ class AuthModule(BaseModule):
         )
         self.consumer.user = user
         await self.consumer.send_success()
-        def _get_sibling_ids(video_user):
-            platform_user = resolve_platform_user_for_video_user(video_user)
-            if not platform_user:
-                return []
-            return list(
-                linked_video_users_qs(platform_user)
-                .filter(event_id=video_user.event_id)
-                .exclude(pk=video_user.pk)
-                .values_list("id", flat=True)
-            )
-
+        sync_version, sibling_ids = await database_sync_to_async(get_profile_update_sync_state)(user)
         payload = user.serialize_public(
             trait_badges_map=self._event_config().get("trait_badges_map"),
             include_client_state=True,
             include_personal_data=True,
         )
+        payload["_profile_version"] = sync_version
         await user_broadcast(
             "user.updated",
             payload,
             user.pk,
             self.consumer.socket_id,
         )
-        sibling_ids = await database_sync_to_async(_get_sibling_ids)(user)
         for sibling_id in sibling_ids:
             await user_broadcast(
                 "user.updated",
-                {"profile": payload["profile"]},
+                {
+                    "profile": payload["profile"],
+                    "_profile_version": sync_version,
+                },
                 sibling_id,
                 self.consumer.socket_id,
             )
@@ -408,74 +401,18 @@ class AuthModule(BaseModule):
             await self.consumer.send_error(code="user.set_publicly_visible.invalid")
             return
 
-        old_show_publicly = bool(self.consumer.user.show_publicly)
-
-        def _save_and_get_active_room_ids(user, value):
-            from eventyay.base.models.room import RoomView
-
-            user.show_publicly = value
-            user.save(update_fields=["show_publicly"])
-            sibling_ids = []
-            platform_user = resolve_platform_user_for_video_user(user)
-            if platform_user:
-                if bool(platform_user.show_publicly) != value:
-                    platform_user.show_publicly = value
-                    platform_user.save(update_fields=["show_publicly"])
-                sync_platform_show_publicly_to_video_users(platform_user, exclude_user_id=user.pk)
-                sibling_ids = list(
-                    linked_video_users_qs(platform_user)
-                    .filter(event_id=user.event_id)
-                    .exclude(pk=user.pk)
-                    .values_list("id", flat=True)
-                )
-            active_rooms = list(
-                RoomView.objects.filter(user=user, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
-            return active_rooms, sibling_ids
-
-        active_room_ids, sibling_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
-            self.consumer.user, show_publicly
+        summary = await database_sync_to_async(set_visibility_for_platform_or_video_user)(
+            video_user=self.consumer.user,
+            show_publicly=show_publicly,
         )
+        if summary.get("origin_user") is not None:
+            self.consumer.user = summary["origin_user"]
 
-        if old_show_publicly != show_publicly and active_room_ids:
-            from eventyay.features.live.channels import GROUP_ROOM_VIEWERS
-
-            for room_id in active_room_ids:
-                if show_publicly:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
-                            "type": "room.viewer.added",
-                            "user": self.consumer.user.serialize_public(
-                                trait_badges_map=self._event_config().get(
-                                    "trait_badges_map"
-                                )
-                            ),
-                            "_show_publicly": True,
-                            "_room": str(room_id),
-                        },
-                    )
-                else:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
-                            "type": "room.viewer.removed",
-                            "user_id": str(self.consumer.user.id),
-                            "_show_publicly": False,
-                            "_visibility_changed": True,
-                            "_room": str(room_id),
-                        },
-                    )
-
-        for sibling_id in sibling_ids:
-            await user_broadcast(
-                "user.updated",
-                {"show_publicly": show_publicly},
-                sibling_id,
-                self.consumer.socket_id,
-            )
+        await broadcast_visibility_change(
+            summary,
+            exclude_socket_id=self.consumer.socket_id,
+            channel_layer=self.consumer.channel_layer,
+        )
 
         await self.consumer.send_success({"show_publicly": show_publicly})
 

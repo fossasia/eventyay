@@ -688,9 +688,31 @@ export default new Vuex.Store({
 			room.schedule_data = schedule_data
 		},
 		'api::user.updated'({state, dispatch}, update) {
+			if (!update) return
+			const nextUpdate = {...update}
+			const incomingProfileVersion = Number(nextUpdate._profile_version)
+			const currentProfileVersion = Number(state.user?._profile_version)
+			if (
+				Number.isFinite(incomingProfileVersion) &&
+				Number.isFinite(currentProfileVersion) &&
+				incomingProfileVersion < currentProfileVersion
+			) {
+				delete nextUpdate.profile
+				delete nextUpdate._profile_version
+			}
+			const incomingVisibilityVersion = Number(nextUpdate._visibility_version)
+			const currentVisibilityVersion = Number(state.user?._visibility_version)
+			if (
+				Number.isFinite(incomingVisibilityVersion) &&
+				Number.isFinite(currentVisibilityVersion) &&
+				incomingVisibilityVersion < currentVisibilityVersion
+			) {
+				delete nextUpdate.show_publicly
+				delete nextUpdate._visibility_version
+			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
-			state.user = Object.assign({}, state.user, update)
-			dispatch('chat/updateUser', {id: state.user.id, update})
+			state.user = Object.assign({}, state.user, nextUpdate)
+			dispatch('chat/updateUser', {id: state.user.id, update: nextUpdate})
 		},
 		'api::room.viewer.added'({state}, {user}) {
 			if (!state.roomViewers) return

@@ -38,6 +38,13 @@ from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, V
 from eventyay.consts import SizeKey
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
+_SCRIPT_JSON_ESCAPES = {
+    ord('>'): '\\u003E',
+    ord('<'): '\\u003C',
+    ord('&'): '\\u0026',
+}
+
+
 logger = logging.getLogger(__name__)
 
 VIDEO_ASSET_CACHE = 'public, max-age=3600'
@@ -334,7 +341,8 @@ class VideoSPAView(View):
                         return force_str(obj)
                     return super().default(obj)
 
-            extra_script = f'<script>window.eventyay={json.dumps(injected, cls=EventyayJSONEncoder)}</script>'
+            serialized_injected = json.dumps(injected, cls=EventyayJSONEncoder).translate(_SCRIPT_JSON_ESCAPES)
+            extra_script = f'<script>window.eventyay={serialized_injected}</script>'
             # Inject extra_script before the first <script ...> occurrence (handles attributes like type/src)
             lower_html = html_content.lower()
             before, sep, _rest = lower_html.partition('<script ')

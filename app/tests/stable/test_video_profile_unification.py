@@ -7,6 +7,7 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.test import RequestFactory
 from django.utils import timezone
 from django.utils.html import format_html
@@ -14,10 +15,12 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Team
 from eventyay.base.services.user import (
+    _has_meaningful_public_profile,
     get_account_label_for_video_user,
     get_user,
     list_users,
     resolve_account_fields_by_token_ids,
+    resolve_platform_user_by_token_id,
     update_user,
 )
 from eventyay.common.signals import user_dashboard_links
@@ -61,15 +64,29 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
 
     def exhibitions_receiver(sender, **kwargs):
         return format_html(
-            '<a class="dropdown-item" href="/common/my-exhibitions/"><i class="fa fa-building-o"></i> {}</a>',
+            '<a class="dropdown-item" href="/common/my-exhibitions/">'
+            '<i class="fa fa-building-o"></i> <span class="sr-only"><em>Skip</em></span>{}</a>',
             'My exhibitions',
+        )
+
+    def failing_receiver(sender, **kwargs):
+        raise RuntimeError('plugin unavailable')
+
+    def script_injection_receiver(sender, **kwargs):
+        return format_html(
+            '<a class="dropdown-item" href="/common/xss/"><i class="fa fa-tag"></i> {}</a>',
+            'X</script><script>alert(1)</script>',
         )
 
     def unsafe_receiver(sender, **kwargs):
         return '<a class="dropdown-item" href="javascript:alert(1)"><i class="fa fa-bug"></i> Bad</a>'
 
+    monkeypatch.setattr(user_dashboard_links, 'receivers', [])
+    user_dashboard_links.sender_receivers_cache.clear()
     user_dashboard_links.connect(shifts_receiver, dispatch_uid='test_video_spa_shifts')
     user_dashboard_links.connect(exhibitions_receiver, dispatch_uid='test_video_spa_exhibitions')
+    user_dashboard_links.connect(failing_receiver, dispatch_uid='test_video_spa_failing')
+    user_dashboard_links.connect(script_injection_receiver, dispatch_uid='test_video_spa_xss')
     user_dashboard_links.connect(unsafe_receiver, dispatch_uid='test_video_spa_unsafe')
     try:
         request = RequestFactory().get(f'/{organizer.slug}/{event.slug}/video')
@@ -79,7 +96,9 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
             request, organizer=organizer.slug, event=event.slug
         )
         assert response.status_code == 200
-        injected = _extract_injected_eventyay(response.content.decode('utf-8'))
+        html_body = response.content.decode('utf-8')
+        assert '</script><script>alert(1)</script>' not in html_body
+        injected = _extract_injected_eventyay(html_body)
 
         # Top nav must receive the short account label (truncated to 11 chars + ellipsis), not PublicAlias.
         assert injected['isAuthenticated'] is True
@@ -87,6 +106,7 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
         assert [link['label'] for link in injected['userDashboardLinks']] == [
             'My exhibitions',
             'My shifts',
+            'X</script><script>alert(1)</script>',
         ]
         assert injected['userDashboardLinks'][0] == {
             'href': '/common/my-exhibitions/',
@@ -112,7 +132,10 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
     finally:
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_shifts')
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_exhibitions')
+        user_dashboard_links.disconnect(dispatch_uid='test_video_spa_failing')
+        user_dashboard_links.disconnect(dispatch_uid='test_video_spa_xss')
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_unsafe')
+        user_dashboard_links.sender_receivers_cache.clear()
 
 
 @pytest.mark.django_db
@@ -180,6 +203,19 @@ def test_video_public_profile_is_unified_across_organizer_public_and_events(orga
         )
         user.refresh_from_db()
         assert user.profile['display_name'] == 'Unified Public Name'
+        assert _has_meaningful_public_profile({'bio': 'Speaker bio'}) is True
+
+
+@pytest.mark.django_db
+def test_ambiguous_email_hash_is_rejected_for_account_linking(user, monkeypatch):
+    User.objects.create_user(email='collision@example.com', fullname='Other User', password='password')
+    cache.clear()
+    monkeypatch.setattr('eventyay.base.services.user.encode_email', lambda _email: 'ABC1234')
+
+    accounts = resolve_account_fields_by_token_ids(['ABC1234'])
+    assert accounts['ABC1234']['ambiguous'] is True
+    assert resolve_platform_user_by_token_id('ABC1234') is None
+    assert resolve_platform_user_by_token_id('ABC1234:orga') is None
 
 
 @pytest.mark.django_db
