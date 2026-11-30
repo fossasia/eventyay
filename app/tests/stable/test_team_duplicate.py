@@ -2,7 +2,7 @@ import pytest
 from django.urls import reverse
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Team
+from eventyay.base.models import Organizer, Team
 
 
 @pytest.fixture(autouse=True)
@@ -56,8 +56,6 @@ def test_duplicate_panel_leaves_organizer_permissions_unchecked(organizer_client
 
 @pytest.mark.django_db
 def test_duplicate_ignores_teams_of_other_organizers(organizer_client, organizer):
-    from eventyay.base.models import Organizer
-
     with scopes_disabled():
         other = Organizer.objects.create(name='Other', slug='other')
         foreign = Team.objects.create(organizer=other, name='Foreign', can_change_teams=True)
@@ -74,3 +72,11 @@ def test_duplicate_opens_create_form_without_saving(organizer_client, organizer,
     assert 'value="Video crew (copy)"' in content
     with scopes_disabled():
         assert not Team.objects.filter(organizer=organizer, name='Video crew (copy)').exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('value', ['abc', '\u00b2', '1.5', ''])
+def test_duplicate_ignores_invalid_team_ids(organizer_client, organizer, value):
+    response = organizer_client.get(_teams_url(organizer), {'duplicate': value})
+    assert response.status_code == 200
+    assert response.context['duplicate_source'] is None

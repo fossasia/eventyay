@@ -301,10 +301,14 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
     @cached_property
     def duplicate_source(self):
         team_id = self.request.GET.get('duplicate')
-        if not self.can_manage_teams or not team_id or not team_id.isdigit():
+        if not self.can_manage_teams or not team_id:
+            return None
+        try:
+            team_pk = int(team_id)
+        except ValueError:
             return None
         with scopes_disabled():
-            return self.request.organizer.teams.filter(pk=team_id).first()
+            return self.request.organizer.teams.filter(pk=team_pk).first()
 
     def _duplicate_selected_sections(self):
         return [key for key in self.request.GET.getlist('copy') if key in DUPLICATE_SECTIONS]
