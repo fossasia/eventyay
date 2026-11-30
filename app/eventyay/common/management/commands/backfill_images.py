@@ -235,6 +235,15 @@ class Command(BaseCommand):
             lock = transaction.atomic() if model else nullcontext()
             with lock:
                 if model:
+                    declaring_model = model._meta.get_field(field_name).model
+                    if declaring_model._meta.db_table != model._meta.db_table:
+                        # A field inherited from a multi-table parent is stored on the parent's row,
+                        # which locking the child row alone doesn't cover.
+                        list(
+                            declaring_model._default_manager.select_for_update(of=('self',))
+                            .filter(pk=pk)
+                            .values_list('pk', flat=True)
+                        )
                     # Lock only this row: a model's default ordering can join nullable relations
                     # (Product orders by category__position), which FOR UPDATE can't lock.
                     instance = model._default_manager.select_for_update(of=('self',)).filter(pk=pk).first()

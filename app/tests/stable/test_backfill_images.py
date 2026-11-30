@@ -3,8 +3,8 @@ from io import BytesIO, StringIO
 import pytest
 from django.core.files.base import ContentFile
 from django.core.management import call_command
-from django.db import models
-from django.test.utils import isolate_apps
+from django.db import connection, models
+from django.test.utils import CaptureQueriesContext, isolate_apps
 from django.utils.timezone import now
 from django_scopes import scope
 from PIL import Image
@@ -255,3 +255,27 @@ def test_a_plugin_model_without_an_objects_manager_is_processed(plugin_targets, 
     output = dry_run('--model', 'plugin_room_picture')
 
     assert f'WOULD compress Room pk={room_with_picture.pk}' in output
+
+
+@isolate_apps('eventyay.base')
+def test_an_inherited_field_locks_the_parent_row(without_core_room_target, extra_receiver, room_with_picture):
+    class StageRoom(Room):
+        class Meta:
+            app_label = 'base'
+
+    with connection.schema_editor() as editor:
+        editor.create_model(StageRoom)
+    stage = StageRoom(room_ptr=room_with_picture)
+    stage.save_base(raw=True)
+
+    def child_receiver(sender, **kwargs):
+        return {'plugin_stage_picture': (StageRoom, 'picture', False)}
+
+    extra_receiver(child_receiver)
+    with CaptureQueriesContext(connection) as queries:
+        output = dry_run('--model', 'plugin_stage_picture')
+
+    assert f'WOULD compress StageRoom pk={room_with_picture.pk}' in output
+    # The picture is stored on the Room row, so that row must be locked too, not only the child's.
+    room_table = connection.ops.quote_name(Room._meta.db_table)
+    assert any(f'FOR UPDATE OF {room_table}' in query['sql'] for query in queries.captured_queries)
