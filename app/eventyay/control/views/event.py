@@ -1357,7 +1357,6 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
             else None,
             finished=finished,
             running=running,
-            in_trash=bool(finished and snapshot_is_live(self.run)),
         )
         return ctx
 

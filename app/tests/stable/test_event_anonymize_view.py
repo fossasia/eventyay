@@ -139,6 +139,7 @@ def test_valid_request_starts_the_run_after_commit(
     ).exists()
     html = client.get(url(ended_event)).content.decode()
     assert "The anonymization process for this event's attendee data is currently underway." in html
+    assert 'fa-spin' not in html
     assert 'are still waiting' not in html
 
 
@@ -215,11 +216,12 @@ def test_end_to_end_anonymizes_orders(client, owner, ended_event, django_capture
         assert EventAnonymizationRun.objects.get(event=ended_event).status == 'completed'
     html = client.get(url(ended_event)).content.decode()
     assert "The anonymization process for this event's attendee data is currently underway." in html
+    assert 'fa-spin' not in html
     assert 'was anonymized on' not in html
     with scope(event=ended_event, organizer=ended_event.organizer):
         EventAnonymizationRun.objects.filter(event=ended_event).update(snapshot_expires=now() - timedelta(seconds=1))
     expired_html = client.get(url(ended_event)).content.decode()
-    assert 'The attendee data has been anonymized.' in expired_html
+    assert "The anonymization process for this event's attendee data is currently underway." in expired_html
     assert 'was anonymized on' not in expired_html
 
 
@@ -609,16 +611,10 @@ def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_e
     client.force_login(owner)
     settings_url = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
     html = client.get(settings_url).content.decode()
-    assert 'The attendee data has been anonymized.' in html
+    assert "The anonymization process for this event's attendee data is currently underway." in html
+    assert '<span class="fa fa-cog fa-spin" aria-hidden="true"></span>' not in html
     assert 'was anonymized on' not in html
     assert 'View status' in html
-
-    with scope(event=ended_event, organizer=ended_event.organizer):
-        EventAnonymizationRun.objects.filter(event=ended_event).update(
-            snapshot_path='abc', snapshot_key='key', snapshot_expires=now() + timedelta(days=30)
-        )
-    trash_html = client.get(settings_url).content.decode()
-    assert "The anonymization process for this event's attendee data is currently underway." in trash_html
 
 
 def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
