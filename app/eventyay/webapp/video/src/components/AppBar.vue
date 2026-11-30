@@ -60,32 +60,37 @@
 						:class="{active: option.code === currentLanguage}"
 						@click="selectLanguage(option.code)"
 					) {{ option.nativeLabel }}
-		.user-section(v-if="showUser")
-			.user-menu(ref="userMenuEl")
-				div.user-profile(:class="{open: profileMenuOpen}", @click.stop="toggleProfileMenu")
-					avatar(v-if="!isAnonymous", :user="user", :size="32")
-					span.display-name(v-if="!isAnonymous") {{ user.profile.display_name }}
-					span.display-name(v-else) {{ $t('anonymous') }}
-					span.user-caret(role="button", :aria-expanded="String(profileMenuOpen)", aria-haspopup="true", tabindex="0", @click.stop="toggleProfileMenu", @keydown.enter.prevent="toggleProfileMenu", @keydown.space.prevent="toggleProfileMenu", :class="{open: profileMenuOpen}")
-				transition(name="dropdown-reveal")
-					.profile-dropdown(v-if="profileMenuOpen", role="menu", @click.stop)
-						.visibility-row(v-if="!isAnonymous")
-							span.visibility-label {{ $t('Profile visibility') }}
-							span.visibility-badge(:class="isPublic ? 'badge-public' : 'badge-private'") {{ isPublic ? $t('Public') : $t('Private') }}
-						div.menu-separator(v-if="!isAnonymous")
-						template(v-for="item in menuItems", :key="item.key")
-							div.menu-separator(v-if="item.separatorBefore")
-							a.menu-item(:href="getItemHref(item)", role="menuitem", @click.prevent="onMenuItem(item)")
-								span.menu-item-icon(v-if="item.icon" aria-hidden="true")
-									i(:class="iconClasses[item.icon]")
-								span.menu-item-label {{ item.label }}
+		.user-section.navbar-top-links(v-if="showUser")
+			.nav-item
+				details#profile-dropdown.dropdown.fix-height(ref="userMenuEl", :open="profileMenuOpen || undefined")
+					summary.header-nav(
+						:aria-label="userMenuAriaLabel",
+						:aria-expanded="String(profileMenuOpen)",
+						aria-haspopup="menu",
+						@click.prevent="toggleProfileMenu",
+						@keydown.enter.prevent="toggleProfileMenu",
+						@keydown.space.prevent="toggleProfileMenu"
+					)
+						i.fa.fa-user(aria-hidden="true")
+						span.user-label.hidden-xs(aria-hidden="true") {{ accountDisplayLabel }}
+						i.fa.fa-caret-down.hidden-xs(aria-hidden="true")
+					transition(name="dropdown-reveal")
+						.dropdown-content.dropdown-content-sw(v-if="profileMenuOpen", role="menu", @click.stop)
+							template(v-for="item in menuItems", :key="item.key")
+								hr(v-if="item.separatorBefore")
+								a.dropdown-item(
+									:href="getItemHref(item)",
+									role="menuitem",
+									@click.prevent="onMenuItem(item)"
+								)
+									i(:class="item.iconClass", aria-hidden="true")
+									| {{ item.label }}
 </template>
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { jwtDecode } from 'jwt-decode'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
-import Avatar from 'components/Avatar'
 import config from 'config'
 import i18n from 'i18n'
 import { resolveLanguageOptions } from 'locales'
@@ -104,27 +109,13 @@ const props = defineProps({
 const ICON_CLASSES = {
 	dashboard: 'fa fa-tachometer',
 	orders: 'fa fa-shopping-cart',
+	sessions: 'fa fa-sticky-note-o',
 	events: 'fa fa-calendar',
 	organizers: 'fa fa-users',
-	account: 'fa fa-user',
+	account: 'fa fa-user-circle',
 	admin: 'fa fa-cog',
 	logout: 'fa fa-sign-out',
-	tickets: 'fa fa-ticket',
-	control: 'fa fa-cogs',
-	profile: 'fa fa-user-circle'
 }
-
-const PROFILE_MENU_ITEM_DEFS = [
-	{ key: 'dashboard', icon: 'dashboard', externalPath: 'common/' },
-	{ key: 'orders', externalPath: 'common/orders/', icon: 'orders' },
-	{ key: 'sessions', externalPath: 'common/sessions/', icon: 'tickets' },
-	{ key: 'events', externalPath: 'common/events/', icon: 'events' },
-	{ key: 'organizers', externalPath: 'common/organizers/', icon: 'organizers' },
-	{ key: 'profile', route: { name: 'preferences' }, separatorBefore: true, icon: 'profile' },
-	{ key: 'account', externalPath: 'common/account/general', icon: 'account' },
-	{ key: 'admin', externalPath: 'admin/', icon: 'admin', adminOnly: true },
-	{ key: 'logout', action: 'logout', icon: 'logout', separatorBefore: true }
-]
 
 const emit = defineEmits(['toggleSidebar'])
 
@@ -134,8 +125,6 @@ const router = useRouter()
 const user = computed(() => store.state.user)
 const world = computed(() => store.state.world)
 const token = computed(() => store.state.token)
-
-const isPublic = computed(() => !!user.value?.show_publicly)
 
 function decodeTokenPayload(rawToken) {
 	if (!rawToken) return null
@@ -219,7 +208,21 @@ const showAdminModeEnd = computed(() => {
 	return isStaffSessionActive.value
 })
 
-const isAnonymous = computed(() => Object.keys(user.value.profile || {}).length === 0)
+const isAnonymous = computed(() => Object.keys(user.value?.profile || {}).length === 0)
+
+const accountDisplayLabel = computed(() => {
+	userLocale.value
+	const injectedLabel = typeof window !== 'undefined' ? (window.eventyay?.userLabel || '') : ''
+	if (injectedLabel) return injectedLabel
+	if (user.value?.account_label) return user.value.account_label
+	if (isAnonymous.value) return i18n.t('anonymous')
+	return user.value?.profile?.display_name || i18n.t('anonymous')
+})
+
+const userMenuAriaLabel = computed(() => {
+	userLocale.value
+	return `${i18n.t('User menu')} - ${accountDisplayLabel.value}`
+})
 
 function buildMenuExternalHref(item) {
 	const base = buildBaseSansVideo()
@@ -240,23 +243,31 @@ const languageMenuOpen = ref(false)
 const userLocale = computed(() => store.state.userLocale)
 const menuItems = computed(() => {
 	userLocale.value
-	const labels = {
-		dashboard: i18n.t('Dashboard'),
-		orders: i18n.t('My Orders'),
-		sessions: i18n.t('My Sessions'),
-		events: i18n.t('My Events'),
-		organizers: i18n.t('Organizers'),
-		profile: i18n.t('Profile'),
-		account: i18n.t('Account'),
-		admin: i18n.t('Admin'),
-		logout: i18n.t('Logout'),
+	const pluginLinks = (typeof window !== 'undefined' && Array.isArray(window.eventyay?.userDashboardLinks))
+		? window.eventyay.userDashboardLinks
+			.filter(link => link && link.href && link.label)
+			.map((link, index) => ({
+				key: `plugin-${index}`,
+				label: link.label,
+				iconClass: link.icon || 'fa fa-link',
+				externalUrl: link.href,
+			}))
+		: []
+
+	const items = [
+		{ key: 'dashboard', label: i18n.t('Dashboard'), iconClass: ICON_CLASSES.dashboard, externalPath: 'common/' },
+		{ key: 'orders', label: i18n.t('My orders'), iconClass: ICON_CLASSES.orders, externalPath: 'common/orders/' },
+		{ key: 'sessions', label: i18n.t('My sessions'), iconClass: ICON_CLASSES.sessions, externalPath: 'common/sessions/' },
+		{ key: 'events', label: i18n.t('My events'), iconClass: ICON_CLASSES.events, externalPath: 'common/events/' },
+		...pluginLinks,
+		{ key: 'organizers', label: i18n.t('Organizers'), iconClass: ICON_CLASSES.organizers, externalPath: 'common/organizers/' },
+		{ key: 'account', label: i18n.t('Account'), iconClass: ICON_CLASSES.account, externalPath: 'common/account/', separatorBefore: true },
+	]
+	if (isAdminMode.value) {
+		items.push({ key: 'admin', label: i18n.t('Admin'), iconClass: ICON_CLASSES.admin, externalPath: 'admin/' })
 	}
-	return PROFILE_MENU_ITEM_DEFS
-		.filter(item => !item.adminOnly || isAdminMode.value)
-		.map(item => ({
-			...item,
-			label: labels[item.key]
-		}))
+	items.push({ key: 'logout', label: i18n.t('Logout'), iconClass: ICON_CLASSES.logout, action: 'logout', separatorBefore: true })
+	return items
 })
 const languageToggleLabel = computed(() => {
 	userLocale.value
@@ -270,7 +281,6 @@ const publicVideoLabel = computed(() => {
 	userLocale.value
 	return i18n.t('View Public Video')
 })
-const iconClasses = ICON_CLASSES
 const userMenuEl = ref(null)
 const languageMenuEl = ref(null)
 const currentLanguage = computed(() => userLocale.value || i18n.resolvedLanguage || 'en')
@@ -405,7 +415,8 @@ async function selectLanguage(locale) {
 function logout() {
 	localStorage.removeItem('token')
 	localStorage.removeItem('clientId')
-	const logoutUrl = buildBaseSansVideo() + 'common/logout/'
+	const back = `${window.location.pathname}${window.location.search}`
+	const logoutUrl = `${buildBaseSansVideo()}common/logout/?back=${encodeURIComponent(back)}`
 	window.location.href = logoutUrl
 }
 function onMenuItem(item) {
@@ -416,6 +427,11 @@ function onMenuItem(item) {
 	}
 	if (item.route) {
 		router.push(item.route).catch(() => {})
+		closeProfileMenu()
+		return
+	}
+	if (item.externalUrl) {
+		window.location.assign(item.externalUrl)
 		closeProfileMenu()
 		return
 	}
@@ -438,8 +454,12 @@ function onMenuItem(item) {
 }
 
 function getItemHref(item) {
-	if (item.action === 'logout') return '#logout'
+	if (item.action === 'logout') {
+		const back = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : ''
+		return `${buildBaseSansVideo()}common/logout/?back=${encodeURIComponent(back)}`
+	}
 	if (item.route) return router.resolve(item.route).href
+	if (item.externalUrl) return item.externalUrl
 	if (item.externalPath) {
 		try {
 			return buildMenuExternalHref(item)
@@ -762,216 +782,128 @@ onBeforeUnmount(() => {
 	.user-section
 		display: flex
 		align-items: center
-		gap: 8px
+		align-self: stretch
 		position: relative
-	.user-menu
-		position: relative
-	.user-profile
-		display: flex
-		align-items: center
-		gap: 8px
-		padding: 6px 10px
-		border-radius: 4px
-		color: var(--app-bar-text)
-		text-decoration: none
-		position: relative
-		cursor: pointer
-		transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out
-		&:hover
-			background-color: transparent
-		&:focus-visible
-			outline: 2px solid var(--clr-primary)
-			outline-offset: 2px
-		&.open
-			.user-caret
-				transform: rotate(180deg)
-		.display-name
-			font-size: inherit
-			font-weight: 400
-			max-width: 140px
-			overflow: hidden
-			text-overflow: ellipsis
-			white-space: nowrap
-		.user-caret
-			width: 0
-			height: 0
-			border-left: 5px solid transparent
-			border-right: 5px solid transparent
-			border-top: 6px solid currentColor
-			margin-left: 2px
-			cursor: pointer
-	.logout-btn
-		appearance: none
-		background: none
-		border: none
-		padding: 8px 12px
-		cursor: pointer
-		color: var(--app-bar-text)
-		display: flex
-		align-items: center
-		justify-content: center
-		border-radius: 4px
-		transition: background-color 0.2s, color 0.2s
-		&:hover
-			background-color: rgba(0, 0, 0, 0.1)
-			color: var(--clr-danger)
-		&:focus-visible
-			outline: 2px solid var(--clr-primary)
-		i
-			font-size: 18px
-	.user-section
-		.profile-dropdown
-			position: absolute
-			top: calc(100% + 2px)
-			right: 0
-			min-width: 160px
-			max-width: 400px
-			width: auto
-			max-height: 500px
-			overflow: visible
-			background: white
-			color: #495057
-			border: 1px solid #e9ecef
-			border-radius: var(--size-border-radius, 0.25rem)
-			box-shadow: var(--shadow-light, 0 0 6px 1px rgb(0 0 0 / 0.1))
-			padding: 0
-			z-index: 120
-			font-size: 15px
-			user-select: none
-			&::before,
-			&::after
-				position: absolute
-				display: inline-block
-				content: " "
-			&::before
-				top: -16px
-				right: 12px
-				border: 8px solid transparent
-				border-bottom-color: rgb(27 31 35 / 0.15)
-			&::after
-				top: -14px
-				right: 13px
-				border: 7px solid transparent
-				border-bottom-color: white
-			.menu-item
-				appearance: none
-				background: none
-				border: none
-				width: 100%
+		--navbar-link-color: var(--app-bar-text)
+		--navbar-link-hover-color: #ffffff
+		--dropdown-item-accent: var(--clr-primary, var(--color-primary, #2185d0))
+		--dropdown-item-accent-contrast: #fff
+		.nav-item
+			display: flex
+			align-items: center
+			height: 50px
+			margin-bottom: 0
+		#profile-dropdown
+			position: relative
+			height: 50px
+			display: flex
+			align-items: center
+			> summary
+				list-style: none
 				box-sizing: border-box
-				display: flex
+				padding: 16px
+				min-height: 50px
+				height: 50px
+				display: inline-flex
 				align-items: center
-				gap: 8px
-				text-align: left
-				padding: 8px 18px
-				min-height: 0
-				line-height: 1.25
+				gap: 6px
+				font-size: 14px
+				font-weight: 500
+				line-height: 20px
 				cursor: pointer
-				color: inherit
-				font: inherit
-				font-weight: 400
+				background: transparent
+				border: 1px solid transparent
+				border-radius: var(--size-border-radius, 0.25rem)
+				color: var(--app-bar-text, #f8f9fa)
 				text-decoration: none
-				transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out
+				transition: color 0.15s ease-in-out
+				&::-webkit-details-marker,
+				&::marker,
+				&::before
+					display: none
+				i
+					color: inherit
+				i.fa-caret-down
+					margin-left: 0
 				&:hover, &:focus-visible
-					background: var(--clr-primary-alpha-18)
-					color: var(--clr-primary-darken-15, var(--clr-primary))
-					text-decoration: none
+					color: #ffffff
 				&:focus-visible
-					outline: none
-				.menu-item-icon
-					color: currentColor
-					flex: 0 0 auto
-					width: 18px
-					height: 18px
-					display: inline-flex
-					align-items: center
-					justify-content: center
-					opacity: .9
-					i
-						font-size: 16px
-						line-height: 1
-						width: 16px
-						height: 16px
-						text-align: center
-						color: currentColor
-				.menu-item-label
-					flex: 1 1 auto
-					min-width: 0
-					white-space: nowrap
-					text-overflow: ellipsis
-					overflow: hidden
-			.menu-item-parent
-				position: relative
-			.submenu-caret
-				margin-left: auto
-				width: 0
-				height: 0
-				border-top: 5px solid transparent
-				border-bottom: 5px solid transparent
-				border-left: 6px solid currentColor
-				opacity: 0.75
-			.profile-submenu
+					outline: 2px solid var(--clr-primary, #2185d0)
+					outline-offset: -2px
+			.dropdown-content
 				position: absolute
-				top: 0
-				right: 100%
+				top: 100%
+				right: 0
 				left: auto
-				margin-right: 8px
 				min-width: 160px
 				max-width: 400px
-				width: auto
+				width: max-content
+				overflow: visible
+				padding: 0
+				margin-top: 8px
 				background: white
-				color: #495057
-				border: 1px solid #e9ecef
+				color: var(--color-grey-dark, #495057)
+				border: 1px solid var(--color-grey-lighter, #e9ecef)
 				border-radius: var(--size-border-radius, 0.25rem)
 				box-shadow: var(--shadow-light, 0 0 6px 1px rgb(0 0 0 / 0.1))
-				padding: 0
-				z-index: 121
+				z-index: 1200
+				user-select: none
 				&::before,
 				&::after
 					position: absolute
 					display: inline-block
 					content: " "
 				&::before
-					top: 10px
-					right: -16px
+					top: -16px
+					right: 9px
 					left: auto
 					border: 8px solid transparent
-					border-left-color: rgb(27 31 35 / 0.15)
+					border-bottom-color: rgb(27 31 35 / 0.15)
 				&::after
-					top: 11px
-					right: -14px
+					top: -14px
+					right: 10px
 					left: auto
 					border: 7px solid transparent
-					border-left-color: white
-			.menu-separator
-				height: 1px
-				background: rgba(0,0,0,0.08)
-				margin: 6px 0
-			.visibility-row
-				display: flex
-				align-items: center
-				justify-content: space-between
-				gap: 8px
-				padding: 8px 18px
-				.visibility-label
-					font-size: 13px
-					font-weight: 500
-					color: #495057
+					border-bottom-color: white
+				.dropdown-item
+					display: flex
+					align-items: center
+					gap: 8px
+					padding: 8px 18px
+					min-height: 0
+					height: auto
+					line-height: 1.25
+					font-size: 15px
+					font-weight: 400
+					overflow: hidden
+					text-overflow: ellipsis
 					white-space: nowrap
-				.visibility-badge
-					display: inline-block
-					padding: 2px 8px
-					border-radius: 10px
-					font-size: 11px
-					font-weight: 600
-					letter-spacing: 0.02em
-					white-space: nowrap
-					&.badge-public
-						background: #d4edda
-						color: #155724
-					&.badge-private
-						background: #f8d7da
-						color: #721c24
+					color: var(--dropdown-item-accent, var(--color-primary, #2185d0))
+					text-decoration: none
+					transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out
+					i
+						flex-shrink: 0
+						color: inherit
+					&:hover, &:focus-visible
+						background-color: var(--dropdown-item-accent, var(--color-primary, #2185d0))
+						color: #fff
+						text-decoration: none
+						outline: none
+						i
+							color: #fff
+					&:first-child
+						border-top-left-radius: var(--size-border-radius, 0.25rem)
+						border-top-right-radius: var(--size-border-radius, 0.25rem)
+					&:last-child
+						border-bottom-left-radius: var(--size-border-radius, 0.25rem)
+						border-bottom-right-radius: var(--size-border-radius, 0.25rem)
+				hr
+					width: 100%
+					margin-top: 4px
+					margin-bottom: 0
+					padding-bottom: 4px
+					border: none
+					border-top: 1px solid var(--color-border, #ced4da)
 
 .dropdown-reveal-enter-active,
 .dropdown-reveal-leave-active
@@ -994,8 +926,11 @@ onBeforeUnmount(() => {
 			padding: 0 8px
 			span
 				display: none
-		.user-profile .display-name
+		.user-section #profile-dropdown > summary .user-label
 			max-width: 90px
+			overflow: hidden
+			text-overflow: ellipsis
+			white-space: nowrap
 
 @media (max-width: 767px)
 	.c-app-bar
@@ -1015,34 +950,17 @@ onBeforeUnmount(() => {
 			padding: 0 6px
 			gap: 3px
 			font-size: 13px
-		.user-profile
-			padding: 4px
-			gap: 4px
-			.display-name
-				display: none
-			.user-caret
-				margin-left: 0
+		.user-section
+			#profile-dropdown > summary
+				padding: 16px 10px
+				.hidden-xs
+					display: none !important
+			#profile-dropdown .dropdown-content
+				right: 4px
+				max-width: calc(100vw - 12px)
 		.language-dropdown
 			right: 4px
 			max-width: calc(100vw - 12px)
-		.user-section
-			.profile-dropdown
-				right: 4px
-				max-width: calc(100vw - 12px)
-				&::before
-					right: 14px
-				&::after
-					right: 15px
-				.profile-submenu
-					position: static
-					right: auto
-					top: auto
-					margin: 4px 0 4px 12px
-					box-shadow: none
-					border: 1px solid #e9ecef
-					border-left: 3px solid var(--clr-primary, #2185d0)
-					&::before, &::after
-						display: none
 
 @media (max-width: 480px)
 	.c-app-bar

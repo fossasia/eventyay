@@ -30,8 +30,10 @@ from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event
 from eventyay.base.settings import get_video_provider_visibility
+from eventyay.base.templatetags.eventsignal import get_sorted_dropdown_links
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
+from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
 from eventyay.consts import SizeKey
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
@@ -107,8 +109,9 @@ class VideoSPAView(View):
                         .order_by('-published')
                         .first()
                     )
+                current_schedule = event.current_schedule
                 if not schedule:
-                    schedule = event.current_schedule
+                    schedule = current_schedule
 
                 schedule_version = schedule.version if schedule else None
                 if request.GET.get('exporters') == '1':
@@ -123,6 +126,11 @@ class VideoSPAView(View):
                     event,
                     version=schedule_version,
                     include_qrcode=False,
+                )
+                schedule_versions = list(
+                    event.schedules.filter(version__isnull=False)
+                    .order_by('-published')
+                    .values_list('version', flat=True)
                 )
 
             if self.is_organizer:
@@ -211,24 +219,29 @@ class VideoSPAView(View):
                 'schedule': None,
                 'scheduleMeta': {
                     'version': schedule_version or '',
-                    'is_current': schedule == event.current_schedule if schedule else False,
+                    'is_current': schedule == current_schedule if schedule else False,
                     'changelog_url': str(event.urls.changelog),
-                    'current_schedule_url': f'{base_href}schedule' if event.current_schedule else '',
+                    'current_schedule_url': f'{base_href}schedule' if current_schedule else '',
                     'versions': [
                         {
                             'version': v,
                             'url': f'{base_href}schedule?v={v}',
                             'isCurrent': v == schedule_version,
                         }
-                        for v in event.schedules.filter(version__isnull=False)
-                        .order_by('-published')
-                        .values_list('version', flat=True)
+                        for v in schedule_versions
                     ],
                     'exporters': schedule_exporters,
                 },
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
+                'isAuthenticated': bool(request.user.is_authenticated),
+                'userLabel': short_user_label(request.user) if request.user.is_authenticated else '',
+                'userDashboardLinks': (
+                    get_sorted_dropdown_links('eventyay.common.signals.user_dashboard_links', request)
+                    if request.user.is_authenticated
+                    else []
+                ),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),
                 'eventSlug': event.slug,

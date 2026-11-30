@@ -1,5 +1,6 @@
 import importlib
 from html.parser import HTMLParser
+from urllib.parse import urlparse
 
 from django import template
 from django.utils.safestring import mark_safe
@@ -87,6 +88,83 @@ def visible_text(html) -> str:
     return ' '.join(''.join(parser.parts).split())
 
 
+def sorted_signal_responses(signame: str, request, **kwargs) -> list[str]:
+    """Send ``signame`` with ``request`` and return non-empty HTML responses sorted by visible label."""
+    sigstr = signame.rsplit('.', 1)
+    sigmod = importlib.import_module(sigstr[0])
+    signal = getattr(sigmod, sigstr[1])
+    responses = [str(response) for _receiver, response in signal.send(request, **kwargs) if response]
+    responses.sort(key=lambda response: global_nav_label_key(visible_text(response)))
+    return responses
+
+
+class _DropdownLinkParser(HTMLParser):
+    """Extract href, icon classes, and visible text from a signal-rendered anchor."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.href = ''
+        self.icon = ''
+        self.in_anchor = False
+        self.hidden_depth = 0
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        if tag == 'a' and not self.in_anchor and not self.href:
+            self.href = (attr_map.get('href') or '').strip()
+            self.in_anchor = True
+            return
+        if not self.in_anchor:
+            return
+        if tag == 'i' and not self.icon:
+            self.icon = (attr_map.get('class') or '').strip()
+        classes = set((attr_map.get('class') or '').split())
+        if (
+            'hidden' in attr_map
+            or attr_map.get('aria-hidden') == 'true'
+            or bool(classes & _VisibleTextParser.HIDDEN_CLASSES)
+        ):
+            self.hidden_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self.in_anchor:
+            self.in_anchor = False
+        elif self.in_anchor and self.hidden_depth > 0 and tag not in _VisibleTextParser.VOID_TAGS:
+            self.hidden_depth -= 1
+
+    def handle_data(self, data):
+        if self.in_anchor and self.hidden_depth == 0:
+            self.parts.append(data)
+
+
+def parse_dropdown_link(html: str) -> dict[str, str] | None:
+    """Parse a single ``<a class="dropdown-item" ...>`` snippet into structured link data."""
+    parser = _DropdownLinkParser()
+    parser.feed(str(html))
+    parser.close()
+    label = ' '.join(''.join(parser.parts).split())
+    if not parser.href or not label:
+        return None
+    if urlparse(parser.href).scheme not in ('', 'http', 'https'):
+        return None
+    return {
+        'href': parser.href,
+        'icon': parser.icon,
+        'label': label,
+    }
+
+
+def get_sorted_dropdown_links(signame: str, request, **kwargs) -> list[dict[str, str]]:
+    """Return structured, sorted dropdown link dicts from ``signame`` for JS components."""
+    links: list[dict[str, str]] = []
+    for response in sorted_signal_responses(signame, request, **kwargs):
+        parsed = parse_dropdown_link(response)
+        if parsed:
+            links.append(parsed)
+    return links
+
+
 @register.simple_tag
 def sorted_signal(signame: str, request, **kwargs):
     """
@@ -99,9 +177,4 @@ def sorted_signal(signame: str, request, **kwargs):
 
         {% sorted_signal "path.to.signal" request argument="value" ... %}
     """
-    sigstr = signame.rsplit('.', 1)
-    sigmod = importlib.import_module(sigstr[0])
-    signal = getattr(sigmod, sigstr[1])
-    responses = [response for receiver, response in signal.send(request, **kwargs) if response]
-    responses.sort(key=lambda response: global_nav_label_key(visible_text(response)))
-    return mark_safe(''.join(responses))
+    return mark_safe(''.join(sorted_signal_responses(signame, request, **kwargs)))

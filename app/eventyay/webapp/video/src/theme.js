@@ -126,6 +126,10 @@ function updateThemeVariables() {
 	}
 
 	// Match shared (server-rendered) dropdown tokens for consistent UI.
+	themeVariables['--color-primary'] = colors.primary?.string() || DEFAULT_COLORS.primary
+	themeVariables['--color-border'] = '#ced4da'
+	themeVariables['--color-grey-lighter'] = '#e9ecef'
+	themeVariables['--color-grey-dark'] = '#495057'
 	themeVariables['--size-border-radius'] = '0.25rem'
 	themeVariables['--shadow-lightest'] = '0 1px 2px rgb(0 0 0 / 0.24)'
 	themeVariables['--shadow-lighter'] = '0 1px 3px rgb(0 0 0 / 0.12), var(--shadow-lightest)'

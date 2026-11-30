@@ -9,11 +9,12 @@ from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
 from django.db.models import CharField, Exists, OuterRef, Q
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Lower
+from django.db.models.functions import Cast, Lower, Upper
 from django.db.transaction import atomic
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
+from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
@@ -50,10 +51,24 @@ def display_wikimedia_username_from_profile(profile, stored_username):
     return ""
 
 
+def strip_organizer_token_suffix(token_id):
+    normalized = (token_id or "").strip()
+    if normalized.endswith(":orga"):
+        return normalized[:-5]
+    return normalized
+
+
+def _base_hash_token(token_id):
+    base = strip_organizer_token_suffix(token_id)
+    if not base or len(base) != 7:
+        return ""
+    if all(c in "0123456789ABCDEFabcdef" for c in base):
+        return base
+    return ""
+
+
 def _is_email_hash_uid_token(token_id):
-    if not token_id or len(token_id) != 7:
-        return False
-    return all(c in "0123456789ABCDEFabcdef" for c in token_id)
+    return bool(_base_hash_token(token_id))
 
 
 def _ticket_lookup(mapping, token_id):
@@ -270,16 +285,16 @@ def resolve_wikimedia_usernames_by_email(emails):
 
 
 def resolve_account_fields_by_token_ids(token_ids):
-    """Map video JWT uid (email hash) to account email and Wikimedia username.
+    """Map video JWT uid (email hash, with optional :orga suffix) to account email and Wikimedia username.
 
     Uses a short-TTL cache keyed by email hash so hot paths (Video auth /
     websocket connect) avoid a full platform-user table scan on every call.
     Entries are invalidated when a platform account email/username changes.
     """
-    hash_tokens = [t for t in token_ids if t and _is_email_hash_uid_token(t)]
-    if not hash_tokens:
+    hash_pairs = [(t, _base_hash_token(t)) for t in token_ids if t and _base_hash_token(t)]
+    if not hash_pairs:
         return {}
-    wanted = {t.upper() for t in hash_tokens}
+    wanted = {base.upper() for _, base in hash_pairs}
     result = {}
     uncached = set()
     for h in wanted:
@@ -325,9 +340,9 @@ def resolve_account_fields_by_token_ids(token_ids):
         )
 
     return {
-        token: result[token.upper()]
-        for token in hash_tokens
-        if token.upper() in result
+        token: result[base.upper()]
+        for token, base in hash_pairs
+        if base.upper() in result
     }
 
 
@@ -348,14 +363,193 @@ def resolve_video_jwt_contact_email(event_id, token_id):
     if email:
         return email.lower()
 
-    if _is_email_hash_uid_token(normalized_token):
-        accounts = resolve_account_fields_by_token_ids([normalized_token])
+    base_hash = _base_hash_token(normalized_token)
+    if base_hash:
+        accounts = resolve_account_fields_by_token_ids([base_hash])
         for key, account in accounts.items():
-            if key.upper() == normalized_token.upper():
+            if key.upper() == base_hash.upper():
                 email = (account.get("email") or "").strip()
                 if email:
                     return email.lower()
     return None
+
+
+def resolve_platform_user_by_token_id(token_id):
+    """Return the platform-level User (event=None) matching an email-hash video token_id."""
+    base_hash = _base_hash_token(token_id)
+    if not base_hash:
+        return None
+    accounts = resolve_account_fields_by_token_ids([base_hash])
+    account = _ticket_lookup(accounts, base_hash)
+    email = (account.get("email") or "").strip()
+    if not email:
+        return None
+    with scopes_disabled():
+        return (
+            User.objects.filter(event__isnull=True, email__iexact=email)
+            .order_by("id")
+            .first()
+        )
+
+
+def resolve_platform_user_for_video_user(video_user):
+    """Return the linked platform User for an event-scoped person User, or None."""
+    if not isinstance(video_user, User) or not video_user.pk or not video_user.event_id:
+        return None
+    if video_user.type != User.UserType.PERSON:
+        return None
+    return resolve_platform_user_by_token_id(video_user.token_id)
+
+
+def get_account_label_for_video_user(video_user) -> str:
+    """Return the short account label for a video user backed by a platform account."""
+    platform_user = resolve_platform_user_for_video_user(video_user)
+    if not platform_user:
+        return ""
+    return short_user_label(platform_user)
+
+
+def linked_video_users_qs(platform_user):
+    """Return a queryset of all non-deleted event-scoped person users linked to ``platform_user``."""
+    if not isinstance(platform_user, User) or platform_user.event_id is not None:
+        return User.objects.none()
+    hashes = _order_email_hash_keys(platform_user.email)
+    if not hashes:
+        return User.objects.none()
+    token_candidates = []
+    for h in hashes:
+        token_candidates.append(h)
+        token_candidates.append(f"{h}:ORGA")
+    return User.objects.annotate(_token_id_upper=Upper("token_id")).filter(
+        event__isnull=False,
+        deleted=False,
+        type=User.UserType.PERSON,
+        _token_id_upper__in=token_candidates,
+    )
+
+
+def _merge_public_into_event_profile(existing_profile, canonical_public):
+    merged = dict(canonical_public) if isinstance(canonical_public, dict) else {}
+    if isinstance(existing_profile, dict):
+        for key in PRIVATE_PROFILE_KEYS:
+            if key in existing_profile:
+                merged[key] = existing_profile[key]
+    return merged
+
+
+def _has_meaningful_public_profile(profile):
+    if not isinstance(profile, dict):
+        return False
+    cleaned = public_profile(profile)
+    return (
+        bool((cleaned.get("display_name") or "").strip())
+        or bool(cleaned.get("avatar"))
+        or bool(cleaned.get("greeted"))
+    )
+
+
+def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None, current_video_user=None):
+    """Return the account-level public profile dict for ``platform_user``, seeding if needed."""
+    platform_profile = public_profile(platform_user.profile) if isinstance(platform_user.profile, dict) else {}
+    if _has_meaningful_public_profile(platform_profile):
+        return platform_profile
+
+    seed = None
+    if current_video_user is not None and _has_meaningful_public_profile(getattr(current_video_user, "profile", None)):
+        seed = public_profile(current_video_user.profile)
+    else:
+        with scopes_disabled():
+            existing_rows = list(
+                linked_video_users_qs(platform_user)
+                .order_by("-last_login", "-id")
+                .values("token_id", "profile")[:20]
+            )
+        # Prefer attendee/public profile over :orga if both pre-exist before unification.
+        public_row = next(
+            (
+                row for row in existing_rows
+                if not (row.get("token_id") or "").endswith(":orga")
+                and _has_meaningful_public_profile(row.get("profile"))
+            ),
+            None,
+        )
+        any_row = public_row or next(
+            (row for row in existing_rows if _has_meaningful_public_profile(row.get("profile"))),
+            None,
+        )
+        if any_row:
+            seed = public_profile(any_row["profile"])
+
+    if not seed and isinstance(fallback_profile, dict):
+        cleaned_fallback = public_profile(fallback_profile)
+        if cleaned_fallback:
+            seed = cleaned_fallback
+
+    if seed:
+        platform_user.profile = seed
+        platform_user.save(update_fields=["profile"])
+        return seed
+
+    return platform_profile
+
+
+def sync_platform_profile_to_video_user(video_user, platform_user, *, fallback_profile=None):
+    """Align ``video_user`` public profile and visibility with ``platform_user``."""
+    canonical_public = _resolve_canonical_platform_profile(
+        platform_user,
+        fallback_profile=fallback_profile,
+        current_video_user=video_user,
+    )
+    target_profile = _merge_public_into_event_profile(video_user.profile, canonical_public)
+    target_show_publicly = bool(platform_user.show_publicly)
+    save_fields = []
+    if target_profile != (video_user.profile if isinstance(video_user.profile, dict) else {}):
+        video_user.profile = target_profile
+        save_fields.append("profile")
+    if bool(video_user.show_publicly) != target_show_publicly:
+        video_user.show_publicly = target_show_publicly
+        save_fields.append("show_publicly")
+    if save_fields:
+        video_user.save(update_fields=save_fields)
+    return video_user
+
+
+def sync_platform_profile_to_linked_video_users(platform_user, *, exclude_user_id=None):
+    """Propagate ``platform_user.profile`` and ``show_publicly`` to linked event-scoped users."""
+    if not isinstance(platform_user, User) or not platform_user.pk or platform_user.event_id is not None:
+        return []
+    canonical_public = public_profile(platform_user.profile) if isinstance(platform_user.profile, dict) else {}
+    target_show_publicly = bool(platform_user.show_publicly)
+    updated_users = []
+    with scopes_disabled():
+        qs = linked_video_users_qs(platform_user)
+        if exclude_user_id is not None:
+            qs = qs.exclude(pk=exclude_user_id)
+        for sibling in qs.select_related("event"):
+            target_profile = _merge_public_into_event_profile(sibling.profile, canonical_public)
+            save_fields = []
+            if target_profile != (sibling.profile if isinstance(sibling.profile, dict) else {}):
+                sibling.profile = target_profile
+                save_fields.append("profile")
+            if bool(sibling.show_publicly) != target_show_publicly:
+                sibling.show_publicly = target_show_publicly
+                save_fields.append("show_publicly")
+            if save_fields:
+                sibling.save(update_fields=save_fields)
+                updated_users.append(sibling)
+    return updated_users
+
+
+def sync_platform_show_publicly_to_video_users(platform_user, *, exclude_user_id=None):
+    """Propagate ``platform_user.show_publicly`` to all linked event-scoped video users."""
+    if not isinstance(platform_user, User) or not platform_user.pk or platform_user.event_id is not None:
+        return 0
+    target_show_publicly = bool(platform_user.show_publicly)
+    with scopes_disabled():
+        qs = linked_video_users_qs(platform_user)
+        if exclude_user_id is not None:
+            qs = qs.exclude(pk=exclude_user_id)
+        return qs.exclude(show_publicly=target_show_publicly).update(show_publicly=target_show_publicly)
 
 
 def apply_video_jwt_contact_to_profile(user, event_id, token_id):
@@ -429,12 +623,12 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                     )
                     break
     need_hash = [
-        t
+        (t, _base_hash_token(t))
         for t in uniq
-        if not _ticket_lookup(result, t) and _is_email_hash_uid_token(t)
+        if not _ticket_lookup(result, t) and _base_hash_token(t)
     ]
     if need_hash:
-        need_hash_upper = {t.upper() for t in need_hash}
+        need_hash_upper = {base.upper() for _, base in need_hash}
         hash_to_email = {}
 
         # Satisfy as many tokens as possible from the per-token cache.
@@ -482,9 +676,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         )
 
         resolved = [
-            hash_to_email[t.upper()]
-            for t in need_hash
-            if t.upper() in hash_to_email
+            hash_to_email[base.upper()]
+            for _, base in need_hash
+            if base.upper() in hash_to_email
         ]
         emails = list(dict.fromkeys(resolved))
         positions_by_email = {}
@@ -510,13 +704,13 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                         positions_by_email[key] = _make_ticket_row(
                             pos.order.code, pos.secret, pos.order.email
                         )
-        for t in need_hash:
-            email = hash_to_email.get(t.upper())
+        for orig, base in need_hash:
+            email = hash_to_email.get(base.upper())
             if not email:
                 continue
             row = positions_by_email.get(email.strip().lower())
             if row:
-                result[t] = dict(row)
+                result[orig] = dict(row)
     return result
 
 
@@ -721,6 +915,7 @@ def get_user(
     token_id = None
     anonymous_invite = None
     token_traits = None
+    platform_user = None
     if with_platform_user:
         from eventyay.eventyay_common.video.traits_sync import (
             apply_live_team_video_traits,
@@ -729,6 +924,7 @@ def get_user(
         from eventyay.eventyay_common.video.permissions import video_attendee_trait
         from eventyay.eventyay_common.utils import encode_email
 
+        platform_user = with_platform_user
         token_id = encode_email(with_platform_user.email)
         base_traits = ['attendee', video_attendee_trait(event.slug)]
         if is_organizer:
@@ -749,14 +945,31 @@ def get_user(
 
         user = get_user_by_token_id(event.id, token_id)
         if not user:
+            fallback_profile = {
+                'display_name': with_platform_user.fullname or with_platform_user.email.split('@')[0],
+            }
+            if isinstance(with_platform_user, User) and with_platform_user.pk:
+                canonical_public = _resolve_canonical_platform_profile(
+                    with_platform_user,
+                    fallback_profile=fallback_profile,
+                )
+                initial_profile = _merge_public_into_event_profile(
+                    {'contact_email': with_platform_user.email},
+                    canonical_public,
+                )
+                initial_show_publicly = bool(with_platform_user.show_publicly)
+            else:
+                initial_profile = {
+                    **fallback_profile,
+                    'contact_email': with_platform_user.email,
+                }
+                initial_show_publicly = None
             user = create_user(
                 event_id=event.id,
                 token_id=token_id,
                 traits=token_traits,
-                profile={
-                    'display_name': with_platform_user.fullname or with_platform_user.email.split('@')[0],
-                    'contact_email': with_platform_user.email,
-                },
+                profile=initial_profile,
+                show_publicly=initial_show_publicly,
             )
             return user
     elif with_token:
@@ -785,6 +998,7 @@ def get_user(
             if attendee_trait not in token_traits:
                 token_traits.append(attendee_trait)
         user = get_user_by_token_id(event.id, token_id)
+        platform_user = resolve_platform_user_by_token_id(token_id)
     elif with_client_id:
         user = get_user_by_client_id(event.id, with_client_id)
         if not user and with_invite_token:
@@ -808,6 +1022,9 @@ def get_user(
                 user = get_user_by_id(event.id, user.id)
             if token_id:
                 apply_video_jwt_contact_to_profile(user, event.id, token_id)
+            if isinstance(user, User) and isinstance(platform_user, User) and platform_user.pk:
+                fallback = with_token.get("profile") if with_token else None
+                sync_platform_profile_to_video_user(user, platform_user, fallback_profile=fallback)
         return user
 
     traits = token_traits if with_token else None
@@ -822,6 +1039,14 @@ def get_user(
     if token_id:
         contact_email = resolve_video_jwt_contact_email(event.id, token_id)
         profile = with_token.get("profile") if with_token else None
+        initial_show_publicly = None
+        if isinstance(platform_user, User) and platform_user.pk:
+            canonical_public = _resolve_canonical_platform_profile(
+                platform_user,
+                fallback_profile=profile,
+            )
+            profile = dict(canonical_public)
+            initial_show_publicly = bool(platform_user.show_publicly)
         if contact_email:
             profile = dict(profile or {})
             profile["contact_email"] = contact_email
@@ -831,6 +1056,7 @@ def get_user(
             profile=profile,
             traits=traits,
             pretalx_id=with_token.get("pretalx_id") if with_token else None,
+            show_publicly=initial_show_publicly,
         )
     else:
         user = create_user(
@@ -851,8 +1077,11 @@ def create_user(
     profile=None,
     pretalx_id=None,
     anonymous_invite=None,
+    show_publicly=None,
 ):
     kwargs = {}
+    if show_publicly is not None:
+        kwargs["show_publicly"] = bool(show_publicly)
     if anonymous_invite:
         kwargs.update(
             {
@@ -962,6 +1191,14 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
+            if not is_admin and "profile" in save_fields and user.type == User.UserType.PERSON:
+                platform_user = resolve_platform_user_for_video_user(user)
+                if platform_user:
+                    new_public = public_profile(user.profile)
+                    if platform_user.profile != new_public:
+                        platform_user.profile = new_public
+                        platform_user.save(update_fields=["profile"])
+                    sync_platform_profile_to_linked_video_users(platform_user, exclude_user_id=user.pk)
 
     return (
         user.serialize_public(

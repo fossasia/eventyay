@@ -30,15 +30,19 @@ from eventyay.base.services.user import (
     block_user,
     delete_user,
     end_view,
+    get_account_label_for_video_user,
     get_blocked_users,
     get_public_user,
     get_public_users,
     get_user_by_id,
+    linked_video_users_qs,
     list_users,
     login,
+    resolve_platform_user_for_video_user,
     set_user_banned,
     set_user_free,
     set_user_silenced,
+    sync_platform_show_publicly_to_video_users,
     unblock_user,
     update_user,
     user_broadcast,
@@ -194,17 +198,21 @@ class AuthModule(BaseModule):
         await register_user_connection(
             self.consumer.user.id, self.consumer.channel_name
         )
+        user_config = self.consumer.user.serialize_public(
+            trait_badges_map=self._event_config().get("trait_badges_map"),
+            include_client_state=True,
+            include_personal_data=True,
+        )
+        account_label = await database_sync_to_async(get_account_label_for_video_user)(
+            self.consumer.user
+        )
+        if account_label:
+            user_config["account_label"] = account_label
         await self.consumer.send_json(
             [
                 "authenticated",
                 {
-                    "user.config": self.consumer.user.serialize_public(
-                        trait_badges_map=self._event_config().get(
-                            "trait_badges_map"
-                        ),
-                        include_client_state=True,
-                        include_personal_data=True,
-                    ),
+                    "user.config": user_config,
                     "event.config": login_result.event_config,
                     "chat.channels": login_result.chat_channels,
                     "chat.read_pointers": read_pointers,
@@ -357,15 +365,36 @@ class AuthModule(BaseModule):
         )
         self.consumer.user = user
         await self.consumer.send_success()
+        def _get_sibling_ids(video_user):
+            platform_user = resolve_platform_user_for_video_user(video_user)
+            if not platform_user:
+                return []
+            return list(
+                linked_video_users_qs(platform_user)
+                .filter(event_id=video_user.event_id)
+                .exclude(pk=video_user.pk)
+                .values_list("id", flat=True)
+            )
+
+        payload = user.serialize_public(
+            trait_badges_map=self._event_config().get("trait_badges_map"),
+            include_client_state=True,
+            include_personal_data=True,
+        )
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=True,
-            ),
+            payload,
             user.pk,
             self.consumer.socket_id,
         )
+        sibling_ids = await database_sync_to_async(_get_sibling_ids)(user)
+        for sibling_id in sibling_ids:
+            await user_broadcast(
+                "user.updated",
+                {"profile": payload["profile"]},
+                sibling_id,
+                self.consumer.socket_id,
+            )
         await self.consumer.user.refresh_from_db_if_outdated(allowed_age=0)
         await ChatService(self.consumer.event).enforce_forced_joins(self.consumer.user)
 
@@ -386,13 +415,27 @@ class AuthModule(BaseModule):
 
             user.show_publicly = value
             user.save(update_fields=["show_publicly"])
-            return list(
+            sibling_ids = []
+            platform_user = resolve_platform_user_for_video_user(user)
+            if platform_user:
+                if bool(platform_user.show_publicly) != value:
+                    platform_user.show_publicly = value
+                    platform_user.save(update_fields=["show_publicly"])
+                sync_platform_show_publicly_to_video_users(platform_user, exclude_user_id=user.pk)
+                sibling_ids = list(
+                    linked_video_users_qs(platform_user)
+                    .filter(event_id=user.event_id)
+                    .exclude(pk=user.pk)
+                    .values_list("id", flat=True)
+                )
+            active_rooms = list(
                 RoomView.objects.filter(user=user, end__isnull=True)
                 .values_list("room_id", flat=True)
                 .distinct()
             )
+            return active_rooms, sibling_ids
 
-        active_room_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
+        active_room_ids, sibling_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
             self.consumer.user, show_publicly
         )
 
@@ -425,6 +468,14 @@ class AuthModule(BaseModule):
                             "_room": str(room_id),
                         },
                     )
+
+        for sibling_id in sibling_ids:
+            await user_broadcast(
+                "user.updated",
+                {"show_publicly": show_publicly},
+                sibling_id,
+                self.consumer.socket_id,
+            )
 
         await self.consumer.send_success({"show_publicly": show_publicly})
 

@@ -145,6 +145,12 @@ aside.c-rooms-sidebar(
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Message') }}
 
+				//- Profile & Preferences
+				li(v-if="hasUserProfile")
+					router-link.nav-link(:to="{name: 'preferences'}", @click="onNavClick")
+						span.fa.mdi.mdi-account-circle-outline(aria-hidden="true")
+						span.sidebar-text {{ $t('Profile') }}
+
 		teleport(to="body")
 			transition(name="prompt")
 				channel-browser(v-if="showChannelBrowser && liveFeatures.chat_rooms", @close="showChannelBrowser = false")
@@ -304,6 +310,10 @@ export default {
 		worldHasTextChannels() {
 			if (!this.liveFeatures.chat_rooms) return false
 			return (this.rooms || []).some(room => room.modules?.length === 1 && room.modules[0].type === 'chat.native')
+		},
+		hasUserProfile() {
+			const profile = this.$store.state.user?.profile
+			return Boolean(profile && Object.keys(profile).length > 0)
 		}
 	},
 	methods: {

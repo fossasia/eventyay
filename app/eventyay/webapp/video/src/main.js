@@ -36,6 +36,18 @@ function ensureWebsiteFontsLoaded() {
   document.head.appendChild(fontsLink)
 }
 
+function ensureCommonDropdownStylesLoaded() {
+  if (document.head.querySelector('link[data-eventyay-dropdown-css]')) {
+    return
+  }
+
+  const dropdownLink = document.createElement('link')
+  dropdownLink.rel = 'stylesheet'
+  dropdownLink.href = '/static/common/css/_dropdown.css'
+  dropdownLink.dataset.eventyayDropdownCss = '1'
+  document.head.appendChild(dropdownLink)
+}
+
 function ensureEventSettingsCssLoaded() {
   if (window.eventyay?.isOrganizerArea) return
   const url = config.theme?.typography?.settings_css_url
@@ -53,6 +65,7 @@ function ensureEventSettingsCssLoaded() {
 
 async function init({ token, inviteToken }) {
   ensureWebsiteFontsLoaded()
+  ensureCommonDropdownStylesLoaded()
   ensureEventSettingsCssLoaded()
   await loadThemeConfig()
   const app = createApp(RouterView)
