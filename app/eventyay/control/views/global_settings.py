@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.mail import EmailMessage
+from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from django.db import IntegrityError, OperationalError, ProgrammingError
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
@@ -39,6 +40,9 @@ from eventyay.control.permissions import (
     AdministratorPermissionRequiredMixin,
     StaffMemberRequiredMixin,
 )
+
+from eventyay.control.views import PaginationMixin
+from eventyay.control.views.anonymization import get_anonymization_runs, ticketing_retention_url
 
 
 logger = logging.getLogger(__name__)
@@ -111,9 +115,18 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
         return reverse('eventyay_admin:admin.global.settings')
 
 
-class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, FormView):
+class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, PaginationMixin, FormView):
     template_name = 'pretixcontrol/admin/ticketing_settings.html'
     form_class = GlobalTicketingSettingsForm
+
+    paginate_by = PaginationMixin.DEFAULT_PAGINATION
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        paginator = Paginator(get_anonymization_runs(), context['page_size'])
+        page = paginator.get_page(self.request.GET.get('page'))
+        context.update(runs=page.object_list, page_obj=page, is_paginated=paginator.num_pages > 1)
+        return context
 
     def form_valid(self, form):
         form.save()
@@ -126,6 +139,11 @@ class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, FormView
 
     def get_success_url(self):
         return reverse('eventyay_admin:admin.global.ticketing')
+
+
+class TicketingRetentionRedirectView(AdministratorPermissionRequiredMixin, RedirectView):
+    def get_redirect_url(self, *args, **kwargs):
+        return ticketing_retention_url()
 
 
 class LegacyBusinessSettingsRedirectView(AdministratorPermissionRequiredMixin, RedirectView):

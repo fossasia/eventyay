@@ -15,7 +15,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.timezone import now
 from requests import RequestException
-from sentry_sdk import add_breadcrumb, configure_scope
+from sentry_sdk import add_breadcrumb, set_extra
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.models.room import AnonymousInvite, RoomConfigSerializer
@@ -323,8 +323,7 @@ class RoomModule(BaseModule):
                 message=f"Entered room {self.room.pk} ({self.room.name})",
                 level="info",
             )
-            with configure_scope() as scope:
-                scope.set_extra("last_room", str(self.room.pk))
+            set_extra("last_room", str(self.room.pk))
 
     async def _leave_room(self, room):
         januscall = self.consumer.components.get("januscall")
@@ -828,6 +827,9 @@ class RoomModule(BaseModule):
                 new = await database_sync_to_async(serialize_room_config)(self.room)
             if not full_edit:
                 new = strip_webhook_secrets(new)
+            if hasattr(self.consumer, "room_cache"):
+                self.consumer.room_cache.pop(str(self.room.pk), None)
+                self.consumer.room_cache.pop(self.room.pk, None)
             await self.consumer.send_success(new)
             await notify_event_change(self.consumer.event.id)
         else:
