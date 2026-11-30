@@ -18,6 +18,7 @@ const hasAjaxResultsRegion = function(root = document) {
 };
 
 const REQUEST_TIMEOUT_MS = 15000;
+const LOADING_ANNOUNCEMENT_DELAY_MS = 200;
 
 let activeRequestController = null;
 let activeResultsContainer = null;
@@ -30,13 +31,21 @@ const cancelLoadingStatusTimer = function() {
     }
 };
 
+const getAdjacentLoadingStatusRegion = function(resultsContainer) {
+    const sibling = resultsContainer.nextElementSibling;
+    if (sibling && sibling.matches('[data-ajax-loading-status]')) {
+        return sibling;
+    }
+    return null;
+};
+
 const getLoadingStatusRegion = function(resultsContainer) {
     const parent = resultsContainer.parentElement;
     if (!parent) {
         return null;
     }
 
-    let statusEl = parent.querySelector('[data-ajax-loading-status]');
+    let statusEl = getAdjacentLoadingStatusRegion(resultsContainer);
     if (!statusEl) {
         statusEl = document.createElement('span');
         statusEl.className = 'sr-only';
@@ -53,8 +62,7 @@ const getLoadingStatusRegion = function(resultsContainer) {
 const clearLoadingStatus = function(resultsContainer) {
     cancelLoadingStatusTimer();
     resultsContainer.removeAttribute('aria-busy');
-    const parent = resultsContainer.parentElement;
-    const statusEl = parent ? parent.querySelector('[data-ajax-loading-status]') : null;
+    const statusEl = getAdjacentLoadingStatusRegion(resultsContainer);
     if (statusEl) {
         statusEl.textContent = '';
     }
@@ -85,7 +93,7 @@ const enterLoadingState = function(resultsContainer) {
             if (resultsContainer.getAttribute('aria-busy') === 'true') {
                 statusEl.textContent = typeof window.gettext === 'function' ? window.gettext('Loading…') : 'Loading…';
             }
-        }, 0);
+        }, LOADING_ANNOUNCEMENT_DELAY_MS);
     }
 
     const wrapper = document.createElement('div');
@@ -644,16 +652,17 @@ const handleTabClick = function(event) {
 const handlePopState = function() {
     const url = new URL(window.location.href, window.location.origin);
     const tabParam = url.searchParams.get('tab');
+    let resolvedTab = tabParam;
     const isEventsOverview = !!document.querySelector('.events-overview-tabs');
     if (isEventsOverview) {
         const status = url.searchParams.get('status');
-        const resolvedTab = tabParam || (status === 'draft' || status === 'past' || status === 'live' ? status : 'live');
+        resolvedTab = tabParam || (status === 'draft' || status === 'past' || status === 'live' ? status : 'live');
         setActiveTabUI(resolvedTab);
         syncSelectedEventTab(resolvedTab);
-    } else if (tabParam) {
-        setActiveTabUI(tabParam);
+    } else if (resolvedTab) {
+        setActiveTabUI(resolvedTab);
     }
-    const tabPane = tabParam ? document.getElementById(tabParam) : null;
+    const tabPane = resolvedTab ? document.getElementById(resolvedTab) : null;
     const activeTab = tabPane || document.querySelector('.tab-pane.active');
     const targetElement = (activeTab && activeTab.querySelector('form')) || activeTab || getFilterForms()[0] || null;
 

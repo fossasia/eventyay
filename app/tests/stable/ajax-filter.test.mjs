@@ -72,6 +72,9 @@ function createMockElement(tagName, { classes = [], attrs = {} } = {}) {
                 ? this.parentElement.children[idx + 1]
                 : null;
         },
+        get nextElementSibling() {
+            return this.nextSibling;
+        },
         setAttribute(name, value) {
             this.attributes[name] = String(value);
         },
@@ -258,7 +261,7 @@ function createTestEnv({ fetch, DOMParser, isEventsOverview = true } = {}) {
     };
 
     runInNewContext(
-        `${source}\n;globalThis.__hooks = { fetchAndReplace, handleTabClick, handlePopState, getActiveController: () => activeRequestController, getActiveResultsContainer: () => activeResultsContainer, REQUEST_TIMEOUT_MS };`,
+        `${source}\n;globalThis.__hooks = { fetchAndReplace, handleTabClick, handlePopState, getLoadingStatusRegion, clearLoadingStatus, getActiveController: () => activeRequestController, getActiveResultsContainer: () => activeResultsContainer, REQUEST_TIMEOUT_MS, LOADING_ANNOUNCEMENT_DELAY_MS };`,
         context
     );
 
@@ -325,9 +328,9 @@ test('real AbortController cancellation does not clear newer loading state', asy
     assert.deepEqual(firstSignalStates, [true]);
     // Newer request's busy state and pending announcement must still be intact
     assert.equal(env.resultsContainer.getAttribute('aria-busy'), 'true');
-    assert.equal(env.timers.count(0), 1);
+    assert.equal(env.timers.count(env.LOADING_ANNOUNCEMENT_DELAY_MS), 1);
     assert.equal(env.timers.count(env.REQUEST_TIMEOUT_MS), 1);
-    env.timers.flush(0);
+    env.timers.flush(env.LOADING_ANNOUNCEMENT_DELAY_MS);
     const statusEl = env.root.querySelector('[data-ajax-loading-status]');
     assert.equal(statusEl.textContent, 'Loading…');
     assert.equal(env.resultsContainer.nextSibling, statusEl);
@@ -608,7 +611,7 @@ test('preserves loading state when search or filter/clear starts during active t
 
     // 1. Tab transition starts with spinner + aria-busy
     const tabReq = env.fetchAndReplace('/events?tab=past', true, null, true);
-    env.timers.flush(0);
+    env.timers.flush(env.LOADING_ANNOUNCEMENT_DELAY_MS);
     const statusEl = env.root.querySelector('[data-ajax-loading-status]');
     assert.equal(statusEl.textContent, 'Loading…');
 
@@ -754,4 +757,166 @@ test('same-container supersession keeps newer opacity while different-container 
 
     assert.equal(tabB.children.includes(newResultsB), true);
     assert.equal(env.timers.size, 0);
+});
+
+test('popstate resolves tabPane from status query parameter when tab parameter is absent', async () => {
+    const fetchCalls = [];
+    const response = createDeferred();
+    const fetch = url => {
+        fetchCalls.push(url);
+        return response.promise;
+    };
+
+    const livePane = createMockElement('div', { classes: ['tab-pane', 'active'], attrs: { id: 'live' } });
+    const liveContainer = createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    liveContainer.appendChild(createMockElement('table'));
+    livePane.appendChild(liveContainer);
+
+    const pastPane = createMockElement('div', { classes: ['tab-pane'], attrs: { id: 'past' } });
+    const pastContainer = createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    pastContainer.appendChild(createMockElement('table'));
+    pastPane.appendChild(pastContainer);
+
+    const newPastResults = createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+
+    class StatusPopstateDOMParser {
+        parseFromString() {
+            return {
+                getElementById(id) {
+                    if (id === 'past') {
+                        return {
+                            querySelector(sel) {
+                                return sel === '[data-ajax-results-region]' ? newPastResults : null;
+                            },
+                            querySelectorAll() {
+                                return [];
+                            },
+                        };
+                    }
+                    return null;
+                },
+                querySelector() {
+                    return null;
+                },
+                querySelectorAll() {
+                    return [];
+                },
+            };
+        }
+    }
+
+    const env = createTestEnv({ fetch, DOMParser: StatusPopstateDOMParser, isEventsOverview: true });
+    env.root.appendChild(livePane);
+    env.root.appendChild(pastPane);
+
+    // Simulate browser back/forward navigation to ?status=past without ?tab=
+    env.window.location._href = 'https://eventyay.test/common/events/?status=past';
+    env.handlePopState();
+
+    // Only pastContainer should enter loading state, not liveContainer
+    assert.equal(pastContainer.getAttribute('aria-busy'), 'true');
+    assert.equal(liveContainer.getAttribute('aria-busy'), null);
+    assert.equal(pastPane.classList.contains('active'), true);
+    assert.equal(livePane.classList.contains('active'), false);
+    assert.deepEqual(fetchCalls, ['https://eventyay.test/common/events/?status=past']);
+
+    response.resolve({
+        ok: true,
+        text: () => Promise.resolve('<html>past</html>'),
+    });
+    // Wait for async fetchAndReplace triggered inside handlePopState to settle
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    assert.equal(pastPane.children.includes(newPastResults), true);
+    assert.equal(env.timers.size, 0);
+});
+
+test('debounces loading announcement with ~200ms delay for fast vs slow requests', async () => {
+    // 1. Fast request: resolves before the 200ms debounce timer fires
+    const fastDeferred = createDeferred();
+    const fastResults = createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    let currentFetch = () => fastDeferred.promise;
+
+    const env = createTestEnv({
+        fetch: (...args) => currentFetch(...args),
+        DOMParser: createHtmlParser(fastResults),
+    });
+
+    assert.equal(env.LOADING_ANNOUNCEMENT_DELAY_MS, 200);
+
+    const fastReq = env.fetchAndReplace('/events?tab=past', true, null, true);
+    assert.equal(env.timers.count(200), 1);
+
+    const statusEl = env.root.querySelector('[data-ajax-loading-status]');
+    assert.equal(statusEl.textContent, '');
+
+    fastDeferred.resolve({
+        ok: true,
+        text: () => Promise.resolve('<html>fast</html>'),
+    });
+    await fastReq;
+
+    assert.equal(env.timers.size, 0);
+    assert.equal(statusEl.textContent, '');
+    // Flushing any remaining timers must not produce a stale "Loading…" announcement
+    env.timers.flush();
+    assert.equal(statusEl.textContent, '');
+
+    // 2. Slow request: 200ms timer fires while request is still pending
+    const slowDeferred = createDeferred();
+    const slowResults = createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    const slowEnv = createTestEnv({
+        fetch: () => slowDeferred.promise,
+        DOMParser: createHtmlParser(slowResults),
+    });
+
+    const slowReq = slowEnv.fetchAndReplace('/events?tab=draft', true, null, true);
+    const slowStatusEl = slowEnv.root.querySelector('[data-ajax-loading-status]');
+    assert.equal(slowEnv.timers.count(200), 1);
+    assert.equal(slowStatusEl.textContent, '');
+
+    slowEnv.timers.flush(200);
+    assert.equal(slowStatusEl.textContent, 'Loading…');
+
+    slowDeferred.resolve({
+        ok: true,
+        text: () => Promise.resolve('<html>slow</html>'),
+    });
+    await slowReq;
+
+    assert.equal(slowStatusEl.textContent, 'Events updated.');
+    assert.equal(slowEnv.timers.size, 0);
+});
+
+test('scopes loading status region to adjacent sibling in a shared parent', () => {
+    const env = createTestEnv({ fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }) });
+    const sharedParent = env.createMockElement('div');
+    const containerA = env.createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    const containerB = env.createMockElement('div', { attrs: { 'data-ajax-results-region': '' } });
+    sharedParent.appendChild(containerA);
+    sharedParent.appendChild(containerB);
+
+    const statusA = env.getLoadingStatusRegion(containerA);
+    assert.ok(statusA);
+    assert.equal(statusA.getAttribute('role'), 'status');
+    assert.equal(statusA.getAttribute('aria-live'), 'polite');
+    assert.equal(statusA.getAttribute('aria-atomic'), 'true');
+    assert.equal(statusA.classList.contains('sr-only'), true);
+    assert.equal(containerA.nextElementSibling, statusA);
+
+    // Calling again for containerA reuses its adjacent status region
+    assert.equal(env.getLoadingStatusRegion(containerA), statusA);
+
+    // Calling for containerB must create a new status region adjacent to containerB, not reuse statusA
+    const statusB = env.getLoadingStatusRegion(containerB);
+    assert.ok(statusB);
+    assert.notEqual(statusB, statusA);
+    assert.equal(containerB.nextElementSibling, statusB);
+
+    // Clearing containerB must not clear containerA's status message
+    statusA.textContent = 'Loading…';
+    statusB.textContent = 'Loading…';
+    env.clearLoadingStatus(containerB);
+    assert.equal(statusB.textContent, '');
+    assert.equal(statusA.textContent, 'Loading…');
 });

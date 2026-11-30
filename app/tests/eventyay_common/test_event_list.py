@@ -1,7 +1,8 @@
-from datetime import timedelta
 import re
+from datetime import timedelta
 
 import pytest
+from bs4 import BeautifulSoup
 from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scopes_disabled
@@ -109,13 +110,13 @@ def test_events_empty_state_when_search_has_no_match(client):
     assert 'Draft Meetup' not in content_unknown
 
     response_paged = client.get(url, {'tab': 'all', 'page': '1'})
-    live_href = re.search(
-        r'class="events-overview-tabs".*?href="([^"]*)"[^>]*>Live</a>',
-        response_paged.content.decode(),
-        re.S,
-    )
-    assert live_href
-    assert 'page=' not in live_href.group(1)
+    soup_paged = BeautifulSoup(response_paged.content, 'html.parser')
+    tabs_ul = soup_paged.find('ul', class_='events-overview-tabs')
+    assert tabs_ul is not None, 'events-overview-tabs <ul> not found in paged response'
+    live_anchor = tabs_ul.find('a', string=re.compile(r'^\s*Live\s*$'))
+    assert live_anchor is not None, 'Live tab <a> not found inside events-overview-tabs'
+    live_href = live_anchor.get('href', '')
+    assert 'page=' not in live_href, f'page= must not appear in Live tab href, got: {live_href!r}'
 
 
 @pytest.mark.django_db
