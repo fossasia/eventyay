@@ -8,6 +8,7 @@ import string
 from collections import Counter
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import Any, Dict, List, Union
 
 import dateutil
@@ -2903,17 +2904,10 @@ class RevokedTicketSecret(models.Model):
 
 
 @receiver(post_delete, sender=CachedTicket)
-def cachedticket_delete(sender, instance, **kwargs):
-    if instance.file:
-        # Pass false so FileField doesn't save the model.
-        instance.file.delete(False)
-
-
 @receiver(post_delete, sender=CachedCombinedTicket)
-def cachedcombinedticket_delete(sender, instance, **kwargs):
+def delete_cached_ticket_file(sender, instance, **kwargs):
     if instance.file:
-        # Pass false so FileField doesn't save the model.
-        instance.file.delete(False)
+        transaction.on_commit(partial(instance.file.delete, save=False), robust=True)
 
 
 @receiver(post_delete, sender=QuestionAnswer)

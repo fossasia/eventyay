@@ -11,15 +11,20 @@ Plugins take part by returning a ``BaseTicketingAnonymizer`` subclass from the
 
 import json
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import QuerySet, TextField
+from django.db.models.functions import Cast
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
+from phonenumber_field.modelfields import PhoneNumberField
 
 from eventyay.base.models import (
     CachedCombinedTicket,
     CachedTicket,
     Event,
     InvoiceAddress,
+    InvoiceLine,
     Order,
 )
 from eventyay.base.models.orders import generate_secret
@@ -86,10 +91,48 @@ def anonymize_unknown_payment_info(info: str) -> str:
     return json.dumps(masked)
 
 
+type SnapshotGroups = dict[str, tuple[QuerySet, tuple[str, ...]]]
+
+
+def snapshot_rows(groups: SnapshotGroups) -> dict:
+    """Lock the rows whose identity columns will be changed in this transaction."""
+    data = {}
+    for name, (queryset, fields) in groups.items():
+        columns = [
+            Cast(field, output_field=TextField())
+            if isinstance(queryset.model._meta.get_field(field), PhoneNumberField)
+            else field
+            for field in fields
+        ]
+        data[name] = {
+            str(pk): dict(zip(fields, values, strict=True))
+            for pk, *values in queryset.select_for_update(of=('self',)).values_list('pk', *columns)
+        }
+    return data
+
+
+def restore_rows(groups: SnapshotGroups, data: dict) -> None:
+    if not isinstance(data, dict) or data.keys() != groups.keys():
+        raise ValidationError(_('The snapshot groups do not match this anonymizer.'))
+    for name, (queryset, fields) in groups.items():
+        if not isinstance(data[name], dict):
+            raise ValidationError(_('The encrypted copy contains an invalid row group.'))
+        for pk, values in data[name].items():
+            if not isinstance(values, dict) or values.keys() != set(fields):
+                raise ValidationError(_('The snapshot fields do not match this anonymizer.'))
+            queryset.filter(pk=pk).update(**values)
+
+
 class BaseTicketingAnonymizer:
     """
     Base class for anonymizers. Subclasses replace identity data they own for one order at a time and
     must be safe to run more than once on the same order.
+
+    For encrypted trash, implement snapshot_groups() for field-level capture and restore by PK,
+    or override both snapshot() and restore(). Snapshots must be JSON-serializable and version
+    compatible. The methods run in database transactions. Scope queries to the supplied order,
+    lock rows before capturing them, and defer external side effects until commit. Do not restore
+    deleted records, generated files, or revoked access links.
     """
 
     identifier: str
@@ -102,6 +145,17 @@ class BaseTicketingAnonymizer:
     def __str__(self) -> str:
         return self.identifier
 
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        raise ValidationError(
+            _('This anonymizer does not support encrypted trash: %(name)s'), params={'name': self.identifier}
+        )
+
+    def snapshot(self, order: Order) -> dict:
+        return snapshot_rows(self.snapshot_groups(order))
+
+    def restore(self, order: Order, data: dict) -> None:
+        restore_rows(self.snapshot_groups(order), data)
+
     def anonymize_order(self, order: Order) -> None:
         raise NotImplementedError()  # NOQA
 
@@ -109,6 +163,14 @@ class BaseTicketingAnonymizer:
 class OrderContactAnonymizer(BaseTicketingAnonymizer):
     identifier = 'order_contact'
     verbose_name = _('Order contact details')
+
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'order': (
+                Order.objects.filter(event=self.event, pk=order.pk),
+                ('email', 'phone', 'email_known_to_work', 'meta_info', 'comment'),
+            ),
+        }
 
     def anonymize_order(self, order: Order) -> None:
         # Accounts are linked to orders only by email address, so a unique placeholder unlinks the order
@@ -131,6 +193,17 @@ class OrderContactAnonymizer(BaseTicketingAnonymizer):
 class AttendeeAnonymizer(BaseTicketingAnonymizer):
     identifier = 'attendees'
     verbose_name = _('Attendee details')
+
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'positions': (
+                order.all_positions.all(),
+                (
+                    'attendee_email', 'attendee_name_cached', 'attendee_name_parts', 'company',
+                    'street', 'zipcode', 'city', 'state', 'country', 'meta_info',
+                ),
+            ),
+        }
 
     def anonymize_order(self, order: Order) -> None:
         for position in order.all_positions.all():
@@ -174,6 +247,17 @@ class InvoiceAddressAnonymizer(BaseTicketingAnonymizer):
     identifier = 'invoice_address'
     verbose_name = _('Billing address')
 
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'address': (
+                InvoiceAddress.objects.filter(order=order),
+                (
+                    'name_cached', 'name_parts', 'company', 'street', 'zipcode', 'city', 'state', 'country',
+                    'country_old', 'vat_id', 'vat_id_validated', 'custom_field', 'internal_reference', 'beneficiary',
+                ),
+            ),
+        }
+
     def anonymize_order(self, order: Order) -> None:
         try:
             address = order.invoice_address
@@ -216,6 +300,27 @@ class InvoiceAddressAnonymizer(BaseTicketingAnonymizer):
 class InvoiceAnonymizer(BaseTicketingAnonymizer):
     identifier = 'invoices'
     verbose_name = _('Invoice buyer details')
+
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'invoices': (
+                order.invoices.all(),
+                (
+                    'invoice_to', 'invoice_to_company', 'invoice_to_name', 'invoice_to_street', 'invoice_to_zipcode',
+                    'invoice_to_city', 'invoice_to_state', 'invoice_to_country', 'invoice_to_vat_id',
+                    'invoice_to_beneficiary', 'internal_reference', 'custom_field',
+                ),
+            ),
+            'lines': (InvoiceLine.objects.filter(invoice__order=order), ('description', 'attendee_name')),
+        }
+
+    def restore(self, order: Order, data: dict) -> None:
+        super().restore(order, data)
+        for invoice in order.invoices.filter(pk__in=data['invoices']).exclude(file='').exclude(file__isnull=True):
+            old_pdf, storage = invoice.file.name, invoice.file.storage
+            invoice.file = None
+            invoice.save(update_fields=['file'])
+            transaction.on_commit(lambda name=old_pdf, backend=storage: backend.delete(name), robust=True)
 
     def anonymize_order(self, order: Order) -> None:
         # The invoice stays with its number, lines, amounts and tax details. Only the buyer is replaced,
@@ -274,6 +379,12 @@ class PaymentInfoAnonymizer(BaseTicketingAnonymizer):
     identifier = 'payment_info'
     verbose_name = _('Payment details')
 
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'payments': (order.payments.all(), ('info',)),
+            'refunds': (order.refunds.all(), ('info',)),
+        }
+
     def anonymize_order(self, order: Order) -> None:
         # Each payment provider knows which parts of its stored response identify the payer, and keeps
         # transaction IDs, amounts and status for reconciliation.
@@ -291,6 +402,12 @@ class CachedTicketAnonymizer(BaseTicketingAnonymizer):
     identifier = 'cached_tickets'
     verbose_name = _('Generated ticket files')
 
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {}
+
+    def restore(self, order: Order, data: dict) -> None:
+        self.anonymize_order(order)
+
     def anonymize_order(self, order: Order) -> None:
         # Ticket files can print the attendee name. They are generated again on the next download.
         CachedTicket.objects.filter(order_position__order=order).delete()
@@ -301,8 +418,13 @@ class OrderLogAnonymizer(BaseTicketingAnonymizer):
     identifier = 'order_logs'
     verbose_name = _('Personal data in order logs')
 
+    def snapshot_groups(self, order: Order) -> SnapshotGroups:
+        return {
+            'logs': (order.all_logentries().filter(event=self.event), ('data', 'shredded')),
+        }
+
     def anonymize_order(self, order: Order) -> None:
-        for entry in order.all_logentries():
+        for entry in order.all_logentries().filter(event=self.event):
             data = entry.parsed_data
             if not isinstance(data, dict):
                 continue
