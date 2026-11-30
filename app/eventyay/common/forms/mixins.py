@@ -1,5 +1,7 @@
+import html
 import json
 import logging
+import re
 from datetime import timedelta
 from functools import partial
 
@@ -43,6 +45,8 @@ from eventyay.base.models import TalkQuestion, TalkQuestionTarget, TalkQuestionV
 from eventyay.base.models.cfp import BUILTIN_FIELD_KEYS, normalize_field_order, default_fields
 
 logger = logging.getLogger(__name__)
+
+HTML_TAG_RE = re.compile(r'<[^>]*>')
 
 class EventLocalizedModelChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
@@ -110,12 +114,17 @@ class RequestRequire:
                         field.widget.attrs['minlength'] = min_value
                     if max_value and count_chars:
                         field.widget.attrs['maxlength'] = max_value
+                    # Tiptap mounts on this attribute and submits the field as HTML.
+                    is_html = 'data-tiptap-profile' in field.widget.attrs
+                    if not count_chars:
+                        self.add_word_counter_attrs(field.widget, min_value, max_value)
                     field.validators.append(
                         partial(
                             self.validate_field_length,
                             min_length=min_value,
                             max_length=max_value,
                             count_in=count_length_in,
+                            is_html=is_html,
                         )
                     )
                     field.original_help_text = getattr(field, 'original_help_text', '')
@@ -148,12 +157,44 @@ class RequestRequire:
         return (text + str(message)).strip()
 
     @staticmethod
-    def validate_field_length(value, min_length, max_length, count_in):
+    def add_word_counter_attrs(widget, min_length, max_length):
+        """Expose a word limit to ``common/js/wordCounter.js``.
+
+        The counter text is translated here so the script only has to fill
+        in ``{count}``.
+        """
+        if max_length:
+            text = _('{count} / {max_length} words')
+            widget.attrs['data-word-counter-max'] = max_length
+        else:
+            text = _('Word count: {count} (minimum {min_length})')
+        if min_length:
+            widget.attrs['data-word-counter-min'] = min_length
+        widget.attrs['data-word-counter-text'] = str(text).format(
+            count='{count}', min_length=min_length, max_length=max_length
+        )
+
+    @staticmethod
+    def count_words(value, is_html=False):
+        """Count the words a speaker sees in ``value``.
+
+        Rich text fields arrive as Tiptap HTML, so markup must not change the
+        count. ``common/js/wordCounter.js`` applies the same rule in the browser.
+        """
+        text = value or ''
+        if is_html:
+            # Tags become spaces so adjacent paragraphs don't merge into one word.
+            text = html.unescape(HTML_TAG_RE.sub(' ', text))
+        return len(text.split())
+
+    @staticmethod
+    def validate_field_length(value, min_length, max_length, count_in, is_html=False):
+        """Raise a ValidationError when ``value`` is outside the configured length."""
         if count_in == 'chars':
             # Line breaks should only be counted as one character
             length = len(value.replace('\r\n', '\n'))
         else:
-            length = len(value.split())
+            length = RequestRequire.count_words(value, is_html=is_html)
         if (min_length and min_length > length) or (max_length and max_length < length):
             error_message = RequestRequire.get_help_text('', min_length, max_length, count_in)
             errors = {
