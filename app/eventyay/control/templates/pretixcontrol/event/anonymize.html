@@ -24,18 +24,13 @@
                 {% elif finished %}
                     <p class="text-success">
                         <span class="fa fa-check" aria-hidden="true"></span>
-                        {% blocktrans trimmed with date=run.finished|date:"SHORT_DATETIME_FORMAT" %}
-                            The ticketing data of this event was anonymized on {{ date }}.
-                        {% endblocktrans %}
+                        {% trans "Your ticketing data is being anonymized and deleted." %}
                     </p>
                 {% elif running %}
                     <p>
                         <span class="fa fa-cog fa-spin" aria-hidden="true"></span>
-                        {% blocktrans trimmed %}
-                            Anonymization is running. {{ remaining_order_count }} of {{ order_count }} orders are still waiting.
-                        {% endblocktrans %}
+                        {% trans "Anonymization is in progress. Your ticketing data will be anonymized soon." %}
                     </p>
-                    <p><a href="" class="btn btn-default">{% trans "Refresh" %}</a></p>
                 {% else %}
                     <p class="text-danger">
                         <span class="fa fa-exclamation-triangle" aria-hidden="true"></span>
@@ -94,11 +89,9 @@
                     </div>
                 </form>
             {% endif %}
-            <p><strong>{% trans "Without an encrypted copy, anonymization is permanent." %}</strong></p>
             <form action="" method="post">
                 {% csrf_token %}
                 {% bootstrap_form_errors form layout="inline" %}
-                {% if form.keep_trash %}{% bootstrap_field form.keep_trash layout="inline" %}{% endif %}
                 {% bootstrap_field form.invoices_downloaded layout="inline" %}
                 <p>
                     {% blocktrans trimmed with name=request.event.name %}
