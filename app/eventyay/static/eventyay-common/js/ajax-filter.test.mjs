@@ -10,21 +10,31 @@ function createScheduler() {
     const pending = new Map();
 
     return {
-        setTimeout(callback) {
+        setTimeout(callback, delay = 0) {
             const id = ++nextId;
-            pending.set(id, callback);
+            pending.set(id, { callback, delay });
             return id;
         },
         clearTimeout(id) {
             pending.delete(id);
         },
         flush() {
-            const callbacks = Array.from(pending.values());
+            const timers = Array.from(pending.values());
             pending.clear();
-            callbacks.forEach(callback => callback());
+            timers.forEach(timer => timer.callback());
         },
         get pendingCount() {
-            return pending.size;
+            return Array.from(pending.values()).filter(timer => timer.delay !== 30000).length;
+        },
+        get requestTimeoutCount() {
+            return Array.from(pending.values()).filter(timer => timer.delay === 30000).length;
+        },
+        flushRequestTimeouts() {
+            const timeouts = Array.from(pending.entries()).filter(([, timer]) => timer.delay === 30000);
+            timeouts.forEach(([id, timer]) => {
+                pending.delete(id);
+                timer.callback();
+            });
         },
     };
 }
@@ -135,6 +145,7 @@ function createHarness({ resultsContainer, fetch, DOMParser, scheduler = createS
         document,
         resultsParent,
         scheduler,
+        window,
     };
 }
 
@@ -311,4 +322,41 @@ test('keeps successful newer results when an older response body resolves later'
     assert.equal(parserCalls, 1);
     assert.equal(announcement.textContent, '');
     assert.equal(scheduler.pendingCount, 0);
+});
+
+test("recovers from a tab request that times out", async () => {
+    const resultsContainer = createElement("div");
+    let requestSignal;
+
+    const fetch = (_url, { signal }) => {
+        requestSignal = signal;
+        return new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => {
+                reject(new DOMException("The request timed out.", "AbortError"));
+            }, { once: true });
+        });
+    };
+
+    const { fetchAndReplace, resultsParent, scheduler, window } = createHarness({
+        resultsContainer,
+        fetch,
+    });
+
+    const request = fetchAndReplace("/events?tab=draft", true, null, true);
+    const announcement = resultsParent.children.find(
+        child => child.attributes["data-ajax-loading-announcement"] !== undefined
+    );
+
+    assert.ok(announcement);
+    assert.equal(resultsContainer.getAttribute("aria-busy"), "true");
+    assert.equal(scheduler.requestTimeoutCount, 1);
+
+    scheduler.flushRequestTimeouts();
+    await request;
+
+    assert.equal(requestSignal.aborted, true);
+    assert.equal(resultsContainer.getAttribute("aria-busy"), null);
+    assert.equal(announcement.textContent, "");
+    assert.equal(window.location.href, "/events?tab=draft");
+    assert.equal(scheduler.requestTimeoutCount, 0);
 });

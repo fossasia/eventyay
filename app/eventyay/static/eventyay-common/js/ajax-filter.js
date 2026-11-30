@@ -304,13 +304,26 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingI
         resultsContainer.style.opacity = '0.5';
     }
 
+    let requestTimedOut = false;
+    let requestTimeout;
+
     try {
         if (activeRequestController) {
             activeRequestController.abort();
         }
 
         requestController = new AbortController();
+
         activeRequestController = requestController;
+
+        if (showLoadingIndicator) {
+            requestTimeout = window.setTimeout(() => {
+                if (activeRequestController === requestController) {
+                    requestTimedOut = true;
+                    requestController.abort();
+                }
+            }, 30000);
+        }
 
         const response = await fetch(url, {
             method: 'GET',
@@ -363,7 +376,11 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingI
 
         updateNextInputs(url, tabContext.tabId);
     } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
+        if (activeRequestController !== requestController) {
+            return;
+        }
+
+        if (error instanceof DOMException && error.name === 'AbortError' && !requestTimedOut) {
             return;
         }
 
@@ -379,6 +396,8 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingI
         });
         window.location.href = url;
     } finally {
+        window.clearTimeout(requestTimeout);
+
         if (requestController && activeRequestController === requestController) {
             activeRequestController = null;
         }
