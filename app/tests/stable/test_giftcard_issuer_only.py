@@ -171,7 +171,7 @@ def test_manual_gift_card_refund_allocation(organizer_client, paid_order, alloca
     if expected:
         refund = paid_order.refunds.get()
         card = event.organizer.issued_gift_cards.get()
-        assert refund.state == OrderRefund.REFUND_STATE_DONE
+        assert refund.state == refund.REFUND_STATE_DONE
         assert card.value == expected
         GiftCardPayment(event).execute_refund(refund)
         assert card.value == expected
