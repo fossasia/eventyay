@@ -198,6 +198,10 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
         return ctx
 
 
+class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
+    template_name = 'eventyay_common/account/desktop-notifications.html'
+
+
 class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
     template_name = 'eventyay_common/account/notification-settings.html'
 
