@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from eventyay.api.auth.permission import _TOKEN_AUTH_TYPES
+from eventyay.api.auth.team_members import ensure_can_manage_team_members, ensure_core_team_keeps_a_member
 from eventyay.api.models import OAuthAccessToken
 from eventyay.api.serializers.organizer import (
     DeviceSerializer,
@@ -56,6 +57,7 @@ from eventyay.base.models import (
     TeamInvite,
     User,
 )
+from eventyay.base.services.organizer_creation import lock_core_team_memberships
 from eventyay.base.settings import SETTINGS_AFFECTING_CSS
 from eventyay.helpers.dicts import merge_dicts
 from eventyay.presale.style import regenerate_organizer_css
@@ -408,6 +410,8 @@ class TeamViewSet(viewsets.ModelViewSet):
         return inst
 
     def perform_destroy(self, instance):
+        if instance.is_core_team:
+            raise PermissionDenied(_('The Core Organizing Team cannot be deleted.'))
         instance.log_action('eventyay.team.deleted', user=self.request.user, auth=self.request.auth)
         instance.delete()
 
@@ -432,6 +436,11 @@ class TeamMemberViewSet(DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
 
     @transaction.atomic()
     def perform_destroy(self, instance):
+        ensure_can_manage_team_members(self.request, self.team)
+        if self.team.is_core_team:
+            lock_core_team_memberships(Team.objects.filter(pk=self.team.pk))
+            instance.refresh_from_db(fields=['email'])
+        ensure_core_team_keeps_a_member(self.team, instance)
         self.team.members.remove(instance)
         self.team.log_action(
             'eventyay.team.member.removed',
@@ -466,6 +475,7 @@ class TeamInviteViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyMo
 
     @transaction.atomic()
     def perform_destroy(self, instance):
+        ensure_can_manage_team_members(self.request, self.team)
         self.team.log_action(
             'eventyay.team.invite.deleted',
             user=self.request.user,
@@ -478,6 +488,7 @@ class TeamInviteViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyMo
 
     @transaction.atomic()
     def perform_create(self, serializer):
+        ensure_can_manage_team_members(self.request, self.team)
         serializer.save(team=self.team)
 
 
@@ -506,6 +517,7 @@ class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
     @transaction.atomic()
     def perform_destroy(self, instance):
+        ensure_can_manage_team_members(self.request, self.team)
         instance.active = False
         instance.save()
         self.team.log_action(
@@ -519,6 +531,7 @@ class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
     @transaction.atomic()
     def perform_create(self, serializer):
+        ensure_can_manage_team_members(self.request, self.team)
         instance = serializer.save(team=self.team)
         self.team.log_action(
             'eventyay.team.token.created',
