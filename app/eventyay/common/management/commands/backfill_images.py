@@ -16,9 +16,11 @@ import shutil
 from contextlib import nullcontext
 
 from django.conf import settings
+from django.core.exceptions import FieldDoesNotExist
 from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import FileField, Model
 from django.utils import timezone
 from django_scopes import scopes_disabled
 
@@ -55,6 +57,7 @@ IMAGE_TARGETS = {
 def get_image_targets():
     """Return core's image targets plus the ones installed plugins register."""
     targets = dict(IMAGE_TARGETS)
+    registered_fields = {target[:2] for target in targets.values()}
     for receiver, response in register_image_backfill_targets.send_robust(sender=None):
         if isinstance(response, Exception):
             # One broken plugin shouldn't stop core and other plugins' images from being processed.
@@ -73,8 +76,39 @@ def get_image_targets():
             if name in targets or name == 'settings':
                 logger.warning('Ignoring image backfill target %r from %r: the name is already taken', name, receiver)
                 continue
+            problem = _plugin_target_problem(target)
+            if problem:
+                logger.warning('Ignoring image backfill target %r from %r: %s', name, receiver, problem)
+                continue
+            if target[:2] in registered_fields:
+                # Processing the same field twice would re-encode an image that is still over the threshold.
+                logger.warning(
+                    'Ignoring image backfill target %r from %r: %s.%s is already processed',
+                    name,
+                    receiver,
+                    target[0].__name__,
+                    target[1],
+                )
+                continue
             targets[name] = target
+            registered_fields.add(target[:2])
     return targets
+
+
+def _plugin_target_problem(target):
+    """Return why a plugin's target can't be processed, or None if it can."""
+    if not isinstance(target, tuple) or len(target) not in (3, 4):
+        return 'expected a (model, field_name, generate_thumbnail[, raster_only]) tuple'
+    model, field_name = target[:2]
+    if not isinstance(model, type) or not issubclass(model, Model):
+        return f'{model!r} is not a model'
+    try:
+        field = model._meta.get_field(field_name)
+    except FieldDoesNotExist:
+        return f'{model.__name__} has no field {field_name!r}'
+    if not isinstance(field, FileField):
+        return f'{model.__name__}.{field_name} is not a file field'
+    return None
 
 
 SETTINGS_KEYS = [

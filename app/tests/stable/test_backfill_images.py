@@ -24,7 +24,14 @@ def test_backfill_includes_remaining_image_fields():
 
 
 @pytest.fixture
-def plugin_targets():
+def without_core_room_target(monkeypatch):
+    # Core already processes Room.picture, so a plugin target for it would be ignored as a duplicate.
+    # Removing core's target lets the tests use Room.picture as a stand-in for a plugin's image field.
+    monkeypatch.delitem(IMAGE_TARGETS, 'room')
+
+
+@pytest.fixture
+def plugin_targets(without_core_room_target):
     def receiver(sender, **kwargs):
         return {
             'plugin_room_picture': (Room, 'picture', False),
@@ -37,6 +44,20 @@ def plugin_targets():
     register_image_backfill_targets.disconnect(dispatch_uid='test_backfill_plugin_targets')
 
 
+@pytest.fixture
+def extra_receiver():
+    connected = []
+
+    def connect(receiver):
+        uid = f'test_backfill_extra_receiver_{len(connected)}'
+        register_image_backfill_targets.connect(receiver, dispatch_uid=uid)
+        connected.append(uid)
+
+    yield connect
+    for uid in connected:
+        register_image_backfill_targets.disconnect(dispatch_uid=uid)
+
+
 def test_plugins_can_register_image_targets(plugin_targets):
     targets = get_image_targets()
 
@@ -47,35 +68,57 @@ def test_plugins_can_register_image_targets(plugin_targets):
     assert set(IMAGE_TARGETS) < set(targets)
 
 
-def test_a_failing_receiver_does_not_drop_other_targets(plugin_targets):
+def test_a_failing_receiver_does_not_drop_other_targets(plugin_targets, extra_receiver):
     def broken_receiver(sender, **kwargs):
         raise RuntimeError('plugin dependency missing')
 
-    register_image_backfill_targets.connect(broken_receiver, dispatch_uid='test_backfill_broken_receiver')
-    try:
-        targets = get_image_targets()
-    finally:
-        register_image_backfill_targets.disconnect(dispatch_uid='test_backfill_broken_receiver')
+    extra_receiver(broken_receiver)
+    targets = get_image_targets()
 
     assert set(IMAGE_TARGETS) < set(targets)
     assert 'plugin_room_picture' in targets
 
 
-def test_a_receiver_returning_a_non_dict_is_ignored(plugin_targets):
+def test_a_receiver_returning_a_non_dict_is_ignored(plugin_targets, extra_receiver):
     def list_receiver(sender, **kwargs):
         return [('list_room_picture', (Room, 'picture', False))]
 
-    register_image_backfill_targets.connect(list_receiver, dispatch_uid='test_backfill_list_receiver')
-    try:
-        targets = get_image_targets()
-        help_text = StringIO()
-        with pytest.raises(SystemExit):
-            call_command('backfill_images', '--help', stdout=help_text)
-    finally:
-        register_image_backfill_targets.disconnect(dispatch_uid='test_backfill_list_receiver')
+    extra_receiver(list_receiver)
+    targets = get_image_targets()
+    help_text = StringIO()
+    with pytest.raises(SystemExit):
+        call_command('backfill_images', '--help', stdout=help_text)
 
     assert 'list_room_picture' not in targets
     assert 'plugin_room_picture' in targets
+
+
+def test_malformed_plugin_targets_are_ignored(plugin_targets, extra_receiver):
+    def malformed_receiver(sender, **kwargs):
+        return {
+            'too_short': (Room, 'picture'),
+            'not_a_tuple': 'Room.picture',
+            'not_a_model': (object, 'picture', False),
+            'missing_field': (Room, 'no_such_field', False),
+            'not_a_file_field': (Room, 'name', False),
+        }
+
+    extra_receiver(malformed_receiver)
+    targets = get_image_targets()
+
+    assert not {'too_short', 'not_a_tuple', 'not_a_model', 'missing_field', 'not_a_file_field'} & set(targets)
+    assert 'plugin_room_picture' in targets
+
+
+def test_a_field_that_is_already_processed_is_not_registered_twice(extra_receiver):
+    def duplicate_receiver(sender, **kwargs):
+        return {'plugin_event_logo': (Event, 'logo', False)}
+
+    extra_receiver(duplicate_receiver)
+    targets = get_image_targets()
+
+    assert 'plugin_event_logo' not in targets
+    assert targets['event_logo'] == IMAGE_TARGETS['event_logo']
 
 
 def test_handle_works_without_add_arguments(room_with_picture):
@@ -92,16 +135,30 @@ def test_get_image_targets_does_not_change_core_targets(plugin_targets):
     assert 'plugin_room_picture' not in IMAGE_TARGETS
 
 
+def png_file(color):
+    buffer = BytesIO()
+    Image.new('RGB', (60, 60), color=color).save(buffer, format='PNG')
+    return ContentFile(buffer.getvalue())
+
+
 @pytest.fixture
 def room_with_picture(db):
     organizer = Organizer.objects.create(name='Dummy', slug='dummy')
     event = Event.objects.create(organizer=organizer, name='Test Event', slug='test-event', date_from=now())
-    buffer = BytesIO()
-    Image.new('RGB', (60, 60), color='blue').save(buffer, format='PNG')
     with scope(event=event):
         room = Room.objects.create(event=event, name='Stage')
-        room.picture.save('stage.png', ContentFile(buffer.getvalue()), save=True)
+        room.picture.save('stage.png', png_file('blue'), save=True)
     return room
+
+
+@pytest.fixture
+def product_with_picture(room_with_picture):
+    event = room_with_picture.event
+    with scope(event=event):
+        # No category: Product's default ordering then needs an outer join to the category table.
+        product = Product.objects.create(event=event, name='Ticket', default_price=10)
+        product.picture.save('ticket.png', png_file('green'), save=True)
+    return product
 
 
 def dry_run(*args):
@@ -110,14 +167,20 @@ def dry_run(*args):
     return out.getvalue()
 
 
-def test_model_option_processes_a_plugin_target(plugin_targets, room_with_picture):
+def test_model_option_processes_only_the_selected_plugin_target(
+    plugin_targets, room_with_picture, product_with_picture
+):
     output = dry_run('--model', 'plugin_room_picture')
 
     assert f'WOULD compress Room pk={room_with_picture.pk}' in output
+    # Other targets with stored pictures are left alone.
+    assert 'WOULD compress Product' not in output
     assert 'dry_run=1' in output
 
 
-def test_a_target_accepted_by_model_option_is_processed_even_if_the_receiver_then_fails(room_with_picture):
+def test_a_target_accepted_by_model_option_is_processed_even_if_the_receiver_then_fails(
+    without_core_room_target, extra_receiver, room_with_picture
+):
     calls = []
 
     def flaky_receiver(sender, **kwargs):
@@ -126,11 +189,8 @@ def test_a_target_accepted_by_model_option_is_processed_even_if_the_receiver_the
             raise RuntimeError('plugin dependency missing')
         return {'flaky_room_picture': (Room, 'picture', False)}
 
-    register_image_backfill_targets.connect(flaky_receiver, dispatch_uid='test_backfill_flaky_receiver')
-    try:
-        output = dry_run('--model', 'flaky_room_picture')
-    finally:
-        register_image_backfill_targets.disconnect(dispatch_uid='test_backfill_flaky_receiver')
+    extra_receiver(flaky_receiver)
+    output = dry_run('--model', 'flaky_room_picture')
 
     assert f'WOULD compress Room pk={room_with_picture.pk}' in output
     assert len(calls) == 1
@@ -139,19 +199,11 @@ def test_a_target_accepted_by_model_option_is_processed_even_if_the_receiver_the
 def test_plugin_targets_are_processed_without_model_option(plugin_targets, room_with_picture):
     output = dry_run()
 
-    # The picture is listed once for core's room target and once for the plugin's.
-    assert output.count(f'WOULD compress Room pk={room_with_picture.pk}') == 2
+    # Core's room target is removed, so the plugin's target is the only one that lists the picture.
+    assert output.count(f'WOULD compress Room pk={room_with_picture.pk}') == 1
 
 
-def test_product_pictures_can_be_locked_for_processing(room_with_picture):
-    event = room_with_picture.event
-    buffer = BytesIO()
-    Image.new('RGB', (60, 60), color='green').save(buffer, format='PNG')
-    with scope(event=event):
-        # No category: Product's default ordering then needs an outer join to the category table.
-        product = Product.objects.create(event=event, name='Ticket', default_price=10)
-        product.picture.save('ticket.png', ContentFile(buffer.getvalue()), save=True)
-
+def test_product_pictures_can_be_locked_for_processing(product_with_picture):
     output = dry_run('--model', 'product')
 
-    assert f'WOULD compress Product pk={product.pk}' in output
+    assert f'WOULD compress Product pk={product_with_picture.pk}' in output

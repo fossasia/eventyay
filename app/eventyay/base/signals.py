@@ -674,7 +674,8 @@ Receivers should return a dict mapping a target name to a tuple of
 in the same format as ``IMAGE_TARGETS`` in that command. Set ``raster_only`` for file
 fields that may hold non-image uploads, such as question answers. The target names
 become choices of the command's ``--model`` option, so prefix them with your plugin
-name. A name that core or another plugin already uses is ignored.
+name. A name that core or another plugin already uses is ignored, and so is a target
+whose model field is already registered or isn't a file field on that model.
 """
 
 order_fee_calculation = EventPluginSignal()
