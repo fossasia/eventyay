@@ -16,6 +16,7 @@ from eventyay.base.anonymizer import anonymize_line_description
 from eventyay.base.models import (
     Checkin,
     CheckinList,
+    EventAnonymizationRun,
     Invoice,
     InvoiceAddress,
     InvoiceLine,
@@ -32,6 +33,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.organizer import TeamAPIToken
 from eventyay.base.services.anonymize import anonymize_order
+from eventyay.base.services.event_anonymization import anonymize_event, restore_snapshot
 from eventyay.base.services.mail import mail, mail_send_task
 from eventyay.base.services.orders import OrderChangeManager
 from eventyay.helpers.anonymization import is_anonymized_email
@@ -754,3 +756,43 @@ def test_product_change_does_not_restore_attendee_data_from_a_stale_position(eve
         assert stored.product_id == new.pk
         assert stored.attendee_email is None and stored.attendee_name_cached is None
 
+
+
+def test_event_trash_restores_attendee_invoice_and_payment_identity(
+    data, rendered_invoices, settings, tmp_path, django_capture_on_commit_callbacks
+):
+    settings.DATA_DIR = tmp_path
+    event = data['event']
+    event.date_to = event.date_from = now() - timedelta(days=30)
+    event.save()
+    order = data['order']
+    position = data['position']
+    invoice = data['invoice']
+    address = data['address']
+    line = data['line']
+    payment = data['payment']
+    with scope(event=event, organizer=event.organizer):
+        original_web_secret = position.web_secret
+        original_invoice = invoice.file.name
+        original_payment_info = payment.info
+        run = EventAnonymizationRun.objects.create(event=event, trigger='manual', keep_trash=True)
+        anonymize_event.apply(args=(event.pk, 'manual'), throw=True)
+        invoice.refresh_from_db()
+        assert invoice.invoice_to_name != ATTENDEE
+        assert not invoice.file.storage.exists(original_invoice)
+        invoice.file.save('redacted.pdf', ContentFile(b'%PDF anonymized'))
+        redacted_invoice = invoice.file.name
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            restore_snapshot(event, run.pk, admin)
+        for record in (position, address, invoice, line, payment):
+            record.refresh_from_db()
+        assert position.attendee_email == EMAIL and position.attendee_name == ATTENDEE
+        assert position.web_secret != original_web_secret
+        assert str(position.country) == str(address.country) == str(invoice.invoice_to_country) == 'DE'
+        assert address.vat_id == invoice.invoice_to_vat_id == 'DE123456789'
+        assert invoice.invoice_to_name == line.attendee_name == ATTENDEE
+        assert line.description == f'Ticket<br />Attendee: {ATTENDEE}'
+        assert payment.info == original_payment_info
+        assert not invoice.file and not invoice.file.storage.exists(redacted_invoice)
+        assert order.positions.get().answers.get(pk=data['text_answer'].pk).answer == 'Vegan'

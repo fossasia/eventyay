@@ -3975,12 +3975,30 @@ class EventAnonymizationRun(models.Model):
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.RUNNING)
     counts = models.JSONField(default=dict)
     last_order_id = models.PositiveBigIntegerField(default=0)
+    keep_trash = models.BooleanField(default=False)
+    snapshot_path = models.CharField(max_length=100, blank=True)
+    snapshot_key = models.CharField(max_length=44, blank=True, editable=False)
+    snapshot_expires = models.DateTimeField(null=True, db_index=True)
+    restored_at = models.DateTimeField(null=True)
     pending_file_deletions = models.JSONField(default=list)
     started = models.DateTimeField(auto_now_add=True)
     finished = models.DateTimeField(null=True)
     error = models.TextField(blank=True)
 
     objects = ScopedManager(event='event')
+
+
+class EventAnonymizationSnapshotPart(models.Model):
+    run = models.ForeignKey(EventAnonymizationRun, on_delete=models.CASCADE)
+    # Zero identifies the event-level part. Other parts are identified by order PK.
+    order_id = models.PositiveBigIntegerField()
+
+    objects = ScopedManager(event='run__event')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('run', 'order_id'), name='base_unique_anonymization_snapshot_part'),
+        ]
 
 
 class EventDataRetention(models.Model):

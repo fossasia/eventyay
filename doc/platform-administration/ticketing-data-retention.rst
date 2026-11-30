@@ -34,17 +34,21 @@ the admin area under **Global settings → Ticketing → Data retention**. Chang
      - no cap
      - How far organizers may postpone an automatic anonymization. ``0`` disables postponement.
 
-.. note::
-
-   In this version, only the minimum days setting is used by the whole-event manual action. Automatic retention
-   policies, reminders, postponement and encrypted trash recovery are not yet available.
-
 Who may anonymize
 -----------------
 
-Anonymizing a whole event is limited to members of the organizer's Core Organizing Team. Platform administrators are
-not part of that team by default. The Core Organizing Team cannot be deleted, always has every permission, and cannot be
+Core Organizing Team members and platform administrators with an active staff session can anonymize a whole event. The Core Organizing Team cannot be deleted, always has every permission, and cannot be
 left without an active member: removing or anonymizing its last active member is refused.
 
-Orders that were anonymized cannot be restored from the application; make sure organizers understand this, and point
-them to :ref:`user-anonymizing-ticketing-data`.
+Restoring an encrypted copy
+---------------------------
+
+Open **Admin → Global settings → Ticketing → Data retention** in an active staff session. Choose **Restore** beside a
+completed run with an unexpired copy. Eventyay restores the identity fields captured by the run, records the restore
+in the event log, disables automatic anonymization for that event, and removes the copy. Orders anonymized before
+the run are outside the copy.
+
+Encrypted copies expire after the configured number of days and are removed by periodic cleanup. Web and worker
+processes must share the private data directory so administrators can open the copies the worker creates.
+
+See :ref:`user-anonymizing-ticketing-data` for the organizer flow.

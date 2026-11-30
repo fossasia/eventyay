@@ -19,6 +19,7 @@ from .event import (
     Event,
     Event_SettingsStore,
     EventAnonymizationRun,
+    EventAnonymizationSnapshotPart,
     EventDataRetention,
     EventExtraLink,
     EventLock,

@@ -69,7 +69,7 @@ email, it no longer appears under a user's account.
 
 .. warning::
 
-   **Anonymizing is irreversible.** Tax law in your country may require you to keep complete invoices for several
+   **Anonymizing is permanent unless an administrator can restore an encrypted copy.** Tax law in your country may require you to keep complete invoices for several
    years. Download them before you anonymize. You are responsible for meeting these requirements.
 
 Download your invoices first
@@ -111,3 +111,12 @@ In **Settings → Danger zone → Data management**, **Anonymize ticketing data*
 Anonymization runs in the background and the page shows its progress. If a run fails, open the page again and choose
 **Resume anonymization**; orders that were already anonymized are skipped. (If a worker is interrupted before finishing,
 the task is requeued by the broker rather than immediately marked failed.)
+
+
+Encrypted copies
+----------------
+
+If the platform offers encrypted trash, choose **Keep an encrypted copy in trash** before starting manual
+anonymization, or enable it under **Settings → Data retention** for a scheduled run. A platform administrator
+can restore the identity data captured by that run before the copy expires. The default is 30 days.
+Restoring a copy disables the event's automatic anonymization schedule.

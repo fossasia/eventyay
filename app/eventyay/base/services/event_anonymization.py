@@ -6,7 +6,7 @@ from functools import partial
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.db.models.functions import Coalesce
 from django.dispatch import receiver
@@ -15,21 +15,32 @@ from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError as BrokerOperationalError
 
-from eventyay.base.anonymizer import BaseTicketingAnonymizer
+from eventyay.base.anonymizer import BaseTicketingAnonymizer, SnapshotGroups, restore_rows, snapshot_rows
 from eventyay.base.models import (
     CartPosition,
     Event,
     EventAnonymizationRun,
+    EventAnonymizationSnapshotPart,
     EventDataRetention,
     Invoice,
     Order,
     User,
+    Voucher,
     WaitingListEntry,
+)
+from eventyay.base.services.anonymization_trash import (
+    EVENT_PART,
+    initialize_snapshot,
+    purge_snapshot,
+    read_part,
+    save_part,
+    should_save_snapshot,
+    snapshot_is_live,
 )
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.shredder import shred_log_fields
-from eventyay.base.signals import periodic_task
+from eventyay.base.signals import periodic_task, ticketing_data_restored
 from eventyay.celery_app import app
 from eventyay.core.permissions import ORGANIZER_ROLES
 from eventyay.helpers.anonymization import ANONYMIZED_NAME, anonymized_email
@@ -129,7 +140,7 @@ def clean_cart_meta_info(raw_meta: str | None) -> str | None:
     return json.dumps(meta)
 
 
-def anonymize_event_records(event: Event) -> dict[str, int]:
+def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool = False) -> SnapshotGroups:
     organizers = User.objects.filter(event_grants__event=event, event_grants__role__in=ORGANIZER_ROLES)
     users = (
         User.objects.filter(event=event, is_staff=False)
@@ -137,10 +148,47 @@ def anonymize_event_records(event: Event) -> dict[str, int]:
         .exclude(teams__isnull=False)
         .exclude(pk__in=organizers)
     )
+    waiting = WaitingListEntry.objects.filter(event=event)
+    vouchers = Voucher.objects.filter(event=event)
+    if not restoring:
+        vouchers = vouchers.filter(pk__in=waiting.values('voucher_id'))
+    messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
+    return {
+        'video_users': (users, ('profile', 'token_id', 'client_id', 'fullname', 'email')),
+        'waiting_list': (waiting, ('name_parts', 'name_cached', 'email', 'phone')),
+        'vouchers': (vouchers, ('comment',)),
+        'voucher_logs': (
+            event.logentry_set.filter(action_type='eventyay.voucher.added.waitinglist'),
+            ('data', 'shredded'),
+        ),
+        'carts': (
+            CartPosition.objects.filter(event=event, expires__lte=cart_cutoff),
+            (
+                'attendee_name_parts',
+                'attendee_name_cached',
+                'attendee_email',
+                'city',
+                'company',
+                'job_title',
+                'street',
+                'zipcode',
+                'state',
+                'country',
+                'cart_id',
+                'meta_info',
+            ),
+        ),
+        'messages': (messages, ('bcc',)),
+        'recipients': (EmailQueueToUser.objects.filter(mail__in=messages, team__isnull=True), ('email', 'error')),
+    }
+
+
+def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+    users, _ = groups['video_users']
     video_count = users.update(profile={}, token_id=None, client_id=None, fullname=None, email=None)
-    waiting = WaitingListEntry.objects.filter(event=event).select_related('voucher')
+    waiting, _ = groups['waiting_list']
     waiting_count = 0
-    for entry in waiting.iterator():
+    for entry in waiting.select_related('voucher').iterator():
         original_email = entry.email
         WaitingListEntry.objects.filter(pk=entry.pk).update(
             name_parts={'_legacy': ANONYMIZED_NAME},
@@ -157,9 +205,10 @@ def anonymize_event_records(event: Event) -> dict[str, int]:
                 entry.voucher.comment = '█'
                 entry.voucher.save(update_fields=['comment'])
         waiting_count += 1
-    for log_entry in event.logentry_set.filter(action_type='eventyay.voucher.added.waitinglist').exclude(data=''):
+    voucher_logs, _ = groups['voucher_logs']
+    for log_entry in voucher_logs.exclude(data=''):
         shred_log_fields(log_entry, banlist=['email', 'name', 'name_parts', 'phone'])
-    carts = CartPosition.objects.filter(event=event, expires__lte=now())
+    carts, _ = groups['carts']
     cart_count = 0
     for cart in carts.iterator():
         carts.filter(pk=cart.pk).update(
@@ -177,9 +226,9 @@ def anonymize_event_records(event: Event) -> dict[str, int]:
             meta_info=clean_cart_meta_info(cart.meta_info),
         )
         cart_count += 1
-    messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
+    messages, _ = groups['messages']
     messages.exclude(bcc__isnull=True).exclude(bcc='').update(bcc='')
-    recipients = EmailQueueToUser.objects.filter(mail__in=messages, team__isnull=True)
+    recipients, _ = groups['recipients']
     mail_count = 0
     for pk in recipients.values_list('pk', flat=True).iterator():
         recipients.filter(pk=pk).update(email=anonymized_email('recipient'), error=None)
@@ -217,6 +266,9 @@ def process_order_ids(
                 return run, True
             order = Order.objects.select_for_update().filter(event=event, pk=pk).first()
             if order and not order.is_anonymized:
+                if should_save_snapshot(run):
+                    snapshots = {identifier: handler.snapshot(order) for identifier, handler in anonymizers.items()}
+                    save_part(run, pk, snapshots)
                 pending_deletions: list[str] = []
                 for identifier, handler in anonymizers.items():
                     handler.pending_file_deletions = pending_deletions
@@ -284,6 +336,11 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
         heartbeat = threading.Thread(target=_heartbeat, daemon=True)
         heartbeat.start()
         try:
+            with transaction.atomic():
+                run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
+                if run.status == run.Status.COMPLETED:
+                    return run.pk
+                initialize_snapshot(run)
             anonymizers = event.get_ticketing_anonymizers()
             flush_pending_file_deletions(run)
             while True:
@@ -315,7 +372,10 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
                         return run.pk
                     if Order.objects.filter(event=event, is_anonymized=False).exists() or run.pending_file_deletions:
                         continue
-                    run.counts.update(anonymize_event_records(locked_event))
+                    groups = event_record_groups(locked_event, now())
+                    if should_save_snapshot(run):
+                        save_part(run, EVENT_PART, snapshot_rows(groups))
+                    run.counts.update(anonymize_event_records(groups))
                     run.status = run.Status.COMPLETED
                     run.finished = now()
                     run.error = ''
@@ -370,3 +430,43 @@ def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
         )
     for event_id, run_pk in candidates:
         claim_stalled_anonymization_run(event_id, run_pk)
+
+
+def restore_snapshot(event: Event, run_id: int, user: User) -> None:
+    try:
+        with scope(event=event, organizer=event.organizer), event.lock(blocking=True, blocking_timeout=30):
+            with transaction.atomic():
+                run = EventAnonymizationRun.objects.select_for_update().get(pk=run_id, event=event)
+                if run.status != run.Status.COMPLETED or run.restored_at or not snapshot_is_live(run):
+                    raise ValidationError(_('This run has no encrypted copy available to restore.'))
+
+                parts = EventAnonymizationSnapshotPart.objects.filter(run=run)
+                if not parts.filter(order_id=EVENT_PART).exists():
+                    raise ValidationError(_('The encrypted copy is incomplete.'))
+                handlers = event.get_ticketing_anonymizers()
+                for order_id in (
+                    parts.exclude(order_id=EVENT_PART)
+                    .order_by('order_id')
+                    .values_list('order_id', flat=True)
+                    .iterator(chunk_size=100)
+                ):
+                    order = Order.objects.select_for_update().filter(event=event, pk=order_id).first()
+                    if order is None:
+                        continue
+                    data = read_part(run, order_id)
+                    if data.keys() - handlers.keys():
+                        raise ValidationError(_('Install the plugins used to create this copy before restoring it.'))
+                    for identifier, snapshot in data.items():
+                        handlers[identifier].restore(order, snapshot)
+                    Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False, last_modified=now())
+                restore_rows(event_record_groups(event, now(), restoring=True), read_part(run, EVENT_PART))
+                if not snapshot_is_live(run):
+                    raise ValidationError(_('The encrypted copy expired during restoration.'))
+                run.restored_at = now()
+                run.snapshot_key = ''
+                run.save(update_fields=['restored_at', 'snapshot_key'])
+                ticketing_data_restored.send(sender=event, run=run)
+                event.log_action('eventyay.event.ticketing_data.restored', user=user, data={'run': run.pk})
+                transaction.on_commit(lambda: purge_snapshot(event.pk, run.pk), robust=True)
+    except IntegrityError:
+        raise ValidationError(_('Existing records conflict with the original ticketing data.')) from None

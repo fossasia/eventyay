@@ -66,6 +66,7 @@ from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
 from eventyay.base.services.anonymization_export import export_anonymization_data
+from eventyay.base.services.anonymization_trash import snapshot_is_live
 from eventyay.base.services.event_anonymization import (
     ANONYMIZATION_RUN_QUEUE_TIMEOUT,
     anonymization_available_from,
@@ -104,6 +105,7 @@ from eventyay.control.forms.event import (
     TaxRuleLineFormSet,
     TicketSettingsForm,
     WidgetCodeForm,
+    can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
@@ -1332,6 +1334,7 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['event'] = self.request.event
+        kwargs['run'] = self.run
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -1383,7 +1386,11 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
             Event.objects.select_for_update().filter(pk=event.pk).first()
             run, created = EventAnonymizationRun.objects.get_or_create(
                 event=event,
-                defaults={'trigger': EventAnonymizationRun.Trigger.MANUAL, 'requested_by': self.request.user},
+                defaults={
+                    'trigger': EventAnonymizationRun.Trigger.MANUAL,
+                    'requested_by': self.request.user,
+                    'keep_trash': form.cleaned_data.get('keep_trash', False),
+                },
             )
             if not created:
                 run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
@@ -1392,11 +1399,20 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                         self.request, _('The ticketing data of this event is already being anonymized or has been.')
                     )
                     return redirect(self.get_success_url())
+                update_fields = ['status', 'started', 'error', 'finished']
+                if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
+                    run.keep_trash = form.cleaned_data['keep_trash']
+                    update_fields.append('keep_trash')
+                    if not run.keep_trash or not snapshot_is_live(run):
+                        run.snapshot_key = ''
+                        # Keep the abandoned path discoverable by cleanup when opting out.
+                        run.snapshot_expires = now() if run.snapshot_path and not run.keep_trash else None
+                        update_fields += ['snapshot_key', 'snapshot_expires']
                 run.status = EventAnonymizationRun.Status.RUNNING
                 run.started = now()
                 run.error = ''
                 run.finished = None
-                run.save(update_fields=['status', 'started', 'error', 'finished'])
+                run.save(update_fields=update_fields)
             mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
             event.log_action('eventyay.event.ticketing_data.anonymization.requested', user=self.request.user)
             transaction.on_commit(partial(self._queue_run, run.pk, run.trigger, self.request.user.pk))

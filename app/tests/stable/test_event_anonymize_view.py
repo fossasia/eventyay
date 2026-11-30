@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import timedelta
 from io import BytesIO
@@ -117,18 +118,22 @@ def test_wrong_name_or_missing_invoice_confirmation_is_rejected(client, owner, e
     assert not runs(ended_event)
 
 
+@pytest.mark.parametrize('keep_trash', [False, True])
 def test_valid_request_starts_the_run_after_commit(
-    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks, keep_trash
 ):
     start = mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
     open_session(client, owner)
+    assert 'name="keep_trash"' in client.get(url(ended_event)).content.decode()
+    payload = valid_post(ended_event, keep_trash='on') if keep_trash else valid_post(ended_event)
     with django_capture_on_commit_callbacks(execute=True):
-        response = client.post(url(ended_event), valid_post(ended_event))
+        response = client.post(url(ended_event), payload)
         start.assert_not_called()
     assert response.status_code == 302
     [run] = runs(ended_event)
     start.assert_called_once_with(args=(ended_event.pk, 'manual', owner.pk), kwargs={'run_id': run.pk})
     assert run.status == run.Status.RUNNING and run.requested_by == owner
+    assert run.keep_trash is keep_trash
     assert ended_event.logentry_set.filter(
         action_type='eventyay.event.ticketing_data.anonymization.requested', user=owner
     ).exists()
@@ -464,6 +469,15 @@ def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_even
     assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
 
 
+@pytest.mark.parametrize(('days', 'duration'), [(1, '1 day'), (7, '7 days')])
+def test_manual_and_scheduled_forms_display_configured_trash_duration(client, owner, ended_event, days, duration):
+    GlobalSettingsObject().settings.set('ticketing_retention_trash_days', days)
+    open_session(client, owner)
+    expected = f'Keep an encrypted copy in trash for {duration}'
+    assert expected in client.get(url(ended_event)).content.decode()
+    assert expected in client.get(url(ended_event, 'settings/data-retention')).content.decode()
+
+
 def test_export_cleans_up_stored_archive_if_save_fails(ended_event, mocker):
     make_order(ended_event)
     cached_file = CachedFile.objects.create(
@@ -585,3 +599,73 @@ def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_e
     html = client.get(settings_url).content.decode()
     assert 'ticketing data was anonymized on' in html
     assert 'View status' in html
+
+
+def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    open_session(client, owner)
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(
+            event=ended_event,
+            trigger='manual',
+            status='failed',
+            error='QueueUnavailable',
+            keep_trash=False,
+        )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True
+
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(
+            status='failed', last_order_id=42, keep_trash=True
+        )
+
+    html = client.get(url(ended_event)).content.decode()
+    assert 'cannot be changed after anonymization has already made progress' in html
+
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), valid_post(ended_event))
+
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True
+
+
+def test_retry_after_snapshot_expiry_starts_a_fresh_recovery_copy(
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks
+):
+    mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
+    open_session(client, owner)
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run = EventAnonymizationRun.objects.create(
+            event=ended_event,
+            trigger='manual',
+            status='failed',
+            keep_trash=False,
+            snapshot_path='',
+            snapshot_key='expired-key',
+            snapshot_expires=now() - timedelta(days=1),
+        )
+    with django_capture_on_commit_callbacks(execute=True):
+        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        run.refresh_from_db()
+        assert run.keep_trash is True
+        # None lets initialize_snapshot() create a new key and expiry when the worker starts.
+        assert run.snapshot_expires is None and run.snapshot_key == ''
+
+
+@pytest.mark.parametrize('name', ['anonymize/', 'settings/data-retention/', 'orders/invoice-downloads/'])
+def test_pages_use_the_unified_event_navigation(client, owner, ended_event, name):
+    open_session(client, owner)
+    page = client.get(f'/control/event/{ended_event.organizer.slug}/{ended_event.slug}/{name}').content.decode()
+    assert 'id="event-nav"' in page and 'fa-home' in page and 'fa-ticket' in page
+    # The sidebar opens "Event settings" because its "General" entry is marked active.
+    assert re.search(r'<a href="[^"]*/common/event/[^"]*/settings/"\s*class="active"', page)
