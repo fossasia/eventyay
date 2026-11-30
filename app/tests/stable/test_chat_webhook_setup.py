@@ -1,15 +1,18 @@
 import copy
 import hashlib
 import hmac
+import io
 import json
+import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from asgiref.sync import async_to_sync
 from channels import db as channels_db
 from django_scopes import scope
-from requests import RequestException
+from requests import RequestException, Response
 
 from eventyay.base.models.chat import Channel
 from eventyay.base.models.room import Room
@@ -19,6 +22,7 @@ from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules import chat as chat_live
 from eventyay.features.live.modules import room as room_module
 from eventyay.features.live.modules.room import RoomModule
+from eventyay.storage import external
 
 
 URL = "https://hooks.example.invalid/webhook/channel/abc"
@@ -128,6 +132,87 @@ async def test_challenge_failure_explains_status(module, challenge_get, status, 
         await module._verify_webhook_challenges([], [chat_module()])
     assert exc.value.code == "webhook.verification_failed"
     assert hint in exc.value.message
+
+
+@pytest.mark.asyncio
+async def test_challenge_rejects_unresolvable_or_private_url_in_production(settings, monkeypatch):
+    settings.DEBUG = False
+    monkeypatch.setattr(room_module, "resolve_public_addresses", lambda url: ())
+    pinned = MagicMock()
+    monkeypatch.setattr(room_module, "send_pinned", pinned)
+    module = RoomModule(MagicMock())
+
+    with pytest.raises(ConsumerException) as exc:
+        await module._verify_webhook_challenges([], [chat_module(url="https://hooks.example/webhook")])
+
+    assert exc.value.code == "webhook.invalid_url"
+    pinned.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_challenge_pins_checked_addresses_without_resolving_again(settings, monkeypatch):
+    settings.DEBUG = False
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    dns_calls = 0
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        nonlocal dns_calls
+        dns_calls += 1
+        assert dns_calls == 1
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(external.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(
+        room_module.http_requests,
+        "get",
+        MagicMock(side_effect=AssertionError("unpinned requests.get should not be called")),
+    )
+
+    captured = {}
+
+    def fake_send_pinned(session, request, addresses, timeout):
+        token = parse_qs(urlparse(request.url).query)["challenge"][0]
+        response = FakeResponse(200, {"challenge": token})
+        response.close = MagicMock()
+        captured.update(
+            session=session,
+            request=request,
+            addresses=addresses,
+            timeout=timeout,
+            token=token,
+            response=response,
+        )
+        return response
+
+    monkeypatch.setattr(room_module, "send_pinned", fake_send_pinned)
+    module = RoomModule(MagicMock())
+
+    await module._verify_webhook_challenges(
+        [chat_module(url="https://hooks.example/webhook")],
+        [chat_module(url="https://hooks.example/webhook", secret="n3w")],
+    )
+
+    assert dns_calls == 1
+    assert captured["session"].trust_env is False
+    assert captured["addresses"] == ("93.184.216.34",)
+    assert captured["timeout"] == room_module.WEBHOOK_TIMEOUT
+    assert captured["request"].method == "GET"
+    assert captured["request"].headers["X-Eventyay-Signature"] == expected_signature(
+        captured["token"], "n3w"
+    )
+    captured["response"].close.assert_called_once()
+
+
+def test_read_challenge_response_limits_real_response_size():
+    response = Response()
+    response.status_code = 200
+    response.headers["Content-Length"] = str(room_module.MAX_CHALLENGE_RESPONSE_BYTES + 1)
+    assert room_module.read_challenge_response(response) == (200, room_module.INVALID_CHALLENGE_JSON)
+
+    ok_response = Response()
+    ok_response.status_code = 200
+    ok_response.raw = io.BytesIO(b'{"challenge":"abc"}')
+    assert room_module.read_challenge_response(ok_response) == (200, {"challenge": "abc"})
 
 
 def test_deliver_chat_webhook_signs_body_and_returns_status(monkeypatch):

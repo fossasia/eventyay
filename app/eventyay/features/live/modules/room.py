@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import json
 import secrets
 import socket
 import time
@@ -77,10 +78,62 @@ from eventyay.features.live.decorators import (
 from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.base import BaseModule
 from eventyay.features.live.tasks import (
+    WEBHOOK_TIMEOUT,
     build_system_message,
     deliver_chat_webhook,
     sign_webhook_body,
 )
+from eventyay.storage.external import (
+    normalize_url,
+    read_limited,
+    resolve_public_addresses,
+    send_pinned,
+)
+
+INVALID_CHALLENGE_JSON = object()
+MAX_CHALLENGE_RESPONSE_BYTES = 64 * 1024
+
+
+def read_challenge_response(resp):
+    if resp.status_code != 200:
+        return resp.status_code, None
+    try:
+        if isinstance(resp, http_requests.Response):
+            body = read_limited(resp, MAX_CHALLENGE_RESPONSE_BYTES)
+            if body is None:
+                return resp.status_code, INVALID_CHALLENGE_JSON
+            return resp.status_code, json.loads(body)
+        return resp.status_code, resp.json()
+    except (ValueError, UnicodeDecodeError):
+        return resp.status_code, INVALID_CHALLENGE_JSON
+
+
+def send_challenge_request(url, challenge_token, signature, addresses):
+    if settings.DEBUG:
+        resp = http_requests.get(
+            url,
+            params={"challenge": challenge_token},
+            headers={"X-Eventyay-Signature": signature},
+            timeout=WEBHOOK_TIMEOUT,
+            allow_redirects=False,
+        )
+        return read_challenge_response(resp)
+    with http_requests.Session() as session:
+        # Environment proxies would connect by hostname and bypass the pinned address.
+        session.trust_env = False
+        request = session.prepare_request(
+            http_requests.Request(
+                "GET",
+                url,
+                params={"challenge": challenge_token},
+                headers={"X-Eventyay-Signature": signature},
+            )
+        )
+        resp = send_pinned(session, request, addresses, WEBHOOK_TIMEOUT)
+        try:
+            return read_challenge_response(resp)
+        finally:
+            resp.close()
 
 is_room_visible_for_attendee_async = asgiref.sync.sync_to_async(
     is_room_visible_for_attendee, thread_sensitive=True
@@ -197,12 +250,19 @@ class RoomModule(BaseModule):
                     "webhook.invalid_url",
                     "Webhook URL must not contain fragments or credentials.",
                 )
+            normalized_url = url
+            addresses = ()
             # Block private/localhost targets (SSRF protection), skip in DEBUG
             if not settings.DEBUG:
-                is_private = await asgiref.sync.sync_to_async(
-                    self._is_private_url
-                )(url)
-                if is_private:
+                normalized_url = normalize_url(url)
+                addresses = (
+                    await asgiref.sync.sync_to_async(
+                        resolve_public_addresses, thread_sensitive=False
+                    )(normalized_url)
+                    if normalized_url
+                    else ()
+                )
+                if not addresses:
                     raise ConsumerException(
                         "webhook.invalid_url",
                         "Webhook URL must not point to a private network address.",
@@ -219,39 +279,31 @@ class RoomModule(BaseModule):
             except UnicodeEncodeError:
                 raise ConsumerException("webhook.invalid_secret", "Invalid webhook HMAC secret.") from None
             try:
-                resp = await asgiref.sync.sync_to_async(
-                    http_requests.get, thread_sensitive=False
-                )(
-                    url,
-                    params={"challenge": challenge_token},
-                    headers={"X-Eventyay-Signature": signature},
-                    timeout=5,
-                    allow_redirects=False,
-                )
+                status_code, data = await asgiref.sync.sync_to_async(
+                    send_challenge_request, thread_sensitive=False
+                )(normalized_url, challenge_token, signature, addresses)
             except RequestException:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "Could not reach webhook URL for challenge verification.",
                 )
-            if resp.status_code == 403:
+            if status_code == 403:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "The webhook receiver rejected the challenge signature (HTTP 403). Check the HMAC secret.",
                 )
-            if resp.status_code == 404:
+            if status_code == 404:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "The webhook receiver returned HTTP 404. "
                     "Check the URL, or whether the receiver's channel is active.",
                 )
-            if resp.status_code != 200:
+            if status_code != 200:
                 raise ConsumerException(
                     "webhook.verification_failed",
-                    f"Webhook challenge returned HTTP {resp.status_code}.",
+                    f"Webhook challenge returned HTTP {status_code}.",
                 )
-            try:
-                data = resp.json()
-            except ValueError:
+            if data is INVALID_CHALLENGE_JSON:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "Webhook challenge response is not valid JSON.",
