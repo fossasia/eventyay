@@ -3081,23 +3081,6 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     white-space: nowrap;
   }
 
-  #page-content .navigation-button {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    width: 100%;
-    margin-left: 0;
-  }
-
-  #page-content .navigation-button a.header-nav.btn {
-    flex: 1 1 calc(50% - 0.2rem);
-    min-width: 0;
-    text-align: center;
-    font-size: 0.8125rem;
-    padding: 0.35rem 0.5rem;
-    white-space: normal;
-  }
-
   #page-content .submission-page-tabs {
     flex-direction: column;
     align-items: stretch;
@@ -3668,6 +3651,25 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 }
 
+/* Below the 768px breakpoint used by the shared event nav, stack the nav buttons in a grid. */
+@media (max-width: 767px) {
+  #page-content .navigation-button {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  #page-content .navigation-button a.header-nav.btn {
+    flex: 1 1 calc(50% - 0.2rem);
+    min-width: 0;
+    text-align: center;
+    font-size: 0.8125rem;
+    padding: 0.35rem 0.5rem;
+    white-space: normal;
+  }
+}
 
 .import-preview-cell {
   max-height: 150px;
