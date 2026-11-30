@@ -3,6 +3,8 @@ from io import BytesIO, StringIO
 import pytest
 from django.core.files.base import ContentFile
 from django.core.management import call_command
+from django.db import models
+from django.test.utils import isolate_apps
 from django.utils.timezone import now
 from django_scopes import scope
 from PIL import Image
@@ -120,6 +122,42 @@ def test_a_field_that_is_already_processed_is_not_registered_twice(extra_receive
 
     assert 'plugin_event_logo' not in targets
     assert targets['event_logo'] == IMAGE_TARGETS['event_logo']
+
+
+@isolate_apps('eventyay.base')
+def test_a_proxy_of_an_already_processed_model_is_not_registered_twice(extra_receiver):
+    class EventProxy(Event):
+        class Meta:
+            app_label = 'base'
+            proxy = True
+
+    def proxy_receiver(sender, **kwargs):
+        return {'plugin_event_proxy_logo': (EventProxy, 'logo', False)}
+
+    extra_receiver(proxy_receiver)
+    targets = get_image_targets()
+
+    # The proxy's logo is stored in the same column as core's Event.logo.
+    assert 'plugin_event_proxy_logo' not in targets
+
+
+@isolate_apps('eventyay.base')
+def test_an_abstract_model_target_is_ignored(plugin_targets, extra_receiver):
+    class AbstractUpload(models.Model):
+        picture = models.FileField()
+
+        class Meta:
+            app_label = 'base'
+            abstract = True
+
+    def abstract_receiver(sender, **kwargs):
+        return {'plugin_abstract_picture': (AbstractUpload, 'picture', False)}
+
+    extra_receiver(abstract_receiver)
+    targets = get_image_targets()
+
+    assert 'plugin_abstract_picture' not in targets
+    assert 'plugin_room_picture' in targets
 
 
 def test_handle_works_without_add_arguments(room_with_picture):

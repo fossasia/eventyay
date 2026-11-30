@@ -57,7 +57,7 @@ IMAGE_TARGETS = {
 def get_image_targets():
     """Return core's image targets plus the ones installed plugins register."""
     targets = dict(IMAGE_TARGETS)
-    registered_fields = {target[:2] for target in targets.values()}
+    registered_fields = {_stored_field(*target[:2]) for target in targets.values()}
     for receiver, response in register_image_backfill_targets.send_robust(sender=None):
         if isinstance(response, Exception):
             # One broken plugin shouldn't stop core and other plugins' images from being processed.
@@ -80,19 +80,26 @@ def get_image_targets():
             if problem:
                 logger.warning('Ignoring image backfill target %r from %r: %s', name, receiver, problem)
                 continue
-            if target[:2] in registered_fields:
+            stored_field = _stored_field(*target[:2])
+            if stored_field in registered_fields:
                 # Processing the same field twice would re-encode an image that is still over the threshold.
                 logger.warning(
                     'Ignoring image backfill target %r from %r: %s.%s is already processed',
                     name,
                     receiver,
-                    target[0].__name__,
-                    target[1],
+                    stored_field[0].__name__,
+                    stored_field[1],
                 )
                 continue
             targets[name] = target
-            registered_fields.add(target[:2])
+            registered_fields.add(stored_field)
     return targets
+
+
+def _stored_field(model, field_name):
+    """Identify a field by the model that declares it, so proxies and subclasses match their parent."""
+    field = model._meta.get_field(field_name)
+    return field.model, field.name
 
 
 def _plugin_target_problem(target):
@@ -102,6 +109,8 @@ def _plugin_target_problem(target):
     model, field_name = target[:2]
     if not isinstance(model, type) or not issubclass(model, Model):
         return f'{model!r} is not a model'
+    if model._meta.abstract:
+        return f'{model.__name__} is abstract'
     if not isinstance(field_name, str):
         return f'field name {field_name!r} is not a string'
     try:
