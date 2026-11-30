@@ -46,7 +46,7 @@
 // - show controls based on mouse move time
 // - backdrop controls with black for contrast on white
 // - add blocking backdrop on level chooser
-import { mapGetters, mapState } from 'vuex'
+import { mapState } from 'vuex'
 import Hls from 'hls.js'
 import mux from 'mux-embed'
 import config from 'config'
@@ -126,7 +126,6 @@ export default {
 	},
 	computed: {
 		...mapState(['streamingRoom']),
-		...mapGetters(['autoplay']),
 		hasActiveInterpretation() {
 			if (!this.room?.id) return false
 			return Boolean(this.$store.state.interpretationStreamsByRoom?.[this.room.id]?.url)
@@ -188,7 +187,7 @@ export default {
 				if (newId !== oldId || newUrl !== oldUrl) {
 					if (newStream && newStream.stream_type === STREAM_TYPE_HLS) {
 						this.offline = false
-						const shouldAutoStart = Boolean(this.autoplay && (newStream.config?.autoStart !== false))
+						const shouldAutoStart = newStream.config?.autoStart !== false
 						this.playing = shouldAutoStart
 						this.playbackRequested = shouldAutoStart
 					}
@@ -202,7 +201,7 @@ export default {
 		}
 	},
 	created() {
-		const shouldAutoStart = Boolean(this.autoplay && this.streamAutoStart)
+		const shouldAutoStart = this.streamAutoStart
 		this.playing = shouldAutoStart
 		this.playbackRequested = shouldAutoStart
 		if (localStorage[`livestream.native.alternative:${this.room.id}`]) {

@@ -189,8 +189,7 @@ function getEffectiveStreamAutoStart() {
 	return (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false;
 }
 
-const autoplay = computed(() => store.getters.autoplay);
-const mainPlayerPaused = ref(!(autoplay.value && getEffectiveStreamAutoStart()));
+const mainPlayerPaused = ref(!getEffectiveStreamAutoStart());
 
 const isRoomDisabled = computed(() => {
 	if (!props.room) return false;
@@ -748,7 +747,7 @@ function onMainPlayerPlaybackChanged(isPlaying) {
 }
 
 function resetMainPlayerPaused() {
-	mainPlayerPaused.value = !(autoplay.value && getEffectiveStreamAutoStart());
+	mainPlayerPaused.value = !getEffectiveStreamAutoStart();
 }
 
 function onTranslationIframeLoaded() {
@@ -931,7 +930,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value && config.autoStart !== false);
+				const shouldAutoplay = config.autoStart !== false;
 				iframeUrl = getVimeoEmbedUrl(vimeoUrl, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -975,7 +974,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value && config.autoStart !== false && !config.hideControls);
+				const shouldAutoplay = Boolean(config.autoStart !== false && !config.hideControls);
 				iframeUrl = getYoutubeEmbedUrl(ytid, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -1023,8 +1022,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		}
 		// Set iframe permissions and attributes
 		iframe.allow =
-			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *' +
-			(autoplay.value ? '; autoplay *' : '');
+			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *; autoplay *';
 		iframe.allowFullscreen = true;
 		iframe.setAttribute('allowusermedia', 'true');
 		iframe.setAttribute('allowfullscreen', ''); // iframe.allowfullscreen is not enough in firefox
@@ -1130,7 +1128,7 @@ function getLanguageIframeUrl(languageUrl) {
 	const config = getYoutubeConfig();
 	const videoId = normalizeYoutubeVideoId(languageUrl) || languageUrl;
 	const activeStreamConfig = props.room?.currentStream?.config || module.value?.config || {};
-	const shouldAutoplay = autoplay.value && activeStreamConfig.autoStart !== false && config.autoStart !== false;
+	const shouldAutoplay = activeStreamConfig.autoStart !== false && config.autoStart !== false;
 	return getYoutubeEmbedUrl(videoId, {
 		autoplay: shouldAutoplay,
 		startMuted: Boolean(config.startMuted),
