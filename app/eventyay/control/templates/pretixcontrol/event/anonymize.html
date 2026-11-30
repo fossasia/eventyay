@@ -24,12 +24,12 @@
                 {% elif running or in_trash %}
                     <p>
                         <span class="fa fa-cog fa-spin" aria-hidden="true"></span>
-                        {% trans "We are anonymizing your data, your data will be anonymized soon." %}
+                        {% trans "The anonymization process for this event's attendee data is currently underway. Data visible within the system will be anonymized immediately, while backups and internal references will retain data for a limited retention period before also being permanently anonymized." %}
                     </p>
                 {% elif finished %}
                     <p class="text-success">
                         <span class="fa fa-check" aria-hidden="true"></span>
-                        {% trans "Your data was anonymized." %}
+                        {% trans "The attendee data has been anonymized." %}
                     </p>
                 {% else %}
                     <p class="text-danger">
