@@ -341,11 +341,18 @@ This signal is sent out to get all known ticketing anonymizers. Receivers should
 subclass of ``eventyay.base.anonymizer.BaseTicketingAnonymizer`` or a list of these.
 
 Anonymizers replace the identity of buyers and attendees in data they own. They never delete
-records.
+records. To participate in encrypted trash they implement snapshot(order) and
+restore(order, data). See BaseTicketingAnonymizer for the contract.
 
 Unlike most event plugin signals, this one reaches every receiver whether or not the plugin is
 enabled for the event, because the data a plugin stored stays in the database after the plugin
 has been disabled. The ``sender`` keyword argument contains the event.
+"""
+
+ticketing_data_restored = django.dispatch.Signal()
+"""
+Sent with the event as sender and the anonymization run as ``run`` inside the
+restore transaction. Receivers may update database state in that transaction.
 """
 
 register_ticket_outputs = EventPluginSignal()
