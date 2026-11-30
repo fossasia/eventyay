@@ -112,15 +112,15 @@
                                         </h5>
                                         {% if var.sales_state == 'active' and var.available_until %}
                                             <span class="variation-sales-date variation-sales-date--active">
-                                                {% blocktrans trimmed with date=var.available_until|date:"j N, H:i" %}On sale until {{ date }}{% endblocktrans %}
+                                                {% blocktrans trimmed with date=var.available_until|date:"SHORT_DATETIME_FORMAT" %}On sale until {{ date }}{% endblocktrans %}
                                             </span>
                                         {% elif var.sales_state == 'upcoming' and var.available_from %}
                                             <span class="variation-sales-date">
-                                                {% blocktrans trimmed with date=var.available_from|date:"j N" %}From {{ date }}{% endblocktrans %}
+                                                {% blocktrans trimmed with date=var.available_from|date:"SHORT_DATETIME_FORMAT" %}From {{ date }}{% endblocktrans %}
                                             </span>
                                         {% elif var.sales_state == 'expired' and var.available_until %}
                                             <span class="variation-sales-date">
-                                                {% blocktrans trimmed with date=var.available_until|date:"j N" %}Ended {{ date }}{% endblocktrans %}
+                                                {% blocktrans trimmed with date=var.available_until|date:"SHORT_DATETIME_FORMAT" %}Ended {{ date }}{% endblocktrans %}
                                             </span>
                                         {% endif %}
                                     </div>

@@ -138,6 +138,18 @@ def _headline_price_variations(variations):
     return current or variations
 
 
+def _product_is_free(product):
+    """Return True if every currently purchasable offer on the product is free.
+
+    Variation products with no buyable phase (sold out / upcoming / expired)
+    are not free — ``all([])`` is True in Python and must not flip the CTA.
+    """
+    if not product.has_variations:
+        return product.display_price.gross == Decimal('0.00')
+    buyable = [v for v in product.available_variations if v.order_max > 0]
+    return bool(buyable) and all(v.display_price.gross == Decimal('0.00') for v in buyable)
+
+
 def get_grouped_products(
     event,
     subevent=None,
@@ -853,17 +865,7 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
             # allfree drives "Register" vs "Order now". Only purchasable
             # variations count so an expired paid phase does not flip the CTA
             # when every buyable variation is free.
-            context['allfree'] = all(
-                product.display_price.gross == Decimal('0.00') for product in products if not product.has_variations
-            ) and all(
-                all(
-                    var.display_price.gross == Decimal('0.00')
-                    for var in product.available_variations
-                    if var.order_max > 0
-                )
-                for product in products
-                if product.has_variations
-            )
+            context['allfree'] = bool(products) and all(_product_is_free(p) for p in products)
 
             # Regroup those by category
             context['products_by_category'] = product_group_by_category(products)

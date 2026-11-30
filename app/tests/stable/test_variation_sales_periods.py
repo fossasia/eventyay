@@ -594,6 +594,47 @@ def test_ticket_page_allfree_ignores_expired_paid_variations(client, event, vari
 
 
 @pytest.mark.django_db
+def test_ticket_page_allfree_false_when_no_buyable_paid_variations(client, event, variation_cart_setup):
+    """Paid ticket with only sold-out/upcoming phases must not report allfree via all([])."""
+    with scope(organizer=event.organizer, event=event):
+        variation_cart_setup.ticket.delete()
+        variation_cart_setup.shirt_red.default_price = Decimal('50.00')
+        variation_cart_setup.shirt_red.available_from = None
+        variation_cart_setup.shirt_red.available_until = now() - timedelta(days=1)
+        variation_cart_setup.shirt_red.save()
+        variation_cart_setup.shirt_blue.default_price = Decimal('100.00')
+        variation_cart_setup.shirt_blue.available_from = now() + timedelta(days=6)
+        variation_cart_setup.shirt_blue.available_until = None
+        variation_cart_setup.shirt_blue.save()
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    assert response.context['allfree'] is False
+
+
+@pytest.mark.django_db
+def test_ticket_page_allfree_false_with_free_product_and_unbuyable_paid_variations(
+    client, event, variation_cart_setup
+):
+    """A free simple product must not make allfree True when a paid variation product has no buyable phase."""
+    with scope(organizer=event.organizer, event=event):
+        variation_cart_setup.ticket.default_price = Decimal('0.00')
+        variation_cart_setup.ticket.save()
+        variation_cart_setup.shirt_red.default_price = Decimal('50.00')
+        variation_cart_setup.shirt_red.available_from = None
+        variation_cart_setup.shirt_red.available_until = now() - timedelta(days=1)
+        variation_cart_setup.shirt_red.save()
+        variation_cart_setup.shirt_blue.default_price = Decimal('100.00')
+        variation_cart_setup.shirt_blue.available_from = now() + timedelta(days=6)
+        variation_cart_setup.shirt_blue.available_until = None
+        variation_cart_setup.shirt_blue.save()
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    assert response.context['allfree'] is False
+
+
+@pytest.mark.django_db
 def test_ticket_page_sold_out_waiting_list_stays_inline(client, event, variation_cart_setup):
     """Sold-out compact rows keep Waiting list inline without a forced line break."""
     with scope(organizer=event.organizer, event=event):
