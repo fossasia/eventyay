@@ -787,7 +787,10 @@ class EventUpdate(
         context['is_video_enabled'] = is_video_enabled(self.object)
         context['is_meetup_event'] = is_meetup_event(self.object)
         context['is_talk_event_created'] = False
-        can_anonymize_ticketing = is_event_core_team_member(self.request.user, self.object)
+        can_anonymize_ticketing = (
+            is_event_core_team_member(self.request.user, self.object)
+            or self.request.user.has_active_staff_session(self.request.session.session_key)
+        )
         context['can_anonymize_ticketing'] = can_anonymize_ticketing
         if can_anonymize_ticketing:
             with scope(event=self.object):

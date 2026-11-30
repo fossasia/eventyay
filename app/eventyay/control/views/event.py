@@ -1293,8 +1293,9 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
     """
     Anonymize the buyer and attendee identity of every order of the event.
 
-    Only members of the Core Organizing Team may open this page, and only once the event has ended and the
-    waiting period configured by the platform administrators has passed.
+    Only members of the Core Organizing Team or platform administrators with an active staff session may open
+    this page, and only once the event has ended and the waiting period configured by the platform
+    administrators has passed.
     """
 
     permission = 'can_change_event_settings'
@@ -1302,7 +1303,10 @@ class EventAnonymize(RecentAuthenticationRequiredMixin, EventPermissionRequiredM
     form_class = EventAnonymizeForm
 
     def dispatch(self, request, *args, **kwargs):
-        if not is_event_core_team_member(request.user, request.event):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
             raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
         return super().dispatch(request, *args, **kwargs)
 
