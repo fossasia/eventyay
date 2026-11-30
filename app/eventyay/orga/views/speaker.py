@@ -31,7 +31,6 @@ from eventyay.base.models.speaker_voucher import (
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
-    allocate_and_send_vouchers,
     assignment_needs_replacement,
     cancel_speaker_voucher,
     profiles_needing_voucher,
@@ -1097,23 +1096,12 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
         return self._redirect_after_send(request, event)
 
 
-class SpeakerVoucherActionMixin(SpeakerViewMixin):
+class SpeakerVoucherCancelView(SpeakerViewMixin, View):
     permission_required = 'base.update_speakerprofile'
     write_permission_required = 'base.update_speakerprofile'
 
     def get_permission_object(self):
         return self.request.event
-
-    def _settings_or_redirect(self):
-        event = self.request.event
-        try:
-            settings_obj = event.speaker_voucher_settings
-        except SpeakerVoucherSettings.DoesNotExist:
-            settings_obj = None
-        if not settings_obj or not settings_obj.voucher_tag:
-            messages.error(self.request, _('Configure a voucher batch first.'))
-            return None
-        return settings_obj
 
     def _redirect_speakers(self):
         next_url = self.request.GET.get('next') or self.request.POST.get('next')
@@ -1121,72 +1109,18 @@ class SpeakerVoucherActionMixin(SpeakerViewMixin):
             return redirect(next_url)
         return redirect(self.request.event.orga_urls.speakers)
 
-
-class SpeakerVoucherSendView(SpeakerVoucherActionMixin, View):
     def post(self, request, *args, **kwargs):
-        settings_obj = self._settings_or_redirect()
-        if settings_obj is None:
+        event = request.event
+        try:
+            settings_obj = event.speaker_voucher_settings
+        except SpeakerVoucherSettings.DoesNotExist:
+            settings_obj = None
+        if not settings_obj or not settings_obj.voucher_tag:
+            messages.error(request, _('Configure a voucher batch first.'))
             return self._redirect_speakers()
+
         profile = self.profile
-        with scope(event=request.event):
-            result = allocate_and_send_vouchers(
-                request.event, settings_obj, [profile], requestor=request.user
-            )
-        if result['aborted_insufficient']:
-            messages.error(
-                request,
-                _(
-                    'Not enough unused vouchers in this batch. '
-                    'Needed {needed}, but only {available} remain. Nothing was sent.'
-                ).format(needed=result['needed'], available=result['available']),
-            )
-        elif result['sent'] or result['resent']:
-            messages.success(
-                request,
-                _('Speaker voucher resent.') if result['resent'] else _('Speaker voucher sent.'),
-            )
-        elif result['skipped_ineligible']:
-            messages.warning(request, _('This speaker is not eligible for a voucher.'))
-        else:
-            messages.warning(request, _('No voucher was sent.'))
-        return self._redirect_speakers()
-
-
-class SpeakerVoucherResendView(SpeakerVoucherActionMixin, View):
-    def post(self, request, *args, **kwargs):
-        settings_obj = self._settings_or_redirect()
-        if settings_obj is None:
-            return self._redirect_speakers()
-        profile = self.profile
-        with scope(event=request.event):
-            result = allocate_and_send_vouchers(
-                request.event, settings_obj, [profile], requestor=request.user
-            )
-        if result['aborted_insufficient']:
-            messages.error(
-                request,
-                _(
-                    'Not enough unused vouchers in this batch. '
-                    'Needed {needed}, but only {available} remain. Nothing was sent.'
-                ).format(needed=result['needed'], available=result['available']),
-            )
-        elif result['resent'] or result['sent']:
-            messages.success(
-                request,
-                _('Speaker voucher resent.') if result['resent'] else _('Speaker voucher sent.'),
-            )
-        else:
-            messages.warning(request, _('No voucher was resent.'))
-        return self._redirect_speakers()
-
-
-class SpeakerVoucherCancelView(SpeakerVoucherActionMixin, View):
-    def post(self, request, *args, **kwargs):
-        settings_obj = self._settings_or_redirect()
-        if settings_obj is None:
-            return self._redirect_speakers()
-        profile = self.profile
-        with scope(event=request.event):
+        with scope(event=event):
             try:
                 assignment = profile.voucher_assignment
             except SpeakerVoucher.DoesNotExist:

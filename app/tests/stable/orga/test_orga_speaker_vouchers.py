@@ -700,40 +700,19 @@ def test_orga_bulk_send_selected_speakers_can_resend(
 
 
 @pytest.mark.django_db
-def test_orga_can_send_single_speaker_voucher(
-    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
-):
-    with scope(event=event):
-        profile = speaker.event_profile(event)
-        url = profile.orga_urls.voucher_send
-    response = orga_client.post(url, follow=True)
-    assert response.status_code == 200
-    with scope(event=event):
-        assert SpeakerVoucher.objects.filter(speaker_profile=profile, status=SpeakerVoucherStatus.SENT).exists()
-
-
-@pytest.mark.django_db
-def test_orga_can_resend_and_cancel_speaker_voucher(
+def test_orga_can_cancel_speaker_voucher(
     orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
 ):
     with scope(event=event):
         profile = speaker.event_profile(event)
         allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
         assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
-        code = assignment.voucher.code
-
-    response = orga_client.post(profile.orga_urls.voucher_resend, follow=True)
-    assert response.status_code == 200
-    with scope(event=event):
-        assignment.refresh_from_db()
-        assert assignment.voucher.code == code
-
-    # Withdraw the confirmed session so Cancel is the UI action
-    with scope(event=event):
+        # Withdraw the confirmed session so Cancel is the UI action
         confirmed_submission.cancel(force=True)
         assignment.voucher.refresh_from_db()
+        cancel_url = profile.orga_urls.voucher_cancel
 
-    response = orga_client.post(profile.orga_urls.voucher_cancel, follow=True)
+    response = orga_client.post(cancel_url, follow=True)
     assert response.status_code == 200
     with scope(event=event):
         assignment = SpeakerVoucher.objects.select_related('voucher', 'speaker_profile').get(
@@ -812,42 +791,6 @@ def test_orga_cancel_already_expired_reports_info(
 
 
 @pytest.mark.django_db
-def test_orga_send_reports_resent_when_code_reused(
-    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
-):
-    with scope(event=event):
-        profile = speaker.event_profile(event)
-        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
-        url = profile.orga_urls.voucher_send
-
-    response = orga_client.post(url, follow=True)
-    assert response.status_code == 200
-    assert b'resent' in response.content.lower() or b'sent' in response.content.lower()
-
-
-@pytest.mark.django_db
-def test_orga_resend_reports_insufficient_batch(
-    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
-):
-    with scope(event=event):
-        profile = speaker.event_profile(event)
-        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
-        assignment = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
-        assignment.voucher.valid_until = now() - timedelta(seconds=1)
-        assignment.voucher.save(update_fields=['valid_until'])
-        for voucher in speaker_voucher_batch:
-            if voucher.pk == assignment.voucher_id:
-                continue
-            voucher.valid_until = now() - timedelta(seconds=1)
-            voucher.save(update_fields=['valid_until'])
-        url = profile.orga_urls.voucher_resend
-
-    response = orga_client.post(url, follow=True)
-    assert response.status_code == 200
-    assert b'Not enough unused vouchers' in response.content
-
-
-@pytest.mark.django_db
 def test_bulk_send_rejects_invalid_profile_ids(
     orga_client, event, speaker_voucher_settings, speaker_voucher_batch
 ):
@@ -895,19 +838,16 @@ def test_bulk_send_skips_speakers_without_email_in_preflight(
 
 
 @pytest.mark.django_db
-def test_reviewer_cannot_send_resend_or_cancel_speaker_voucher(
+def test_reviewer_cannot_cancel_speaker_voucher(
     review_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
 ):
     with scope(event=event):
         profile = speaker.event_profile(event)
         allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
-        send_url = profile.orga_urls.voucher_send
-        resend_url = profile.orga_urls.voucher_resend
         cancel_url = profile.orga_urls.voucher_cancel
 
-    for url in (send_url, resend_url, cancel_url):
-        response = review_client.post(url, follow=True)
-        assert response.status_code == 404
+    response = review_client.post(cancel_url, follow=True)
+    assert response.status_code == 404
 
 
 @pytest.mark.django_db
