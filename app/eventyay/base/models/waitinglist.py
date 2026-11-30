@@ -17,6 +17,7 @@ from eventyay.base.models import Voucher
 from eventyay.base.services.locking import LockReleaseException, LockTimeoutException
 from eventyay.base.services.mail import mail
 from eventyay.base.settings import PERSON_NAME_SCHEMES
+from eventyay.helpers.anonymization import is_anonymized_email
 
 from .base import LoggedModel
 from .event import Event, SubEvent
@@ -170,7 +171,7 @@ class WaitingListEntry(LoggedModel):
                 raise WaitingListException(_('Waiting list entry not found.')) from exc
             if self.voucher_id:
                 raise WaitingListException(_('A voucher has already been sent to this person.'))
-            if '@' not in self.email:
+            if '@' not in self.email or is_anonymized_email(self.email):
                 raise WaitingListException(_('This entry is anonymized and can no longer be used.'))
             if eligible is not None and not eligible(self):
                 raise WaitingListException(_('This waiting list entry is no longer eligible.'))
@@ -219,7 +220,7 @@ class WaitingListEntry(LoggedModel):
             )
             self.log_action('eventyay.waitinglist.voucher', user=user, auth=auth)
             self.voucher = v
-            self.save()
+            self.save(update_fields=['voucher'])
 
     @staticmethod
     def clean_productvar(event, product, variation):
