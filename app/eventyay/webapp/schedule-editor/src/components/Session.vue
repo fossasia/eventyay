@@ -680,21 +680,6 @@ stretchHandleActive(borderAlpha)
 			outline: 2px solid var(--color-primary)
 			outline-offset: 1px
 
-	&.short-session
-		overflow: hidden
-		.info
-			overflow: hidden
-			min-height: 0
-		.break-stretch-handle
-			.break-corner-arc
-				display: none
-			&:not(.handle-bottom) .break-stretch-indicator
-				height: 12px
-			&.handle-bottom
-				height: 6px
-				bottom: -3px
-				&::before
-					inset: 0 0 -4px 0
 	@media (hover: hover) and (pointer: fine)
 		&:hover:not(.dragging, .clone)
 			overflow: visible

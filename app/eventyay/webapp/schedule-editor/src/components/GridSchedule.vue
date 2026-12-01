@@ -545,25 +545,7 @@ const sliceMetrics = computed(() => {
   const scale = densityScale.value
   const height = rowHeightPx.value
   const step = timeStepMinutes()
-  const shortRowMin = props.density === 'compact' ? 26 : props.density === 'comfortable' ? 42 : 34
   const slices = timeslices.value
-
-  const shortSingleSliceIndices = new Set<number>()
-  for (let i = 0; i < slices.length; i++) {
-    const curr = slices[i]
-    const next = slices[i + 1]
-    if (!next) continue
-    const sliceMins = next.date.diff(curr.date, 'minutes')
-    if (sliceMins <= 0 || sliceMins >= step) continue
-    const currMs = curr.date.valueOf()
-    const nextMs = next.date.valueOf()
-    const hasSingleSliceSession = visibleSessions.value.some(
-      (s) => s.start && s.end && s.start.valueOf() >= currMs && s.end.valueOf() <= nextMs && s.end.diff(s.start, 'minutes') <= 15
-    )
-    if (hasSingleSliceSession) {
-      shortSingleSliceIndices.add(i)
-    }
-  }
 
   const sliceHeights = slices.map((slice, index) => {
     const labelMin = slice.datebreak
@@ -574,27 +556,8 @@ const sliceMetrics = computed(() => {
     const next = slices[index + 1]
     const minutes = next ? next.date.diff(slice.date, 'minutes') : step
     const proportional = minutes > 0 && minutes < step ? Math.round(height * (minutes / step)) : height
-    const minNeeded = shortSingleSliceIndices.has(index) ? Math.max(proportional, shortRowMin) : proportional
-    return Math.max(minNeeded, labelMin)
+    return Math.max(proportional, labelMin)
   })
-
-  // Keep step intervals (e.g., 30 min) uniform when an early sub-slice expands for a short pill
-  for (let i = 0; i < slices.length - 1; i++) {
-    if (!shortSingleSliceIndices.has(i)) continue
-    const curr = slices[i]
-    const next = slices[i + 1]
-    if (curr.datebreak || isSliceStepAligned(next, step)) continue
-    const following = slices[i + 2]
-    const currMins = next.date.diff(curr.date, 'minutes')
-    const nextMins = following ? following.date.diff(next.date, 'minutes') : 0
-    if (currMins <= 0 || nextMins <= 0 || currMins + nextMins > step) continue
-    const targetCombined = Math.round(height * ((currMins + nextMins) / step))
-    const excess = sliceHeights[i] + sliceHeights[i + 1] - targetCombined
-    if (excess > 0) {
-      const floorNext = shortSingleSliceIndices.has(i + 1) ? shortRowMin : Math.round(24 * scale)
-      sliceHeights[i + 1] = Math.max(floorNext, sliceHeights[i + 1] - excess)
-    }
-  }
 
   return { slices, sliceHeights }
 })
@@ -1003,7 +966,7 @@ const getDurationStretchHeightPx = (start: Moment, targetEnd: Moment): number =>
   const step = timeStepMinutes()
   const pxPerMin = rowHeightPx.value / step
   const marginY = props.density === 'compact' ? 3 : props.density === 'comfortable' ? 6 : 4
-  const minCardHeight = props.density === 'compact' ? 20 : props.density === 'comfortable' ? 30 : 26
+  const minCardHeight = props.density === 'compact' ? 48 : props.density === 'comfortable' ? 110 : 80
   const startMs = start.valueOf()
   const endMs = targetEnd.valueOf()
   let totalHeight = 0
@@ -2093,85 +2056,6 @@ onUnmounted(() => {
 			margin: 4px 8px
 			z-index: 10
 			transition: padding 0.2s ease, font-size 0.2s ease
-			&.short-session
-				align-self: start
-				min-height: 26px
-				margin: 4px 8px
-				.time-box
-					width: auto
-					min-width: 72px
-					padding: 2px 10px
-					flex-direction: row
-					align-items: center
-					justify-content: center
-					gap: 4px
-					.start
-						flex-direction: row
-						align-items: baseline
-						justify-content: center
-						align-self: center
-						gap: 4px
-						width: auto
-						margin-bottom: 0
-						line-height: 1.2
-						.clock
-							flex-direction: row
-							align-items: baseline
-							gap: 3px
-							max-width: none
-						.time
-							font-size: 13px
-							line-height: 1.2
-						.ampm
-							font-size: 10px
-							line-height: 1.2
-							margin-top: 0
-						.duration
-							font-size: 11px
-							line-height: 1.2
-							margin-top: 0
-					> .duration
-						font-size: 11px
-						line-height: 1.2
-						margin-top: 0
-				.info
-					padding: 2px 8px
-					flex-direction: row
-					align-items: center
-					gap: 8px
-					min-height: 0
-					overflow: hidden
-					.title
-						font-size: 13px
-						line-height: 1.2
-						margin-bottom: 0
-						display: block
-						white-space: nowrap
-						overflow: hidden
-						text-overflow: ellipsis
-						flex: 0 1 auto
-					.session-type
-						margin-bottom: 0
-						flex-shrink: 0
-					.speakers
-						font-size: 12px
-						display: block
-						white-space: nowrap
-						overflow: hidden
-						text-overflow: ellipsis
-						flex: 0 1 auto
-					.bottom-info
-						flex: 0 1 auto
-						align-items: center
-				&.isbreak .info .title
-					font-size: 13px
-				.unschedule-btn
-					top: 50%
-					transform: translateY(-50%)
-				&:has(.unschedule-btn) .info
-					padding-right: 28px
-				&:hover .info .title
-					white-space: nowrap
 	&.fine-steps
 		.timeslice
 			padding: 0 4px
@@ -2251,51 +2135,27 @@ onUnmounted(() => {
 			margin: 3px 3px
 			min-height: 48px
 			font-size: 12px
-			&.short-session
-				min-height: 20px
-				margin: 3px 3px
-				.time-box
-					width: auto
-					min-width: 56px
-					padding: 1px 6px
-					.start
-						.time
-							font-size: 12px
-						.ampm
-							font-size: 9px
-						.duration
-							font-size: 10px
-					> .duration
-						font-size: 10px
-				.info
-					padding: 1px 6px
-				.info .title,
-				&.isbreak .info .title
-					font-size: 12px
-				.break-stretch-handle:not(.handle-bottom) .break-stretch-indicator
-					height: 10px
-			&:not(.short-session)
-				.time-box
-					width: 50px
-					padding: 4px 4px 2px 4px
-					.start
-						font-size: 13px
-						margin-bottom: 4px
-						.duration
-							font-size: 11px
-				.info
-					padding: 4px 6px
-					.title
-						font-size: 13px
-						margin-bottom: 2px
-					.session-type
-						font-size: 10px
-						margin-bottom: 2px
-					.speakers
+			.time-box
+				width: 50px
+				padding: 4px 4px 2px 4px
+				.start
+					font-size: 13px
+					margin-bottom: 4px
+					.duration
 						font-size: 11px
-					.bottom-info
-						.track
-							font-size: 10px
+			.info
+				padding: 4px 6px
+				.title
+					font-size: 13px
+					margin-bottom: 2px
+				.session-type
+					font-size: 10px
+					margin-bottom: 2px
+				.speakers
+					font-size: 11px
+				.bottom-info
+					.track
+						font-size: 10px
 		.grid > .room
 			font-size: 14px
 			padding: 4px
@@ -2313,49 +2173,27 @@ onUnmounted(() => {
 			margin: 6px 9px
 			min-height: 110px
 			font-size: 15px
-			&.short-session
-				min-height: 30px
-				margin: 6px 9px
-				.time-box
-					width: auto
-					min-width: 78px
-					padding: 2px 10px
-					.start
-						.time
-							font-size: 14px
-						.ampm
-							font-size: 11px
-						.duration
-							font-size: 12px
-					> .duration
-						font-size: 12px
-				.info
-					padding: 2px 10px
-				.info .title,
-				&.isbreak .info .title
-					font-size: 15px
-			&:not(.short-session)
-				.time-box
-					width: 72px
-					padding: 14px 10px 8px 10px
-					.start
-						font-size: 18px
-						margin-bottom: 10px
-						.duration
-							font-size: 14px
-				.info
-					padding: 12px
-					.title
-						font-size: 18px
-						margin-bottom: 4px
-					.session-type
-						font-size: 12px
-						margin-bottom: 4px
-					.speakers
+			.time-box
+				width: 72px
+				padding: 14px 10px 8px 10px
+				.start
+					font-size: 18px
+					margin-bottom: 10px
+					.duration
 						font-size: 14px
-					.bottom-info
-						.track
-							font-size: 13px
+			.info
+				padding: 12px
+				.title
+					font-size: 18px
+					margin-bottom: 4px
+				.session-type
+					font-size: 12px
+					margin-bottom: 4px
+				.speakers
+					font-size: 14px
+				.bottom-info
+					.track
+						font-size: 13px
 		.grid > .room
 			font-size: 20px
 			padding: 12px
@@ -2470,9 +2308,6 @@ html.rtl
 			left: auto
 			border-left: 1px solid $clr-dividers-light
 			border-right: none
-		.grid > .c-linear-schedule-session.short-session:has(.unschedule-btn) .info
-			padding-right: 8px
-			padding-left: 28px
 	#hidden-rooms
 		left: 16px
 		right: auto

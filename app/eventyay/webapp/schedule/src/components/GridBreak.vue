@@ -1,5 +1,5 @@
 <template lang="pug">
-.c-grid-schedule-break(:class="{ 'short-break': isShortBreak }", :style="style")
+.c-grid-schedule-break(:style="style")
 	.time-box
 		.start(:class="{ 'has-ampm': hasAmPm }")
 			.clock
@@ -27,13 +27,6 @@ export default {
 		style: {
 			type: [Object, String],
 			default: null,
-		},
-	},
-	computed: {
-		isShortBreak () {
-			if (!this.session?.start || !this.session?.end?.diff) return false
-			const minutes = Math.round(this.session.end.diff(this.session.start, 'minutes', true))
-			return minutes > 0 && minutes <= 15
 		},
 	},
 	methods: {

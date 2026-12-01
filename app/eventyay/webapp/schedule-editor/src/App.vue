@@ -59,6 +59,12 @@
 		)
 			i.fa(:class="isFullscreen ? 'fa-compress' : 'fa-arrows-alt'", aria-hidden="true")
 			span.ml-1.d-none.d-sm-inline {{ isFullscreen ? $t('Exit fullscreen') : $t('Fullscreen') }}
+		.schedule-action-toast(v-if="scheduleActionError", role="alert")
+			.action-toast-message
+				i.fa.fa-exclamation-circle(aria-hidden="true")
+				span {{ scheduleActionError }}
+			button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
+				i.fa.fa-times(aria-hidden="true")
 	template(v-if="schedule")
 		#main-wrapper
 			#unassigned.no-print(v-if="caps.canDrag", :class="{'is-sidebar-collapsed': isSidebarCollapsed, 'is-collapsed': isUnassignedCollapsed, 'is-unassign-target': isUnassigning && canDropToDismissOrUnassign, 'is-break-target': isUnassigning && canDropToDismissOrUnassign && !draggedSession?.code}", @pointerenter="onUnassignedEnter", @pointerleave="onUnassignedLeave")
@@ -154,12 +160,6 @@
 							@click="changeDay(day)"
 						)
 							| {{ day.format(dateFormat) }}
-				.schedule-action-toast(v-if="scheduleActionError", role="alert")
-					.action-toast-message
-						i.fa.fa-exclamation-circle(aria-hidden="true")
-						span {{ scheduleActionError }}
-					button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
-						i.fa.fa-times(aria-hidden="true")
 				grid-schedule(:sessions="sessions",
 					:density="gridDensity",
 					:timeDensityMinutes="timeDensityMinutes",
@@ -470,6 +470,10 @@ const breakConfirmError = ref('')
 const breakConfirmBusy = ref(false)
 let breakConfirmResolve: ((value: boolean) => void) | null = null
 let breakDeleteIds: (number | string)[] = []
+const breakConfirmQueue: {
+  ids: (number | string)[]
+  resolve: (value: boolean) => void
+}[] = []
 const pendingBreakCreations = new Map<string, { dismissed: boolean }>()
 const pendingBreakDeletions = new Set<string>()
 const deletedBreakIds = new Set<string>()
@@ -477,6 +481,7 @@ const pendingStretchRooms = reactive(new Map<string, symbol>())
 const pendingStretchRoomIds = computed<string[]>(() => Array.from(pendingStretchRooms.keys()))
 const talkSaveGeneration = new Map<string, number>()
 const committedTalkSnapshots = new Map<string, Partial<Talk>>()
+let activeGroupedSaves = 0
 let tempBreakCounter = 0
 
 function nextTalkSaveGeneration(id: number | string): number {
@@ -626,16 +631,24 @@ function updateBreakConfirmLead(ids: (number | string)[]) {
   }
 }
 
-function showBreakConfirmDialog(ids: number | string | (number | string)[]): Promise<boolean> {
-  breakDeleteIds = Array.from(new Set((Array.isArray(ids) ? ids : [ids]).map((id) => id)))
+function openNextQueuedBreakConfirm() {
+  if (breakConfirmResolve || !breakConfirmQueue.length) return
+  const next = breakConfirmQueue.shift()!
+  breakDeleteIds = next.ids
   breakConfirmInitialMulti = breakDeleteIds.length > 1
   breakConfirmTitle.value = $t('Delete break')
   updateBreakConfirmLead(breakDeleteIds)
   breakConfirmError.value = ''
   breakConfirmBusy.value = false
+  breakConfirmResolve = next.resolve
+  void nextTick(() => breakConfirmDialogEl.value?.showModal?.())
+}
+
+function showBreakConfirmDialog(ids: number | string | (number | string)[]): Promise<boolean> {
+  const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : [ids]).map((id) => id)))
   return new Promise((resolve) => {
-    breakConfirmResolve = resolve
-    nextTick(() => breakConfirmDialogEl.value?.showModal?.())
+    breakConfirmQueue.push({ ids: uniqueIds, resolve })
+    openNextQueuedBreakConfirm()
   })
 }
 
@@ -656,6 +669,7 @@ async function confirmBreakDelete() {
     breakConfirmResolve?.(true)
     breakConfirmResolve = null
     breakDeleteIds = []
+    openNextQueuedBreakConfirm()
   } finally {
     breakConfirmBusy.value = false
   }
@@ -667,6 +681,7 @@ function cancelBreakDelete() {
   breakConfirmResolve?.(false)
   breakConfirmResolve = null
   breakDeleteIds = []
+  openNextQueuedBreakConfirm()
 }
 
 function onBreakDialogBackdrop(event: MouseEvent) {
@@ -1332,6 +1347,27 @@ async function rollbackGroupedSaves(
   return true
 }
 
+async function runGroupedTalkSaves<
+  T extends {
+    talk: Talk
+    payload?: Talk
+    gen: number
+    prev: Partial<Talk>
+    context: string
+  }
+>(entries: T[]): Promise<boolean> {
+  const isGrouped = entries.length > 1
+  if (isGrouped) activeGroupedSaves += 1
+  try {
+    const results = await Promise.allSettled(
+      entries.map((entry) => saveTalk(entry.payload ?? entry.talk, entry.gen))
+    )
+    return await rollbackGroupedSaves(results, entries)
+  } finally {
+    if (isGrouped) activeGroupedSaves = Math.max(0, activeGroupedSaves - 1)
+  }
+}
+
 interface RescheduleEvent {
   session: SessionData
   start: string | Moment
@@ -1386,8 +1422,7 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
   }
   if (!moves.length) return
 
-  const results = await Promise.allSettled(moves.map((m) => saveTalk(m.talk, m.gen)))
-  const hadFailure = await rollbackGroupedSaves(results, moves)
+  const hadFailure = await runGroupedTalkSaves(moves)
   if (hadFailure) {
     showScheduleActionError($t('Failed to reschedule session. Please try again.'))
     return
@@ -1674,19 +1709,24 @@ async function editorSave(): Promise<void> {
   })
 
   try {
-    const results = await Promise.allSettled(
-      entries.map((entry) => saveTalk(entry.payload, entry.gen))
-    )
-
-    const hadFailure = await rollbackGroupedSaves(results, entries)
+    const hadFailure = await runGroupedTalkSaves(entries)
     if (hadFailure) {
       editorSessionError.value = $t('Failed to save. Please try again.')
       return
     }
 
+    const staleIds = new Set(
+      entries
+        .filter((entry) => talkSaveGeneration.get(String(entry.talk.id)) !== entry.gen)
+        .map((entry) => String(entry.talk.id))
+    )
+
     if (schedule.value) {
+      let appliedFreshUpdate = false
       for (const entry of entries) {
-        const sessionInSchedule = schedule.value.talks.find((s) => String(s.id) === String(entry.talk.id))
+        const idStr = String(entry.talk.id)
+        if (staleIds.has(idStr)) continue
+        const sessionInSchedule = schedule.value.talks.find((s) => String(s.id) === idStr)
         if (sessionInSchedule) {
           sessionInSchedule.start = startIso
           sessionInSchedule.end = endIso
@@ -1694,9 +1734,17 @@ async function editorSave(): Promise<void> {
           if (!('submission' in sessionInSchedule)) {
             sessionInSchedule.title = normalizedTitle as Record<string, string>
           }
+          appliedFreshUpdate = true
         }
       }
-      schedule.value.talks = [...schedule.value.talks]
+      if (appliedFreshUpdate) {
+        schedule.value.talks = [...schedule.value.talks]
+      }
+    }
+
+    if (staleIds.size > 0) {
+      editorSessionError.value = $t('The schedule changed while saving. Please review and save again.')
+      return
     }
 
     editorSession.value = null
@@ -1958,15 +2006,14 @@ async function onStretchBreakDurationDrop(payload: {
   schedule.value.talks = [...schedule.value.talks]
 
   try {
-    const results = await Promise.allSettled(
-      updates.map(({ talk, gen }) =>
-        saveTalk({
-          ...talk,
-          duration: payload.duration,
-        }, gen)
-      )
-    )
-    if (await rollbackGroupedSaves(results, updates)) {
+    const entries = updates.map((update) => ({
+      ...update,
+      payload: {
+        ...update.talk,
+        duration: payload.duration,
+      },
+    }))
+    if (await runGroupedTalkSaves(entries)) {
       showScheduleActionError($t('Failed to save. Please try again.'))
     }
   } finally {
@@ -2310,7 +2357,7 @@ async function pollUpdates() {
     clearTimeout(pollTimeoutId)
     pollTimeoutId = null
   }
-  if (isUnmounted || !schedule.value || draggedSession.value || pendingStretchRooms.size > 0 || isPolling) {
+  if (isUnmounted || !schedule.value || draggedSession.value || pendingStretchRooms.size > 0 || activeGroupedSaves > 0 || isPolling) {
     if (!isUnmounted) {
       pollTimeoutId = window.setTimeout(pollUpdates, 5000)
     }
@@ -3585,18 +3632,23 @@ html.rtl
 	align-items: center
 	justify-content: space-between
 	gap: 12px
+	position: fixed
+	top: 64px
+	left: 16px
+	right: 16px
+	width: fit-content
+	max-width: unquote("min(560px, calc(100vw - 32px))")
+	margin: 0 auto
 	background-color: #fee2e2
 	border: 1px solid #ef4444
 	color: #991b1b
 	padding: 8px 14px
-	margin: 8px 16px 4px 16px
 	border-radius: 6px
 	font-size: 13px
 	font-weight: 500
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08)
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14)
 	animation: dropZoneSlideDown 0.2s ease-out both
-	position: relative
-	z-index: 45
+	z-index: 1100
 	.action-toast-message
 		display: flex
 		align-items: center
@@ -3616,6 +3668,10 @@ html.rtl
 		flex-shrink: 0
 		&:hover
 			background-color: rgba(239, 68, 68, 0.15)
+
+.schedule-editor-container.is-fullscreen .schedule-action-toast,
+.schedule-editor-container:fullscreen .schedule-action-toast
+	top: 16px
 
 .sidebar-divider-line
 	position: absolute
