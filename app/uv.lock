@@ -1228,7 +1228,7 @@ wheels = [
 [[package]]
 name = "eventyay-bitpay"
 version = "1.5.2"
-source = { git = "https://github.com/fossasia/eventyay-bitpay.git?branch=main#35b29ffa04586953986e3a3afcd99253d3bfa404" }
+source = { git = "https://github.com/fossasia/eventyay-bitpay.git?branch=main#1b27138c8481611ba3bdd203ddb387939c1135d2" }
 dependencies = [
     { name = "btcpay-python" },
 ]
@@ -1236,7 +1236,7 @@ dependencies = [
 [[package]]
 name = "eventyay-business"
 version = "1.0.0"
-source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#09b18932673965352ed4aa2f8378e88dda4957c8" }
+source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#7126552336a523de5041a33e438148f4b94d18f5" }
 dependencies = [
     { name = "unilimit" },
 ]
@@ -1244,7 +1244,7 @@ dependencies = [
 [[package]]
 name = "eventyay-hubspot"
 version = "1.0.0"
-source = { git = "https://github.com/fossasia/eventyay-hubspot.git?branch=main#c80f2316728ce78dd7aea1130cc235fe17af8e5f" }
+source = { git = "https://github.com/fossasia/eventyay-hubspot.git?branch=main#c164a0b209823675b7ee1d2745473af960d270c1" }
 dependencies = [
     { name = "cryptography" },
     { name = "requests" },
@@ -1262,12 +1262,12 @@ dependencies = [
 [[package]]
 name = "eventyay-paypal"
 version = "1.2.1"
-source = { git = "https://github.com/fossasia/eventyay-paypal.git?branch=main#1a3624216730eba5fbc723f150a08172dadf1388" }
+source = { git = "https://github.com/fossasia/eventyay-paypal.git?branch=main#38f8f9f8e837cff9c4d392eb3da060b9e0a4ddbe" }
 
 [[package]]
 name = "eventyay-socialmedia"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-socialmedia.git?branch=main#6d26a2976b6c71f42f362c811fd14afb48c3770a" }
+source = { git = "https://github.com/fossasia/eventyay-socialmedia.git?branch=main#bb78c2a2217a3ba78a67691f7cc858f5cfa87206" }
 dependencies = [
     { name = "cryptography" },
     { name = "mastodon-py" },
@@ -1286,7 +1286,7 @@ dependencies = [
 [[package]]
 name = "eventyay-teamshifts"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-teamshifts.git?branch=main#a28b097079073fe6dd73e84dded43b29619e962f" }
+source = { git = "https://github.com/fossasia/eventyay-teamshifts.git?branch=main#9414b2d758ca6b78e3c5372b426e1964da65d445" }
 
 [[package]]
 name = "eventyay-unified"
@@ -1769,7 +1769,7 @@ test = [
 [[package]]
 name = "eventyay-veditor"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-veditor.git?branch=main#1085313b6c8ca91f7aeafda375b5ab83afcbf780" }
+source = { git = "https://github.com/fossasia/eventyay-veditor.git?branch=main#3cbeac25a1db81a865f9b4a136b7ba009765d76b" }
 
 [[package]]
 name = "execnet"
@@ -1783,7 +1783,7 @@ wheels = [
 [[package]]
 name = "exhibition"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-exhibition.git?branch=main#2eb511c7dd13c4cc6d5bff8106f55c204c84dbc6" }
+source = { git = "https://github.com/fossasia/eventyay-exhibition.git?branch=main#4a6b8a6908fc5ee4b80e7d5529ec6909a491f62b" }
 
 [[package]]
 name = "faker"
