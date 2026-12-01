@@ -9,6 +9,9 @@
 {% block content %}
     <h1>{% trans "Ticketing Settings" %}</h1>
     {% block inner %}
+    <form id="restore-trash-form" method="post">
+        {% csrf_token %}
+    </form>
     <form action="" method="post" class="form-horizontal" enctype="multipart/form-data">
         {% csrf_token %}
         {% bootstrap_form_errors form %}
@@ -91,7 +94,7 @@
             </fieldset>
 
             <fieldset id="tab-data-retention">
-                <legend>{% translate 'Ticketing data retention' %}</legend>
+                <legend>{% translate 'Data retention' %}</legend>
                 <fieldset>
                   <legend>{% translate 'Anonymization schedule' %}</legend>
                     {% bootstrap_field form.ticketing_retention_manual_min_days layout='control' %}
@@ -104,6 +107,7 @@
                     {% bootstrap_field form.ticketing_retention_allow_trash layout='control' %}
                     {% bootstrap_field form.ticketing_retention_trash_days layout='control' %}
                 </fieldset>
+                {% include 'pretixcontrol/admin/ticketing_anonymization_runs.html' %}
             </fieldset>
         </div>
 
