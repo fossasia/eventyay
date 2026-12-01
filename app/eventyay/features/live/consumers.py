@@ -44,6 +44,7 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = None
+        self.account_user = None
         self.socket_id = str(uuid.uuid4())
         self.event = None
         self.room_cache = {}

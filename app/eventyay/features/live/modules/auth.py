@@ -43,11 +43,16 @@ from eventyay.base.services.user import (
     update_user,
     user_broadcast,
 )
+from eventyay.base.services.account_notification_preferences import (
+    get_account_notification_preferences,
+    import_legacy_account_notification_preferences,
+)
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
 from eventyay.features.importers.tasks import conftool_update_schedule
 from eventyay.features.live.channels import GROUP_USER, GROUP_EVENT
 from eventyay.features.live.decorators import command, require_event_permission
+from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.base import BaseModule
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
@@ -184,6 +189,12 @@ class AuthModule(BaseModule):
             log_event('video', 'live.auth', OUTCOME_FAILURE, error_code='kiosks_disabled', event_id=getattr(self.consumer.event, 'pk', None))
             await self.consumer.send_error(code="kiosks.disabled", message="Kiosks are currently disabled.")
             return
+        self.consumer.account_user = kwargs.get("platform_user")
+        account_preferences = None
+        if self.consumer.account_user:
+            account_preferences = await database_sync_to_async(
+                get_account_notification_preferences
+            )(self.consumer.account_user)
         if settings.SENTRY_DSN:
             set_user({"id": str(self.consumer.user.id)})
 
@@ -205,6 +216,7 @@ class AuthModule(BaseModule):
                         include_client_state=True,
                         include_personal_data=True,
                     ),
+                    "account.notification_preferences": account_preferences,
                     "event.config": login_result.event_config,
                     "chat.channels": login_result.chat_channels,
                     "chat.read_pointers": read_pointers,
@@ -237,9 +249,7 @@ class AuthModule(BaseModule):
             permission=Permission.EVENT_CONNECTIONS_UNLIMITED,
         ):
             await self._enforce_connection_limit()
-
         await ChatService(self.consumer.event).enforce_forced_joins(self.consumer.user)
-
         async with statsd() as s:
             s.increment(f"authentication.completed,event={self.consumer.event.pk}")
 
@@ -256,6 +266,38 @@ class AuthModule(BaseModule):
                     await sync_to_async(conftool_update_schedule.apply_async)(
                         kwargs={"event": str(self.consumer.event.id)}
                     )
+
+    @command("notification_preferences.get")
+    async def get_notification_preferences(self, body):
+        if not self.consumer.account_user:
+            raise ConsumerException(
+                "account.preferences.unavailable",
+                "Desktop notification preferences require an authenticated account session.",
+            )
+        preferences = await database_sync_to_async(
+            get_account_notification_preferences
+        )(self.consumer.account_user)
+        await self.consumer.send_success(preferences)
+
+    @command("notification_preferences.import_legacy")
+    async def import_legacy_notification_preferences(self, body):
+        if not self.consumer.account_user:
+            raise ConsumerException(
+                "account.preferences.unavailable",
+                "Desktop notification preferences require an authenticated account session.",
+            )
+        body = body or {}
+        enabled = body.get("enabled")
+        play_sounds = body.get("play_sounds")
+        if type(enabled) is not bool or type(play_sounds) is not bool:
+            raise ConsumerException(
+                "account.preferences.invalid",
+                "Both legacy notification values must be boolean.",
+            )
+        result = await database_sync_to_async(
+            import_legacy_account_notification_preferences
+        )(self.consumer.account_user, enabled=enabled, play_sounds=play_sounds)
+        await self.consumer.send_success(result)
 
     async def _enforce_connection_limit(self):
         event_cfg = self._event_config()

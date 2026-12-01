@@ -10,6 +10,7 @@ import question from './question'
 import poll from './poll'
 import schedule from './schedule'
 import notifications from './notifications'
+import { bindPreferenceConnectionEvents } from './notificationPreferences'
 import moment from 'lib/timetravelMoment'
 import { normalizeIframeConsentDomain } from 'lib/iframeConsentDomain'
 import { interpretationRouting } from 'lib/interpretation-api'
@@ -29,6 +30,7 @@ import {
 const CAPTION_SIZE_MIN = 12
 const CAPTION_SIZE_MAX = 18
 const CAPTION_SIZE_DEFAULT = 13
+let removePreferenceConnectionListeners = null
 const CAPTION_SIZE_PRESETS = {
 	auto: 13,
 	small: 12,
@@ -288,13 +290,24 @@ export default new Vuex.Store({
 			state.inviteToken = inviteToken
 		},
 		connect({state, dispatch, commit}) {
+			removePreferenceConnectionListeners?.()
+			removePreferenceConnectionListeners = null
+			dispatch('notifications/resetPreferenceConnection')
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
-			api.on('joined', async(serverState) => {
+			const connectionApi = api
+			removePreferenceConnectionListeners = bindPreferenceConnectionEvents(
+				connectionApi,
+				() => api === connectionApi,
+				() => dispatch('notifications/resetPreferenceConnection'),
+			)
+			connectionApi.on('joined', async(serverState) => {
+				if (api !== connectionApi) return
 				state.connected = true
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
 				state.fatalError = null
 				state.user = serverState['user.config']
+				dispatch('notifications/applyAccountPreferences', serverState['account.notification_preferences'])
 				// state.user.profile = {}
 				state.world = serverState['world.config'].world
 				state.permissions = serverState['world.config'].permissions
@@ -311,13 +324,15 @@ export default new Vuex.Store({
 				dispatch('schedule/fetch', {root: true})
 				dispatch('refreshStreamPolling')
 			})
-			api.on('closed', (code) => {
+			connectionApi.on('closed', (code) => {
+				if (api !== connectionApi) return
 				state.connected = false
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
 			})
-			api.on('error', error => {
+			connectionApi.on('error', error => {
+				if (api !== connectionApi) return
 				switch (error.code) {
 				case 'world.unknown_world':
 				case 'auth.invalid_token':

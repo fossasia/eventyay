@@ -21,8 +21,13 @@ from django.views.generic import ListView, TemplateView, UpdateView, View
 from django_scopes import scopes_disabled
 
 from eventyay.base.forms.user import UserSettingsForm
+from eventyay.base.forms.notification_preferences import DesktopNotificationPreferencesForm
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.notifications import get_all_notification_types
+from eventyay.base.services.account_notification_preferences import (
+    get_account_notification_preferences,
+    save_account_notification_preferences,
+)
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_enforce_ui_language_cookie_name,
@@ -302,6 +307,34 @@ class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateVie
         if self.event:
             ctx['permset'] = self.request.user.get_event_permission_set(self.event.organizer, self.event)
         return ctx
+
+
+class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
+    template_name = 'eventyay_common/account/desktop-notification-settings.html'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        preferences = get_account_notification_preferences(self.request.user)
+        ctx['form'] = kwargs.get('form') or DesktopNotificationPreferencesForm(
+            initial={
+                'desktop_notifications_enabled': preferences['enabled'],
+                'notification_sounds_enabled': preferences['play_sounds'],
+            }
+        )
+        return ctx
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        form = DesktopNotificationPreferencesForm(request.POST)
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(form=form))
+
+        save_account_notification_preferences(
+            request.user,
+            enabled=form.cleaned_data['desktop_notifications_enabled'],
+            play_sounds=form.cleaned_data['notification_sounds_enabled'],
+        )
+        messages.success(request, _('Your desktop notification settings have been saved.'))
+        return redirect('eventyay_common:account.desktop-notifications')
 
 
 class NotificationFlipOffView(TemplateView):

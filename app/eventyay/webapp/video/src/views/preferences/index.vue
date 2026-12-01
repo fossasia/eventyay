@@ -20,13 +20,23 @@
 				:model-value="showPublicly",
 				@update:modelValue="toggleVisibility"
 			)
-			h2 {{ $t('Desktop Notifications') }}
-			p {{ $t('Get desktop notifications for direct messages, contact requests and more while the event is running in the background.') }}
-			bunt-button#btn-enable-desktop-notifications(v-if="notificationPermission === 'default'", icon="bell", @click="$store.dispatch('notifications/askForPermission')") {{ $t('Enable desktop notifications') }}
-			.notification-permission-denied(v-else-if="notificationPermission === 'denied'") {{ $t('Desktop notifications are blocked for this site. Please change the setting in your browser.') }}
-			template(v-else)
-				bunt-switch(name="notificationSettings.notify", :label="$t('Enable desktop notifications')", v-model="notificationSettings.notify")
-				bunt-switch(name="notificationSettings.playSounds", :label="$t('Play a sound for notifications')", v-model="notificationSettings.playSounds")
+			template(v-if="notificationControls.showSettings")
+				h2 {{ $t('Desktop Notifications') }}
+				p {{ $t('These settings are saved in this browser because this session is not connected to a platform account.') }}
+				bunt-button(v-if="notificationControls.showPermissionButton", icon="bell", @click="$store.dispatch('notifications/askForPermission')") {{ $t('Enable desktop notifications') }}
+				p(v-if="notificationControls.showDeniedMessage", role="status", aria-live="polite") {{ $t('Desktop notifications are blocked for this site. Please change the setting in your browser.') }}
+				bunt-switch(
+					name="notificationSettings.notify",
+					:label="$t('Enable desktop notifications')",
+					:model-value="notificationSettings.notify",
+					@update:modelValue="setBrowserNotificationSetting('notify', $event)"
+				)
+				bunt-switch(
+					name="notificationSettings.playSounds",
+					:label="$t('Play a sound for notifications')",
+					:model-value="notificationSettings.playSounds",
+					@update:modelValue="setBrowserNotificationSetting('playSounds', $event)"
+				)
 			h2 {{ $t('Stream Autoplay') }}
 			p {{ $t('By default, livestreams start playing automatically when you enter a stage. Disable autoplay when you attend this event physically and want to use stage features without watching the livestream.') }}
 			bunt-switch(name="autoplay", v-model="autoplay", :label="$t('Autoplay streams')")
@@ -43,7 +53,6 @@
 <script>
 // TODO communicate language change to other tabs?
 import { mapState } from 'vuex'
-import { cloneDeep } from 'lodash'
 import { useVuelidate } from '@vuelidate/core'
 import config from 'config'
 import { resolveLanguageOptions, resolveCurrentLanguage } from 'locales'
@@ -51,6 +60,7 @@ import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
 import { required } from 'lib/validators'
+import { browserNotificationControls } from '../../store/notificationPreferences'
 
 export default {
 	components: { Avatar, Prompt, ChangeAvatar },
@@ -59,7 +69,8 @@ export default {
 		return {
 			profile: null,
 			interfaceLanguage: null,
-			notificationSettings: cloneDeep(this.$store.state.notifications.settings),
+			notificationSettings: {notify: true, playSounds: false},
+			notificationSettingsDirty: false,
 			autoplay: true,
 			showChangeAvatar: false,
 			savingAvatar: false,
@@ -78,9 +89,16 @@ export default {
 	},
 	computed: {
 		...mapState(['user', 'world']),
-		...mapState('notifications', {
-			notificationPermission: 'permission'
-		}),
+		...mapState('notifications', ['settings', 'permission', 'accountPreferences', 'accountPreferencesResolved']),
+		notificationPermission() {
+			return this.permission
+		},
+		showBrowserNotificationSettings() {
+			return this.accountPreferencesResolved && !this.accountPreferences?.available
+		},
+		notificationControls() {
+			return browserNotificationControls(this.showBrowserNotificationSettings, this.notificationPermission)
+		},
 		showPublicly() {
 			return !!this.$store.state.user?.show_publicly
 		},
@@ -97,10 +115,14 @@ export default {
 				}
 			},
 			immediate: true
+		},
+		settings(settings) {
+			if (!this.notificationSettingsDirty) this.notificationSettings = {...settings}
 		}
 	},
 	created() {
 		this.profile = Object.assign({}, this.user.profile)
+		this.notificationSettings = {...this.settings}
 		this.autoplay = this.$store.getters.autoplay
 		this.interfaceLanguage = this.resolveInitialLanguage()
 		if (!this.profile.avatar || (!this.profile.avatar.url && !this.profile.avatar.identicon)) {
@@ -119,6 +141,10 @@ export default {
 		async toggleVisibility(value) {
 			await this.$store.dispatch('setProfileVisibility', value)
 		},
+		setBrowserNotificationSetting(name, value) {
+			this.notificationSettings = {...this.notificationSettings, [name]: value}
+			this.notificationSettingsDirty = true
+		},
 		async uploadAvatar() {
 			this.savingAvatar = true
 			await this.$refs.avatar.update()
@@ -131,9 +157,12 @@ export default {
 			if (this.v$.$invalid) return
 			this.saving = true
 			await this.$store.dispatch('updateUser', {profile: this.profile})
-			this.$store.dispatch('notifications/updateSettings', this.notificationSettings)
 			this.$store.dispatch('setAutoplay', this.autoplay)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
+			if (this.showBrowserNotificationSettings) {
+				this.$store.dispatch('notifications/updateBrowserSettings', this.notificationSettings)
+				this.notificationSettingsDirty = false
+			}
 			try {
 				await this.$store.dispatch('updateUserLocale', this.interfaceLanguage)
 			} catch (error) {
@@ -183,14 +212,6 @@ export default {
 			line-height 18px
 			padding 6px 0px 6px 16px
 			color: $clr-red
-	#btn-enable-desktop-notifications
-		themed-button-secondary()
-	.notification-permission-denied
-		background-color: $clr-red-a700
-		color: $clr-primary-text-dark
-		border-radius: 4px
-		padding: 16px
-		font-weight: 500
 	#switch-show-publicly
 		margin-top: 4px
 	#btn-save

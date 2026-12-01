@@ -1,6 +1,7 @@
 <template lang="pug">
 .c-notifications(:class="{'has-background-media': hasBackgroundMedia}")
 	notification-permission-notification(v-if="showNotificationPermissionPrompt")
+	legacy-notification-settings-prompt(v-if="showLegacySettingsImport")
 	announcement(v-for="announcement of visibleAnnouncements", :announcement="announcement")
 </template>
 <script>
@@ -9,9 +10,10 @@
 import { mapGetters } from 'vuex'
 import Announcement from './Announcement'
 import NotificationPermissionNotification from './NotificationPermissionNotification'
+import LegacyNotificationSettingsPrompt from './LegacyNotificationSettingsPrompt'
 
 export default {
-	components: { Announcement, NotificationPermissionNotification },
+	components: { Announcement, NotificationPermissionNotification, LegacyNotificationSettingsPrompt },
 	props: {
 		hasBackgroundMedia: Boolean
 	},
@@ -20,7 +22,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapGetters('notifications', ['showNotificationPermissionPrompt']),
+		...mapGetters('notifications', ['showNotificationPermissionPrompt', 'showLegacySettingsImport']),
 		...mapGetters('announcement', ['visibleAnnouncements'])
 	},
 	created() {},

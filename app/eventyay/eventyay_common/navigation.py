@@ -563,9 +563,15 @@ def get_account_navigation(request: HttpRequest) -> List[MenuItem]:
         },
         {
             'label': _('Notifications'),
+            'url': reverse('eventyay_common:account.desktop-notifications'),
+            'active': is_url_matched(visiting_url_name, ('account.desktop-notifications',)),
+            'icon': 'bell',
+        },
+        {
+            'label': _('Email options'),
             'url': reverse('eventyay_common:account.notifications'),
             'active': is_url_matched(visiting_url_name, ('account.notifications',)),
-            'icon': 'bell',
+            'icon': 'envelope',
         },
         {
             'label': _('Two-factor authentication'),

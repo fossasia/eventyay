@@ -1,0 +1,46 @@
+{% extends 'eventyay_common/base.html' %}
+{% load static %}
+{% block title %}{{ _('Desktop notification settings') }}{% endblock %}
+
+{% block content %}
+<h1>{{ _('Notifications') }}</h1>
+<p>{{ _('Choose how Eventyay displays desktop notifications across your events.') }}</p>
+
+<form method='post' class='form-horizontal form-narrow'>
+    {% csrf_token %}
+    <fieldset>
+        <legend>{{ _('Desktop notifications') }}</legend>
+        <div class='checkbox'>
+            <label for='id_desktop_notifications_enabled'>
+                {{ form.desktop_notifications_enabled }}
+                {{ form.desktop_notifications_enabled.label }}
+            </label>
+        </div>
+        <div class='checkbox'>
+            <label for='id_notification_sounds_enabled'>
+                {{ form.notification_sounds_enabled }}
+                {{ form.notification_sounds_enabled.label }}
+            </label>
+        </div>
+    </fieldset>
+    <fieldset>
+        <legend>{{ _('Browser permission') }}</legend>
+        <p id='desktop-notification-permission' role='status' aria-live='polite'
+            data-granted='{{ _('Allowed') }}'
+            data-denied='{{ _('Blocked in this browser') }}'
+            data-default='{{ _('Not yet allowed') }}'
+            data-unsupported='{{ _('This browser does not support desktop notifications') }}'
+            data-error='{{ _('The browser could not request notification permission. Try again.') }}'>
+            {{ _('Checking browser permission…') }}
+        </p>
+        <button id='request-desktop-notification-permission' class='btn btn-default' type='button' hidden
+            data-label='{{ _('Allow desktop notifications') }}'>
+            {{ _('Allow desktop notifications') }}
+        </button>
+    </fieldset>
+    <div class='form-group submit-group'>
+        <button type='submit' class='btn btn-primary btn-save'>{{ _('Save') }}</button>
+    </div>
+</form>
+<script type='module' src="{% static 'eventyay-common/js/ui/desktop-notifications.js' %}"></script>
+{% endblock content %}

@@ -1,7 +1,7 @@
 /* global WebSocket */
 import EventEmitter from 'events'
-import ApiError from './ApiError'
-import {logOperational} from './operationalLog'
+import ApiError from './ApiError.js'
+import {logOperational} from './operationalLog.js'
 
 const defer = function() {
 	const deferred = {}
