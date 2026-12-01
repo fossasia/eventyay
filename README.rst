@@ -135,7 +135,17 @@ Stop the development stack:
 
 .. code-block:: bash
 
-   docker compose down
+   docker compose --profile video down
+
+``docker compose down`` without the profile leaves Janus, Coturn, and Jitsi running. Those services stay off during a normal ``docker compose up``. Set ``VIDEO_SERVER_TEST_MODE`` in ``.env.dev`` and start the stack again:
+
+.. code-block:: bash
+
+   docker compose up -d
+
+``1`` adds Janus, Coturn, and Jitsi. ``0`` removes those containers, their volumes, and their images. The database volume, Redis volume, and app image stay. The web container updates the admin rows when it starts.
+
+A dedicated video host is a different Compose file in ``deployment/video-servers/`` (see ``deployment/video-servers/README.md``). Do not run that file on the same Docker host as this dev stack. Both use the same container names and ports.
 
 The directory ``app/eventyay`` is mounted into the Docker container, so live editing of backend code is supported.
 
