@@ -1,6 +1,9 @@
 """Access codes can restrict to multiple tracks and session types (#7808)."""
 
+from types import SimpleNamespace
+
 import pytest
+from django.http import QueryDict
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import SubmitterAccessCode, Track
@@ -195,15 +198,18 @@ def test_deleting_last_allowed_track_removes_access_code(talk_event):
         assert list(code_multi.tracks.values_list('pk', flat=True)) == [track_b.pk]
 
 
+def _serializer_request(event):
+    # FlexFieldsSerializerMixin reads request.query_params during init.
+    return SimpleNamespace(event=event, query_params=QueryDict())
+
+
 @pytest.mark.django_db
 def test_api_serializer_accepts_legacy_singular_track(talk_event):
-    from types import SimpleNamespace
-
     from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
 
     with scope(event=talk_event):
         track = Track.objects.create(event=talk_event, name='API Track', color='#abcdef')
-        request = SimpleNamespace(event=talk_event)
+        request = _serializer_request(talk_event)
         serializer = SubmitterAccessCodeSerializer(
             data={'code': 'LEGACYTRACK01', 'track': track.pk, 'maximum_uses': 1},
             context={'request': request},
@@ -218,14 +224,12 @@ def test_api_serializer_accepts_legacy_singular_track(talk_event):
 
 @pytest.mark.django_db
 def test_api_serializer_accepts_plural_tracks(talk_event):
-    from types import SimpleNamespace
-
     from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
 
     with scope(event=talk_event):
         track_a = Track.objects.create(event=talk_event, name='A', color='#111111')
         track_b = Track.objects.create(event=talk_event, name='B', color='#222222')
-        request = SimpleNamespace(event=talk_event)
+        request = _serializer_request(talk_event)
         serializer = SubmitterAccessCodeSerializer(
             data={
                 'code': 'PLURALTRACKS01',

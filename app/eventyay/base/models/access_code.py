@@ -135,9 +135,19 @@ def _delete_access_codes_left_unrestricted_by_removal(*, relation_name, instance
     When a track/session type is deleted, M2M links are cleared. If that was the
     last restriction on a code, delete the code so it does not become unrestricted
     (previous FK CASCADE behavior).
+
+    Find linked codes first, then count restrictions without the deleted-row JOIN
+    filter (filtering and counting the same M2M otherwise always yields 1).
     """
+    linked_ids = list(
+        SubmitterAccessCode.objects.filter(**{relation_name: instance}).values_list(
+            'pk', flat=True
+        )
+    )
+    if not linked_ids:
+        return
     codes = (
-        SubmitterAccessCode.objects.filter(**{relation_name: instance})
+        SubmitterAccessCode.objects.filter(pk__in=linked_ids)
         .annotate(_restriction_count=Count(relation_name))
         .filter(_restriction_count=1)
     )
