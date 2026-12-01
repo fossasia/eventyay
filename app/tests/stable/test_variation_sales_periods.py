@@ -19,6 +19,7 @@ from eventyay.base.models import (
     Quota,
 )
 from eventyay.base.services.cart import CartError, CartManager
+from eventyay.helpers.daterange import format_variation_sales_date
 
 
 @dataclass
@@ -475,6 +476,157 @@ def test_ticket_page_shows_compact_upcoming_and_buyable_variants(client, event, 
     assert 'variation-toggle' in html
     assert 'Buyable red shirt details' in html
     assert 'Upcoming blue shirt should stay hidden' not in html
+
+
+@pytest.mark.django_db
+def test_ticket_page_sales_date_format_day_month_and_midnight(client, event, variation_cart_setup):
+    """Sale labels use day+month; until at 00:00 shows the previous day without time."""
+    with scope(organizer=event.organizer, event=event):
+        event.settings.set('timezone', 'Europe/Berlin')
+        tz = ZoneInfo('Europe/Berlin')
+        # Pick a future local midnight so the buyable label stays "On sale until"
+        until_midnight = (now().astimezone(tz) + timedelta(days=40)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        from_with_time = until_midnight + timedelta(days=2, hours=9)
+        variation_cart_setup.shirt_red.available_from = now() - timedelta(days=1)
+        variation_cart_setup.shirt_red.available_until = until_midnight
+        variation_cart_setup.shirt_red.save()
+        variation_cart_setup.shirt_blue.available_from = from_with_time
+        variation_cart_setup.shirt_blue.available_until = None
+        variation_cart_setup.shirt_blue.save()
+        expected_until = format_variation_sales_date(until_midnight, tz, until=True)
+        expected_from = format_variation_sales_date(from_with_time, tz, until=False)
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert f'On sale until {expected_until}' in html
+    assert f'From {expected_from}' in html
+    assert ',' in expected_from  # time shown for 09:00
+    assert ',' not in expected_until  # midnight → date only, previous day
+
+
+def _compact_row_by_name(soup, name: str):
+    for article in soup.select('article.variation-compact'):
+        heading = article.select_one('h5')
+        if heading and name in heading.get_text():
+            return article
+    return None
+
+
+def _row_sales_label(article) -> str:
+    el = article.select_one('.variation-sales-date') if article else None
+    return ' '.join(el.stripped_strings) if el else ''
+
+
+def _row_has_quantity(article, product_id: int, var_id: int) -> bool:
+    if article is None:
+        return False
+    return article.select_one(f'input[name="variation_{product_id}_{var_id}"]') is not None
+
+
+@pytest.mark.django_db
+def test_ticket_page_variation_sales_state_matrix(client, event):
+    """
+    Available from/until → label, colour class, and quantity (Hong Phuc matrix).
+
+    Seen as of "today"; times use the event timezone.
+    """
+    with scope(organizer=event.organizer, event=event):
+        event.tickets_published = True
+        event.sales_channels = ['web', 'bar']
+        event.save(update_fields=['tickets_published', 'sales_channels'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        event.settings.set('timezone', 'Europe/Berlin')
+        tz = ZoneInfo('Europe/Berlin')
+
+        past_until = (now().astimezone(tz) - timedelta(days=7)).replace(
+            hour=23, minute=59, second=0, microsecond=0
+        )
+        future_until_midnight = (now().astimezone(tz) + timedelta(days=40)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        future_from = (now().astimezone(tz) + timedelta(days=50)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        future_until_later = future_from + timedelta(days=12)
+
+        product = Product.objects.create(
+            event=event,
+            name='Phased ticket',
+            default_price=Decimal('10.00'),
+            active=True,
+            start_next_variation_on_sellout=True,
+        )
+        quota = Quota.objects.create(event=event, name='Phased', size=50)
+        quota.products.add(product)
+
+        specs = [
+            ('Row1', None, None),
+            ('Row2', None, future_until_midnight),
+            ('Row3', None, past_until),
+            ('Row4', now() - timedelta(days=2), None),
+            ('Row5', now() - timedelta(days=2), future_until_midnight),
+            ('Row6', now() - timedelta(days=30), past_until),
+            ('Row7', future_from, None),
+            ('Row8', future_from, future_until_later),
+            # Row9: opens early after sold-out previous while from is still future
+            ('Row9prev', None, None),
+            ('Row9', future_from, future_until_midnight),
+        ]
+
+        created = {}
+        for position, (value, avail_from, avail_until) in enumerate(specs):
+            var = ProductVariation.objects.create(
+                product=product,
+                value=value,
+                active=True,
+                position=position,
+                available_from=avail_from,
+                available_until=avail_until,
+            )
+            quota.variations.add(var)
+            created[value] = var
+
+        # Sell out Row9prev so Row9 opens early via start_next_variation_on_sellout
+        quota.variations.remove(created['Row9prev'])
+        q_prev = Quota.objects.create(event=event, name='Row9prev', size=0)
+        q_prev.products.add(product)
+        q_prev.variations.add(created['Row9prev'])
+
+        expected_until = format_variation_sales_date(future_until_midnight, tz, until=True)
+        expected_from = format_variation_sales_date(future_from, tz, until=False)
+        product_id = product.id
+        row_ids = {name: var.id for name, var in created.items()}
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+
+    cases = [
+        ('Row1', '', True, None),
+        ('Row2', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
+        ('Row3', 'Ended', False, 'variation-expired'),
+        ('Row4', '', True, None),
+        ('Row5', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
+        ('Row6', 'Ended', False, 'variation-expired'),
+        ('Row7', f'From {expected_from}', False, 'variation-upcoming'),
+        ('Row8', f'From {expected_from}', False, 'variation-upcoming'),
+        ('Row9', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
+    ]
+    for name, label, has_qty, css in cases:
+        row = _compact_row_by_name(soup, name)
+        assert row is not None, name
+        assert _row_sales_label(row) == label, name
+        assert _row_has_quantity(row, product_id, row_ids[name]) is has_qty, name
+        if css == 'variation-sales-date--active':
+            assert row.select_one('.variation-sales-date--active') is not None, name
+        elif css:
+            assert css in row.get('class', []), name
+        # Upcoming/ended rows must not show the until date for the future window
+        if name == 'Row8':
+            assert 'On sale until' not in _row_sales_label(row)
 
 
 @pytest.mark.django_db

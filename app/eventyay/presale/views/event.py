@@ -68,6 +68,7 @@ from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.helpers.compat import date_fromisocalendar
+from eventyay.helpers.daterange import format_variation_sales_date
 from eventyay.helpers.formats.en.formats import WEEK_FORMAT
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.ical import get_ical
@@ -381,6 +382,7 @@ def get_grouped_products(
                 product.min_per_order = 1
 
             now_dt = now()
+            event_tz = event.timezone
             for var in product.available_variations:
                 var.description = str(var.description)
                 for recv, resp in product_description.send(sender=event, product=product, variation=var):
@@ -426,6 +428,18 @@ def get_grouped_products(
                 ):
                     var.sales_state = 'sold_out'
                     var.order_max = 0
+
+                if var.sales_state == 'active' and var.available_until:
+                    var.sales_date_display = format_variation_sales_date(
+                        var.available_until, event_tz, until=True
+                    )
+                elif var.sales_state == 'upcoming' and var.available_from:
+                    var.sales_date_display = format_variation_sales_date(
+                        var.available_from, event_tz, until=False
+                    )
+                else:
+                    # Expired shows plain "Ended" (no date); sold out has none
+                    var.sales_date_display = None
 
                 original_price = var_price_override.get(var.pk, var.price)
                 if voucher:

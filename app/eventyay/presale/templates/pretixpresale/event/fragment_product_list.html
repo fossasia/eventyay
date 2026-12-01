@@ -110,18 +110,16 @@
                                                 <span>{{ var.value|event_localize }}</span>
                                             {% endif %}
                                         </h5>
-                                        {% if var.sales_state == 'active' and var.available_until %}
+                                        {% if var.sales_state == 'active' and var.sales_date_display %}
                                             <span class="variation-sales-date variation-sales-date--active">
-                                                {% blocktrans trimmed with date=var.available_until|date:"SHORT_DATETIME_FORMAT" %}On sale until {{ date }}{% endblocktrans %}
+                                                {% blocktrans trimmed with date=var.sales_date_display %}On sale until {{ date }}{% endblocktrans %}
                                             </span>
-                                        {% elif var.sales_state == 'upcoming' and var.available_from %}
+                                        {% elif var.sales_state == 'upcoming' and var.sales_date_display %}
                                             <span class="variation-sales-date">
-                                                {% blocktrans trimmed with date=var.available_from|date:"SHORT_DATETIME_FORMAT" %}From {{ date }}{% endblocktrans %}
+                                                {% blocktrans trimmed with date=var.sales_date_display %}From {{ date }}{% endblocktrans %}
                                             </span>
-                                        {% elif var.sales_state == 'expired' and var.available_until %}
-                                            <span class="variation-sales-date">
-                                                {% blocktrans trimmed with date=var.available_until|date:"SHORT_DATETIME_FORMAT" %}Ended {{ date }}{% endblocktrans %}
-                                            </span>
+                                        {% elif var.sales_state == 'expired' %}
+                                            <span class="variation-sales-date">{% trans "Ended" %}</span>
                                         {% endif %}
                                     </div>
                                     {% if var.sales_state != 'expired' and var.sales_state != 'upcoming' and var.description %}
@@ -135,7 +133,7 @@
                                 </div>
                                 <div class="col-md-2 col-xs-6 price">
                                     <span class="variation-price-inline">
-                                    {% if var.original_price %}
+                                    {% if var.original_price and var.order_max > 0 %}
                                         {% if event.settings.display_net_prices %}
                                             <del>{{ var.original_price.net|money:event.currency }}</del>
                                         {% else %}
@@ -165,7 +163,7 @@
                                     {% else %}
                                         {{ var.display_price.gross|money:event.currency }}
                                     {% endif %}
-                                    {% if product.original_price or var.original_price %}
+                                    {% if var.original_price and var.order_max > 0 %}
                                         </ins>
                                     {% endif %}
                                     </span>
