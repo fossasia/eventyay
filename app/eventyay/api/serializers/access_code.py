@@ -10,6 +10,8 @@ from eventyay.base.models.type import SubmissionType
 
 @register_serializer(versions=CURRENT_VERSIONS)
 class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
+    # API docs (talk-schema.yml / talk-changelog.rst) for tracks/submission_types
+    # will be updated in a follow-up.
     tracks = serializers.PrimaryKeyRelatedField(
         many=True, queryset=Track.objects.none(), required=False
     )

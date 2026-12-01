@@ -5955,19 +5955,17 @@ components:
           title: Access code
           pattern: ^[a-zA-Z0-9]+$
           maxLength: 255
-        tracks:
-          type: array
-          items:
-            type: integer
-          description: Restrict the access code to one or more tracks. Empty means
-            all tracks.
-        submission_types:
-          type: array
-          items:
-            type: integer
-          title: Session types
-          description: Restrict the access code to one or more session types. Empty
-            means all session types.
+        track:
+          type: integer
+          nullable: true
+          description: You can restrict the access code to a single track, or leave
+            it open for all tracks.
+        submission_type:
+          type: integer
+          nullable: true
+          title: Session Type
+          description: You can restrict the access code to a single session type,
+            or leave it open for all session types.
         valid_until:
           type: string
           format: date-time
@@ -6002,19 +6000,17 @@ components:
           title: Access code
           pattern: ^[a-zA-Z0-9]+$
           maxLength: 255
-        tracks:
-          type: array
-          items:
-            type: integer
-          description: Restrict the access code to one or more tracks. Empty means
-            all tracks.
-        submission_types:
-          type: array
-          items:
-            type: integer
-          title: Session types
-          description: Restrict the access code to one or more session types. Empty
-            means all session types.
+        track:
+          type: integer
+          nullable: true
+          description: You can restrict the access code to a single track, or leave
+            it open for all tracks.
+        submission_type:
+          type: integer
+          nullable: true
+          title: Session Type
+          description: You can restrict the access code to a single session type,
+            or leave it open for all session types.
         valid_until:
           type: string
           format: date-time
