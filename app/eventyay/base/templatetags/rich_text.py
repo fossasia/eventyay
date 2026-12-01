@@ -275,7 +275,7 @@ def expand_email_preview_placeholders(
         return expand_email_variable_chips(expanded, dict(context_dict))
 
 
-def compile_email_body(source: str) -> str:
+def compile_email_body(source: str, *, preserve_legacy_structure: bool = False) -> str:
     """Render an email body fragment as HTML.
 
     Plain-text and legacy Markdown bodies are compiled with
@@ -286,7 +286,7 @@ def compile_email_body(source: str) -> str:
         return source
     source = str(source)
     if is_tiptap_email_html(source):
-        return linkify_email_html(sanitize_email_html(source))
+        return linkify_email_html(sanitize_email_html(source, preserve_legacy_structure=preserve_legacy_structure))
     return markdown_compile_email(source)
 
 

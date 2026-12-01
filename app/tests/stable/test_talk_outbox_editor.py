@@ -65,12 +65,44 @@ def test_outbox_saves_legacy_text_with_line_breaks(client, outbox_mail):
         outbox_mail.save(update_fields=['text'])
 
     editor = editor_field(client.get(outbox_mail.urls.edit, secure=True))
-    save_outbox_mail(client, outbox_mail, editor.text)
+    save_outbox_mail(client, outbox_mail, editor.text.replace('Hello, Alice!', 'Welcome, Alice!'))
 
     saved = BeautifulSoup(editor_field(client.get(outbox_mail.urls.edit, secure=True)).text, 'html.parser')
-    assert list(saved.stripped_strings) == ['Hello, Alice!', '2 < 3 & 4', 'See you soon.']
+    assert list(saved.stripped_strings) == ['Welcome, Alice!', '2 < 3 & 4', 'See you soon.']
     assert len(saved.find_all('p')) == 2
     assert saved.p.br is not None
+
+
+def test_outbox_leaves_unedited_legacy_body_in_its_original_format(client, outbox_mail):
+    legacy_body = 'Hello, Alice!\nSee you soon.'
+    with scope(event=outbox_mail.event):
+        outbox_mail.text = legacy_body
+        outbox_mail.save(update_fields=['text'])
+
+    editor = editor_field(client.get(outbox_mail.urls.edit, secure=True))
+    save_outbox_mail(client, outbox_mail, editor.text.replace('\n', '\r\n'))
+
+    assert outbox_mail.text == legacy_body
+
+
+@pytest.mark.parametrize(('tag', 'structure'), [
+    ('table', '<table><tr><td>09:00</td></tr></table>'),
+    ('pre', '<pre>  09:00\n  10:00</pre>'),
+])
+def test_outbox_preserves_unsupported_email_structure(client, outbox_mail, tag, structure):
+    body = f'<p>Hello, Alice!</p>\n{structure}'
+    with scope(event=outbox_mail.event):
+        outbox_mail.text = body
+        outbox_mail.save(update_fields=['text'])
+
+    editor = editor_field(client.get(outbox_mail.urls.edit, secure=True))
+    assert not editor.has_attr('data-tiptap-profile')
+    assert editor.text == body
+    updated_body = body.replace('Hello, Alice!', 'Welcome, Alice!')
+    save_outbox_mail(client, outbox_mail, updated_body)
+
+    assert outbox_mail.text == updated_body
+    assert BeautifulSoup(outbox_mail.make_html(), 'html.parser').find(tag)
 
 
 def test_outbox_save_and_send_delivers_both_email_parts(client, outbox_mail, mailoutbox, mocker):
@@ -88,3 +120,11 @@ def test_outbox_save_and_send_delivers_both_email_parts(client, outbox_mail, mai
     html = next(part.content for part in email.alternatives if part.mimetype == 'text/html')
     assert '<strong>Welcome</strong>' in html
     assert BeautifulSoup(html, 'html.parser').select_one('[data-variable="name"]').text == 'Alice'
+
+
+def test_outbox_converts_inline_html_from_source_mode_to_plain_text(client, outbox_mail):
+    save_outbox_mail(client, outbox_mail, '<strong>Welcome</strong>')
+
+    assert outbox_mail.text == '<p><strong>Welcome</strong></p>'
+    assert '<strong>' not in outbox_mail.make_text()
+    assert 'Welcome' in outbox_mail.make_text()

@@ -2,6 +2,7 @@ import functools
 import logging
 from collections import defaultdict
 from copy import deepcopy
+from importlib import import_module
 
 import rules
 from django.conf import settings
@@ -14,7 +15,6 @@ from django.utils.translation import override, pgettext_lazy
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
-from eventyay.base.templatetags.rich_text import compile_email_body, email_html_to_plain_text, is_tiptap_email_html
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import get_reply_to_address
 from eventyay.common.urls import EventUrls
@@ -444,6 +444,8 @@ class QueuedMail(PretalxModel):
         return f'OutboxMail(to={self.to}, subject={self.subject}, sent={sent})'
 
     def make_html(self):
+        rich_text = import_module('eventyay.base.templatetags.rich_text')
+
         event = getattr(self, 'event', None)
         sig = None
         if event:
@@ -453,7 +455,7 @@ class QueuedMail(PretalxModel):
             )
             if sig and sig.strip().startswith('-- '):
                 sig = sig.strip()[3:].strip()
-        body_md = compile_email_body(self.text)
+        body_md = rich_text.compile_email_body(self.text, preserve_legacy_structure=True)
         testmode_banner = None
         if event:
             if event.private_testmode_talks_enabled:
@@ -482,6 +484,8 @@ class QueuedMail(PretalxModel):
         return get_template('mail/mailwrapper.html').render(html_context)
 
     def make_text(self):
+        rich_text = import_module('eventyay.base.templatetags.rich_text')
+
         event = getattr(self, 'event', None)
         sig = None
         if event:
@@ -490,8 +494,8 @@ class QueuedMail(PretalxModel):
                 or event.mail_settings.get('signature', '')
             ) or None
         text = self.text
-        if is_tiptap_email_html(text):
-            text = email_html_to_plain_text(text)
+        if rich_text.is_tiptap_email_html(text):
+            text = rich_text.email_html_to_plain_text(text)
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:
