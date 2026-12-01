@@ -481,6 +481,13 @@ const pendingStretchRooms = reactive(new Map<string, symbol>())
 const pendingStretchRoomIds = computed<string[]>(() => Array.from(pendingStretchRooms.keys()))
 const talkSaveGeneration = new Map<string, number>()
 const committedTalkSnapshots = new Map<string, Partial<Talk>>()
+const pendingRollbackRecoveries = new Map<string, {
+  talk: Talk
+  rollbackPayload: Talk
+  prev: Partial<Talk>
+  applied: Partial<Talk>
+  context: string
+}>()
 let activeGroupedSaves = 0
 let tempBreakCounter = 0
 
@@ -508,6 +515,11 @@ function beginOptimisticTalkSave(talk: Talk): { gen: number; prev: Partial<Talk>
     gen: nextTalkSaveGeneration(key),
     prev: committedTalkSnapshots.get(key)!,
   }
+}
+
+function getRoomLabel(room: Room | number | string | null | undefined, fallback: number | string): string {
+  const roomObj = room != null ? roomsLookup.value[lookupKey(room)] : undefined
+  return (roomObj ? getLocalizedString(roomObj.name) : '') || String(room ?? fallback)
 }
 
 function getRoomId(room: Room | number | string | null | undefined): string | null {
@@ -592,8 +604,7 @@ async function deleteBreakSlotsByIds(ids: (number | string)[]): Promise<{
               schedule.value.talks = [...schedule.value.talks, removed]
             }
           }
-          const roomObj = removed.room != null ? roomsLookup.value[lookupKey(removed.room)] : undefined
-          failedRooms.push(roomObj ? getLocalizedString(roomObj.name) : String(removed.room ?? strId))
+          failedRooms.push(getRoomLabel(removed.room, strId))
         }
       } finally {
         pendingBreakDeletions.delete(strId)
@@ -1280,12 +1291,67 @@ watch(currentDay, (newDay) => {
   })
 })
 
+interface GroupedSaveEntry {
+  talk: Talk
+  payload?: Talk
+  gen: number
+  prev: Partial<Talk>
+  context: string
+}
+
+interface GroupedSaveResult {
+  hadFailure: boolean
+  rollbackFailedIds: (number | string)[]
+  rollbackFailedRooms: string[]
+}
+
+function formatGroupedSaveError(
+  fallbackMessage: string,
+  failureReason: string,
+  result: GroupedSaveResult,
+): string {
+  if (!result.rollbackFailedIds.length) return fallbackMessage
+  const rooms = result.rollbackFailedRooms.length
+    ? result.rollbackFailedRooms.join(', ')
+    : result.rollbackFailedIds.map(String).join(', ')
+  return $t('{{reason}} Rollback failed; changes remain in: {{rooms}}.', {
+    reason: failureReason,
+    rooms,
+  })
+}
+
+async function reconcileScheduleFromServer(): Promise<void> {
+  try {
+    const freshSched = await fetchSchedule()
+    if (!schedule.value) {
+      schedule.value = freshSched
+      return
+    }
+    const pendingOptimistic = schedule.value.talks.filter((s) => String(s.id).startsWith('temp-'))
+    const filteredTalks = freshSched.talks.filter((t) => {
+      const idStr = String(t.id)
+      return !pendingBreakDeletions.has(idStr) && !deletedBreakIds.has(idStr)
+    })
+    for (const opt of pendingOptimistic) {
+      if (!filteredTalks.some((t) => String(t.id) === String(opt.id))) {
+        filteredTalks.push(opt)
+      }
+    }
+    freshSched.talks = filteredTalks
+    schedule.value = freshSched
+    since.value = freshSched.now || schedule.value.now
+  } catch (error) {
+    console.error('Failed to reconcile schedule with server', error)
+  }
+}
+
 async function saveTalk(session: Talk, expectedGen?: number): Promise<void> {
   const idKey = String(session.id)
   const gen = expectedGen ?? nextTalkSaveGeneration(idKey)
   const response: any = await api.saveTalk(session as any)
   if (talkSaveGeneration.get(idKey) !== gen) return
   committedTalkSnapshots.delete(idKey)
+  pendingRollbackRecoveries.delete(idKey)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
       writeWarning(session.code, response.warnings)
@@ -1305,30 +1371,51 @@ async function saveTalk(session: Talk, expectedGen?: number): Promise<void> {
 
 async function rollbackGroupedSaves(
   results: PromiseSettledResult<unknown>[],
-  entries: {
-    talk: Talk
-    gen: number
-    prev: Partial<Talk>
-    context: string
-  }[],
-): Promise<boolean> {
+  entries: GroupedSaveEntry[],
+): Promise<GroupedSaveResult> {
   const rejections = results
     .map((result, idx) => (result.status === 'rejected' ? { entry: entries[idx], reason: result.reason } : null))
-    .filter((item): item is { entry: (typeof entries)[number]; reason: unknown } => item !== null)
-  if (!rejections.length) return false
+    .filter((item): item is { entry: GroupedSaveEntry; reason: unknown } => item !== null)
+  if (!rejections.length) {
+    return { hadFailure: false, rollbackFailedIds: [], rollbackFailedRooms: [] }
+  }
 
   for (const { entry, reason } of rejections) {
     console.error(`Failed to ${entry.context}`, { sessionId: entry.talk.id, error: reason })
   }
 
-  const serverRollbacks: Promise<void>[] = []
+  const serverRollbacks: {
+    entry: GroupedSaveEntry
+    applied: Partial<Talk>
+    rollbackPayload: Talk
+    rollbackGen: number
+    promise: Promise<void>
+  }[] = []
   for (let i = 0; i < entries.length; i++) {
-    const { talk, gen, prev } = entries[i]
+    const entry = entries[i]
+    const { talk, payload, gen, prev } = entry
     const idKey = String(talk.id)
     if (talkSaveGeneration.get(idKey) !== gen) continue
+    const applied: Partial<Talk> = {
+      start: talk.start ?? payload?.start,
+      end: talk.end ?? payload?.end,
+      room: talk.room ?? payload?.room,
+      duration: payload?.duration ?? talk.duration,
+      title: payload?.title ?? talk.title,
+      roles: (payload?.roles ?? talk.roles)?.map((r) => ({ ...r })),
+      updated: talk.updated,
+    }
     Object.assign(talk, prev)
     if (results[i].status === 'fulfilled') {
-      serverRollbacks.push(saveTalk({ ...talk }, nextTalkSaveGeneration(talk.id)))
+      const rollbackPayload = { ...talk }
+      const rollbackGen = nextTalkSaveGeneration(talk.id)
+      serverRollbacks.push({
+        entry,
+        applied,
+        rollbackPayload,
+        rollbackGen,
+        promise: saveTalk(rollbackPayload, rollbackGen),
+      })
     } else {
       committedTalkSnapshots.delete(idKey)
     }
@@ -1336,26 +1423,76 @@ async function rollbackGroupedSaves(
   if (schedule.value) {
     schedule.value.talks = [...schedule.value.talks]
   }
+
+  const rollbackFailedIds: (number | string)[] = []
+  const rollbackFailedRooms: string[] = []
   if (serverRollbacks.length) {
-    const rollbackResults = await Promise.allSettled(serverRollbacks)
-    rollbackResults.forEach((res) => {
-      if (res.status === 'rejected') {
-        console.error('Failed to roll back grouped save', res.reason)
+    const rollbackResults = await Promise.allSettled(serverRollbacks.map((r) => r.promise))
+    const failedRollbacks = serverRollbacks
+      .map((item, idx) => ({ item, res: rollbackResults[idx] }))
+      .filter(({ res }) => res.status === 'rejected')
+
+    if (failedRollbacks.length) {
+      const recoveryAttempts: {
+        item: (typeof serverRollbacks)[number]
+        recoveryGen: number
+        promise: Promise<void>
+      }[] = []
+
+      for (const { item, res } of failedRollbacks) {
+        const reason = res.status === 'rejected' ? res.reason : undefined
+        console.error('Failed to roll back grouped save', { sessionId: item.entry.talk.id, error: reason })
+        const idKey = String(item.entry.talk.id)
+        if (talkSaveGeneration.get(idKey) !== item.rollbackGen) continue
+        pendingRollbackRecoveries.set(idKey, {
+          talk: item.entry.talk,
+          rollbackPayload: item.rollbackPayload,
+          prev: item.entry.prev,
+          applied: item.applied,
+          context: item.entry.context,
+        })
+        const recoveryGen = nextTalkSaveGeneration(item.entry.talk.id)
+        recoveryAttempts.push({
+          item,
+          recoveryGen,
+          promise: saveTalk({ ...item.rollbackPayload }, recoveryGen),
+        })
       }
-    })
+
+      if (recoveryAttempts.length) {
+        const recoveryResults = await Promise.allSettled(recoveryAttempts.map((a) => a.promise))
+        const changedRooms = new Set<string>()
+        for (let i = 0; i < recoveryAttempts.length; i++) {
+          const { item, recoveryGen } = recoveryAttempts[i]
+          const idKey = String(item.entry.talk.id)
+          if (talkSaveGeneration.get(idKey) !== recoveryGen) continue
+          if (recoveryResults[i].status === 'fulfilled') {
+            Object.assign(item.entry.talk, item.entry.prev, { updated: item.entry.talk.updated })
+            pendingRollbackRecoveries.delete(idKey)
+          } else {
+            Object.assign(item.entry.talk, item.applied)
+            committedTalkSnapshots.delete(idKey)
+            rollbackFailedIds.push(item.entry.talk.id)
+            changedRooms.add(
+              getRoomLabel(item.applied.room ?? item.entry.prev.room ?? item.entry.talk.room, item.entry.talk.id)
+            )
+          }
+        }
+        rollbackFailedRooms.push(...changedRooms)
+
+        if (schedule.value) {
+          schedule.value.talks = [...schedule.value.talks]
+        }
+        if (rollbackFailedIds.length > 0) {
+          await reconcileScheduleFromServer()
+        }
+      }
+    }
   }
-  return true
+  return { hadFailure: true, rollbackFailedIds, rollbackFailedRooms }
 }
 
-async function runGroupedTalkSaves<
-  T extends {
-    talk: Talk
-    payload?: Talk
-    gen: number
-    prev: Partial<Talk>
-    context: string
-  }
->(entries: T[]): Promise<boolean> {
+async function runGroupedTalkSaves<T extends GroupedSaveEntry>(entries: T[]): Promise<GroupedSaveResult> {
   const isGrouped = entries.length > 1
   if (isGrouped) activeGroupedSaves += 1
   try {
@@ -1422,9 +1559,15 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
   }
   if (!moves.length) return
 
-  const hadFailure = await runGroupedTalkSaves(moves)
-  if (hadFailure) {
-    showScheduleActionError($t('Failed to reschedule session. Please try again.'))
+  const saveResult = await runGroupedTalkSaves(moves)
+  if (saveResult.hadFailure) {
+    showScheduleActionError(
+      formatGroupedSaveError(
+        $t('Failed to reschedule session. Please try again.'),
+        $t('Failed to reschedule session.'),
+        saveResult,
+      )
+    )
     return
   }
   const primary = moves[0].talk
@@ -1709,9 +1852,13 @@ async function editorSave(): Promise<void> {
   })
 
   try {
-    const hadFailure = await runGroupedTalkSaves(entries)
-    if (hadFailure) {
-      editorSessionError.value = $t('Failed to save. Please try again.')
+    const saveResult = await runGroupedTalkSaves(entries)
+    if (saveResult.hadFailure) {
+      editorSessionError.value = formatGroupedSaveError(
+        $t('Failed to save. Please try again.'),
+        $t('Failed to save.'),
+        saveResult,
+      )
       return
     }
 
@@ -2013,8 +2160,15 @@ async function onStretchBreakDurationDrop(payload: {
         duration: payload.duration,
       },
     }))
-    if (await runGroupedTalkSaves(entries)) {
-      showScheduleActionError($t('Failed to save. Please try again.'))
+    const saveResult = await runGroupedTalkSaves(entries)
+    if (saveResult.hadFailure) {
+      showScheduleActionError(
+        formatGroupedSaveError(
+          $t('Failed to save. Please try again.'),
+          $t('Failed to save.'),
+          saveResult,
+        )
+      )
     }
   } finally {
     for (const roomId of uniqueRoomIds) {
@@ -2387,6 +2541,7 @@ async function pollUpdates() {
         if (!committedUpdated || moment(talk.updated).isAfter(moment(committedUpdated))) {
           Object.assign(oldTalk, talk)
           committedTalkSnapshots.delete(talkIdStr)
+          pendingRollbackRecoveries.delete(talkIdStr)
           nextTalkSaveGeneration(talk.id)
           hasUpdates = true
         }
