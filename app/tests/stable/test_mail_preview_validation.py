@@ -184,3 +184,74 @@ def test_sent_legacy_talk_email_displays_line_breaks(preview_client, event):
     assert response.status_code == 200
     assert b'Hello, speaker!<br>\nSee you tomorrow.' in response.content
     assert b'data-tiptap-profile="email"' not in response.content
+
+
+@pytest.mark.django_db
+def test_talk_outbox_editor_keeps_line_breaks_with_literal_data_variable(preview_client, event):
+    """Do not treat literal data-variable= plain text as Tiptap HTML."""
+    original = 'Set data-variable="name".\nThen restart.'
+    with scope(event=event):
+        queued = event.queued_mails.create(
+            to='recipient@example.test',
+            subject='Literal attribute text',
+            text=original,
+            locale='en',
+        )
+        edit_url = queued.urls.edit
+
+    response = preview_client.get(edit_url, secure=True)
+    assert response.status_code == 200
+    editor_html = response.context['form']['text'].value()
+    assert 'Set data-variable="name".<br>\nThen restart.' in editor_html
+
+    response = preview_client.post(
+        edit_url,
+        {
+            'to': queued.to,
+            'subject': queued.subject,
+            'text': editor_html.replace('restart', 'continue'),
+            'form': 'save',
+        },
+        secure=True,
+    )
+    assert response.status_code == 302
+    with scope(event=event):
+        queued.refresh_from_db()
+        assert [line.rstrip() for line in queued.make_text().splitlines()] == [
+            'Set data-variable="name".',
+            'Then continue.',
+        ]
+
+
+@pytest.mark.django_db
+def test_talk_outbox_editor_unchanged_legacy_link_not_logged_or_rewritten(preview_client, event):
+    """Preserve untouched legacy links without rewriting or logging an edit."""
+    original = 'See https://example.com'
+    with scope(event=event):
+        queued = event.queued_mails.create(
+            to='recipient@example.test',
+            subject='Legacy link',
+            text=original,
+            locale='en',
+        )
+        edit_url = queued.urls.edit
+
+    response = preview_client.get(edit_url, secure=True)
+    assert response.status_code == 200
+    editor_html = response.context['form']['text'].value()
+
+    response = preview_client.post(
+        edit_url,
+        {
+            'to': queued.to,
+            'subject': queued.subject,
+            'text': editor_html,
+            'form': 'save',
+        },
+        secure=True,
+    )
+    assert response.status_code == 302
+    with scope(event=event):
+        queued.refresh_from_db()
+        assert queued.text == original
+        assert not queued.logged_actions().filter(action_type='eventyay.mail.update').exists()

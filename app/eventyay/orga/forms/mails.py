@@ -17,7 +17,7 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
 from eventyay.base.models.submission import Submission, SubmissionStates
-from eventyay.base.templatetags.rich_text import email_body_to_editor_html
+from eventyay.base.templatetags.rich_text import email_body_to_editor_html, sanitize_email_html
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
 from eventyay.common.forms.mixins import I18nHelpText, ReadOnlyFlag, ScheduledAtValidationMixin
@@ -202,8 +202,11 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.original_text = self.initial.get('text') or ''
         if not self.read_only:
-            self.initial['text'] = email_body_to_editor_html(self.original_text)
-            self.editor_document = BeautifulSoup(self.initial['text'], 'html.parser')
+            editor_html = email_body_to_editor_html(self.original_text)
+            if editor_html:
+                editor_html = sanitize_email_html(editor_html)
+            self.initial['text'] = editor_html
+            self.editor_document = BeautifulSoup(editor_html, 'html.parser')
             self.resolved_chips = {
                 chip['data-variable']: chip
                 for chip in self.editor_document.select('span[data-variable]')

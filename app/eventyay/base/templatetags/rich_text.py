@@ -170,6 +170,10 @@ _TIPTAP_BLOCK_START_RE = re.compile(
     r'^\s*<(p|ul|ol|blockquote|h[1-6])(\s|>)',
     re.IGNORECASE | re.DOTALL,
 )
+_TIPTAP_PLACEHOLDER_CHIP_RE = re.compile(
+    r'<[a-z]+\b[^>]*\bdata-variable\s*=',
+    re.IGNORECASE,
+)
 
 
 def is_tiptap_email_html(source: str) -> bool:
@@ -183,7 +187,7 @@ def is_tiptap_email_html(source: str) -> bool:
     if not source:
         return False
     source = str(source)
-    if 'data-variable=' in source:
+    if _TIPTAP_PLACEHOLDER_CHIP_RE.search(source):
         return True
     return bool(_TIPTAP_BLOCK_START_RE.match(source))
 
