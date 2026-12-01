@@ -5,6 +5,8 @@ import os
 import re
 from datetime import datetime, time, timedelta
 from decimal import Decimal, DecimalException
+from functools import partial
+from typing import TypedDict
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
@@ -54,9 +56,8 @@ from i18nfield.strings import LazyI18nString
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.decimal import round_decimal
 from eventyay.base.email import get_email_context
-from eventyay.base.exporter import BaseExporter
+from eventyay.base.exporter import EXPORTER_CATEGORIES, BaseExporter
 from eventyay.base.i18n import language
-from eventyay.base.services.anonymize import anonymize_order, is_order_event_ended
 from eventyay.base.models import (
     CachedCombinedTicket,
     CachedFile,
@@ -84,6 +85,12 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import PaymentException
 from eventyay.base.secrets import assign_ticket_secret
 from eventyay.base.services import tickets
+from eventyay.base.services.anonymize import (
+    ANONYMIZED_ORDER_EDIT_ERROR,
+    anonymize_order,
+    is_order_event_ended,
+    lock_order_for_identity_edit,
+)
 from eventyay.base.services.cancelevent import cancel_event
 from eventyay.base.services.export import export
 from eventyay.base.services.invoices import (
@@ -696,10 +703,18 @@ class OrderDownload(AsyncAction, OrderView):
 class OrderComment(OrderView):
     permission = 'can_change_orders'
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
         form = CommentForm(self.request.POST)
         if form.is_valid():
-            if form.cleaned_data.get('comment') != self.order.comment:
+            self.order = lock_order_for_identity_edit(self.order)
+            update_fields = ['checkin_attention']
+            comment = form.cleaned_data.get('comment')
+            if self.order.is_anonymized and comment and comment != self.order.comment:
+                messages.error(self.request, ANONYMIZED_ORDER_EDIT_ERROR)
+                return redirect(self.get_order_url())
+            if not self.order.is_anonymized and comment != self.order.comment:
+                update_fields.append('comment')
                 self.order.comment = form.cleaned_data.get('comment')
                 self.order.log_action(
                     'eventyay.event.order.comment',
@@ -714,7 +729,7 @@ class OrderComment(OrderView):
                     user=self.request.user,
                     data={'new_value': form.cleaned_data.get('checkin_attention')},
                 )
-            self.order.save(update_fields=['checkin_attention', 'comment'])
+            self.order.save(update_fields=update_fields)
             messages.success(self.request, _('The comment has been updated.'))
         else:
             messages.error(self.request, _('Could not update the comment.'))
@@ -1702,7 +1717,13 @@ class OrderInvoiceCreate(OrderView):
 class OrderCheckVATID(OrderView):
     permission = 'can_change_orders'
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
+        self.order = lock_order_for_identity_edit(self.order)
+        if self.order.is_anonymized:
+            messages.error(self.request, ANONYMIZED_ORDER_EDIT_ERROR)
+            return redirect(self.get_order_url())
+
         try:
             ia = self.order.invoice_address
         except InvoiceAddress.DoesNotExist:
@@ -2290,7 +2311,13 @@ class OrderModifyInformation(OrderQuestionsViewMixin, OrderView):
             data=self.request.POST if self.request.method == 'POST' else None,
         )
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
+        self.order = lock_order_for_identity_edit(self.order)
+        if self.order.is_anonymized:
+            messages.error(self.request, ANONYMIZED_ORDER_EDIT_ERROR)
+            return redirect(self.get_order_url())
+
         failed = not self.save() or not self.invoice_form.is_valid() or not self.other_form.is_valid()
         notify = self.other_form.cleaned_data['notify'] if self.other_form.is_valid() else True
         if failed:
@@ -2333,7 +2360,12 @@ class OrderModifyInformation(OrderQuestionsViewMixin, OrderView):
             )
             messages.success(self.request, _(success_message))
 
-        tickets.invalidate_cache.apply_async(kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+        transaction.on_commit(
+            partial(
+                tickets.invalidate_cache.apply_async,
+                kwargs={'event': self.request.event.pk, 'order': self.order.pk},
+            )
+        )
         from eventyay.plugins.badges.utils import invalidate_badge_cache_for_order
 
         invalidate_badge_cache_for_order(self.order)
@@ -2358,7 +2390,13 @@ class OrderContactChange(OrderView):
             data=self.request.POST if self.request.method == 'POST' else None,
         )
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
+        self.order = lock_order_for_identity_edit(self.order)
+        if self.order.is_anonymized:
+            messages.error(self.request, ANONYMIZED_ORDER_EDIT_ERROR)
+            return redirect(self.get_order_url())
+
         old_email = self.order.email
         old_phone = self.order.phone
         changed = False
@@ -2396,7 +2434,12 @@ class OrderContactChange(OrderView):
                         force_invalidate=True,
                         save=True,
                     )
-                tickets.invalidate_cache.apply_async(kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+                transaction.on_commit(
+                    partial(
+                        tickets.invalidate_cache.apply_async,
+                        kwargs={'event': self.request.event.pk, 'order': self.order.pk},
+                    )
+                )
                 self.order.log_action('eventyay.event.order.secret.changed', user=self.request.user)
 
             self.form.save()
@@ -2436,7 +2479,7 @@ class OrderLocaleChange(OrderView):
                 user=self.request.user,
             )
 
-            self.form.save()
+            self.form.save(commit=False).save(update_fields=['locale'])
             tickets.invalidate_cache.apply_async(kwargs={'event': self.request.event.pk, 'order': self.order.pk})
             messages.success(self.request, _('The order has been changed.'))
             return redirect(self.get_order_url())
@@ -2742,6 +2785,57 @@ def get_banktransfer_import_context(request):
     return {}
 
 
+# The order of the exporters inside their group on the export page. Exporters that are not listed
+# here, e.g. from plugins, follow in alphabetical order.
+EXPORTER_ORDER = (
+    'orderpositionlist',
+    'orderlist',
+    'mailaddrs',
+    'answerfiles',
+    'json',
+    'paymentlist',
+    'invoices',
+    'invoicedata',
+    'ordertaxeslist',
+    'ordertaxes',
+    'pdfreport',
+    'giftcardredemptionlist',
+    'checkinlist',
+    'checkinlistpdf',
+    'checkinlog',
+    'badges',
+    'pdfoutput_all_tickets',
+    'voucherattendees',
+    'waitinglist',
+    'quotalist',
+)
+
+
+class ExporterGroup(TypedDict):
+    category: str
+    label: str
+    exporters: list[BaseExporter]
+
+
+def group_exporters(exporters: list[BaseExporter]) -> tuple[list[ExporterGroup], list[BaseExporter]]:
+    """
+    Sort the exporters into the groups of the export page. Returns the groups in the order of
+    ``EXPORTER_CATEGORIES`` and the exporters without a known category, shown as "Advanced / integrations".
+    """
+
+    def sort_key(exporter):
+        if exporter.identifier in EXPORTER_ORDER:
+            return EXPORTER_ORDER.index(exporter.identifier), ''
+        return len(EXPORTER_ORDER), str(exporter.verbose_name)
+
+    groups = [ExporterGroup(category=key, label=label, exporters=[]) for key, label in EXPORTER_CATEGORIES]
+    exporters_by_category = {group['category']: group['exporters'] for group in groups}
+    advanced = []
+    for exporter in sorted(exporters, key=sort_key):
+        exporters_by_category.get(exporter.category, advanced).append(exporter)
+    return groups, advanced
+
+
 class ExportMixin:
     @cached_property
     def exporters(self) -> list[BaseExporter]:
@@ -2778,7 +2872,14 @@ class ExportMixin:
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['exporters'] = self.exporters
+        ctx['exporter_groups'], ctx['advanced_exporters'] = group_exporters(self.exporters)
         ctx.update(get_banktransfer_import_context(self.request))
+        # The bank transfer refunds export is a link to another page, so it is hidden when one export is shown.
+        ctx['show_banktransfer_refunds'] = (
+            ctx.get('banktransfer_active', False)
+            and 'identifier' not in self.request.GET
+            and 'exporter' not in self.request.POST
+        )
 
         can_view_orders = 'can_view_orders' in self.request.eventpermset
         can_change_orders = 'can_change_orders' in self.request.eventpermset
@@ -2872,6 +2973,11 @@ class ExportDoView(EventPermissionRequiredMixin, ExportMixin, AsyncAction, Templ
             self.exporter.identifier,
             self.exporter.form.cleaned_data,
         )
+
+
+class InvoiceDownloadsView(EventPermissionRequiredMixin, TemplateView):
+    permission = 'can_view_orders'
+    template_name = 'pretixcontrol/orders/invoice_downloads.html'
 
 
 class ExportView(EventPermissionRequiredMixin, ExportMixin, TemplateView):
