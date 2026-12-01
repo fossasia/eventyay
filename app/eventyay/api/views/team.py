@@ -13,7 +13,12 @@ from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
-from eventyay.api.auth.team_members import ensure_can_manage_team, ensure_can_manage_team_members
+from eventyay.api.auth.team_members import (
+    ensure_can_invite_to_team,
+    ensure_can_manage_team,
+    ensure_can_manage_team_members,
+    ensure_can_remove_team_member,
+)
 from eventyay.api.documentation import build_expand_docs, build_search_docs
 from eventyay.api.mixins import PretalxViewSetMixin
 from eventyay.api.serializers.team import TeamInviteSerializer, TeamSerializer
@@ -81,6 +86,8 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     def perform_update(self, serializer):
         try:
             with transaction.atomic():
+                locked_team = Team.objects.select_for_update().get(pk=serializer.instance.pk)
+                ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
                 super().perform_update(serializer)
                 check_access_permissions(self.request.organizer)
         except TeamPermissionError as e:
@@ -108,6 +115,7 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         input_serializer = TeamInviteCreateSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         email = input_serializer.validated_data['email']
+        ensure_can_invite_to_team(request, team, email)
 
         with transaction.atomic():
             try:
@@ -166,6 +174,8 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
 
         if not team.members.filter(pk=user_to_remove.pk).exists():
             raise exceptions.ValidationError('This user is not a member of this team.')
+
+        ensure_can_remove_team_member(request, team, user_to_remove)
 
         try:
             with transaction.atomic():

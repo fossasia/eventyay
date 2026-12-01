@@ -89,6 +89,7 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
         teams = list(self.get_event_teams())
         for team in teams:
             team.token_form = TokenForm(prefix=f'token-{team.pk}')
+            team.can_manage_tokens = self._may_manage_team_tokens(team)
             # Tokens inherit the team's permissions; surface the effective set.
             # permission_set() is a method; permission_set_display incorrectly
             # treats it as a property in some code paths, so build labels here.
@@ -144,6 +145,18 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
             return None
         return self.get_event_teams().filter(pk=team_id).first()
 
+    def _may_manage_team_tokens(self, team: Team) -> bool:
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return can_manage_team_members(
+            team, user=self.request.user, session_key=session_key
+        ) and actor_can_manage_team(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
+
     def _may_change_tokens(self, request, team: Team) -> bool:
         session = getattr(request, 'session', None)
         session_key = session.session_key if session is not None else None
@@ -161,20 +174,30 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
         return True
 
     def _create_token(self, request):
-        team = self._get_team(request)
-        if not team:
+        try:
+            team_id = int(request.POST.get('team_id', ''))
+        except (TypeError, ValueError):
             messages.error(request, _('Invalid team selected.'))
             return redirect(self.get_success_url())
 
-        if not self._may_change_tokens(request, team):
-            return redirect(self.get_success_url() + '#tokens')
-
-        form = TokenForm(data=request.POST, prefix=f'token-{team.pk}')
-        if not form.is_valid() or not form.cleaned_data.get('name'):
-            messages.error(request, _('Please provide a token name.'))
-            return redirect(self.get_success_url() + '#tokens')
-
+        form = TokenForm(data=request.POST, prefix=f'token-{team_id}')
         with transaction.atomic():
+            team = (
+                Team.objects.select_for_update()
+                .filter(pk=team_id, organizer=request.event.organizer)
+                .first()
+            )
+            if not team or not team.permission_for_event(request.event):
+                messages.error(request, _('Invalid team selected.'))
+                return redirect(self.get_success_url())
+
+            if not self._may_change_tokens(request, team):
+                return redirect(self.get_success_url() + '#tokens')
+
+            if not form.is_valid() or not form.cleaned_data.get('name'):
+                messages.error(request, _('Please provide a token name.'))
+                return redirect(self.get_success_url() + '#tokens')
+
             token = team.tokens.create(name=form.cleaned_data['name'])
             team.log_action(
                 'eventyay.team.token.created',

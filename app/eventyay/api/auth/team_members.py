@@ -13,12 +13,16 @@ from eventyay.base.services.organizer_creation import (
 )
 from eventyay.base.services.team_permissions import (
     SPEAKER_PRIVACY_DENIED,
+    SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_GRANT_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
     actor_belongs_to_team,
     actor_bypasses_team_permission_ceiling,
+    actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_remove_team_member,
+    actor_required_speaker_privacy,
     canonical_permission_name,
     get_actor_permission_ceiling,
     resolve_actor_from_request,
@@ -59,6 +63,31 @@ def ensure_core_team_keeps_a_member(team: Team, user: User) -> None:
         raise exceptions.ValidationError(str(CORE_TEAM_LAST_MEMBER))
 
 
+def ensure_can_remove_team_member(request: Request, team: Team, target_user: User) -> None:
+    user, session_key, token = resolve_actor_from_request(request)
+    if not actor_can_remove_team_member(
+        team.organizer,
+        team,
+        target_user,
+        acting_user=user,
+        session_key=session_key,
+        token=token,
+    ):
+        raise exceptions.PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+
+
+def ensure_can_invite_to_team(request: Request, team: Team, email: str) -> None:
+    user, session_key, _token = resolve_actor_from_request(request)
+    if not actor_can_invite_to_team(
+        team.organizer,
+        team,
+        email,
+        acting_user=user,
+        session_key=session_key,
+    ):
+        raise exceptions.PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+
+
 def validate_team_ceiling_for_serializer(
     *,
     request: Request | None,
@@ -66,6 +95,7 @@ def validate_team_ceiling_for_serializer(
     instance: Team | None,
     target_all_events: bool,
     target_limit_event_ids: Iterable[int],
+    target_limit_track_ids: Iterable[int] = (),
     target_permissions: dict[str, bool],
     target_speaker_privacy: dict[str, bool] | None = None,
 ) -> None:
@@ -76,6 +106,9 @@ def validate_team_ceiling_for_serializer(
     user, session_key, token = resolve_actor_from_request(request)
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return
+
+    event_ids = list(target_limit_event_ids)
+    track_ids = list(target_limit_track_ids)
 
     if instance is not None and instance.pk:
         if not actor_can_manage_team(
@@ -96,10 +129,33 @@ def validate_team_ceiling_for_serializer(
             if privacy_errors:
                 raise exceptions.ValidationError(privacy_errors)
 
+    grants_talk_access = bool(target_permissions.get('is_reviewer') or target_permissions.get('can_change_submissions'))
+    if (
+        target_speaker_privacy is not None
+        and grants_talk_access
+        and (instance is None or not instance.pk or actor_belongs_to_team(instance, user=user, token=token))
+    ):
+        required_privacy = actor_required_speaker_privacy(
+            organizer,
+            all_events=target_all_events,
+            limit_event_ids=event_ids,
+            user=user,
+            session_key=session_key,
+            token=token,
+        )
+        shed_errors = {
+            field_name: SPEAKER_PRIVACY_SHED_DENIED
+            for field_name in required_privacy
+            if not target_speaker_privacy.get(field_name)
+        }
+        if shed_errors:
+            raise exceptions.ValidationError(shed_errors)
+
     ceiling = get_actor_permission_ceiling(
         organizer,
         all_events=target_all_events,
-        limit_event_ids=target_limit_event_ids,
+        limit_event_ids=event_ids,
+        limit_track_ids=track_ids,
         user=user,
         session_key=session_key,
         token=token,

@@ -222,9 +222,11 @@
                           {% translate "Inherits this team’s permissions for every event the team can access." %}
                         </td>
                         <td class="text-right">
+                          {% if team.can_manage_tokens %}
                           <button type="submit" name="token_id" value="{{ token.pk }}" class="btn btn-danger btn-sm">
                             <i class="fa fa-times"></i> {% translate "Revoke" %}
                           </button>
+                          {% endif %}
                         </td>
                       </tr>
                     {% empty %}
@@ -235,6 +237,7 @@
                   </tbody>
                 </table>
               </form>
+              {% if team.can_manage_tokens %}
               <form method="post" class="form-inline" action="{% url 'eventyay_common:event.api' organizer=request.event.organizer.slug event=request.event.slug %}#tokens">
                 {% csrf_token %}
                 <input type="hidden" name="token_action" value="create">
@@ -244,6 +247,7 @@
                   <i class="fa fa-plus"></i> {% translate "Create token" %}
                 </button>
               </form>
+              {% endif %}
             </div>
           </div>
         {% empty %}

@@ -3,8 +3,8 @@ from decimal import Decimal
 
 from django.utils.crypto import get_random_string
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.utils import extend_schema_field
 from django_scopes import scope
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
@@ -181,6 +181,15 @@ class TeamSerializer(serializers.ModelSerializer):
         with scope(organizer=instance.organizer, event=None):
             return super().to_representation(instance)
 
+    def create(self, validated_data):
+        organizer = validated_data.get('organizer') or self.context.get('organizer')
+        with scope(organizer=organizer, event=None):
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        with scope(organizer=instance.organizer, event=None):
+            return super().update(instance, validated_data)
+
     class Meta:
         model = Team
         fields = (
@@ -245,6 +254,7 @@ class TeamSerializer(serializers.ModelSerializer):
             instance=self.instance,
             target_all_events=bool(full_data.get('all_events')),
             target_limit_event_ids=[event.pk for event in (full_data.get('limit_events') or [])],
+            target_limit_track_ids=[track.pk for track in (full_data.get('limit_tracks') or [])],
             target_permissions={perm: bool(full_data.get(perm)) for perm in Team._permission_field_names()},
             target_speaker_privacy={
                 field: bool(full_data.get(field))

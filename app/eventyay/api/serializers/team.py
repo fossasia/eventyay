@@ -4,9 +4,9 @@ from rest_framework import exceptions, serializers
 from eventyay.api.auth.team_members import validate_team_ceiling_for_serializer
 from eventyay.api.mixins import PretalxSerializer
 from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
+from eventyay.base.models.auth import User
 from eventyay.base.models.event import Event
 from eventyay.base.models.organizer import Team, TeamInvite
-from eventyay.base.models.auth import User
 from eventyay.base.models.track import Track
 
 
@@ -124,6 +124,11 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             limit_event_ids = list(limit_events.values_list("pk", flat=True))
         else:
             limit_event_ids = [event.pk for event in (limit_events or [])]
+        limit_tracks = self.get_with_fallback(data, "limit_tracks")
+        if hasattr(limit_tracks, "all"):
+            limit_track_ids = list(limit_tracks.values_list("pk", flat=True))
+        else:
+            limit_track_ids = [track.pk for track in (limit_tracks or [])]
         permission_fields = (
             "can_create_events",
             "can_change_teams",
@@ -141,6 +146,7 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             instance=self.instance,
             target_all_events=bool(all_events),
             target_limit_event_ids=limit_event_ids,
+            target_limit_track_ids=limit_track_ids,
             target_permissions={perm: bool(self.get_with_fallback(data, perm)) for perm in permission_fields},
             target_speaker_privacy={
                 field: bool(self.get_with_fallback(data, field))

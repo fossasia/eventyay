@@ -13,20 +13,23 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import CreateView, DeleteView, DetailView, ListView, UpdateView
 from django_scopes import scopes_disabled
 
-from eventyay.base.models.organizer import Team, TeamAPIToken, TeamInvite
 from eventyay.base.models.auth import User
+from eventyay.base.models.organizer import Team, TeamAPIToken, TeamInvite
 from eventyay.base.services.organizer_creation import CORE_TEAM_MEMBERS_DENIED, can_manage_team_members
 from eventyay.base.services.team_permissions import (
+    SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
+    actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_remove_team_member,
 )
 from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
 from eventyay.control.views.organizer import OrganizerDetailViewMixin
+from eventyay.eventyay_common.utils import api_token_created_message
 
 from ...control.forms.organizer_forms import TeamForm
 from ...control.permissions import OrganizerPermissionRequiredMixin
-from eventyay.eventyay_common.utils import api_token_created_message
 from ..video.traits_sync import (
     sync_video_traits_for_platform_users,
     sync_video_traits_for_team,
@@ -140,6 +143,14 @@ class TeamMemberView(
                         ),
                     )
                     return redirect(self.get_success_url())
+                elif not actor_can_remove_team_member(
+                    self.request.organizer,
+                    self.object,
+                    user,
+                    acting_user=self.request.user,
+                    session_key=session_key,
+                ):
+                    raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
                 else:
                     self.object.members.remove(user)
                     self.object.log_action(
@@ -199,6 +210,14 @@ class TeamMemberView(
                 return redirect(self.get_success_url())
 
         elif 'user' in self.request.POST and self.add_form.is_valid() and self.add_form.has_changed():
+            if not actor_can_invite_to_team(
+                self.request.organizer,
+                self.object,
+                self.add_form.cleaned_data['user'],
+                acting_user=self.request.user,
+                session_key=session_key,
+            ):
+                raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
             try:
                 invite_to_team(
                     self.object,
@@ -355,6 +374,16 @@ class TeamUpdateView(
     @transaction.atomic
     @scopes_disabled()
     def form_valid(self, form):
+        locked_team = Team.objects.select_for_update().get(pk=self.object.pk)
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_manage_team(
+            self.request.organizer,
+            locked_team,
+            user=self.request.user,
+            session_key=session_key,
+        ):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
         if form.has_changed():
             data = {}
 
@@ -402,6 +431,7 @@ class TeamDeleteView(
     template_name = 'eventyay_common/organizers/teams/team_delete.html'
     context_object_name = 'team'
     permission = 'can_change_teams'
+    http_method_names = ['get', 'head', 'post', 'options']
 
     def get_object(self, queryset=None):
         return get_object_or_404(Team, organizer=self.request.organizer, pk=self.kwargs.get('team'))

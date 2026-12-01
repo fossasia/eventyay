@@ -26,8 +26,10 @@ from rest_framework.viewsets import GenericViewSet
 
 from eventyay.api.auth.permission import _TOKEN_AUTH_TYPES
 from eventyay.api.auth.team_members import (
+    ensure_can_invite_to_team,
     ensure_can_manage_team,
     ensure_can_manage_team_members,
+    ensure_can_remove_team_member,
     ensure_core_team_keeps_a_member,
 )
 from eventyay.api.models import OAuthAccessToken
@@ -409,6 +411,8 @@ class TeamViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic()
     def perform_update(self, serializer):
+        locked_team = Team.objects.select_for_update().get(pk=serializer.instance.pk)
+        ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
         inst = serializer.save()
         inst.log_action(
             'eventyay.team.changed',
@@ -446,6 +450,7 @@ class TeamMemberViewSet(DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
     @transaction.atomic()
     def perform_destroy(self, instance):
         ensure_can_manage_team_members(self.request, self.team)
+        ensure_can_remove_team_member(self.request, self.team, instance)
         if self.team.is_core_team:
             lock_core_team_memberships(Team.objects.filter(pk=self.team.pk))
             instance.refresh_from_db(fields=['email'])
@@ -498,6 +503,7 @@ class TeamInviteViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyMo
     @transaction.atomic()
     def perform_create(self, serializer):
         ensure_can_manage_team_members(self.request, self.team)
+        ensure_can_invite_to_team(self.request, self.team, serializer.validated_data.get('email', ''))
         serializer.save(team=self.team)
 
 
@@ -540,9 +546,10 @@ class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
     @transaction.atomic()
     def perform_create(self, serializer):
-        ensure_can_manage_team_members(self.request, self.team)
-        instance = serializer.save(team=self.team)
-        self.team.log_action(
+        locked_team = Team.objects.select_for_update().get(pk=self.team.pk)
+        ensure_can_manage_team_members(self.request, locked_team)
+        instance = serializer.save(team=locked_team)
+        locked_team.log_action(
             'eventyay.team.token.created',
             auth=self.request.auth,
             user=self.request.user,

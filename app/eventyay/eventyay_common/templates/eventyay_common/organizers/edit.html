@@ -152,11 +152,13 @@
                                 {% endif %}
                                 {% bootstrap_form_errors panel.form %}
                                 {% include "eventyay_common/organizers/teams/_permissions_fieldsets.html" with form=panel.form %}
+                                {% if panel.can_manage_team %}
                                 <div class="form-group submit-group">
                                     <button type="submit" class="btn btn-primary">
                                         {% translate "Save permissions" %}
                                     </button>
                                 </div>
+                                {% endif %}
                             </form>
                         </div>
                     </div>
@@ -196,10 +198,12 @@
                                                         {% endif %}
                                                     </td>
                                                     <td class="text-right flip">
+                                                        {% if panel.can_manage_membership %}
                                                         <button type="submit" name="remove-member" value="{{ member.id }}"
                                                                 class="btn btn-delete btn-sm btn-block">
                                                             <i class="fa fa-times"></i> {% translate "Remove" %}
                                                         </button>
+                                                        {% endif %}
                                                     </td>
                                                 </tr>
                                                 {% empty %}
@@ -218,11 +222,13 @@
                                                                 Invited, pending response until {{ expires }}
                                                             {% endblocktranslate %}
                                                             <span class="fa fa-envelope-o" data-toggle="tooltip" title="{{ pending_title }}"></span>
+                                                            {% if panel.can_manage_membership %}
                                                             <button type="submit" name="resend-invite" value="{{ invite.id }}"
                                                                     data-toggle="tooltip" title="{% translate "Resend invite" %}"
                                                                     class="btn-invisible">
                                                                 <span class="fa fa-repeat"></span>
                                                             </button>
+                                                            {% endif %}
                                                             {% if invite.reminder_sent %}
                                                                 <div>
                                                                     <small class="text-muted">{% translate "Follow-up reminder sent" %}</small>
@@ -230,21 +236,26 @@
                                                             {% endif %}
                                                         {% else %}
                                                             <span class="label {{ invite.display_state_css_class }}">{{ invite.display_state_label }}</span>
+                                                            {% if panel.can_manage_membership %}
                                                             <button type="submit" name="resend-invite" value="{{ invite.id }}"
                                                                     class="btn btn-default btn-xs">
                                                                 <span class="fa fa-repeat"></span> {% translate "Send new invitation" %}
                                                             </button>
+                                                            {% endif %}
                                                         {% endif %}
                                                     </td>
                                                     <td class="text-right flip">
+                                                        {% if panel.can_manage_membership %}
                                                         <button type="submit" name="remove-invite" value="{{ invite.id }}"
                                                                 class="btn btn-delete btn-sm btn-block">
                                                             <i class="fa fa-times"></i> {% translate "Remove" %}
                                                         </button>
+                                                        {% endif %}
                                                     </td>
                                                 </tr>
                                                 {% endfor %}
                                             </tbody>
+                                            {% if panel.can_manage_membership %}
                                             <tfoot>
                                                 <tr>
                                                     <td>
@@ -263,6 +274,7 @@
                                                     </td>
                                                 </tr>
                                             </tfoot>
+                                            {% endif %}
                                         </table>
                                     </form>
                                 </div>
@@ -294,10 +306,12 @@
                                                 <tr>
                                                     <td>{{ token.name }}</td>
                                                     <td class="text-right flip">
+                                                        {% if panel.can_manage_team %}
                                                         <button type="submit" name="remove-token" value="{{ token.id }}"
                                                                 class="btn btn-delete btn-sm btn-block">
                                                             <i class="fa fa-times"></i> {% translate "Remove" %}
                                                         </button>
+                                                        {% endif %}
                                                     </td>
                                                 </tr>
                                                 {% empty %}
@@ -308,6 +322,7 @@
                                                 </tr>
                                                 {% endfor %}
                                             </tbody>
+                                            {% if panel.can_manage_team %}
                                             <tfoot>
                                                 <tr>
                                                     <td>
@@ -320,6 +335,7 @@
                                                     </td>
                                                 </tr>
                                             </tfoot>
+                                            {% endif %}
                                         </table>
                                     </form>
                                 </div>

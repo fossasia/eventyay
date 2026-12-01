@@ -13,10 +13,14 @@ from eventyay.base.models.track import Track
 from eventyay.base.services.team_permissions import (
     SPEAKER_PRIVACY_DENIED,
     SPEAKER_PRIVACY_FIELDS,
+    SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_GRANT_DENIED,
     TEAM_MANAGE_DENIED,
+    TEAMSHIFTS_GRANT_DENIED,
     actor_belongs_to_team,
+    actor_can_grant_teamshifts,
     actor_can_manage_team,
+    actor_required_speaker_privacy,
     get_actor_organizer_permissions,
     get_actor_permission_ceiling,
 )
@@ -108,7 +112,7 @@ class TeamForm(forms.ModelForm):
 
         ceiling = self.user_permission_ceiling
         if ceiling is not None:
-            for perm in TEAM_PERMISSION_FIELDS:
+            for perm in Team._permission_field_names():
                 if perm in self.fields and perm not in ceiling:
                     self.fields[perm].disabled = True
                     self.fields[perm].help_text = _(
@@ -451,7 +455,7 @@ class TeamForm(forms.ModelForm):
                 data['limit_teamshifts_roles'] = []
                 data['hide_teamshifts_emails'] = False
 
-        permissions = TEAM_PERMISSION_FIELDS
+        permissions = Team._permission_field_names()
         effective_permissions = permissions
         if not self._exhibition_applies_to_team(data):
             effective_permissions = tuple(p for p in permissions if p not in EXHIBITION_PERMISSIONS)
@@ -459,11 +463,14 @@ class TeamForm(forms.ModelForm):
         if self.user and not self.actor_can_manage_instance:
             self.add_error(None, forms.ValidationError(TEAM_MANAGE_DENIED))
 
+        limit_event_ids = [event.pk for event in (limit_events or [])]
+        limit_track_ids = [track.pk for track in (data.get('limit_tracks') or [])]
         target_ceiling = (
             get_actor_permission_ceiling(
                 self.organizer,
                 all_events=bool(all_events),
-                limit_event_ids=[event.pk for event in (limit_events or [])],
+                limit_event_ids=limit_event_ids,
+                limit_track_ids=limit_track_ids,
                 user=self.user,
                 session_key=self._actor_session_key(),
             )
@@ -471,7 +478,7 @@ class TeamForm(forms.ModelForm):
             else None
         )
         if target_ceiling is not None:
-            for perm in TEAM_PERMISSION_FIELDS:
+            for perm in permissions:
                 if self._is_permission_requested(perm, data):
                     implied = Team.PERMISSION_IMPLICATIONS.get(perm, ())
                     if perm not in target_ceiling or any(p not in target_ceiling for p in implied):
@@ -480,6 +487,25 @@ class TeamForm(forms.ModelForm):
                             target_field,
                             forms.ValidationError(TEAM_GRANT_DENIED),
                         )
+
+            if getattr(self, 'teamshifts_plugin_enabled', False) and data.get('teamshifts_role'):
+                raw_role_ids = data.get('limit_teamshifts_roles') or []
+                if hasattr(raw_role_ids, 'values_list'):
+                    role_ids = list(raw_role_ids.values_list('pk', flat=True))
+                else:
+                    role_ids = list(raw_role_ids)
+                if not actor_can_grant_teamshifts(
+                    self.organizer,
+                    teamshifts_role=data.get('teamshifts_role', ''),
+                    all_teamshifts_roles=bool(all_teamshifts_roles),
+                    limit_teamshifts_roles=role_ids,
+                    all_events=bool(all_events),
+                    limit_event_ids=limit_event_ids,
+                    user=self.user,
+                    session_key=self._actor_session_key(),
+                ):
+                    target_field = 'teamshifts_role' if 'teamshifts_role' in self.fields else None
+                    self.add_error(target_field, forms.ValidationError(TEAMSHIFTS_GRANT_DENIED))
 
             if self.instance and self.instance.pk and actor_belongs_to_team(self.instance, user=self.user):
                 for privacy_field in SPEAKER_PRIVACY_FIELDS:
@@ -492,6 +518,29 @@ class TeamForm(forms.ModelForm):
                             privacy_field,
                             forms.ValidationError(SPEAKER_PRIVACY_DENIED),
                         )
+
+            grants_talk_access = bool(
+                self._is_permission_requested('is_reviewer', data)
+                or self._is_permission_requested('can_change_submissions', data)
+            )
+            if grants_talk_access and (
+                not (self.instance and self.instance.pk)
+                or actor_belongs_to_team(self.instance, user=self.user)
+            ):
+                required_privacy = actor_required_speaker_privacy(
+                    self.organizer,
+                    all_events=bool(all_events),
+                    limit_event_ids=limit_event_ids,
+                    user=self.user,
+                    session_key=self._actor_session_key(),
+                )
+                for privacy_field in required_privacy:
+                    if (
+                        (privacy_field in self.fields or not (self.instance and self.instance.pk))
+                        and not data.get(privacy_field)
+                    ):
+                        target_field = privacy_field if privacy_field in self.fields else None
+                        self.add_error(target_field, forms.ValidationError(SPEAKER_PRIVACY_SHED_DENIED))
 
         has_any_permission = any(data.get(permission) for permission in effective_permissions)
         if not has_any_permission and not data.get('teamshifts_role'):

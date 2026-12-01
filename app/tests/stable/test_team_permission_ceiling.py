@@ -2,6 +2,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django import forms
 from django.core.exceptions import PermissionDenied
 from django.http import QueryDict
 from django.test import RequestFactory, override_settings
@@ -13,10 +14,17 @@ from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from eventyay.api.serializers.team import TeamSerializer as TalkTeamSerializer
 from eventyay.api.views.team import TeamViewSet as TalkTeamViewSet
-from eventyay.base.models import Event, Organizer, Team, TeamAPIToken, TeamInvite, User, UserApiToken
+from eventyay.base.models import Event, Organizer, Team, TeamAPIToken, TeamInvite, Track, User, UserApiToken
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.auth_token import ENDPOINTS, WRITE_PERMISSIONS
-from eventyay.control.forms.organizer_forms.team_form import TeamForm
+from eventyay.base.services.team_permissions import (
+    TEAM_GRANT_DENIED,
+    TEAM_MANAGE_DENIED,
+    TEAM_MEMBERSHIP_DENIED,
+    actor_can_grant_teamshifts,
+    resolve_actor_from_request,
+)
+from eventyay.control.forms.organizer_forms.team_form import TEAM_PERMISSION_FIELDS, TeamForm
 from eventyay.eventyay_common.views.team import TeamUpdateView
 
 
@@ -229,9 +237,7 @@ def test_actor_holding_permission_across_two_teams_can_combine_those_events_but_
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_organizer_teams_view_blocks_editing_and_deleting_higher_team(
-    client, org_events, scoped_actor, higher_team
-):
+def test_organizer_teams_view_blocks_editing_and_deleting_higher_team(client, org_events, scoped_actor, higher_team):
     organizer, event_a, event_b = org_events
     actor, admin_team, _ = scoped_actor
     team_high, _ = higher_team
@@ -284,7 +290,7 @@ def test_organizer_teams_view_blocks_editing_and_deleting_higher_team(
     )
     assert not direct_form.is_valid()
 
-    # TeamDeleteView GET and POST must return 403 for higher-privileged teams
+    # TeamDeleteView GET, POST, and unsupported DELETE method must not delete higher-privileged teams
     for target in (team_high, event_b_orders):
         delete_url = reverse(
             'eventyay_common:organizer.team.delete',
@@ -292,7 +298,16 @@ def test_organizer_teams_view_blocks_editing_and_deleting_higher_team(
         )
         assert client.get(delete_url).status_code == 403
         assert client.post(delete_url).status_code == 403
+        assert client.delete(delete_url).status_code == 405
         assert Team.objects.filter(pk=target.pk).exists()
+
+    # Unsupported DELETE method must also be rejected for manageable teams (goes through confirmation POST)
+    manageable_delete_url = reverse(
+        'eventyay_common:organizer.team.delete',
+        kwargs={'organizer': organizer.slug, 'team': admin_team.pk},
+    )
+    assert client.delete(manageable_delete_url).status_code == 405
+    assert Team.objects.filter(pk=admin_team.pk).exists()
 
 
 @pytest.mark.django_db
@@ -319,7 +334,8 @@ def test_event_api_view_blocks_minting_tokens_for_wider_event_or_higher_team(
     client, org_events, scoped_actor, higher_team
 ):
     organizer, event_a, _ = org_events
-    actor, _, _ = scoped_actor
+    actor, admin_team, orders_team = scoped_actor
+    admin_team.limit_events.add(event_a)
 
     # Team covering all_events=True (which covers Event B too) with can_view_orders
     all_orders_team = Team.objects.create(
@@ -331,6 +347,28 @@ def test_event_api_view_blocks_minting_tokens_for_wider_event_or_higher_team(
 
     client.force_login(actor)
     url = reverse('eventyay_common:event.api', kwargs={'organizer': organizer.slug, 'event': event_a.slug})
+
+    # GET renders token creation form for Event A-only orders_team, but not for all_orders_team
+    get_resp = client.get(url)
+    assert get_resp.status_code == 200
+    teams_by_pk = {t.pk: t for t in get_resp.context['event_teams']}
+    assert teams_by_pk[orders_team.pk].can_manage_tokens is True
+    assert teams_by_pk[all_orders_team.pk].can_manage_tokens is False
+
+    # POST succeeds for Event A-only orders_team
+    ok_resp = client.post(
+        url,
+        {
+            'token_action': 'create',
+            'team_id': orders_team.pk,
+            f'token-{orders_team.pk}-name': 'Allowed Event A Token',
+        },
+        follow=True,
+    )
+    assert ok_resp.status_code == 200
+    assert TeamAPIToken.objects.filter(team=orders_team, name='Allowed Event A Token').exists()
+
+    # POST is denied by ceiling for all_orders_team (reaches _may_change_tokens)
     resp = client.post(
         url,
         {
@@ -341,6 +379,7 @@ def test_event_api_view_blocks_minting_tokens_for_wider_event_or_higher_team(
         follow=True,
     )
     assert resp.status_code == 200
+    assert str(TEAM_MEMBERSHIP_DENIED) in resp.content.decode()
     assert not TeamAPIToken.objects.filter(team=all_orders_team, name='Escalated Event Token').exists()
 
 
@@ -431,11 +470,14 @@ def test_organizer_api_blocks_editing_deleting_and_member_token_ops_on_higher_te
 
         team_url = f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/'
         assert api.patch(team_url, {'name': 'Hacked'}, format='json').status_code == 403
-        assert api.put(
-            team_url,
-            {'name': 'Hacked', 'all_events': False, 'limit_events': [event_a.slug], 'can_change_teams': True},
-            format='json',
-        ).status_code == 403
+        assert (
+            api.put(
+                team_url,
+                {'name': 'Hacked', 'all_events': False, 'limit_events': [event_a.slug], 'can_change_teams': True},
+                format='json',
+            ).status_code
+            == 403
+        )
         assert api.delete(team_url).status_code == 403
 
         assert api.post(f'{team_url}invites/', {'email': actor.email}, format='json').status_code == 403
@@ -478,9 +520,7 @@ def test_organizer_api_blocks_editing_deleting_and_member_token_ops_on_higher_te
 
 
 @pytest.mark.django_db
-def test_organizer_api_blocks_clearing_speaker_privacy_for_team_member(
-    org_events, allow_all_entitlements
-):
+def test_organizer_api_blocks_clearing_speaker_privacy_for_team_member(org_events, allow_all_entitlements):
     organizer, event_a, _ = org_events
     team = Team.objects.create(
         organizer=organizer,
@@ -516,18 +556,41 @@ def test_staff_user_api_token_does_not_inherit_browser_staff_session(
 
     actor.is_staff = True
     actor.save(update_fields=['is_staff'])
-    StaffSession.objects.create(user=actor, date_start=now(), session_key='browser-staff-key')
 
+    session_client = APIClient()
+    session_client.force_login(actor)
+    session_key = session_client.session.session_key
+    StaffSession.objects.create(user=actor, date_start=now(), session_key=session_key)
+
+    # Token-authenticated request must NOT inherit browser staff bypass even when a StaffSession
+    # exists (or when resolve_actor_from_request inspects a request carrying both auth and session).
     api_token = UserApiToken.objects.create(
         user=actor,
         name='Scoped Staff Token',
         endpoints={key: list(WRITE_PERMISSIONS) for key in ENDPOINTS},
     )
-    api = APIClient()
-    api.credentials(HTTP_AUTHORIZATION='Token ' + api_token.token)
-    resp = api.delete(f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/')
+
+    _user, resolved_session_key, _token = resolve_actor_from_request(
+        SimpleNamespace(user=actor, auth=api_token, session=SimpleNamespace(session_key=session_key))
+    )
+    assert resolved_session_key is None
+
+    token_client = APIClient()
+    token_client.credentials(HTTP_AUTHORIZATION='Token ' + api_token.token)
+    resp = token_client.delete(f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/')
     assert resp.status_code == 403
+    assert str(TEAM_MANAGE_DENIED) in str(resp.data['detail'])
     assert Team.objects.filter(pk=team_high.pk).exists()
+
+    # Session-only request (without token auth) DOES receive the active staff session bypass
+    rename_resp = session_client.patch(
+        f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/',
+        {'name': 'Staff Session Renamed'},
+        format='json',
+    )
+    assert rename_resp.status_code == 200
+    team_high.refresh_from_db()
+    assert team_high.name == 'Staff Session Renamed'
 
 
 @pytest.mark.django_db
@@ -548,11 +611,14 @@ def test_superuser_bypasses_api_team_ceiling(org_events, higher_team, allow_all_
         format='json',
     )
     assert resp.status_code == 201
-    assert api.patch(
-        f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/',
-        {'name': 'Renamed by Superuser'},
-        format='json',
-    ).status_code == 200
+    assert (
+        api.patch(
+            f'/api/v1/organizers/{organizer.slug}/teams/{team_high.pk}/',
+            {'name': 'Renamed by Superuser'},
+            format='json',
+        ).status_code
+        == 200
+    )
 
 
 @pytest.mark.django_db
@@ -599,19 +665,20 @@ def test_talk_api_team_viewset_enforces_ceiling_and_aliases(
             kwargs['invite_id'] = str(invite_id)
         return view(req, **kwargs)
 
-    # Blocked via TalkTeamViewSet: British spelling alias can_change_organiser_settings not held by strict_actor
+    # Blocked via TalkTeamViewSet on writable field: can_change_event_settings not held by strict_actor
     resp = call_talk_viewset(
         'post',
         '/',
         {'post': 'create'},
         data={
-            'name': 'Alias Escalation',
+            'name': 'Event Settings Escalation',
             'all_events': True,
             'limit_events': [],
-            'can_change_organiser_settings': True,
+            'can_change_event_settings': True,
         },
     )
     assert resp.status_code == 400
+    assert str(TEAM_GRANT_DENIED) in str(resp.data['can_change_event_settings'])
 
     # Blocked via TalkTeamViewSet: can_change_submissions with all_events=True (actor only holds Event A)
     resp_all = call_talk_viewset(
@@ -626,6 +693,7 @@ def test_talk_api_team_viewset_enforces_ceiling_and_aliases(
         },
     )
     assert resp_all.status_code == 400
+    assert str(TEAM_GRANT_DENIED) in str(resp_all.data['can_change_submissions'])
 
     # TalkTeamSerializer.validate enforces event-scoped ceiling & British alias directly
     ser_req = SimpleNamespace(
@@ -636,6 +704,45 @@ def test_talk_api_team_viewset_enforces_ceiling_and_aliases(
         query_params=QueryDict(''),
     )
     talk_ser = TalkTeamSerializer(context={'request': ser_req})
+    with pytest.raises(drf_exceptions.ValidationError) as exc_alias:
+        talk_ser.validate(
+            {
+                'name': 'British Alias Escalation',
+                'all_events': False,
+                'limit_events': [event_a],
+                'can_change_organiser_settings': True,
+            }
+        )
+    assert 'can_change_organiser_settings' in exc_alias.value.detail
+
+    # Actor holding canonical can_change_organizer_settings passes British alias validation
+    org_settings_team = Team.objects.create(
+        organizer=organizer,
+        name='Canonical Orga Settings',
+        can_change_teams=True,
+        can_change_organizer_settings=True,
+    )
+    org_settings_user = User.objects.create_user('org-settings-talk@example.com', 'pass1234')
+    org_settings_team.members.add(org_settings_user)
+    org_req = SimpleNamespace(
+        user=org_settings_user,
+        auth=None,
+        organizer=organizer,
+        session=None,
+        query_params=QueryDict(''),
+    )
+    assert (
+        TalkTeamSerializer(context={'request': org_req}).validate(
+            {
+                'name': 'Allowed Alias',
+                'all_events': False,
+                'limit_events': [event_a],
+                'can_change_organiser_settings': True,
+            }
+        )['can_change_organiser_settings']
+        is True
+    )
+
     with pytest.raises(drf_exceptions.ValidationError):
         talk_ser.validate(
             {
@@ -688,3 +795,346 @@ def test_talk_api_team_viewset_enforces_ceiling_and_aliases(
         assert team_high.name == 'Higher Privilege Team'
         assert list(team_high.members.all()) == [owner]
         assert team_high.invites.filter(pk=pending_invite.pk).exists()
+
+
+@pytest.mark.django_db
+def test_team_permission_fields_match_model():
+    assert set(TEAM_PERMISSION_FIELDS) == set(Team._permission_field_names())
+
+
+@pytest.mark.django_db
+def test_track_scoped_ceiling_blocks_all_tracks_and_unheld_tracks(org_events, allow_all_entitlements):
+    organizer, event_a, _ = org_events
+    track_allowed = Track.objects.create(event=event_a, name='Allowed Track')
+    track_other = Track.objects.create(event=event_a, name='Other Track')
+
+    actor_team = Team.objects.create(
+        organizer=organizer,
+        name='Track Scoped Reviewer',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+    )
+    actor_team.limit_events.add(event_a)
+    actor_team.limit_tracks.add(track_allowed)
+    actor = User.objects.create_user('track-scoped@example.com', 'pass1234')
+    actor_team.members.add(actor)
+
+    # Form: allowed when keeping limit_tracks=[track_allowed]
+    form_ok = TeamForm(
+        data={
+            'name': 'Track A Team',
+            'limit_events': [event_a.pk],
+            'is_reviewer': True,
+            'all_tracks': False,
+            'limit_tracks': [track_allowed.pk],
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert form_ok.is_valid(), form_ok.errors
+
+    # Form: blocked when checking all_tracks=True (clears limit_tracks)
+    form_all_tracks = TeamForm(
+        data={
+            'name': 'All Tracks Escalation',
+            'limit_events': [event_a.pk],
+            'is_reviewer': True,
+            'all_tracks': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not form_all_tracks.is_valid()
+    assert 'is_reviewer' in form_all_tracks.errors
+
+    # Form: blocked when picking an unheld track
+    form_other_track = TeamForm(
+        data={
+            'name': 'Other Track Escalation',
+            'limit_events': [event_a.pk],
+            'is_reviewer': True,
+            'all_tracks': False,
+            'limit_tracks': [track_allowed.pk, track_other.pk],
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not form_other_track.is_valid()
+    assert 'is_reviewer' in form_other_track.errors
+
+    # REST API: blocked for empty limit_tracks (all tracks) and unheld track, allowed for held track
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    list_url = f'/api/v1/organizers/{organizer.slug}/teams/'
+    assert (
+        api.post(
+            list_url,
+            {
+                'name': 'API All Tracks',
+                'all_events': False,
+                'limit_events': [event_a.slug],
+                'limit_tracks': [],
+                'is_reviewer': True,
+            },
+            format='json',
+        ).status_code
+        == 400
+    )
+    assert (
+        api.post(
+            list_url,
+            {
+                'name': 'API Other Track',
+                'all_events': False,
+                'limit_events': [event_a.slug],
+                'limit_tracks': [track_other.pk],
+                'is_reviewer': True,
+            },
+            format='json',
+        ).status_code
+        == 400
+    )
+    assert (
+        api.post(
+            list_url,
+            {
+                'name': 'API Allowed Track',
+                'all_events': False,
+                'limit_events': [event_a.slug],
+                'limit_tracks': [track_allowed.pk],
+                'is_reviewer': True,
+            },
+            format='json',
+        ).status_code
+        == 201
+    )
+
+    # Cannot edit/delete an existing reviewer team with wider track scope
+    wider_track_team = Team.objects.create(
+        organizer=organizer,
+        name='All Tracks Reviewer Team',
+        all_events=False,
+        is_reviewer=True,
+    )
+    wider_track_team.limit_events.add(event_a)
+    assert api.delete(f'{list_url}{wider_track_team.pk}/').status_code == 403
+
+
+@pytest.mark.django_db
+def test_teamshifts_role_ceiling_enforced(org_events, monkeypatch):
+    organizer, event_a, event_b = org_events
+    manager_team = Team.objects.create(
+        organizer=organizer,
+        name='Lead Manager',
+        all_events=False,
+        can_change_teams=True,
+        teamshifts_role='lead',
+        all_teamshifts_roles=False,
+        limit_teamshifts_roles=[101],
+    )
+    manager_team.limit_events.add(event_a)
+    actor = User.objects.create_user('shifts-lead@example.com', 'pass1234')
+    manager_team.members.add(actor)
+
+    # Actor cannot grant coordinator or all_teamshifts_roles or Event B shifts
+    assert not actor_can_grant_teamshifts(
+        organizer,
+        teamshifts_role='coordinator',
+        all_events=False,
+        limit_event_ids=[event_a.pk],
+        user=actor,
+    )
+    assert not actor_can_grant_teamshifts(
+        organizer,
+        teamshifts_role='lead',
+        all_teamshifts_roles=True,
+        all_events=False,
+        limit_event_ids=[event_a.pk],
+        user=actor,
+    )
+    assert not actor_can_grant_teamshifts(
+        organizer,
+        teamshifts_role='lead',
+        all_teamshifts_roles=False,
+        limit_teamshifts_roles=[],
+        all_events=False,
+        limit_event_ids=[event_b.pk],
+        user=actor,
+    )
+    assert actor_can_grant_teamshifts(
+        organizer,
+        teamshifts_role='lead',
+        all_teamshifts_roles=False,
+        limit_teamshifts_roles=[],
+        all_events=False,
+        limit_event_ids=[event_a.pk],
+        user=actor,
+    )
+
+    # Verify TeamForm rejects TeamShifts escalation when actor has no TeamShifts access
+    no_shifts_team = Team.objects.create(
+        organizer=organizer,
+        name='No Shifts',
+        all_events=True,
+        can_change_teams=True,
+    )
+    no_shifts_actor = User.objects.create_user('no-shifts@example.com', 'pass1234')
+    no_shifts_team.members.add(no_shifts_actor)
+    form = TeamForm(
+        data={
+            'name': 'Shifts Escalation',
+            'all_events': True,
+            'teamshifts_role': 'lead',
+            'all_teamshifts_roles': True,
+        },
+        organizer=organizer,
+        user=no_shifts_actor,
+    )
+    # Simulate enabled plugin fields without requiring optional teamshifts package
+    form.teamshifts_plugin_enabled = True
+    form.fields['teamshifts_role'] = forms.CharField(required=False)
+    form.fields['all_teamshifts_roles'] = forms.BooleanField(required=False)
+    assert not form.is_valid()
+    assert 'teamshifts_role' in form.errors
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_speaker_privacy_cannot_be_shed_by_creating_joining_or_leaving_teams(
+    client, org_events, allow_all_entitlements
+):
+    organizer, event_a, _ = org_events
+    flagged_team = Team.objects.create(
+        organizer=organizer,
+        name='Flagged Reviewers',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    flagged_team.limit_events.add(event_a)
+
+    unflagged_team = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Reviewers',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=False,
+    )
+    unflagged_team.limit_events.add(event_a)
+
+    other_member = User.objects.create_user('other-rev@example.com', 'pass1234')
+    flagged_team.members.add(other_member)
+    unflagged_team.members.add(other_member)
+
+    actor = User.objects.create_user('privacy-rev@example.com', 'pass1234')
+    flagged_team.members.add(actor)
+
+    # 1. Creating a new reviewer team without force_hide_speaker_names/emails must fail (Form + API)
+    form_create = TeamForm(
+        data={
+            'name': 'Unflagged New Team',
+            'limit_events': [event_a.pk],
+            'is_reviewer': True,
+            'force_hide_speaker_names': False,
+            'force_hide_speaker_emails': False,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not form_create.is_valid()
+    assert 'force_hide_speaker_names' in form_create.errors
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    assert (
+        api.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/',
+            {
+                'name': 'API Unflagged New Team',
+                'all_events': False,
+                'limit_events': [event_a.slug],
+                'is_reviewer': True,
+                'force_hide_speaker_names': False,
+                'force_hide_speaker_emails': False,
+            },
+            format='json',
+        ).status_code
+        == 400
+    )
+
+    # 2. Inviting oneself to an existing unflagged reviewer team must be denied (UI + API)
+    client.force_login(actor)
+    teams_url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    invite_resp = client.post(
+        teams_url,
+        {
+            'team_action': 'members',
+            'team_id': unflagged_team.pk,
+            f'team-{unflagged_team.pk}-invite-user': actor.email,
+        },
+    )
+    assert invite_resp.status_code == 403
+    assert (
+        api.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/{unflagged_team.pk}/invites/',
+            {'email': actor.email},
+            format='json',
+        ).status_code
+        == 403
+    )
+
+    # 3. Removing oneself from flagged_team while belonging to unflagged_team must be denied (UI + API)
+    unflagged_team.members.add(actor)
+    leave_resp = client.post(
+        teams_url,
+        {
+            'team_action': 'members',
+            'team_id': flagged_team.pk,
+            'remove-member': str(actor.pk),
+        },
+    )
+    assert leave_resp.status_code == 403
+    assert (
+        api.delete(f'/api/v1/organizers/{organizer.slug}/teams/{flagged_team.pk}/members/{actor.pk}/').status_code
+        == 403
+    )
+    assert flagged_team.members.filter(pk=actor.pk).exists()
+
+    # Removing another member remains allowed
+    assert (
+        api.delete(
+            f'/api/v1/organizers/{organizer.slug}/teams/{flagged_team.pk}/members/{other_member.pk}/'
+        ).status_code
+        == 204
+    )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_organizer_teams_panel_hides_unusable_controls_for_higher_team(client, org_events, scoped_actor, higher_team):
+    organizer, _, _ = org_events
+    actor, admin_team, _ = scoped_actor
+    team_high, _ = higher_team
+    token = team_high.tokens.create(name='High Token')
+
+    client.force_login(actor)
+    teams_url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    html = client.get(teams_url).content.decode()
+
+    high_start = html.index(f'id="team-accordion-{team_high.pk}"')
+    admin_start = html.index(f'id="team-accordion-{admin_team.pk}"')
+    # Determine slice bounds regardless of ordering
+    if high_start < admin_start:
+        high_section = html[high_start:admin_start]
+    else:
+        high_section = html[high_start:]
+
+    assert 'High Token' in high_section
+    assert 'Save permissions' not in high_section
+    assert f'name="remove-token" value="{token.pk}"' not in high_section
+    assert 'name="remove-member"' not in high_section

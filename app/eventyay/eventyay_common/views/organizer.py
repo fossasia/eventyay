@@ -25,12 +25,15 @@ from eventyay.base.services.organizer_creation import (
     lock_core_team_memberships,
     removes_last_active_core_member,
 )
-from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
 from eventyay.base.services.team_permissions import (
+    SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
+    actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_remove_team_member,
 )
+from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
 from eventyay.control.forms.filter import OrganizerFilterForm
 from eventyay.control.permissions import (
     OrganizerCreationPermissionMixin,
@@ -38,9 +41,9 @@ from eventyay.control.permissions import (
 )
 from eventyay.control.views import CreateView, PaginationMixin, UpdateView
 from eventyay.control.views.organizer import InviteForm, TokenForm
+from eventyay.eventyay_common.utils import api_token_created_message
 
 from ...control.forms.organizer_forms import OrganizerForm, OrganizerUpdateForm, TeamForm
-from eventyay.eventyay_common.utils import api_token_created_message
 from ..video.traits_sync import sync_video_traits_for_team
 
 
@@ -452,38 +455,43 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
         team = self._get_team_from_post()
         if not self._user_can_manage_team(team):
             raise PermissionDenied(TEAM_MANAGE_DENIED)
-        with scopes_disabled():
-            form = TeamForm(
-                data=self.request.POST,
-                organizer=self.request.organizer,
-                instance=team,
-                prefix=self._team_form_prefix(team),
-                user=self.request.user,
-                request=self.request,
-            )
         self._forced_section = 'permissions'
-
-        if form.is_valid():
-            with transaction.atomic():
-                with scopes_disabled():
+        with transaction.atomic():
+            with scopes_disabled():
+                team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=team.pk,
+                )
+                if not self._user_can_manage_team(team):
+                    raise PermissionDenied(TEAM_MANAGE_DENIED)
+                form = TeamForm(
+                    data=self.request.POST,
+                    organizer=self.request.organizer,
+                    instance=team,
+                    prefix=self._team_form_prefix(team),
+                    user=self.request.user,
+                    request=self.request,
+                )
+                if form.is_valid():
                     form.instance.organizer = self.request.organizer
                     form.save()
-            if form.has_changed():
-                team.log_action(
-                    'eventyay.team.changed',
-                    user=self.request.user,
-                    data=self._collect_team_change_data(team, form),
-                )
-            team_name = team.name
-            messages.success(
-                self.request,
-                _("Changes to the team '%(team_name)s' have been saved.") % {'team_name': team_name},
-            )
-            sync_video_traits_for_team(team)
-            return_next = self._validated_teams_return_next(self.request.POST.get('next'))
-            if return_next:
-                return redirect(return_next)
-            return redirect(self._teams_tab_url(team.pk, section='permissions'))
+                    if form.has_changed():
+                        team.log_action(
+                            'eventyay.team.changed',
+                            user=self.request.user,
+                            data=self._collect_team_change_data(team, form),
+                        )
+                    team_name = team.name
+                    messages.success(
+                        self.request,
+                        _("Changes to the team '%(team_name)s' have been saved.") % {'team_name': team_name},
+                    )
+                    transaction.on_commit(lambda: sync_video_traits_for_team(team))
+                    return_next = self._validated_teams_return_next(self.request.POST.get('next'))
+                    if return_next:
+                        return redirect(return_next)
+                    return redirect(self._teams_tab_url(team.pk, section='permissions'))
 
         messages.error(
             self.request,
@@ -553,6 +561,17 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             )
             return self._redirect_to_team_members_panel(team.pk)
 
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_remove_team_member(
+            self.request.organizer,
+            team,
+            user,
+            acting_user=self.request.user,
+            session_key=session_key,
+        ):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+
         team.members.remove(user)
         team.log_action(
             'eventyay.team.member.removed',
@@ -606,6 +625,16 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _handle_add_member_or_invite(self, team, invite_form, post):
         """Invite someone to the team; they become a member once they accept."""
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_invite_to_team(
+            self.request.organizer,
+            team,
+            invite_form.cleaned_data['user'],
+            acting_user=self.request.user,
+            session_key=session_key,
+        ):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
         try:
             invite = invite_to_team(
                 team,
@@ -647,6 +676,18 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
         post = self.request.POST
 
         with transaction.atomic():
+            team = get_object_or_404(
+                Team.objects.select_for_update(),
+                organizer=self.request.organizer,
+                pk=team.pk,
+            )
+            if not can_manage_team_members(
+                team, user=self.request.user, session_key=self.request.session.session_key
+            ):
+                messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
+                return self._redirect_to_team_permissions(team.pk)
+            if not self._user_can_manage_team_membership(team):
+                raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
             if 'remove-token' in post:
                 return self._handle_remove_token(team, post)
             if prefixed_name_field in post and token_form.is_valid() and token_form.has_changed():
