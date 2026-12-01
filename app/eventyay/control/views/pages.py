@@ -1,4 +1,3 @@
-import nh3
 import json
 from django import forms
 from django.conf import settings
@@ -17,7 +16,7 @@ from i18nfield.strings import LazyI18nString
 from eventyay.base.models.page import Page
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.permissions import is_admin_mode_active
-from eventyay.common.system_pages import has_i18n_content
+from eventyay.common.system_pages import has_i18n_content, sanitize_system_page_html
 from eventyay.control.forms.page import PageSettingsForm
 from eventyay.control.forms.pages_admin import (
     ALL_PAGE_I18N_KEYS,
@@ -389,23 +388,7 @@ class ShowPageView(TemplateView):
         ctx['show_link_in_header_for_all_pages'] = Page.objects.filter(link_in_system=True, link_in_header=True)
         ctx['show_link_in_footer_for_all_pages'] = Page.objects.filter(link_in_system=True, link_in_footer=True)
 
-        attributes = {
-            **nh3.ALLOWED_ATTRIBUTES,
-            'a': nh3.ALLOWED_ATTRIBUTES['a'] | {'title', 'target'},
-            'p': {'class'},
-            'li': {'class'},
-        }
-
-        tags = nh3.ALLOWED_TAGS
-
-        url_schemes = set(getattr(nh3, 'DEFAULT_URL_SCHEMES', nh3.ALLOWED_URL_SCHEMES)) | {'data'}
-
-        ctx['content'] = nh3.clean(
-            str(page.text),
-            tags=tags,
-            attributes=attributes,
-            url_schemes=url_schemes,
-        )
+        ctx['content'] = sanitize_system_page_html(str(page.text))
         return ctx
 
 

@@ -272,6 +272,20 @@ def test_system_page_view_media_only_content_renders():
         assert str(page.text) == '<p><img src="/media/x.png"></p>'
 
 
+def test_system_page_view_iframe_only_content_returns_404():
+    # Media the renderer strips (an <iframe> is not in nh3.ALLOWED_TAGS) is not
+    # content: it must 404 rather than render an empty page with a footer link.
+    view = SystemPageView()
+    view.slug = 'privacy'
+
+    with _patch_db_page(), patch('eventyay.control.views.pages.GlobalSettingsObject') as mock_gso:
+        mock_gso.return_value.settings = _make_mock_settings({
+            'footer_page_privacy_text': '<iframe src="/help"></iframe>',
+        })
+        with pytest.raises(Http404):
+            view.get_page()
+
+
 def test_system_page_view_custom_content():
     # Verify SystemPageView falls back to custom global setting content
     view = SystemPageView()

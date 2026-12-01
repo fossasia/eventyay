@@ -7,32 +7,64 @@ page is reachable, so the logic lives here to keep the two in agreement.
 import html
 import re
 
+import nh3
 from i18nfield.strings import LazyI18nString
 
 # System pages whose footer link serves content from a local route.
 SYSTEM_CONTENT_SLUGS = ('terms', 'privacy', 'support')
 
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
-# Standalone media is content even without surrounding text.
+# Media that survives sanitization counts as content even without surrounding text.
 _MEDIA_TAG_RE = re.compile(r'<(img|iframe|video|audio|svg|embed|object)[\s>/]', re.IGNORECASE)
 _INVISIBLE_CHARS = tuple(chr(code) for code in (0x00A0, 0x200B, 0x200C, 0x200D, 0xFEFF))
+
+# Sanitization policy for rendered system pages. Kept identical to the policy
+# ``ShowPageView.get_context_data`` applies so the availability check matches
+# what actually renders: content the sanitizer strips (e.g. ``<iframe>``) must
+# not be treated as present and must not suppress populated settings content.
+_PAGE_SANITIZE_TAGS = nh3.ALLOWED_TAGS
+_PAGE_SANITIZE_ATTRIBUTES = {
+    **nh3.ALLOWED_ATTRIBUTES,
+    'a': nh3.ALLOWED_ATTRIBUTES['a'] | {'title', 'target'},
+    'p': {'class'},
+    'li': {'class'},
+}
+_PAGE_SANITIZE_URL_SCHEMES = set(getattr(nh3, 'DEFAULT_URL_SCHEMES', nh3.ALLOWED_URL_SCHEMES)) | {'data'}
+
+
+def sanitize_system_page_html(raw):
+    """Sanitize page HTML exactly as the rendered system page does.
+
+    The availability check and ``ShowPageView`` share this so they cannot drift:
+    a page is only "available" if content survives the same sanitizer used to
+    render it.
+    """
+    return nh3.clean(
+        raw,
+        tags=_PAGE_SANITIZE_TAGS,
+        attributes=_PAGE_SANITIZE_ATTRIBUTES,
+        url_schemes=_PAGE_SANITIZE_URL_SCHEMES,
+    )
 
 
 def has_i18n_content(value):
     """True when a stored i18n value has renderable content in at least one locale.
 
-    Empty rich-text markup (``<p></p>``), character references (``&nbsp;``,
-    ``&#160;``) and invisible characters do not count; standalone media does.
+    Content is judged after the same sanitization the page renderer applies, so
+    empty rich-text markup (``<p></p>``), character references (``&nbsp;``,
+    ``&#160;``), invisible characters, and markup the sanitizer removes (e.g.
+    ``<iframe>``) do not count. Media that survives sanitization (e.g. ``<img>``)
+    does count even without surrounding text.
     """
     data = getattr(value, 'data', value)
     values = data.values() if isinstance(data, dict) else (data,)
     for item in values:
         if item is None:
             continue
-        raw = str(item)
-        if _MEDIA_TAG_RE.search(raw):
+        cleaned = sanitize_system_page_html(str(item))
+        if _MEDIA_TAG_RE.search(cleaned):
             return True
-        text = html.unescape(_HTML_TAG_RE.sub('', raw))
+        text = html.unescape(_HTML_TAG_RE.sub('', cleaned))
         for char in _INVISIBLE_CHARS:
             text = text.replace(char, '')
         if text.strip():
