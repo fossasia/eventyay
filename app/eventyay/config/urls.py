@@ -18,11 +18,9 @@ import eventyay.presale.urls
 from eventyay.api.views.stripe import stripe_webhook_view
 from eventyay.base.views import cachedfiles, csp, health, js_catalog, js_helpers, metrics, redirect
 from eventyay.control.views import pages
+from eventyay.presale.views.organizer import OrganizerIndex
 from eventyay.eventyay_common.views import auth, organizer_request
 from eventyay.eventyay_common.views.custom import ConfirmEmailView, SignupView
-from eventyay.plugins.socialauth.oidc import oidc_callback, oidc_login, social_signup
-from eventyay.presale.views.organizer import OrganizerIndex
-
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +63,6 @@ def plugin_webhook_compat_paths(module_name: str, slug: str) -> list:
 _stripe_webhook_aliases = plugin_webhook_compat_paths('eventyay_stripe', '_stripe')
 _paypal_webhook_aliases = plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
 
-
-oidc_route = f'accounts/{settings.SOCIALACCOUNT_OPENID_CONNECT_URL_PREFIX}/<str:provider_id>/'
 
 base_patterns = [
     path('invite/', OrganizerIndex.as_view(), {'organizer': 'invite'}, name='invite.organizer'),
@@ -120,10 +116,6 @@ base_patterns = [
     # Override django-allauth's signup view at the same URL and name so all
     # account_signup references in the app route to our customized Jinja view.
     path('accounts/signup/', SignupView.as_view(), name='account_signup'),
-    # Guard managed OIDC callbacks and pending signups before Allauth writes accounts.
-    path(oidc_route + 'login/', oidc_login, name='openid_connect_login'),
-    path(oidc_route + 'login/callback/', oidc_callback, name='openid_connect_callback'),
-    path('accounts/3rdparty/signup/', social_signup, name='socialaccount_signup'),
     path('accounts/', include('allauth.urls')),
     path('login/', auth.login, name='auth.login'),
     path('login/2fa/', auth.Login2FAView.as_view(), name='auth.login.2fa'),

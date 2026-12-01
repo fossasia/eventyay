@@ -1,14 +1,15 @@
 import functools
 import logging
 from typing import cast
+from urllib.parse import urlsplit
 
 import requests
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
-from allauth.socialaccount.models import SocialApp
 from django.conf import settings
 from django.contrib import messages
+from django.db import transaction
 from django.http import HttpRequest, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
@@ -18,19 +19,54 @@ from eventyay.base.models import User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
 from eventyay.base.settings import GlobalSettingsObject
 
-from .oidc import ManagedOIDCProvider, OIDCRequestsSession, get_oidc_provider, oidc_error
-from .schemas.login_providers import read_login_providers
+from .oidc import OIDC
 
 
 logger = logging.getLogger(__name__)
 
 
+class OIDCBackchannelSession(requests.Session):
+    """Carries secrets, codes and tokens; token-endpoint ID tokens are trusted unsigned: HTTPS, no redirects."""
+
+    def __init__(self, issuer):
+        super().__init__()
+        self.issuer = issuer
+
+    def send(self, request, **kwargs):
+        if urlsplit(request.url).scheme != 'https':
+            raise requests.exceptions.InvalidURL('OpenID Connect requires HTTPS.')
+        kwargs['allow_redirects'] = False
+        response = super().send(request, **kwargs)
+        if response.is_redirect:
+            raise requests.exceptions.TooManyRedirects('OpenID Connect redirects are not followed.')
+        if response.ok and request.url.endswith('/.well-known/openid-configuration'):
+            config = response.json()
+            if not self.issuer or config.get('issuer') != self.issuer:
+                raise requests.exceptions.InvalidURL(
+                    'OpenID Connect discovery issuer does not match the configured issuer.'
+                )
+            # Browsers are sent here with authorization or logout requests; do not expose them over HTTP.
+            browser_urls = [config.get('authorization_endpoint'), config.get('end_session_endpoint') or 'https:']
+            if any(urlsplit(str(url)).scheme != 'https' for url in browser_urls):
+                raise requests.exceptions.InvalidURL('OpenID Connect requires HTTPS.')
+        return response
+
+
 def require_provider_enabled(request, provider):
-    cfg = read_login_providers(GlobalSettingsObject()).get(provider)
-    if not isinstance(cfg, dict) or not cfg.get('state') or not cfg.get('client_id') or not cfg.get('secret'):
+    gs = GlobalSettingsObject()
+    login_providers = gs.settings.get('login_providers', as_type=dict) or {}
+    cfg = login_providers.get(provider)
+    if (
+        not isinstance(cfg, dict)
+        or not cfg.get('state')
+        or not cfg.get('client_id')
+        or not cfg.get('secret')
+    ):
         logger.warning('Social login attempt for unavailable provider: %s', provider)
         messages.error(request, _('This login method is not available.'))
-        raise ImmediateHttpResponse(HttpResponseRedirect(reverse('auth.login')))
+        raise ImmediateHttpResponse(
+            HttpResponseRedirect(reverse('auth.login'))
+        )
 
 
 def require_not_spam(request, user):
@@ -73,20 +109,6 @@ def lookup_by_wikimedia_username(sociallogin) -> User | None:
 
 
 class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
-    def get_provider(self, request, provider, client_id=None):
-        if provider == 'openid_connect' or provider.startswith('oidc-'):
-            match = request.resolver_match if request else None
-            # Managed OIDC supports Eventyay login. Allauth's logout endpoints
-            # use a separate adapter without the managed discovery checks.
-            if match and match.url_name in ('openid_connect_logout', 'openid_connect_backchannel_logout'):
-                raise SocialApp.DoesNotExist
-            return get_oidc_provider(request, provider, client_id)
-        instance = super().get_provider(request, provider, client_id)
-        # A different OIDC app is not an Eventyay-configured authentication method.
-        if instance.id == 'openid_connect':
-            raise SocialApp.DoesNotExist
-        return instance
-
     # https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
     def get_requests_session(self):
         dj_request = cast(HttpRequest, self.request)
@@ -97,19 +119,17 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
             contact = 'webmaster@eventyay.com'
         user_agent = f'eventyay/1.0 ({site_url}; {contact})'
 
-        url_name = getattr(getattr(dj_request, 'resolver_match', None), 'url_name', None)
-        session = (
-            OIDCRequestsSession()
-            if url_name in ('openid_connect_login', 'openid_connect_callback')
-            else requests.Session()
-        )
+        match = dj_request.resolver_match
+        if match and (match.url_name or '').startswith('openid_connect_'):
+            app = self.get_app(dj_request, provider=match.kwargs['provider_id'])
+            session = OIDCBackchannelSession(app.settings.get('issuer'))
+        else:
+            session = requests.Session()
         session.headers.update({'User-Agent': user_agent})
         session.request = functools.partial(session.request, timeout=app_settings.REQUESTS_TIMEOUT)
         return session
 
     def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
-        if isinstance(provider, ManagedOIDCProvider):
-            raise ImmediateHttpResponse(oidc_error(request, exception))
         log_event(
             'core',
             'auth.login',
@@ -120,15 +140,35 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
         logger.error('Error while authorizing with %s: %s - %s', provider, error, exception)
         raise ImmediateHttpResponse(HttpResponseRedirect(reverse('control:index')))
 
+    def populate_user(self, request, sociallogin, data):
+        # Runs while allauth builds the login, before it looks up or updates any stored account.
+        if sociallogin.provider.id == OIDC:
+            extra_data = sociallogin.account.extra_data or {}
+            id_token, userinfo = extra_data.get('id_token') or {}, extra_data.get('userinfo')
+            if (
+                not id_token.get('sub')
+                or id_token.get('iss') != sociallogin.provider.app.settings.get('issuer')
+                or (userinfo is not None and userinfo.get('sub') != id_token['sub'])
+            ):
+                logger.warning('Rejected an OpenID Connect identity not matching the configured issuer')
+                messages.error(request, _('This login method is not available.'))
+                raise ImmediateHttpResponse(HttpResponseRedirect(reverse('auth.login')))
+        return super().populate_user(request, sociallogin, data)
+
     def save_user(self, request, sociallogin, form=None):
-        user = super().save_user(request, sociallogin, form)
-        sync_wikimedia_username(user, sociallogin)
+        if sociallogin.provider.id == OIDC and sociallogin.account.provider != sociallogin.provider.sub_id:
+            messages.error(request, _('This sign-in has expired. Please start again.'))  # issuer changed meanwhile
+            raise ImmediateHttpResponse(HttpResponseRedirect(reverse('auth.login')))
+        # A concurrent request for the same subject must not leave a User without its account link.
+        with transaction.atomic():
+            user = super().save_user(request, sociallogin, form)
+            sync_wikimedia_username(user, sociallogin)
         return user
 
     def pre_social_login(self, request, sociallogin):
         super().pre_social_login(request, sociallogin)
-        if not isinstance(getattr(sociallogin, 'provider', None), ManagedOIDCProvider):
-            require_provider_enabled(request, sociallogin.account.provider)
+        provider = sociallogin.account.provider
+        require_provider_enabled(request, OIDC if provider.startswith('oidc-') else provider)
 
         # Email lookup failed — MediaWiki consumer likely lacks email permission.
         # Fall back to matching by wikimedia_username set on the User profile.

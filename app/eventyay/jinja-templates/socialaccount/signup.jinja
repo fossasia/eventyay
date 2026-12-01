@@ -9,7 +9,7 @@
     <h1>{{ _('Sign Up') }}</h1>
 
     <p class='description'>
-      {% set provider_name = form.sociallogin.provider.name %}
+      {% set provider_name = account.get_provider().name %}
       {{ _(
         'You are about to use your {provider_name} account to login to {site_name}. '
         'As a final step, please complete the following form:'

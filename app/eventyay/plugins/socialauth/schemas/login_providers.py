@@ -1,22 +1,4 @@
-import re
-
 from pydantic import BaseModel, ConfigDict, Field
-
-
-OIDC_PROVIDER_ID_PATTERN = r'^(openid_connect|oidc-[0-9a-f]{32})$'
-
-
-def is_oidc_provider_id(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(OIDC_PROVIDER_ID_PATTERN, value) is not None
-
-
-def read_login_providers(global_settings) -> dict:
-    """Malformed stored settings must not break native login or account pages."""
-    try:
-        raw = global_settings.settings.get('login_providers', as_type=dict)
-    except ValueError:
-        return {}
-    return raw if isinstance(raw, dict) else {}
 
 
 class ProviderConfig(BaseModel):
@@ -27,10 +9,8 @@ class ProviderConfig(BaseModel):
 
 
 class OIDCProviderConfig(ProviderConfig):
-    display_name: str = ''
-    issuer: str = ''
-    provider_id: str = Field(default='openid_connect', pattern=OIDC_PROVIDER_ID_PATTERN)
-    app_id: int | None = None
+    issuer: str = Field(description='Exact issuer identifier of the OpenID Connect provider', default='')
+    label: str = Field(description='Optional login button label', default='')
 
 
 class LoginProviders(BaseModel):
