@@ -16,7 +16,8 @@ function mountEditor(textarea) {
   const placeholders = parsePlaceholders(textarea.dataset.tiptapPlaceholders)
   const previewUrl = textarea.dataset.tiptapPreviewUrl || ''
 
-  const extensions = profile === 'email' ? getEmailExtensions() : getRichTextExtensions()
+  const preserveChipContent = textarea.dataset.tiptapPreserveChipContent === 'true'
+  const extensions = profile === 'email' ? getEmailExtensions({ preserveChipContent }) : getRichTextExtensions()
 
   const wrapper = textarea.closest('[data-tiptap-wrapper]')
   if (!wrapper) return null

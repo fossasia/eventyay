@@ -16,11 +16,17 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
 from eventyay.base.models.submission import Submission, SubmissionStates
+from eventyay.base.templatetags.rich_text import email_body_to_editor_html
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.forms.fields import I18nEmailBodyFormField
+from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
 from eventyay.common.forms.mixins import I18nHelpText, ReadOnlyFlag, ScheduledAtValidationMixin
 from eventyay.common.forms.renderers import InlineFormRenderer, TabularFormRenderer
-from eventyay.common.forms.widgets import EnhancedSelectMultiple, I18nEmailEditorWidget, SelectMultipleWithCount
+from eventyay.common.forms.widgets import (
+    EmailEditorWidget,
+    EnhancedSelectMultiple,
+    I18nEmailEditorWidget,
+    SelectMultipleWithCount,
+)
 from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import SplitDateTimeField
@@ -190,6 +196,7 @@ class DraftRemindersForm(MailTemplateForm):
 class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.initial['text'] = email_body_to_editor_html(self.initial.get('text', ''))
         if not self.instance or not self.instance.to_users.all().count():
             self.fields.pop('to_users')
         else:
@@ -230,10 +237,12 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         fields = ['to', 'to_users', 'reply_to', 'cc', 'bcc', 'subject', 'text', 'scheduled_at']
         field_classes = {
             'scheduled_at': SplitDateTimeField,
+            'text': EmailBodyField,
         }
         widgets = {
             'to_users': EnhancedSelectMultiple,
             'scheduled_at': TalkSplitDateTimePickerWidget(),
+            'text': EmailEditorWidget(attrs={'data-tiptap-preserve-chip-content': 'true', 'aria-label': _('Text')}),
         }
         help_texts = {
             'scheduled_at': _(

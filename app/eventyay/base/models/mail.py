@@ -14,16 +14,18 @@ from django.utils.translation import override, pgettext_lazy
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
+from eventyay.base.templatetags.rich_text import compile_email_body, email_html_to_plain_text, is_tiptap_email_html
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import get_reply_to_address
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.i18n import is_rtl
 from eventyay.mail.context import get_available_placeholders, get_mail_context, get_used_placeholders
 from eventyay.mail.placeholders import SimpleFunctionalMailTextPlaceholder
 from eventyay.mail.signals import queuedmail_post_send, queuedmail_pre_send
 from eventyay.talk_rules.submission import orga_can_change_submissions
-from eventyay.helpers.i18n import is_rtl
 
 from .mixins import PretalxModel
+
 
 logger = logging.getLogger(__name__)
 
@@ -442,8 +444,6 @@ class QueuedMail(PretalxModel):
         return f'OutboxMail(to={self.to}, subject={self.subject}, sent={sent})'
 
     def make_html(self):
-        from eventyay.base.templatetags.rich_text import compile_email_body
-
         event = getattr(self, 'event', None)
         sig = None
         if event:
@@ -490,6 +490,8 @@ class QueuedMail(PretalxModel):
                 or event.mail_settings.get('signature', '')
             ) or None
         text = self.text
+        if is_tiptap_email_html(text):
+            text = email_html_to_plain_text(text)
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:
