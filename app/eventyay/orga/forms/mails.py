@@ -206,7 +206,7 @@ def queued_mail_version(mail: QueuedMail) -> str:
 
 class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
     text = EmailBodyField(label=_('Text'))
-    version = forms.CharField(widget=forms.HiddenInput)
+    version = forms.CharField(widget=forms.HiddenInput, required=False)
 
     def __init__(self, *args, **kwargs):
         """Load the queued message into the shared editor without losing legacy line breaks."""

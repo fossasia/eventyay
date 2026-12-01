@@ -341,3 +341,22 @@ def test_talk_outbox_rejects_stale_edits(preview_client, event, mailoutbox, acti
         assert getattr(queued, changed_field) == newer_value
         assert not queued.logged_actions().filter(action_type='eventyay.mail.update').exists()
     assert not mailoutbox
+
+
+@pytest.mark.django_db
+def test_talk_outbox_missing_version_shows_reload_error(preview_client, event):
+    """Show a visible reload error when an older open page submits without a version."""
+    with scope(event=event):
+        queued = event.queued_mails.create(
+            to='recipient@example.test', subject='Original subject', text='Original body', locale='en'
+        )
+        edit_url = queued.urls.edit
+    response = preview_client.post(
+        edit_url, {'to': queued.to, 'subject': queued.subject, 'text': '<p>My edit</p>', 'form': 'save'}, secure=True
+    )
+    assert response.status_code == 200
+    assert response.context['form'].non_field_errors()
+    assert b'This email has changed. Please reload the page and try again.' in response.content
+    with scope(event=event):
+        queued.refresh_from_db()
+        assert queued.text == 'Original body'
