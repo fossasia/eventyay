@@ -10,14 +10,11 @@ email_host = 'mail.your-server.de'
 
 allowed_hosts = [
     'eventyay.com',
-    'wikimania.eventyay.com',
     'app.eventyay.com',
     'app-test.eventyay.com',
 ]
 
 site_url = 'https://eventyay.com'
-
-talk_hostname = 'https://eventyay.com/'
 
 redis_url = 'redis://eventyay-next-redis/0'
 
