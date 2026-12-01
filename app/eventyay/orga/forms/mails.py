@@ -200,11 +200,13 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         """Load the queued message into the shared editor without losing legacy line breaks."""
         super().__init__(*args, **kwargs)
+        self.original_text = self.initial.get('text') or ''
         if not self.read_only:
-            self.initial['text'] = email_body_to_editor_html(self.initial.get('text') or '')
+            self.initial['text'] = email_body_to_editor_html(self.original_text)
+            self.editor_document = BeautifulSoup(self.initial['text'], 'html.parser')
             self.resolved_chips = {
                 chip['data-variable']: chip
-                for chip in BeautifulSoup(self.initial['text'], 'html.parser').select('span[data-variable]')
+                for chip in self.editor_document.select('span[data-variable]')
             }
             self.fields['text'].widget = EmailEditorWidget(placeholders=sorted(self.resolved_chips))
 
@@ -221,8 +223,10 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
     def clean_text(self):
         """Restore resolved chip values when the editor serializes them as template tokens."""
         text = self.cleaned_data['text']
-        if self.read_only or not self.resolved_chips or 'data-variable' not in text:
+        if self.read_only:
             return text
+        if text == self.initial['text']:
+            return self.original_text
 
         body = BeautifulSoup(text, 'html.parser')
         for chip in body.select('span[data-variable]'):
@@ -231,7 +235,13 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
             if original is not None and chip.get_text() == f'{{{variable}}}':
                 chip.clear()
                 chip.extend(copy(original).contents)
+        if body == self.editor_document:
+            return self.original_text
         return str(body)
+
+    def has_mail_changes(self):
+        """Compare the validated body after chip restoration and check the other fields."""
+        return self.cleaned_data['text'] != self.original_text or bool(set(self.changed_data) - {'text'})
 
     def clean(self, *args, **kwargs):
         cleaned_data = super().clean(*args, **kwargs)

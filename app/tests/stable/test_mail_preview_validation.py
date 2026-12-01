@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Team
@@ -64,15 +65,20 @@ def test_escaped_braces_and_placeholder_preview(preview_client, event, endpoint)
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('action', ['save', 'send'])
+@pytest.mark.parametrize('edit', [False, True], ids=['unchanged', 'edited'])
 def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
-    preview_client, event, mailoutbox, monkeypatch, action
+    preview_client, event, mailoutbox, monkeypatch, action, edit
 ):
-    """Save the rich editor content and verify the email produced by Save and send."""
+    """Round-trip the loaded rich body and log only real edits."""
+    original = (
+        '<p>Hello <span data-variable="name" class="tiptap-placeholder-chip">Demo &amp; Guest</span>.'
+        '<br><strong>Session details</strong>.</p>'
+    )
     with scope(event=event):
         queued = event.queued_mails.create(
             to='recipient@example.test',
             subject='Session details',
-            text='<p>Hello <span class="tiptap-placeholder-chip" data-variable="name">Demo &amp; Guest</span>.</p>',
+            text=original,
             locale='en',
         )
         edit_url = queued.urls.edit
@@ -81,6 +87,12 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
     assert response.status_code == 200
     assert b'data-tiptap-profile="email"' in response.content
     assert b'data-tiptap-placeholders="[&quot;name&quot;]"' in response.content
+    editor_html = response.context['form']['text'].value()
+    assert 'Demo &amp; Guest</span>' in editor_html
+    assert '<br><strong>Session details</strong>' in editor_html
+    posted_html = editor_html.replace('Demo &amp; Guest', '{name}')
+    if edit:
+        posted_html = posted_html.replace('</p>', ' <em>Updated</em>.</p>')
 
     monkeypatch.setattr(mail_send_task, 'apply_async', lambda *, kwargs, **options: send_mail_now(**kwargs))
     response = preview_client.post(
@@ -88,10 +100,7 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
         {
             'to': queued.to,
             'subject': queued.subject,
-            'text': (
-                '<p>Hello <span class="tiptap-placeholder-chip" data-variable="name">{name}</span>.'
-                '<br><strong>Updated session</strong> <em>details</em>.</p>'
-            ),
+            'text': posted_html,
             'form': action,
         },
         secure=True,
@@ -99,8 +108,13 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
     assert response.status_code == 302
     with scope(event=event):
         queued.refresh_from_db()
-    assert 'data-variable="name">Demo &amp; Guest</span>' in queued.text
-    assert '<strong>Updated session</strong> <em>details</em>' in queued.text
+        assert queued.logged_actions().filter(action_type='eventyay.mail.update').exists() == edit
+    assert 'Demo &amp; Guest</span>' in queued.text
+    assert '<strong>Session details</strong>' in queued.text
+    if edit:
+        assert '<em>Updated</em>' in queued.text
+    else:
+        assert queued.text == original
 
     if action == 'send':
         assert queued.sent is not None
@@ -109,7 +123,8 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
         assert message.to == ['recipient@example.test']
         assert 'Demo & Guest' in message.body
         assert '<strong>' not in message.body
-        assert '<strong>Updated session</strong> <em>details</em>' in message.alternatives[0].content
+        assert '<strong>Session details</strong>' in message.alternatives[0].content
+        assert ('<em>Updated</em>' in message.alternatives[0].content) == edit
     else:
         assert queued.sent is None
         assert not mailoutbox
@@ -135,14 +150,37 @@ def test_talk_outbox_editor_opens_and_saves_legacy_message(preview_client, event
 
     response = preview_client.post(
         edit_url,
-        {'to': queued.to, 'subject': queued.subject, 'text': editor_html, 'form': 'save'},
+        {
+            'to': queued.to,
+            'subject': queued.subject,
+            'text': editor_html.replace('tomorrow', 'on Friday'),
+            'form': 'save',
+        },
         secure=True,
     )
     assert response.status_code == 302
     with scope(event=event):
         queued.refresh_from_db()
-        assert 'Hello, speaker!<br>\nSee you tomorrow.' in queued.text
         assert [line.rstrip() for line in queued.make_text().splitlines()] == [
             'Hello, speaker!',
-            'See you tomorrow.',
+            'See you on Friday.',
         ]
+
+
+@pytest.mark.django_db
+def test_sent_legacy_talk_email_displays_line_breaks(preview_client, event):
+    """Show a sent legacy email with its original line breaks and no editable widget."""
+    with scope(event=event):
+        sent = event.queued_mails.create(
+            to='recipient@example.test',
+            subject='Sent legacy message',
+            text='Hello, speaker!\nSee you tomorrow.',
+            sent=now(),
+            locale='en',
+        )
+        detail_url = sent.urls.base
+
+    response = preview_client.get(detail_url, secure=True)
+    assert response.status_code == 200
+    assert b'Hello, speaker!<br>\nSee you tomorrow.' in response.content
+    assert b'data-tiptap-profile="email"' not in response.content

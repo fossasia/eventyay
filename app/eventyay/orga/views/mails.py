@@ -374,9 +374,10 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
         return self.object.event.orga_urls.outbox
 
     def form_valid(self, form):
+        """Save or send the validated email and log any actual edit."""
         form.instance.event = self.request.event
         result = super().form_valid(form)
-        if form.has_changed():
+        if form.has_mail_changes():
             action = 'eventyay.mail.' + ('update' if self.object else 'create')
             form.instance.log_action(action, person=self.request.user, orga=True)
         action = form.data.get('form', 'save')
