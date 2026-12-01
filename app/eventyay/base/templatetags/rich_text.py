@@ -294,6 +294,7 @@ def compile_email_body(source: str) -> str:
     return markdown_compile_email(source)
 
 
+@register.filter
 def email_body_to_editor_html(source: str) -> str:
     """Convert a stored email body to HTML the Tiptap email editor can load.
 

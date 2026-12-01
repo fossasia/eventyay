@@ -13,6 +13,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy, npgettext_lazy
 from django.views.generic import FormView, ListView, TemplateView, View
 from django_context_decorator import context
+from django_scopes import scope
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer
@@ -43,6 +44,7 @@ from eventyay.orga.forms.mails import (
     SessionMailRecipientsForm,
     WriteSessionMailForm,
     WriteTeamsMailForm,
+    queued_mail_version,
 )
 
 
@@ -373,8 +375,14 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
     def get_success_url(self):
         return self.object.event.orga_urls.outbox
 
+    @transaction.atomic
     def form_valid(self, form):
         """Save or send the validated email and log any actual edit."""
+        with scope(event=self.request.event):
+            current = get_object_or_404(self.request.event.queued_mails.select_for_update(), pk=form.instance.pk)
+            if current.sent or form.cleaned_data['version'] != queued_mail_version(current):
+                form.add_error(None, _('This email has changed. Please reload the page and try again.'))
+                return self.form_invalid(form)
         form.instance.event = self.request.event
         result = super().form_valid(form)
         if form.has_mail_changes():

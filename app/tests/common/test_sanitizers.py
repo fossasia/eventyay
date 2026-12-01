@@ -142,8 +142,9 @@ class TestSanitizeEmailHtml:
         assert '<span>chip</span>' in result
 
     def test_span_with_data_variable_preserved(self):
-        result = sanitize_email_html('<span data-variable="name">{name}</span>')
+        result = sanitize_email_html('<span data-variable="name" data-placeholder-id="1">{name}</span>')
         assert 'data-variable="name"' in result
+        assert 'data-placeholder-id="1"' in result
         assert '{name}' in result
 
     def test_span_class_preserved(self):

@@ -20,6 +20,13 @@ export const PlaceholderVariable = Node.create({
         parseHTML: (element) => element.getAttribute('data-variable'),
         renderHTML: (attributes) => ({ 'data-variable': attributes.variable }),
       },
+      placeholderId: {
+        default: null,
+        parseHTML: (element) => element.getAttribute('data-placeholder-id'),
+        renderHTML: (attributes) => attributes.placeholderId
+          ? { 'data-placeholder-id': attributes.placeholderId }
+          : {},
+      },
     }
   },
 

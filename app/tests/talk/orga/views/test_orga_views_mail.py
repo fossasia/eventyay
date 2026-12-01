@@ -44,6 +44,7 @@ def test_orga_can_view_pending_mail(orga_client, event, mail):
 
 @pytest.mark.django_db
 def test_orga_can_edit_pending_mail(orga_client, event, mail):
+    version = orga_client.get(mail.urls.base).context['form']['version'].value()
     with scope(event=event):
         count = mail.logged_actions().count()
     djmail.outbox = []
@@ -57,6 +58,7 @@ def test_orga_can_edit_pending_mail(orga_client, event, mail):
             "reply_to": mail.reply_to or "",
             "subject": mail.subject,
             "text": mail.text or "",
+            "version": version,
         },
     )
     assert response.status_code == 200
@@ -70,6 +72,7 @@ def test_orga_can_edit_pending_mail(orga_client, event, mail):
 
 @pytest.mark.django_db
 def test_orga_can_edit_pending_mail_unchanged(orga_client, event, mail):
+    version = orga_client.get(mail.urls.base).context['form']['version'].value()
     with scope(event=event):
         count = mail.logged_actions().count()
     djmail.outbox = []
@@ -83,6 +86,7 @@ def test_orga_can_edit_pending_mail_unchanged(orga_client, event, mail):
             "reply_to": mail.reply_to or "",
             "subject": mail.subject,
             "text": mail.text or "",
+            "version": version,
         },
     )
     assert response.status_code == 200
@@ -92,6 +96,7 @@ def test_orga_can_edit_pending_mail_unchanged(orga_client, event, mail):
 
 @pytest.mark.django_db
 def test_orga_can_edit_and_send_pending_mail(orga_client, event, mail):
+    version = orga_client.get(mail.urls.base).context['form']['version'].value()
     djmail.outbox = []
     response = orga_client.post(
         mail.urls.base,
@@ -104,6 +109,7 @@ def test_orga_can_edit_and_send_pending_mail(orga_client, event, mail):
             "subject": mail.subject,
             "text": "This is the best test.",
             "form": "send",
+            "version": version,
         },
     )
     assert response.status_code == 200

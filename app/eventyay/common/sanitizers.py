@@ -25,7 +25,7 @@ _LINK_ATTRIBUTES: dict[str, set[str]] = {'a': {'href'}}
 
 _EMAIL_ATTRIBUTES: dict[str, set[str]] = {
     'a': {'href', 'class'},  # class: CTA buttons from email placeholders
-    'span': {'data-variable', 'class'},
+    'span': {'data-variable', 'data-placeholder-id', 'class'},
     'img': {'src', 'alt', 'width', 'height'},
 }
 

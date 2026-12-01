@@ -87,7 +87,7 @@
                     <div class="col col-md-3 flip text-right font-weight-bold">
                         <div class="font-weight-bold">Text</div>
                     </div>
-                    <div class="col col-md-9">{{ form.instance.text|rich_text }}</div>
+                    <div class="col col-md-9">{{ form.instance.text|email_body_to_editor_html|rich_text_email }}</div>
                 </div>
             </div>
         {% endif %}

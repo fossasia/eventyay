@@ -1,7 +1,9 @@
+import json
 from collections import defaultdict
 from contextlib import suppress
 from copy import copy
 from datetime import timedelta
+from hashlib import sha256
 
 from bs4 import BeautifulSoup, NavigableString
 from django import forms
@@ -194,23 +196,44 @@ class DraftRemindersForm(MailTemplateForm):
         fields = ['subject', 'text']
 
 
+def queued_mail_version(mail: QueuedMail) -> str:
+    """Fingerprint editable mail data so stale forms cannot overwrite newer changes."""
+    fields = ('to', 'reply_to', 'cc', 'bcc', 'subject', 'text', 'scheduled_at', 'sent')
+    values = {field: getattr(mail, field) for field in fields}
+    values['to_users'] = list(mail.to_users.order_by('pk').values_list('pk', flat=True)) if mail.pk else []
+    return sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
 class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
     text = EmailBodyField(label=_('Text'))
+    version = forms.CharField(widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
         """Load the queued message into the shared editor without losing legacy line breaks."""
         super().__init__(*args, **kwargs)
         self.original_text = self.initial.get('text') or ''
+        self.initial['version'] = queued_mail_version(self.instance)
         if not self.read_only:
             editor_html = email_body_to_editor_html(self.original_text)
             if editor_html:
                 editor_html = sanitize_email_html(editor_html)
-            self.initial['text'] = editor_html
             self.editor_document = BeautifulSoup(editor_html, 'html.parser')
-            self.resolved_chips = defaultdict(list)
-            for chip in self.editor_document.select('span[data-variable]'):
-                self.resolved_chips[chip['data-variable']].append(chip)
-            self.fields['text'].widget = EmailEditorWidget(placeholders=sorted(self.resolved_chips))
+            chips = self.editor_document.select('span[data-variable]')
+            existing_ids = {chip.get('data-placeholder-id') for chip in chips}
+            self.resolved_chips = {}
+            next_id = 0
+            for chip in chips:
+                chip_id = chip.get('data-placeholder-id')
+                if not chip_id or chip_id in self.resolved_chips:
+                    while str(next_id) in existing_ids:
+                        next_id += 1
+                    chip_id = str(next_id)
+                    existing_ids.add(chip_id)
+                    chip['data-placeholder-id'] = chip_id
+                self.resolved_chips[chip_id] = chip
+            self.initial['text'] = self.editor_document.decode(formatter='html5')
+            variables = sorted({chip['data-variable'] for chip in chips})
+            self.fields['text'].widget = EmailEditorWidget(placeholders=variables)
 
         if not self.instance or not self.instance.to_users.all().count():
             self.fields.pop('to_users')
@@ -231,11 +254,17 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
             return self.original_text
 
         body = BeautifulSoup(text, 'html.parser')
-        original_chips = {variable: iter(chips) for variable, chips in self.resolved_chips.items()}
         for chip in body.select('span[data-variable]'):
             variable = chip['data-variable']
-            original = next(original_chips.get(variable, iter(())), None)
-            if original is not None and chip.get_text() == f'{{{variable}}}':
+            if chip.get_text() == f'{{{variable}}}':
+                original = self.resolved_chips.get(chip.get('data-placeholder-id'))
+                if original is None or original['data-variable'] != variable:
+                    candidates = [
+                        item for item in self.resolved_chips.values() if item['data-variable'] == variable
+                    ]
+                    if len({item.decode_contents() for item in candidates}) != 1:
+                        raise forms.ValidationError(_('Please reload the page and try again.'))
+                    original = candidates[0]
                 chip.clear()
                 chip.extend(copy(original).contents)
         for document in (body, self.editor_document):
@@ -243,6 +272,9 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 spacing = block.next_sibling
                 if isinstance(spacing, NavigableString) and not spacing.strip():
                     spacing.extract()
+            blocks = document.find_all(recursive=False)
+            if blocks and blocks[-1].name != 'p':
+                document.append(document.new_tag('p'))
         if body == self.editor_document:
             return self.original_text
         return str(body)
