@@ -9,27 +9,29 @@ function setImage(url) {
 }
 
 const updateFileInput = (ev) => {
+    const form = ev.target.closest('.avatar-form');
+    if (!form) return;
+    const clearCheckbox = form.querySelector('input[type=checkbox]');
     const imageSelected = ev.target.value !== '';
 
     if (imageSelected) {
-        ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+        if (clearCheckbox) clearCheckbox.checked = false;
         const files = ev.target.files;
         if (files) {
             const reader = new FileReader();
             reader.onload = (e) => setImage(e.target.result);
             reader.readAsDataURL(files[0]);
-            ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
-        } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
-            setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-            ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+        } else if (form.querySelector('img').dataset.avatar) {
+            setImage(form.querySelector('img').dataset.avatar);
+            if (clearCheckbox) clearCheckbox.checked = false;
         } else {
-            ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
+            form.querySelector('.form-image-preview').classList.add('d-none');
         }
-    } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
-        setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-        ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+    } else if (form.querySelector('img').dataset.avatar) {
+        setImage(form.querySelector('img').dataset.avatar);
+        if (clearCheckbox) clearCheckbox.checked = false;
     } else {
-        ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
+        form.querySelector('.form-image-preview').classList.add('d-none');
     }
 }
 
