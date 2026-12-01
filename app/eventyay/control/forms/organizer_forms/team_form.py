@@ -576,16 +576,14 @@ class TeamForm(forms.ModelForm):
                 self._is_permission_requested('is_reviewer', data)
                 or self._is_permission_requested('can_change_submissions', data)
             )
-            if grants_talk_access and (
-                not (self.instance and self.instance.pk)
-                or actor_belongs_to_team(self.instance, user=self.user)
-            ):
+            if grants_talk_access:
                 required_privacy = actor_required_speaker_privacy(
                     self.organizer,
                     all_events=bool(all_events),
                     limit_event_ids=limit_event_ids,
                     user=self.user,
                     session_key=self._actor_session_key(),
+                    actor_scopes=self._actor_scopes,
                 )
                 for privacy_field in required_privacy:
                     if (

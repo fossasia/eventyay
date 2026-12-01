@@ -171,11 +171,7 @@ def validate_team_ceiling_for_serializer(
             raise exceptions.ValidationError({'limit_events': SPEAKER_PRIVACY_SHED_DENIED})
 
     grants_talk_access = bool(target_permissions.get('is_reviewer') or target_permissions.get('can_change_submissions'))
-    if (
-        target_speaker_privacy is not None
-        and grants_talk_access
-        and (instance is None or not instance.pk or actor_belongs_to_team(instance, user=user, token=token))
-    ):
+    if target_speaker_privacy is not None and grants_talk_access:
         required_privacy = actor_required_speaker_privacy(
             organizer,
             all_events=target_all_events,

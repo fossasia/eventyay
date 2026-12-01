@@ -598,7 +598,6 @@ def actor_can_narrow_team_privacy(
         if not team.all_events and not (existing_event_ids - target_event_ids):
             return True
         other_teams = _actor_other_teams(organizer, exclude_team_pk=team.pk, acting_user=user)
-        removed_all_events_gap = team.all_events and organizer.events.exclude(pk__in=target_event_ids).exists()
 
     removed_event_ids = existing_event_ids - target_event_ids
     for other in other_teams:
@@ -606,10 +605,7 @@ def actor_can_narrow_team_privacy(
             continue
         other_scope = _scope_from_team(other)
         if team.all_events:
-            if other_scope.all_events:
-                if removed_all_events_gap:
-                    return False
-            elif other_scope.limit_event_ids - target_event_ids:
+            if other_scope.all_events or (other_scope.limit_event_ids - target_event_ids):
                 return False
         elif _scopes_overlap(other_scope, all_events=False, target_event_ids=removed_event_ids):
             return False

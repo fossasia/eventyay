@@ -1482,6 +1482,7 @@ def test_talk_api_members_and_invites_are_read_only_on_team_patch(org_events, al
 
     actor = User.objects.create_user('talk-readonly@example.com', 'pass1234')
     other_member = User.objects.create_user('other-member@example.com', 'pass1234')
+    non_member = User.objects.create_user('non-member@example.com', 'pass1234')
     flagged.members.add(actor, other_member)
 
     token = UserApiToken.objects.create(
@@ -1495,7 +1496,7 @@ def test_talk_api_members_and_invites_are_read_only_on_team_patch(org_events, al
         f'/api/organisers/{organizer.slug}/teams/{flagged.pk}/',
         {
             'name': 'Renamed Talk Team',
-            'members': [other_member.code],
+            'members': [non_member.code],
             'invites': [other_invite.pk],
         },
         format='json',
@@ -1508,7 +1509,7 @@ def test_talk_api_members_and_invites_are_read_only_on_team_patch(org_events, al
     resp = view(req, organizer=organizer.slug, pk=flagged.pk)
     assert resp.status_code == 200, resp.data
 
-    assert flagged.members.filter(pk=actor.pk).exists()
+    assert set(flagged.members.values_list('pk', flat=True)) == {actor.pk, other_member.pk}
     other_invite.refresh_from_db()
     assert other_invite.team_id == other_team.pk
 
@@ -1575,6 +1576,42 @@ def test_narrowing_restricted_team_events_cannot_shed_speaker_emails(org_events,
     )
     assert ok_form.is_valid(), ok_form.errors
 
+    # Narrowing an all-events email-restricted team to all current events must fail when an unflagged
+    # all-events talk/reviewer team remains (otherwise newly created future events lose the restriction).
+    unflagged_all = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged All Reviewer',
+        all_events=True,
+        is_reviewer=True,
+        force_hide_speaker_emails=False,
+    )
+    restricted_all = Team.objects.create(
+        organizer=organizer,
+        name='Restricted All',
+        all_events=True,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_emails=True,
+    )
+    all_actor = User.objects.create_user('all-narrow@example.com', 'pass1234')
+    unflagged_all.members.add(all_actor)
+    restricted_all.members.add(all_actor)
+    narrow_all_form = TeamForm(
+        instance=restricted_all,
+        data={
+            'name': 'Current Events Only',
+            'all_events': False,
+            'limit_events': [event_a.pk, event_b.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_emails': True,
+        },
+        organizer=organizer,
+        user=all_actor,
+    )
+    assert not narrow_all_form.is_valid()
+    assert 'limit_events' in narrow_all_form.errors
+
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
@@ -1624,3 +1661,76 @@ def test_organizer_teams_panel_gates_token_creation_when_speaker_privacy_forbids
     )
     assert f'name="remove-token" value="{existing_token.pk}"' in unflagged_section
     assert f'name="team-{unflagged.pk}-token-name"' not in unflagged_section
+
+
+@pytest.mark.django_db
+def test_restricted_manager_cannot_grant_talk_access_on_non_member_team_without_privacy(
+    org_events, allow_all_entitlements
+):
+    organizer, event_a, _ = org_events
+    flagged = Team.objects.create(
+        organizer=organizer,
+        name='Restricted Manager Team',
+        all_events=False,
+        can_change_teams=True,
+        can_view_orders=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    flagged.limit_events.add(event_a)
+
+    # Non-member team initially without talk permissions (allows token minting before edit).
+    non_member_orders = Team.objects.create(
+        organizer=organizer,
+        name='Orders Only Non Member',
+        all_events=False,
+        can_view_orders=True,
+    )
+    non_member_orders.limit_events.add(event_a)
+    non_member_orders.tokens.create(name='Pre-minted Token')
+
+    actor = User.objects.create_user('non-member-escalate@example.com', 'pass1234')
+    flagged.members.add(actor)
+
+    bad_form = TeamForm(
+        instance=non_member_orders,
+        data={
+            'name': 'Now Reviewer Too',
+            'limit_events': [event_a.pk],
+            'can_view_orders': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': False,
+            'force_hide_speaker_emails': False,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not bad_form.is_valid()
+    assert 'force_hide_speaker_names' in bad_form.errors
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    assert (
+        api.patch(
+            f'/api/v1/organizers/{organizer.slug}/teams/{non_member_orders.pk}/',
+            {'is_reviewer': True},
+            format='json',
+        ).status_code
+        == 400
+    )
+
+    good_form = TeamForm(
+        instance=non_member_orders,
+        data={
+            'name': 'Now Properly Flagged Reviewer',
+            'limit_events': [event_a.pk],
+            'can_view_orders': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': True,
+            'force_hide_speaker_emails': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert good_form.is_valid(), good_form.errors
