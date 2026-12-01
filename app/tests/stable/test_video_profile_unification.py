@@ -233,6 +233,7 @@ def test_video_public_profile_is_unified_across_organizer_public_and_events(orga
         assert user.profile['display_name'] == 'Unified Public Name'
         reconnected = get_user(event, with_platform_user=user, is_organizer=False)
         assert reconnected.profile['display_name'] == 'Moderated Name'
+        assert 'avatar' not in reconnected.profile
         assert _has_meaningful_public_profile({'bio': 'Speaker bio'}) is True
 
         # Cleared public profile stays cleared across subsequent logins once initialized.
@@ -261,7 +262,10 @@ def test_video_public_profile_is_unified_across_organizer_public_and_events(orga
         )
         token_only_user = get_user(
             token_only_event,
-            with_token={'uid': encode_email(user.email), 'profile': {'display_name': 'JWT Alias'}},
+            with_token={
+                'uid': encode_email(user.email),
+                'profile': {'display_name': 'JWT Alias', '_platform_linked': True},
+            },
             is_organizer=False,
         )
         assert token_only_user is not None

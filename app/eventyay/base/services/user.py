@@ -553,11 +553,11 @@ def _iter_event_scoped_siblings(platform_user, *, exclude_user_id=None, lock=Fal
 
 
 def _merge_public_into_event_profile(existing_profile, canonical_public):
-    merged = dict(canonical_public) if isinstance(canonical_public, dict) else {}
+    if isinstance(existing_profile, dict) and isinstance(existing_profile.get("_moderated_profile"), dict):
+        merged = dict(public_profile(existing_profile["_moderated_profile"]))
+    else:
+        merged = dict(canonical_public) if isinstance(canonical_public, dict) else {}
     if isinstance(existing_profile, dict):
-        moderated = existing_profile.get("_moderated_profile")
-        if isinstance(moderated, dict):
-            merged.update(public_profile(moderated))
         for key in PRIVATE_PROFILE_KEYS:
             if key in existing_profile:
                 merged[key] = existing_profile[key]
@@ -571,6 +571,14 @@ def _has_meaningful_public_profile(profile):
     return any(
         bool(value.strip()) if isinstance(value, str) else bool(value)
         for value in cleaned.values()
+    )
+
+
+def _is_unmoderated_meaningful_profile(profile):
+    return (
+        isinstance(profile, dict)
+        and not isinstance(profile.get("_moderated_profile"), dict)
+        and _has_meaningful_public_profile(profile)
     )
 
 
@@ -588,7 +596,7 @@ def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None,
     if (
         current_video_user is not None
         and not current_is_orga
-        and _has_meaningful_public_profile(getattr(current_video_user, "profile", None))
+        and _is_unmoderated_meaningful_profile(getattr(current_video_user, "profile", None))
     ):
         seed = public_profile(current_video_user.profile)
     else:
@@ -600,12 +608,12 @@ def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None,
             key=lambda item: (item[0] is not None, item[0] or now(), item[1]),
             reverse=True,
         )
-        # Prefer attendee/public profile over :orga if both pre-exist before unification.
+        # Prefer attendee/public unmoderated profile over :orga if both pre-exist before unification.
         public_row = next(
             (
                 profile
                 for _ll, _uid, tid, profile in existing_rows
-                if not is_organizer_token_id(tid) and _has_meaningful_public_profile(profile)
+                if not is_organizer_token_id(tid) and _is_unmoderated_meaningful_profile(profile)
             ),
             None,
         )
@@ -613,12 +621,12 @@ def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None,
             seed = public_profile(public_row)
         elif (
             current_video_user is not None
-            and _has_meaningful_public_profile(getattr(current_video_user, "profile", None))
+            and _is_unmoderated_meaningful_profile(getattr(current_video_user, "profile", None))
         ):
             seed = public_profile(current_video_user.profile)
         else:
             any_row = next(
-                (profile for _ll, _uid, _tid, profile in existing_rows if _has_meaningful_public_profile(profile)),
+                (profile for _ll, _uid, _tid, profile in existing_rows if _is_unmoderated_meaningful_profile(profile)),
                 None,
             )
             if any_row is not None:
@@ -630,7 +638,12 @@ def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None,
             seed = cleaned_fallback
 
     if seed:
-        merged_public = {**seed, **platform_profile}
+        non_empty_platform = {
+            key: value
+            for key, value in platform_profile.items()
+            if (bool(value.strip()) if isinstance(value, str) else bool(value))
+        }
+        merged_public = {**seed, **non_empty_platform}
         stored_platform = {**merged_public, "_profile_initialized": True}
         if stored_platform != raw_platform_profile:
             platform_user.profile = stored_platform
@@ -717,14 +730,12 @@ def _record_and_update_visibility_target(event, scoped_user, show_publicly, *, i
     if was_public != show_publicly:
         scoped_user.show_publicly = show_publicly
         scoped_user.save(update_fields=["show_publicly"])
-    needs_viewer_sync = (not show_publicly) or (was_public != show_publicly)
-    active_room_ids = []
-    if needs_viewer_sync:
-        active_room_ids = list(
-            RoomView.objects.filter(user=scoped_user, end__isnull=True)
-            .values_list("room_id", flat=True)
-            .distinct()
-        )
+    needs_viewer_sync = True
+    active_room_ids = list(
+        RoomView.objects.filter(user=scoped_user, end__isnull=True)
+        .values_list("room_id", flat=True)
+        .distinct()
+    )
     serialized_public = None
     if show_publicly and active_room_ids:
         trait_badges_map = (getattr(event, "config", None) or {}).get("trait_badges_map")
@@ -863,6 +874,25 @@ def broadcast_visibility_change_sync(summary, *, exclude_socket_id=None):
             "Failed to broadcast visibility change for %s",
             [t["user_id"] for t in summary.get("targets", ())],
         )
+
+
+def _refresh_verified_contact_email(video_user, event_id, token_id, platform_user):
+    """Refresh ``contact_email`` while keeping the row bound to ``platform_user``."""
+    verified_email = (platform_user.email or "").strip().lower()
+    effective_email = verified_email
+    if token_id:
+        refreshed_email = resolve_video_jwt_contact_email(event_id, token_id)
+        if refreshed_email and refreshed_email != verified_email:
+            other = _resolve_unique_platform_user_by_email(refreshed_email)
+            if other is None or other.pk == platform_user.pk:
+                effective_email = refreshed_email
+    if not effective_email:
+        return
+    profile_copy = dict(video_user.profile or {})
+    if profile_copy.get("contact_email") != effective_email:
+        profile_copy["contact_email"] = effective_email
+        video_user.profile = profile_copy
+        video_user.save(update_fields=["profile"])
 
 
 def apply_video_jwt_contact_to_profile(user, event_id, token_id):
@@ -1304,7 +1334,7 @@ def get_user(
                 if set(user.traits or []) != set(token_traits or []):
                     update_user(event.id, id=user.id, traits=token_traits, serialize=False)
                     user = get_user_by_id(event.id, user.id)
-                apply_video_jwt_contact_to_profile(user, event.id, token_id)
+                _refresh_verified_contact_email(user, event.id, token_id, locked_platform)
                 sync_platform_profile_to_video_user(
                     user,
                     locked_platform,
@@ -1390,8 +1420,6 @@ def get_user(
             if set(user.traits or []) != set(token_traits or []):
                 update_user(event.id, id=user.id, traits=token_traits, serialize=False)
                 user = get_user_by_id(event.id, user.id)
-            if token_id:
-                apply_video_jwt_contact_to_profile(user, event.id, token_id)
             if isinstance(user, User) and isinstance(platform_user, User) and platform_user.pk:
                 fallback = with_token.get("profile") if with_token else None
                 with atomic():
@@ -1399,12 +1427,15 @@ def get_user(
                         pk=platform_user.pk,
                         event__isnull=True,
                     )
+                    _refresh_verified_contact_email(user, event.id, token_id, locked_platform)
                     sync_platform_profile_to_video_user(
                         user,
                         locked_platform,
                         fallback_profile=fallback,
                         mark_platform_linked=True,
                     )
+            elif token_id:
+                apply_video_jwt_contact_to_profile(user, event.id, token_id)
         return user
 
     traits = token_traits if with_token else None
@@ -1443,6 +1474,16 @@ def get_user(
                     pretalx_id=with_token.get("pretalx_id") if with_token else None,
                     show_publicly=bool(locked_platform.show_publicly),
                 )
+        server_managed_only = PRIVATE_PROFILE_KEYS - {"contact_email"}
+        profile = (
+            {
+                key: value
+                for key, value in profile.items()
+                if key not in server_managed_only
+            }
+            if isinstance(profile, dict)
+            else profile
+        )
         if contact_email:
             profile = dict(profile or {})
             profile["contact_email"] = contact_email
