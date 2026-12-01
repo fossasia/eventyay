@@ -25,7 +25,7 @@ description: Docker Compose, container services, deployment
 | `redis` | `redis:latest` | Message broker and cache |
 | `db` | `postgres:15` | PostgreSQL database |
 
-Janus, Coturn, and Jitsi are on the `video` profile. `video-test-sync` runs on `docker compose up` and reads `VIDEO_SERVER_TEST_MODE` from `.env.dev`: `1` adds those containers, `0` removes their containers, volumes, and images. The database volume and app image stay. The dedicated-host stack in `deployment/video-servers/docker-compose.yml` is separate and must not run on the same Docker host.
+Janus, Coturn, and Jitsi are on the `video` profile. `video-test-sync` runs on `docker compose up` and reads `VIDEO_SERVER_TEST_MODE` from `.env.dev`: `1` adds those containers, `0` removes their containers, volumes, and images. The database volume and app image stay. Validate video-server changes through a Cloudflare Tunnel redirect rather than raw localhost. The dedicated-host stack in `deployment/video-servers/docker-compose.yml` is separate and must not run on the same Docker host.
 
 ## Building and Running (Development)
 

@@ -145,6 +145,8 @@ Stop the development stack:
 
 ``1`` adds Janus, Coturn, and Jitsi. ``0`` removes those containers, their volumes, and their images. The database volume, Redis volume, and app image stay. The web container updates the admin rows when it starts.
 
+Validate video-server changes by publishing the local services through a Cloudflare Tunnel and pointing the browser at the tunnel hostname instead of raw localhost. That confirms Janus, Coturn, and Jitsi still work when advertised over a public redirect.
+
 A dedicated video host is a different Compose file in ``deployment/video-servers/`` (see ``deployment/video-servers/README.md``). Do not run that file on the same Docker host as this dev stack. Both use the same container names and ports.
 
 The directory ``app/eventyay`` is mounted into the Docker container, so live editing of backend code is supported.
