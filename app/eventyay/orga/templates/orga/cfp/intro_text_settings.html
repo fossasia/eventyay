@@ -1,0 +1,53 @@
+{% extends 'orga/base.html' %}
+{% load i18n %}
+{% load bootstrap3 %}
+{% load static %}
+
+{% block extra_title %}{{ page_title }} :: {% endblock extra_title %}
+
+{% block stylesheets %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'orga/css/cfp.css' %}">
+{% endblock stylesheets %}
+
+{% block content %}
+  {% include 'common/includes/header_nav.html' with header_title=page_title %}
+
+  <div class="alert alert-info">
+    <span>
+      {% blocktranslate trimmed with section=section_name %}
+        This heading and text are shown at the top of the “{{ section }}” step of the proposal submission form.
+        They are the same texts as in the CfP editor, so changes made here also appear there and vice versa.
+      {% endblocktranslate %}
+      <a href="{{ editor_url }}">{% translate "Open the CfP editor" %}</a>
+    </span>
+  </div>
+
+  <form method="post" class="form-horizontal cfp-builtin-field-settings-form">
+    {% csrf_token %}
+    {% bootstrap_form_errors form %}
+
+    <fieldset>
+      <legend>{% translate 'Settings' %}</legend>
+      {% bootstrap_field form.title layout='control' %}
+      {% bootstrap_field form.text layout='control' %}
+    </fieldset>
+
+    <div class="submit-group panel">
+      <span>
+        <a href="{{ back_url }}" class="btn btn-default">
+          {% translate 'Back to forms' %}
+        </a>
+      </span>
+      <div class="cfp-field-settings-actions">
+        <button type="submit" name="action" value="reset" form="cfp-intro-reset-form" class="btn btn-outline-info">
+          <i class="fa fa-undo"></i> {% translate 'Reset to default' %}
+        </button>
+        <button type="submit" class="btn btn-primary">
+          <i class="fa fa-check"></i> {{ phrases.base.save }}
+        </button>
+      </div>
+    </div>
+  </form>
+  <form method="post" id="cfp-intro-reset-form">{% csrf_token %}</form>
+{% endblock content %}

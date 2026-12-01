@@ -10,7 +10,14 @@ from django.utils.translation import override
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nFormField, I18nFormMixin, I18nModelForm, I18nTextInput, I18nTextarea
 from i18nfield.strings import LazyI18nString
-from eventyay.cfp.flow import get_field_default, get_flow_field_entry
+from eventyay.cfp.flow import (
+    INTRO_TEXT_DEFAULTS,
+    get_field_default,
+    get_flow_field_entry,
+    get_flow_step_entry,
+    get_intro_text_default,
+    i18n_string,
+)
 from eventyay.common.forms.fields import I18nRichTextFormField
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.base.models import (
@@ -1155,3 +1162,61 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
             self.event.cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)
 
+
+class CfPIntroTextSettingsForm(I18nFormMixin, forms.Form):
+    """Edit the introductory heading and text of a CfP step.
+
+    The values are stored as the step's ``title`` and ``text`` in the CfP flow
+    configuration, the same place the CfP editor reads and writes them.
+    """
+
+    title = I18nFormField(
+        label=_('Heading'),
+        widget=I18nTextInput,
+        required=True,
+    )
+    text = I18nFormField(
+        label=_('Introductory text'),
+        help_text=phrases.base.use_markdown,
+        widget=I18nTextarea,
+        widget_kwargs={'attrs': {'rows': '4'}},
+        required=False,
+    )
+
+    def __init__(self, *args, event, step_id, **kwargs):
+        if step_id not in INTRO_TEXT_DEFAULTS:
+            raise ValueError(f'Unknown CfP step with introductory text: {step_id}')
+        self.event = event
+        self.step_id = step_id
+        super().__init__(*args, locales=event.locales, **kwargs)
+
+        _, step_data = get_flow_step_entry(event, step_id)
+        for attr in ('title', 'text'):
+            # Same resolution as the public CfP flow and the editor: stored value,
+            # translated default for every locale that has no stored value.
+            value = i18n_string(step_data.get(attr, INTRO_TEXT_DEFAULTS[step_id][attr]), event.locales)
+            self.initial[attr] = LazyI18nString({loc: value.data.get(loc) or '' for loc in event.locales})
+
+    def _submitted(self, attr):
+        value = self.cleaned_data.get(attr)
+        if isinstance(value, LazyI18nString):
+            value = value.data
+        if isinstance(value, dict):
+            return {loc: value.get(loc) or '' for loc in self.event.locales}
+        return {loc: str(value or '') for loc in self.event.locales}
+
+    def save(self):
+        config, step_data = get_flow_step_entry(self.event, self.step_id)
+        for attr in ('title', 'text'):
+            submitted = self._submitted(attr)
+            defaults = {loc: get_intro_text_default(self.step_id, attr, loc) for loc in self.event.locales}
+            # An unchanged default is not stored, so it keeps following the translations.
+            if submitted == defaults:
+                step_data.pop(attr, None)
+            else:
+                step_data[attr] = submitted
+
+        with transaction.atomic():
+            self.event.cfp.settings['flow'] = config
+            self.event.cfp.save(update_fields=['settings'])
+            self.event.__dict__.pop('cfp_flow', None)

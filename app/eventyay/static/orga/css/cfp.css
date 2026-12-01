@@ -412,3 +412,56 @@
     gap: 0.75rem;
 }
 
+
+/* Introductory text rows on the Forms page: text blocks, not input fields */
+.cfp-forms-page .cfp-option-table .cfp-intro-text-row > th,
+.cfp-forms-page .cfp-option-table .cfp-intro-text-row > td {
+    background-color: var(--color-grey-lightest, #f8f9fa);
+    border-bottom: 2px solid var(--color-border, #dee2e6);
+    vertical-align: middle;
+}
+
+.cfp-forms-page .cfp-option-table .cfp-intro-text-row > th {
+    border-left: 4px solid var(--color-primary, #2185d0);
+}
+
+.cfp-intro-text-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--color-primary, #2185d0);
+}
+
+.cfp-intro-text-preview {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.cfp-intro-text-preview p {
+    display: inline;
+    margin: 0;
+}
+
+.cfp-intro-text-note {
+    font-style: italic;
+}
+
+@media (max-width: 768px) {
+    .cfp-forms-page .cfp-option-table td.cfp-intro-text-note {
+        display: none;
+    }
+
+    /* The label script counts cells without the colspan, so it would label this cell wrongly. */
+    .cfp-forms-page .cfp-option-table td.cfp-intro-text-actions::before {
+        content: none;
+    }
+}

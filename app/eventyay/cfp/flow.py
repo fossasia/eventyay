@@ -184,14 +184,41 @@ def get_field_default(field_key: str, attr: str, locale: str) -> str:
         return str(val)
 
 
-def get_flow_field_entry(event, field_key: str, create: bool = False):
-    """Retrieve the flow config and the field entry for field_key.
+# Introductory heading and text shown at the top of a CfP step. They are
+# stored as the step's ``title`` and ``text`` in the flow configuration, which
+# is shared by the CfP editor and the Forms page.
+INTRO_TEXT_DEFAULTS = {
+    'info': {
+        'title': _('Hey, nice to meet you!'),
+        'text': _(
+            'We’re glad that you want to contribute to our event with your proposal. '
+            'Let’s get started, this won’t take long.'
+        ),
+    },
+    'profile': {
+        'title': _('Tell us something about yourself!'),
+        'text': _(
+            'This information will be publicly displayed next to your session - '
+            'you can always edit for as long as proposals are still open.'
+        ),
+    },
+}
 
-    Converts dict-style field configurations to a list within the target step.
-    If create is True and the field entry is not present, appends a new entry.
-    Returns (config, field_entry).
+
+def get_intro_text_default(step_id: str, attr: str, locale: str) -> str:
+    val = INTRO_TEXT_DEFAULTS.get(step_id, {}).get(attr, '')
+    if not val:
+        return ''
+    with override(locale):
+        return str(val)
+
+
+def get_flow_step_entry(event, step_id: str):
+    """Return a copy of the stored flow config and the entry for step_id in it.
+
+    The step entry is created if it does not exist yet, so callers can modify it
+    and write the config back to ``event.cfp.settings['flow']``.
     """
-    step_id = FIELD_STEP_MAP.get(field_key, 'info')
     config = copy.deepcopy(event.cfp.settings.get('flow') or {})
     if isinstance(config, str):
         try:
@@ -201,8 +228,31 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
     if not isinstance(config, dict):
         config = {}
 
-    steps = config.setdefault('steps', {})
-    step_data = steps.setdefault(step_id, {})
+    steps = config.get('steps')
+    if isinstance(steps, list):  # Editor format: a list of steps with identifiers
+        steps = {
+            entry['identifier']: entry for entry in steps if isinstance(entry, dict) and entry.get('identifier')
+        }
+        config['steps'] = steps
+    elif not isinstance(steps, dict):
+        steps = {}
+        config['steps'] = steps
+    step_data = steps.get(step_id)
+    if not isinstance(step_data, dict):
+        step_data = {}
+        steps[step_id] = step_data
+    return config, step_data
+
+
+def get_flow_field_entry(event, field_key: str, create: bool = False):
+    """Retrieve the flow config and the field entry for field_key.
+
+    Converts dict-style field configurations to a list within the target step.
+    If create is True and the field entry is not present, appends a new entry.
+    Returns (config, field_entry).
+    """
+    step_id = FIELD_STEP_MAP.get(field_key, 'info')
+    config, step_data = get_flow_step_entry(event, step_id)
     fields_list = step_data.setdefault('fields', [])
     if isinstance(fields_list, dict):
         converted = []
@@ -824,14 +874,11 @@ class InfoStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Hey, nice to meet you!')
+        return INTRO_TEXT_DEFAULTS['info']['title']
 
     @property
     def _text(self):
-        return _(
-            'We’re glad that you want to contribute to our event with your proposal. '
-            'Let’s get started, this won’t take long.'
-        )
+        return INTRO_TEXT_DEFAULTS['info']['text']
 
 
 class UserStep(GenericFlowStep, FormFlowStep):
@@ -1090,14 +1137,11 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Tell us something about yourself!')
+        return INTRO_TEXT_DEFAULTS['profile']['title']
 
     @property
     def _text(self):
-        return _(
-            'This information will be publicly displayed next to your session - '
-            'you can always edit for as long as proposals are still open.'
-        )
+        return INTRO_TEXT_DEFAULTS['profile']['text']
 
     def get_csp_update(self, request):
         return {
