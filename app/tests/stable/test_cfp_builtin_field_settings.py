@@ -19,14 +19,15 @@ def _disable_scopes():
 
 
 def test_field_step_map_and_defaults_coverage():
-    """Verify all 22 built-in fields are mapped and have defaults."""
-    assert len(FIELD_STEP_MAP) == 22
+    """Verify all 23 built-in fields are mapped and have defaults."""
+    assert len(FIELD_STEP_MAP) == 23
     fields_without_help_text = {
         'title',
         'submission_type',
         'track',
         'content_locale',
         'slides',
+        'session_videos',
         'do_not_record',
         'fullname',
         'avatar',

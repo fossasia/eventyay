@@ -65,6 +65,7 @@ FIELD_STEP_MAP = {
     'content_locale': 'info',
     'image': 'info',
     'slides': 'info',
+    'session_videos': 'info',
     'do_not_record': 'info',
     # Speaker fields (ProfileStep)
     'fullname': 'profile',
@@ -122,6 +123,10 @@ FIELD_DEFAULTS = {
     },
     'slides': {
         'label': _('Slides'),
+        'help_text': '',
+    },
+    'session_videos': {
+        'label': _('Session videos'),
         'help_text': '',
     },
     'do_not_record': {
