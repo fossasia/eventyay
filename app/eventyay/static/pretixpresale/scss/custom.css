@@ -456,34 +456,30 @@ header .header-row-right {
 
 .product-row.variation-compact.variation-upcoming h5,
 .product-row.variation-compact.variation-expired h5,
-.product-row.variation-compact.variation-sold-out h5,
 .product-row.variation-compact.variation-upcoming h5 label,
 .product-row.variation-compact.variation-expired h5 label,
-.product-row.variation-compact.variation-sold-out h5 label,
 .product-row.variation-compact.variation-upcoming h5 span,
 .product-row.variation-compact.variation-expired h5 span,
-.product-row.variation-compact.variation-sold-out h5 span,
 .product-row.variation-compact.variation-upcoming > .price,
-.product-row.variation-compact.variation-expired > .price,
-.product-row.variation-compact.variation-sold-out > .price {
-    color: #8a8a8a;
+.product-row.variation-compact.variation-expired > .price {
+    color: #767676;
 }
 
-/* Buyable discounted: crossed-out above, new price bold green */
+/* Discounted: crossed-out Original above, Default price bold success (match classic) */
 .product-row.variation-compact .price del {
     display: block !important;
     font-size: 14px;
     font-weight: normal;
-    color: #777;
+    color: #767676;
     line-height: 1.2;
 }
 
 .product-row.variation-compact .price ins {
     display: block !important;
-    font-size: 14px;
+    font-size: 18px;
     font-weight: bold;
     margin-right: 0;
-    color: #2e7d32;
+    color: var(--color-success, #50a167);
     text-decoration: none;
     line-height: 1.2;
 }

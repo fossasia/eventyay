@@ -176,20 +176,20 @@
         color: var(--color-text, #0d0f10);
     }
 
-    // Buyable discounted: crossed-out above, new price bold green (classic layout)
+    // Discounted: crossed-out Original above, Default price bold success (match classic)
     .price del {
         display: block;
         font-size: 14px;
         font-weight: normal;
-        color: $text-muted;
+        color: $text-muted; // #767676
         line-height: 1.2;
     }
 
     .price ins {
         display: block;
-        font-size: 14px;
+        font-size: 18px;
         font-weight: bold;
-        color: #2e7d32;
+        color: $brand-success;
         text-decoration: none;
         line-height: 1.2;
     }
@@ -215,15 +215,14 @@
         color: inherit;
     }
 
-    // Ended / upcoming / sold out: grey name + single grey price
+    // Ended / upcoming only: muted name + price (sold-out keeps normal colours)
     &.variation-upcoming,
-    &.variation-expired,
-    &.variation-sold-out {
+    &.variation-expired {
         h5,
         h5 label,
         h5 span,
         .price {
-            color: #8a8a8a;
+            color: #767676;
         }
     }
 

@@ -133,7 +133,7 @@
                                 </div>
                                 <div class="col-md-2 col-xs-6 price">
                                     <span class="variation-price-inline">
-                                    {% if var.original_price and var.order_max > 0 %}
+                                    {% if var.original_price and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
                                         {% if event.settings.display_net_prices %}
                                             <del>{{ var.original_price.net|money:event.currency }}</del>
                                         {% else %}
@@ -163,7 +163,7 @@
                                     {% else %}
                                         {{ var.display_price.gross|money:event.currency }}
                                     {% endif %}
-                                    {% if var.original_price and var.order_max > 0 %}
+                                    {% if var.original_price and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
                                         </ins>
                                     {% endif %}
                                     </span>
