@@ -2,6 +2,9 @@ import math
 
 from django.core import validators
 from django.db import models
+from django.db.models import Count
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
@@ -125,3 +128,29 @@ class SubmitterAccessCode(GenerateCode, PretalxModel):
             ).send()
 
     send_invite.alters_data = True
+
+
+def _delete_access_codes_left_unrestricted_by_removal(*, relation_name, instance):
+    """
+    When a track/session type is deleted, M2M links are cleared. If that was the
+    last restriction on a code, delete the code so it does not become unrestricted
+    (previous FK CASCADE behavior).
+    """
+    codes = (
+        SubmitterAccessCode.objects.filter(**{relation_name: instance})
+        .annotate(_restriction_count=Count(relation_name))
+        .filter(_restriction_count=1)
+    )
+    codes.delete()
+
+
+@receiver(pre_delete, sender='base.Track')
+def delete_access_codes_when_last_track_removed(sender, instance, **kwargs):
+    _delete_access_codes_left_unrestricted_by_removal(relation_name='tracks', instance=instance)
+
+
+@receiver(pre_delete, sender='base.SubmissionType')
+def delete_access_codes_when_last_submission_type_removed(sender, instance, **kwargs):
+    _delete_access_codes_left_unrestricted_by_removal(
+        relation_name='submission_types', instance=instance
+    )

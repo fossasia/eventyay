@@ -45,6 +45,7 @@ def test_access_code_form_accepts_multiple_tracks_and_types(talk_event):
         )
         assert form.is_valid(), form.errors
         code = form.save()
+        assert code.event_id == talk_event.pk
         assert set(code.tracks.values_list('pk', flat=True)) == {track_a.pk, track_b.pk}
         assert set(code.submission_types.values_list('pk', flat=True)) == {type_a.pk, type_b.pk}
 
@@ -52,7 +53,7 @@ def test_access_code_form_accepts_multiple_tracks_and_types(talk_event):
 @pytest.mark.django_db
 def test_access_code_empty_means_all_tracks_and_types(talk_event):
     with scope(event=talk_event):
-        Track.objects.create(event=talk_event, name='General')
+        Track.objects.create(event=talk_event, name='General', color='#333333')
         form = SubmitterAccessCodeForm(
             event=talk_event,
             data={
@@ -71,11 +72,28 @@ def test_access_code_empty_means_all_tracks_and_types(talk_event):
 
 
 @pytest.mark.django_db
+def test_unrestricted_access_code_includes_protected_tracks(talk_event):
+    with scope(event=talk_event):
+        public = Track.objects.create(
+            event=talk_event, name='Public', requires_access_code=False, color='#00aa00'
+        )
+        protected = Track.objects.create(
+            event=talk_event, name='Protected', requires_access_code=True, color='#123456'
+        )
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='ALLTRACKS01')
+        form = InfoForm(event=talk_event, access_code=code)
+        assert 'track' in form.fields
+        pks = set(form.fields['track'].queryset.values_list('pk', flat=True))
+        assert public.pk in pks
+        assert protected.pk in pks
+
+
+@pytest.mark.django_db
 def test_proposal_form_offers_only_allowed_tracks_and_types(talk_event):
     with scope(event=talk_event):
-        track_a = Track.objects.create(event=talk_event, name='Allowed A')
-        track_b = Track.objects.create(event=talk_event, name='Allowed B')
-        Track.objects.create(event=talk_event, name='Hidden Other')
+        track_a = Track.objects.create(event=talk_event, name='Allowed A', color='#aaaaaa')
+        track_b = Track.objects.create(event=talk_event, name='Allowed B', color='#bbbbbb')
+        Track.objects.create(event=talk_event, name='Hidden Other', color='#cccccc')
         type_a = talk_event.submission_types.first()
         type_b = SubmissionType.objects.create(event=talk_event, name='Workshop', default_duration=60)
         SubmissionType.objects.create(event=talk_event, name='Lightning', default_duration=10)
@@ -96,14 +114,17 @@ def test_proposal_form_offers_only_allowed_tracks_and_types(talk_event):
 @pytest.mark.django_db
 def test_proposal_form_refuses_disallowed_track_and_type(talk_event):
     with scope(event=talk_event):
-        track_ok = Track.objects.create(event=talk_event, name='OK')
-        track_bad = Track.objects.create(event=talk_event, name='Bad')
+        track_ok = Track.objects.create(event=talk_event, name='OK', color='#101010')
+        track_ok2 = Track.objects.create(event=talk_event, name='OK2', color='#202020')
+        track_bad = Track.objects.create(event=talk_event, name='Bad', color='#303030')
         type_ok = talk_event.submission_types.first()
+        type_ok2 = SubmissionType.objects.create(event=talk_event, name='OK type 2', default_duration=20)
         type_bad = SubmissionType.objects.create(event=talk_event, name='Bad type', default_duration=30)
 
         code = SubmitterAccessCode.objects.create(event=talk_event, code='SERVERSIDE01', maximum_uses=5)
-        code.tracks.set([track_ok])
-        code.submission_types.set([type_ok])
+        # Two allowed options so the form field stays enabled (singleton would disable it).
+        code.tracks.set([track_ok, track_ok2])
+        code.submission_types.set([type_ok, type_ok2])
 
         form = InfoForm(
             event=talk_event,
@@ -118,6 +139,7 @@ def test_proposal_form_refuses_disallowed_track_and_type(talk_event):
         # Force fields present even if queryset would hide options
         form.fields['track'].queryset = talk_event.tracks.all()
         form.fields['submission_type'].queryset = talk_event.submission_types.all()
+        form.fields['submission_type'].disabled = False
         assert not form.is_valid()
         assert 'track' in form.errors
         assert 'submission_type' in form.errors
@@ -126,7 +148,7 @@ def test_proposal_form_refuses_disallowed_track_and_type(talk_event):
 @pytest.mark.django_db
 def test_proposal_form_presets_single_track_and_type(talk_event):
     with scope(event=talk_event):
-        track = Track.objects.create(event=talk_event, name='Only Track')
+        track = Track.objects.create(event=talk_event, name='Only Track', color='#404040')
         stype = talk_event.submission_types.first()
         code = SubmitterAccessCode.objects.create(event=talk_event, code='SINGLE01', maximum_uses=1)
         code.tracks.set([track])
@@ -142,14 +164,79 @@ def test_proposal_form_presets_single_track_and_type(talk_event):
 def test_migrated_single_restriction_still_works(talk_event):
     """Simulate post-migration state: one M2M entry from an old FK."""
     with scope(event=talk_event):
-        track = Track.objects.create(event=talk_event, name='Legacy Track')
+        track = Track.objects.create(event=talk_event, name='Legacy Track', color='#505050')
         stype = talk_event.submission_types.first()
         code = SubmitterAccessCode.objects.create(event=talk_event, code='LEGACY01')
         code.tracks.add(track)
         code.submission_types.add(stype)
 
         assert code.allows_track(track)
-        assert not code.allows_track(Track.objects.create(event=talk_event, name='Other'))
+        assert not code.allows_track(
+            Track.objects.create(event=talk_event, name='Other', color='#606060')
+        )
         assert code.allows_submission_type(stype)
         form = InfoForm(event=talk_event, access_code=code)
         assert list(form.fields['track'].queryset) == [track] or form.default_values.get('track') == track
+
+
+@pytest.mark.django_db
+def test_deleting_last_allowed_track_removes_access_code(talk_event):
+    with scope(event=talk_event):
+        track_a = Track.objects.create(event=talk_event, name='Only', color='#111111')
+        track_b = Track.objects.create(event=talk_event, name='Also', color='#222222')
+        code_single = SubmitterAccessCode.objects.create(event=talk_event, code='LASTTRACK')
+        code_single.tracks.add(track_a)
+        code_multi = SubmitterAccessCode.objects.create(event=talk_event, code='KEPTTRACK')
+        code_multi.tracks.set([track_a, track_b])
+
+        track_a.delete()
+        assert not SubmitterAccessCode.objects.filter(pk=code_single.pk).exists()
+        code_multi.refresh_from_db()
+        assert list(code_multi.tracks.values_list('pk', flat=True)) == [track_b.pk]
+
+
+@pytest.mark.django_db
+def test_api_serializer_accepts_legacy_singular_track(talk_event):
+    from types import SimpleNamespace
+
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='API Track', color='#abcdef')
+        request = SimpleNamespace(event=talk_event)
+        serializer = SubmitterAccessCodeSerializer(
+            data={'code': 'LEGACYTRACK01', 'track': track.pk, 'maximum_uses': 1},
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        code = serializer.save()
+        assert list(code.tracks.values_list('pk', flat=True)) == [track.pk]
+        data = SubmitterAccessCodeSerializer(code, context={'request': request}).data
+        assert data['tracks'] == [track.pk]
+        assert data['track'] == track.pk
+
+
+@pytest.mark.django_db
+def test_api_serializer_accepts_plural_tracks(talk_event):
+    from types import SimpleNamespace
+
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track_a = Track.objects.create(event=talk_event, name='A', color='#111111')
+        track_b = Track.objects.create(event=talk_event, name='B', color='#222222')
+        request = SimpleNamespace(event=talk_event)
+        serializer = SubmitterAccessCodeSerializer(
+            data={
+                'code': 'PLURALTRACKS01',
+                'tracks': [track_a.pk, track_b.pk],
+                'maximum_uses': 1,
+            },
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        code = serializer.save()
+        assert set(code.tracks.values_list('pk', flat=True)) == {track_a.pk, track_b.pk}
+        data = SubmitterAccessCodeSerializer(code, context={'request': request}).data
+        assert set(data['tracks']) == {track_a.pk, track_b.pk}
+        assert data['track'] is None  # singular only when exactly one

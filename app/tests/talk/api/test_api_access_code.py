@@ -19,11 +19,14 @@ def test_access_code_serializer(submission_type, event, track):
             "code",
             "tracks",
             "submission_types",
+            "track",
+            "submission_type",
             "valid_until",
             "maximum_uses",
             "redeemed",
         }
         assert data["tracks"] == [track.pk]
+        assert data["track"] == track.pk
 
 
 @pytest.mark.parametrize("is_public", (True, False))

@@ -45,10 +45,48 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
         super().__init__(*args, **kwargs)
         request = kwargs.get("context", {}).get("request")
         if request and hasattr(request, "event"):
-            self.fields["tracks"].queryset = request.event.tracks.all()
-            self.fields["submission_types"].queryset = (
-                request.event.submission_types.all()
+            tracks_qs = request.event.tracks.all()
+            types_qs = request.event.submission_types.all()
+            for name, qs in (("tracks", tracks_qs), ("submission_types", types_qs)):
+                field = self.fields[name]
+                field.queryset = qs
+                child = getattr(field, "child_relation", None)
+                if child is not None:
+                    child.queryset = qs
+
+    def to_internal_value(self, data):
+        # Accept legacy singular track/submission_type from existing API clients.
+        if hasattr(data, "copy"):
+            data = data.copy()
+        else:
+            data = dict(data)
+
+        if "tracks" not in data and "track" in data:
+            track = data.pop("track")
+            data["tracks"] = [] if track in (None, "") else [track]
+        else:
+            data.pop("track", None)
+
+        if "submission_types" not in data and "submission_type" in data:
+            submission_type = data.pop("submission_type")
+            data["submission_types"] = (
+                [] if submission_type in (None, "") else [submission_type]
             )
+        else:
+            data.pop("submission_type", None)
+
+        return super().to_internal_value(data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        tracks = data.get("tracks") or []
+        submission_types = data.get("submission_types") or []
+        # Legacy singular aliases: set only when exactly one restriction exists.
+        data["track"] = tracks[0] if len(tracks) == 1 else None
+        data["submission_type"] = (
+            submission_types[0] if len(submission_types) == 1 else None
+        )
+        return data
 
     def create(self, validated_data):
         tracks = validated_data.pop("tracks", [])

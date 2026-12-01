@@ -136,13 +136,17 @@ class InfoForm(
                 return
 
             access_code = self.access_code or getattr(instance, 'access_code', None)
-            if not access_code or not access_code.tracks.exists():
+            if not access_code:
                 track_filter = self.event.tracks.filter(requires_access_code=False)
                 # ensure current track selection can be preserved
                 if instance and instance.track and instance.track.requires_access_code:
-                    track_filter = self.event.tracks.filter(Q(requires_access_code=False) | Q(pk=instance.track.pk))
-
+                    track_filter = self.event.tracks.filter(
+                        Q(requires_access_code=False) | Q(pk=instance.track.pk)
+                    )
                 self.fields['track'].queryset = track_filter
+            elif not access_code.tracks.exists():
+                # Empty selection means all tracks, including protected ones.
+                self.fields['track'].queryset = self.event.tracks.all()
             else:
                 self.fields['track'].queryset = access_code.tracks.all()
             if len(self.fields['track'].queryset) == 1 and self.fields['track'].required:
@@ -262,18 +266,66 @@ class InfoForm(
 
         access_code = self.access_code or getattr(self.instance, 'access_code', None)
         if access_code:
-            track = cleaned_data.get('track') or self.default_values.get('track')
-            if track and not access_code.allows_track(track):
-                self.add_error(
-                    'track',
-                    forms.ValidationError(_('This access code does not allow the selected track.')),
-                )
-            submission_type = cleaned_data.get('submission_type') or self.default_values.get('submission_type')
-            if submission_type and not access_code.allows_submission_type(submission_type):
-                self.add_error(
-                    'submission_type',
-                    forms.ValidationError(_('This access code does not allow the selected session type.')),
-                )
+            track = cleaned_data.get('track') if 'track' in cleaned_data else None
+            if track is None:
+                track = self.default_values.get('track')
+            if access_code.tracks.exists():
+                if not track:
+                    if 'track' in self.fields:
+                        self.add_error(
+                            'track',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed track.')
+                            ),
+                        )
+                elif not access_code.allows_track(track) and 'track' in self.fields:
+                    self.add_error(
+                        'track',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected track.')
+                        ),
+                    )
+
+            submission_type = (
+                cleaned_data.get('submission_type')
+                if 'submission_type' in cleaned_data
+                else None
+            )
+            if submission_type is None:
+                submission_type = self.default_values.get('submission_type')
+            saved_type_id = (
+                self.instance.submission_type_id
+                if self.instance and self.instance.pk
+                else None
+            )
+            if (
+                submission_type
+                and saved_type_id
+                and submission_type.pk == saved_type_id
+            ):
+                pass  # Keep the saved type valid even if the code changed later
+            elif access_code.submission_types.exists():
+                if not submission_type:
+                    if (
+                        'submission_type' in self.fields
+                        and not self.fields['submission_type'].disabled
+                    ):
+                        self.add_error(
+                            'submission_type',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed session type.')
+                            ),
+                        )
+                elif (
+                    not access_code.allows_submission_type(submission_type)
+                    and 'submission_type' in self.fields
+                ):
+                    self.add_error(
+                        'submission_type',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected session type.')
+                        ),
+                    )
 
         if self.not_strict and not self.draft_save:
             self._validate_required_step_fields(cleaned_data)
