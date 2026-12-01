@@ -1595,16 +1595,24 @@ class Event(
                         self.cfp.save(update_fields=['default_type'])
 
                 with scope(event=other):
-                    source_access_codes = list(other.submitter_access_codes.all())
+                    source_access_codes = list(
+                        other.submitter_access_codes.prefetch_related('tracks', 'submission_types')
+                    )
                 for ac in source_access_codes:
+                    track_ids = [t.pk for t in ac.tracks.all()]
+                    type_ids = [st.pk for st in ac.submission_types.all()]
                     with scope(event=self):
                         ac.pk = None
                         ac.event = self
-                        if ac.track_id:
-                            ac.track = track_map.get(ac.track_id)
-                        if ac.submission_type_id:
-                            ac.submission_type = submission_type_map.get(ac.submission_type_id)
                         ac.save()
+                        mapped_tracks = [track_map[tid] for tid in track_ids if tid in track_map]
+                        mapped_types = [
+                            submission_type_map[tid] for tid in type_ids if tid in submission_type_map
+                        ]
+                        if mapped_tracks:
+                            ac.tracks.set(mapped_tracks)
+                        if mapped_types:
+                            ac.submission_types.set(mapped_types)
                         ac.log_action('eventyay.object.cloned')
 
             if clone_review_settings:

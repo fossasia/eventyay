@@ -24,24 +24,22 @@ class SubmitterAccessCode(GenerateCode, PretalxModel):
         db_index=True,
         validators=[validators.RegexValidator('^[a-zA-Z0-9]+$')],
     )
-    track = models.ForeignKey(
+    tracks = models.ManyToManyField(
         to='Track',
-        on_delete=models.CASCADE,
-        verbose_name=_('Track'),
-        help_text=_('You can restrict the access code to a single track, or leave it open for all tracks.'),
-        related_name='submitter_access_codes',
-        null=True,
-        blank=True,
-    )
-    submission_type = models.ForeignKey(
-        to='SubmissionType',
-        on_delete=models.CASCADE,
-        verbose_name=_('Session Type'),
+        verbose_name=_('Tracks'),
         help_text=_(
-            'You can restrict the access code to a single session type, or leave it open for all session types.'
+            'You can restrict the access code to one or more tracks, or leave it empty for all tracks.'
         ),
         related_name='submitter_access_codes',
-        null=True,
+        blank=True,
+    )
+    submission_types = models.ManyToManyField(
+        to='SubmissionType',
+        verbose_name=_('Session types'),
+        help_text=_(
+            'You can restrict the access code to one or more session types, or leave it empty for all session types.'
+        ),
+        related_name='submitter_access_codes',
         blank=True,
     )
     valid_until = models.DateTimeField(
@@ -75,6 +73,7 @@ class SubmitterAccessCode(GenerateCode, PretalxModel):
 
     class urls(EventUrls):
         """URL patterns for SubmitterAccessCode model views."""
+
         base = edit = '{self.event.cfp.urls.access_codes}{self.code}/'
         send = '{base}send'
         delete = '{base}delete/'
@@ -95,6 +94,22 @@ class SubmitterAccessCode(GenerateCode, PretalxModel):
         if not self.maximum_uses:
             return math.inf
         return self.maximum_uses - self.redeemed
+
+    def allows_track(self, track) -> bool:
+        """Return True if this code allows the given track (or any track when unrestricted)."""
+        if track is None:
+            return not self.tracks.exists()
+        if not self.tracks.exists():
+            return True
+        return self.tracks.filter(pk=track.pk).exists()
+
+    def allows_submission_type(self, submission_type) -> bool:
+        """Return True if this code allows the given session type (or any when unrestricted)."""
+        if submission_type is None:
+            return not self.submission_types.exists()
+        if not self.submission_types.exists():
+            return True
+        return self.submission_types.filter(pk=submission_type.pk).exists()
 
     def send_invite(self, to, subject, text):
         from eventyay.base.models import QueuedMail

@@ -72,14 +72,21 @@ class InfoForm(
         if initial.get('title') == AUTO_DRAFT_TITLE or getattr(instance, 'title', None) == AUTO_DRAFT_TITLE:
             initial['title'] = ''
         if not instance or not instance.submission_type:
+            access_type = None
+            if self.access_code:
+                restricted_types = list(self.access_code.submission_types.all()[:2])
+                if len(restricted_types) == 1:
+                    access_type = restricted_types[0]
             initial['submission_type'] = (
-                getattr(self.access_code, 'submission_type', None)
+                access_type
                 or initial.get('submission_type')
                 or (self.event.cfp.default_type if hasattr(self.event, 'cfp') else None)
                 or ''
             )
         if not instance and self.access_code:
-            initial['track'] = self.access_code.track
+            restricted_tracks = list(self.access_code.tracks.all()[:2])
+            if len(restricted_tracks) == 1:
+                initial['track'] = restricted_tracks[0]
         if not instance or not instance.content_locale:
             initial['content_locale'] = self.event.locale
 
@@ -129,7 +136,7 @@ class InfoForm(
                 return
 
             access_code = self.access_code or getattr(instance, 'access_code', None)
-            if not access_code or not access_code.track:
+            if not access_code or not access_code.tracks.exists():
                 track_filter = self.event.tracks.filter(requires_access_code=False)
                 # ensure current track selection can be preserved
                 if instance and instance.track and instance.track.requires_access_code:
@@ -137,7 +144,7 @@ class InfoForm(
 
                 self.fields['track'].queryset = track_filter
             else:
-                self.fields['track'].queryset = self.event.tracks.filter(pk=access_code.track.pk)
+                self.fields['track'].queryset = access_code.tracks.all()
             if len(self.fields['track'].queryset) == 1 and self.fields['track'].required:
                 self.default_values['track'] = self.fields['track'].queryset.first()
                 self.fields.pop('track')
@@ -153,10 +160,10 @@ class InfoForm(
             self.fields['submission_type'].disabled = True
             return
         access_code = self.access_code or getattr(instance, 'access_code', None)
-        if access_code and not access_code.submission_type:
+        if access_code and not access_code.submission_types.exists():
             pks = set(submission_types.values_list('pk', flat=True))
         elif access_code:
-            pks = {access_code.submission_type.pk}
+            pks = set(access_code.submission_types.values_list('pk', flat=True))
         else:
             queryset = submission_types.filter(requires_access_code=False)
             _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
@@ -252,6 +259,21 @@ class InfoForm(
 
         if 'submission_type' in self.fields and not cleaned_data.get('submission_type') and not self.has_error('submission_type'):
             self.add_error('submission_type', forms.ValidationError(_('This field is required.'), code='required_step_field'))
+
+        access_code = self.access_code or getattr(self.instance, 'access_code', None)
+        if access_code:
+            track = cleaned_data.get('track') or self.default_values.get('track')
+            if track and not access_code.allows_track(track):
+                self.add_error(
+                    'track',
+                    forms.ValidationError(_('This access code does not allow the selected track.')),
+                )
+            submission_type = cleaned_data.get('submission_type') or self.default_values.get('submission_type')
+            if submission_type and not access_code.allows_submission_type(submission_type):
+                self.add_error(
+                    'submission_type',
+                    forms.ValidationError(_('This access code does not allow the selected session type.')),
+                )
 
         if self.not_strict and not self.draft_save:
             self._validate_required_step_fields(cleaned_data)
