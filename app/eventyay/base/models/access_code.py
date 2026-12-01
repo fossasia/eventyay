@@ -3,7 +3,7 @@ import math
 from django.core import validators
 from django.db import models
 from django.db.models import Count
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import get_language
@@ -130,37 +130,59 @@ class SubmitterAccessCode(GenerateCode, PretalxModel):
     send_invite.alters_data = True
 
 
-def _delete_access_codes_left_unrestricted_by_removal(*, relation_name, instance):
-    """
-    When a track/session type is deleted, M2M links are cleared. If that was the
-    last restriction on a code, delete the code so it does not become unrestricted
-    (previous FK CASCADE behavior).
+_ACCESS_CODE_CLEANUP_ATTR = '_submitter_access_codes_to_recheck'
 
-    Find linked codes first, then count restrictions without the deleted-row JOIN
-    filter (filtering and counting the same M2M otherwise always yields 1).
+
+def _mark_access_codes_for_restriction_cleanup(*, relation_name, instance):
+    """
+    Remember codes linked to a track/session type before it is deleted.
+
+    Used with post_delete so bulk deletes (all pre_delete signals fire before any
+    M2M rows are cleared) still remove codes that end up with zero restrictions.
     """
     linked_ids = list(
         SubmitterAccessCode.objects.filter(**{relation_name: instance}).values_list(
             'pk', flat=True
         )
     )
+    setattr(instance, _ACCESS_CODE_CLEANUP_ATTR, linked_ids)
+
+
+def _delete_access_codes_left_unrestricted_after_removal(*, relation_name, instance):
+    linked_ids = getattr(instance, _ACCESS_CODE_CLEANUP_ATTR, None) or []
     if not linked_ids:
         return
-    codes = (
+    (
         SubmitterAccessCode.objects.filter(pk__in=linked_ids)
         .annotate(_restriction_count=Count(relation_name))
-        .filter(_restriction_count=1)
+        .filter(_restriction_count=0)
+        .delete()
     )
-    codes.delete()
 
 
 @receiver(pre_delete, sender='base.Track')
-def delete_access_codes_when_last_track_removed(sender, instance, **kwargs):
-    _delete_access_codes_left_unrestricted_by_removal(relation_name='tracks', instance=instance)
+def mark_access_codes_when_track_removed(sender, instance, **kwargs):
+    _mark_access_codes_for_restriction_cleanup(relation_name='tracks', instance=instance)
+
+
+@receiver(post_delete, sender='base.Track')
+def delete_access_codes_left_unrestricted_by_track_removal(sender, instance, **kwargs):
+    _delete_access_codes_left_unrestricted_after_removal(
+        relation_name='tracks', instance=instance
+    )
 
 
 @receiver(pre_delete, sender='base.SubmissionType')
-def delete_access_codes_when_last_submission_type_removed(sender, instance, **kwargs):
-    _delete_access_codes_left_unrestricted_by_removal(
+def mark_access_codes_when_submission_type_removed(sender, instance, **kwargs):
+    _mark_access_codes_for_restriction_cleanup(
+        relation_name='submission_types', instance=instance
+    )
+
+
+@receiver(post_delete, sender='base.SubmissionType')
+def delete_access_codes_left_unrestricted_by_submission_type_removal(
+    sender, instance, **kwargs
+):
+    _delete_access_codes_left_unrestricted_after_removal(
         relation_name='submission_types', instance=instance
     )

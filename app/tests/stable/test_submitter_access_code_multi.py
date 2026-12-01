@@ -198,6 +198,34 @@ def test_deleting_last_allowed_track_removes_access_code(talk_event):
         assert list(code_multi.tracks.values_list('pk', flat=True)) == [track_b.pk]
 
 
+@pytest.mark.django_db
+def test_bulk_deleting_all_allowed_tracks_removes_access_code(talk_event):
+    with scope(event=talk_event):
+        track_a = Track.objects.create(event=talk_event, name='Bulk A', color='#111111')
+        track_b = Track.objects.create(event=talk_event, name='Bulk B', color='#222222')
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='BULKTRACK')
+        code.tracks.set([track_a, track_b])
+        unrestricted = SubmitterAccessCode.objects.create(event=talk_event, code='KEEPALL')
+
+        Track.objects.filter(pk__in=[track_a.pk, track_b.pk]).delete()
+        assert not SubmitterAccessCode.objects.filter(pk=code.pk).exists()
+        assert SubmitterAccessCode.objects.filter(pk=unrestricted.pk).exists()
+
+
+@pytest.mark.django_db
+def test_bulk_deleting_all_allowed_types_removes_access_code(talk_event):
+    with scope(event=talk_event):
+        type_a = talk_event.submission_types.first()
+        type_b = SubmissionType.objects.create(
+            event=talk_event, name='Bulk type', default_duration=30
+        )
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='BULKTYPE')
+        code.submission_types.set([type_a, type_b])
+
+        SubmissionType.objects.filter(pk__in=[type_a.pk, type_b.pk]).delete()
+        assert not SubmitterAccessCode.objects.filter(pk=code.pk).exists()
+
+
 def _serializer_request(event):
     # FlexFieldsSerializerMixin reads request.query_params during init.
     return SimpleNamespace(event=event, query_params=QueryDict())
