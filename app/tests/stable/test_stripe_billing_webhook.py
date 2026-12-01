@@ -183,6 +183,41 @@ def test_update_billing_invoice_noop_when_invoice_id_missing():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    'manual_status',
+    [
+        BillingInvoice.STATUS_CANCELED,
+        BillingInvoice.STATUS_FAILED,
+        BillingInvoice.STATUS_RESOLVED,
+    ],
+)
+def test_success_webhook_reconciles_manual_status_change(billing_invoice, manual_status):
+    with scopes_disabled():
+        billing_invoice.status = manual_status
+        billing_invoice.automatic_payment_enabled = False
+        billing_invoice.save(update_fields=['status', 'automatic_payment_enabled'])
+        update_billing_invoice_information(str(billing_invoice.pk))
+        billing_invoice.refresh_from_db()
+    assert billing_invoice.status == BillingInvoice.STATUS_PAID
+    assert billing_invoice.payment_method == 'stripe'
+    assert billing_invoice.paid_datetime is not None
+    assert not billing_invoice.automatic_payment_enabled
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('manual_status', [BillingInvoice.STATUS_REFUNDING, BillingInvoice.STATUS_REFUNDED])
+def test_success_webhook_preserves_refund_workflow(billing_invoice, manual_status):
+    with scopes_disabled():
+        billing_invoice.status = manual_status
+        billing_invoice.save(update_fields=['status'])
+        update_billing_invoice_information(str(billing_invoice.pk))
+        billing_invoice.refresh_from_db()
+    assert billing_invoice.status == manual_status
+    assert billing_invoice.payment_method == 'stripe'
+    assert billing_invoice.paid_datetime is not None
+
+
+@pytest.mark.django_db
 def test_billing_webhook_reads_payment_intents_without_dict_methods(billing_invoice):
     event = SimpleNamespace(
         id='evt_test',
