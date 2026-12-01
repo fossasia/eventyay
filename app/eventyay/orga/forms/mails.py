@@ -207,10 +207,9 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 editor_html = sanitize_email_html(editor_html)
             self.initial['text'] = editor_html
             self.editor_document = BeautifulSoup(editor_html, 'html.parser')
-            self.resolved_chips = {
-                chip['data-variable']: chip
-                for chip in self.editor_document.select('span[data-variable]')
-            }
+            self.resolved_chips = defaultdict(list)
+            for chip in self.editor_document.select('span[data-variable]'):
+                self.resolved_chips[chip['data-variable']].append(chip)
             self.fields['text'].widget = EmailEditorWidget(placeholders=sorted(self.resolved_chips))
 
         if not self.instance or not self.instance.to_users.all().count():
@@ -232,9 +231,10 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
             return self.original_text
 
         body = BeautifulSoup(text, 'html.parser')
+        original_chips = {variable: iter(chips) for variable, chips in self.resolved_chips.items()}
         for chip in body.select('span[data-variable]'):
             variable = chip['data-variable']
-            original = self.resolved_chips.get(variable)
+            original = next(original_chips.get(variable, iter(())), None)
             if original is not None and chip.get_text() == f'{{{variable}}}':
                 chip.clear()
                 chip.extend(copy(original).contents)

@@ -69,10 +69,11 @@ def test_escaped_braces_and_placeholder_preview(preview_client, event, endpoint)
 def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
     preview_client, event, mailoutbox, monkeypatch, action, edit
 ):
-    """Round-trip the loaded rich body and log only real edits."""
+    """Round-trip distinct resolved chip values and log only real edits."""
     original = (
         '<p>Hello <span data-variable="name" class="tiptap-placeholder-chip">Demo &amp; Guest</span>.'
         '<br><strong>Session details</strong>.</p>'
+        '<p>Another <span data-variable="name" class="tiptap-placeholder-chip">Other Guest</span>.</p>'
     )
     with scope(event=event):
         queued = event.queued_mails.create(
@@ -89,8 +90,9 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
     assert b'data-tiptap-placeholders="[&quot;name&quot;]"' in response.content
     editor_html = response.context['form']['text'].value()
     assert 'Demo &amp; Guest</span>' in editor_html
+    assert 'Other Guest</span>' in editor_html
     assert '<br><strong>Session details</strong>' in editor_html
-    posted_html = editor_html.replace('Demo &amp; Guest', '{name}')
+    posted_html = editor_html.replace('Demo &amp; Guest', '{name}').replace('Other Guest', '{name}')
     if edit:
         posted_html = posted_html.replace('</p>', ' <em>Updated</em>.</p>')
 
@@ -110,6 +112,7 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
         queued.refresh_from_db()
         assert queued.logged_actions().filter(action_type='eventyay.mail.update').exists() == edit
     assert 'Demo &amp; Guest</span>' in queued.text
+    assert 'Other Guest</span>' in queued.text
     assert '<strong>Session details</strong>' in queued.text
     if edit:
         assert '<em>Updated</em>' in queued.text
@@ -122,6 +125,7 @@ def test_talk_outbox_editor_keeps_formatting_and_resolved_placeholder(
         message = mailoutbox[0]
         assert message.to == ['recipient@example.test']
         assert 'Demo & Guest' in message.body
+        assert 'Other Guest' in message.body
         assert '<strong>' not in message.body
         assert '<strong>Session details</strong>' in message.alternatives[0].content
         assert ('<em>Updated</em>' in message.alternatives[0].content) == edit
