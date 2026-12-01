@@ -476,6 +476,7 @@ const deletedBreakIds = new Set<string>()
 const pendingStretchRooms = reactive(new Map<string, symbol>())
 const pendingStretchRoomIds = computed<string[]>(() => Array.from(pendingStretchRooms.keys()))
 const talkSaveGeneration = new Map<string, number>()
+const committedTalkSnapshots = new Map<string, Partial<Talk>>()
 let tempBreakCounter = 0
 
 function nextTalkSaveGeneration(id: number | string): number {
@@ -483,6 +484,25 @@ function nextTalkSaveGeneration(id: number | string): number {
   const next = (talkSaveGeneration.get(key) ?? 0) + 1
   talkSaveGeneration.set(key, next)
   return next
+}
+
+function beginOptimisticTalkSave(talk: Talk): { gen: number; prev: Partial<Talk> } {
+  const key = String(talk.id)
+  if (!committedTalkSnapshots.has(key)) {
+    committedTalkSnapshots.set(key, {
+      start: talk.start,
+      end: talk.end,
+      room: talk.room,
+      duration: talk.duration,
+      title: talk.title,
+      roles: talk.roles ? talk.roles.map((r) => ({ ...r })) : talk.roles,
+      updated: talk.updated,
+    })
+  }
+  return {
+    gen: nextTalkSaveGeneration(key),
+    prev: committedTalkSnapshots.get(key)!,
+  }
 }
 
 function getRoomId(room: Room | number | string | null | undefined): string | null {
@@ -583,20 +603,21 @@ let breakConfirmInitialMulti = false
 
 function updateBreakConfirmLead(ids: (number | string)[]) {
   const idSet = new Set(ids.map((id) => String(id)))
-  const roomNames = Array.from(
-    new Set(
-      (schedule.value?.talks ?? [])
-        .filter((s) => idSet.has(String(s.id)))
-        .map((s) => (s.room != null ? getLocalizedString(roomsLookup.value[lookupKey(s.room)]?.name) : ''))
-        .filter(Boolean)
-    )
-  )
-  if (roomNames.length > 1) {
+  const roomsByKey = new Map<string, string>()
+  for (const s of schedule.value?.talks ?? []) {
+    if (!idSet.has(String(s.id))) continue
+    const roomKey = getRoomId(s.room) ?? String(s.id)
+    if (roomsByKey.has(roomKey)) continue
+    const name = s.room != null ? getLocalizedString(roomsLookup.value[lookupKey(s.room)]?.name) : ''
+    roomsByKey.set(roomKey, name || roomKey)
+  }
+  const roomNames = Array.from(roomsByKey.values())
+  if (roomsByKey.size > 1) {
     breakConfirmLead.value = $t('Are you sure you want to delete this break across {{count}} rooms ({{rooms}})?', {
-      count: roomNames.length,
+      count: roomsByKey.size,
       rooms: roomNames.join(', '),
     })
-  } else if (breakConfirmInitialMulti && roomNames.length === 1) {
+  } else if (breakConfirmInitialMulti && roomsByKey.size === 1) {
     breakConfirmLead.value = $t('Are you sure you want to delete this break in {{room}}?', {
       room: roomNames[0],
     })
@@ -1249,6 +1270,7 @@ async function saveTalk(session: Talk, expectedGen?: number): Promise<void> {
   const gen = expectedGen ?? nextTalkSaveGeneration(idKey)
   const response: any = await api.saveTalk(session as any)
   if (talkSaveGeneration.get(idKey) !== gen) return
+  committedTalkSnapshots.delete(idKey)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
       writeWarning(session.code, response.warnings)
@@ -1287,10 +1309,13 @@ async function rollbackGroupedSaves(
   const serverRollbacks: Promise<void>[] = []
   for (let i = 0; i < entries.length; i++) {
     const { talk, gen, prev } = entries[i]
-    if (talkSaveGeneration.get(String(talk.id)) !== gen) continue
+    const idKey = String(talk.id)
+    if (talkSaveGeneration.get(idKey) !== gen) continue
     Object.assign(talk, prev)
     if (results[i].status === 'fulfilled') {
       serverRollbacks.push(saveTalk({ ...talk }, nextTalkSaveGeneration(talk.id)))
+    } else {
+      committedTalkSnapshots.delete(idKey)
     }
   }
   if (schedule.value) {
@@ -1348,14 +1373,11 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
       (s) => String(s.id) === String(member.id) || (Number(s.id) && Number(s.id) === Number(member.id))
     )
     if (!movedSession) continue
+    const { gen, prev } = beginOptimisticTalkSave(movedSession)
     moves.push({
       talk: movedSession,
-      gen: nextTalkSaveGeneration(movedSession.id),
-      prev: {
-        start: movedSession.start,
-        end: movedSession.end,
-        room: movedSession.room,
-      },
+      gen,
+      prev,
       context: 'reschedule session',
     })
     movedSession.start = e.start as string
@@ -1629,17 +1651,24 @@ async function editorSave(): Promise<void> {
       talk.roles = activeEditor.roles?.filter((r) => r.id !== undefined)
     }
     const base = scheduleTalk ?? ({ ...talk } as Talk)
+    const { gen, prev } = scheduleTalk
+      ? beginOptimisticTalkSave(scheduleTalk)
+      : {
+          gen: nextTalkSaveGeneration(target.id),
+          prev: {
+            start: base.start,
+            end: base.end,
+            duration: base.duration,
+            title: base.title,
+            roles: base.roles ? base.roles.map((r) => ({ ...r })) : base.roles,
+            updated: base.updated,
+          },
+        }
     return {
       payload: talk,
       talk: base,
-      gen: nextTalkSaveGeneration(target.id),
-      prev: {
-        start: base.start,
-        end: base.end,
-        duration: base.duration,
-        title: base.title,
-        roles: base.roles ? base.roles.map((r) => ({ ...r })) : base.roles,
-      },
+      gen,
+      prev,
       context: 'save session',
     }
   })
@@ -1780,6 +1809,8 @@ async function onStretchBreakDrop(payload: {
     : undefined
   const failedAddRooms: string[] = []
   const createdIds: (number | string)[] = []
+  let rollbackFailedIds: (number | string)[] = []
+  let rollbackFailedRooms: string[] = []
   let failedRemoveRooms: string[] = []
   let hadConflict = false
   try {
@@ -1812,7 +1843,9 @@ async function onStretchBreakDrop(payload: {
 
     if (hadConflict || failedAddRooms.length > 0) {
       if (createdIds.length) {
-        await deleteBreakSlotsByIds(createdIds)
+        const rollbackResult = await deleteBreakSlotsByIds(createdIds)
+        rollbackFailedIds = rollbackResult.failedIds
+        rollbackFailedRooms = rollbackResult.failedRooms
       }
     } else if (toRemove.length) {
       const { failedRooms } = await deleteBreakSlotsByIds(toRemove.map((s) => s.id))
@@ -1826,11 +1859,25 @@ async function onStretchBreakDrop(payload: {
     }
   }
 
-  if (hadConflict) {
+  if (rollbackFailedIds.length > 0) {
+    const baseMsg = hadConflict
+      ? $t('Cannot stretch break: conflicting session exists in target room.')
+      : $t('Failed to create break in: {{rooms}}.', { rooms: failedAddRooms.join(', ') })
+    const remainingRooms = rollbackFailedRooms.length
+      ? rollbackFailedRooms.join(', ')
+      : rollbackFailedIds.map(String).join(', ')
+    showScheduleActionError(
+      $t('{{reason}} Rollback failed for: {{rooms}}. Retry removing those breaks.', {
+        reason: baseMsg,
+        rooms: remainingRooms,
+      })
+    )
+    void showBreakConfirmDialog(rollbackFailedIds)
+  } else if (hadConflict) {
     showScheduleActionError($t('Cannot stretch break: conflicting session exists in target room.'))
   } else if (failedAddRooms.length > 0) {
     showScheduleActionError(
-      $t('Failed to create break in: {{rooms}}. Please retry for those rooms.', {
+      $t('Failed to create break in: {{rooms}}. The stretch was undone; please retry the full span.', {
         rooms: failedAddRooms.join(', '),
       })
     )
@@ -1839,6 +1886,7 @@ async function onStretchBreakDrop(payload: {
   }
 }
 
+// Unexpected errors during duration stretch propagate to callers while finally releases pendingStretchRooms.
 async function onStretchBreakDurationDrop(payload: {
   session: SessionData
   spanSessions: SessionData[]
@@ -1888,14 +1936,11 @@ async function onStretchBreakDurationDrop(payload: {
       (s) => String(s.id) === String(member.id) || (Number(s.id) && Number(s.id) === Number(member.id))
     )
     if (!talk) continue
+    const { gen, prev } = beginOptimisticTalkSave(talk)
     updates.push({
       talk,
-      gen: nextTalkSaveGeneration(talk.id),
-      prev: {
-        start: talk.start,
-        end: talk.end,
-        duration: talk.duration,
-      },
+      gen,
+      prev,
       context: 'resize break duration',
     })
     talk.start = payload.start
@@ -2290,9 +2335,14 @@ async function pollUpdates() {
       if (!oldTalk) {
         updatedTalks.push(talk)
         hasUpdates = true
-      } else if (!oldTalk.updated || moment(talk.updated).isAfter(moment(oldTalk.updated))) {
-        Object.assign(oldTalk, talk)
-        hasUpdates = true
+      } else {
+        const committedUpdated = committedTalkSnapshots.get(talkIdStr)?.updated ?? oldTalk.updated
+        if (!committedUpdated || moment(talk.updated).isAfter(moment(committedUpdated))) {
+          Object.assign(oldTalk, talk)
+          committedTalkSnapshots.delete(talkIdStr)
+          nextTalkSaveGeneration(talk.id)
+          hasUpdates = true
+        }
       }
     })
     if (hasUpdates) {

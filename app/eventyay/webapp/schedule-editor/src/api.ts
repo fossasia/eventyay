@@ -93,27 +93,30 @@ const api = {
 
     const action = verb === 'GET' ? 'schedule.fetch' : 'schedule.save'
     let response: Response
+    let json: unknown
     try {
       response = await fetch(url, options)
+      if (response.status === 204) {
+        return undefined as unknown as T
+      }
+
+      const contentType = response.headers.get('Content-Type') ?? ''
+      if (!contentType.includes('application/json')) {
+        logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'non_json', status: response.status})
+        throw new Error(`HTTP error ${response.status}: server returned non-JSON response`)
+      }
+
+      json = await response.json()
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith('HTTP error ')) {
+        throw error
+      }
       const isTimeout = error instanceof DOMException && error.name === 'AbortError'
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: isTimeout ? 'timeout' : 'network_error'})
       throw new Error(isTimeout ? 'HTTP error 0: request timeout' : 'HTTP error 0: network failure', { cause: error })
     } finally {
       if (timeoutId !== null) clearTimeout(timeoutId)
     }
-
-    if (response.status === 204) {
-      return undefined as unknown as T
-    }
-
-    const contentType = response.headers.get('Content-Type') ?? ''
-    if (!contentType.includes('application/json')) {
-      logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'non_json', status: response.status})
-      throw new Error(`HTTP error ${response.status}: server returned non-JSON response`)
-    }
-
-    const json = await response.json()
 
     if (!response.ok) {
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'http_error', status: response.status})

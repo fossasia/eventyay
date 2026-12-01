@@ -402,13 +402,14 @@ stretchHandleActive(borderAlpha)
 				transform: scale(-1)
 		&.handle-bottom
 			top: auto
-			bottom: -2px
+			bottom: -3px
 			left: 12px
 			right: 12px
 			width: auto
-			height: 14px
+			height: 7px
 			cursor: ns-resize
 			&::before
+				inset: 0 0 -4px 0
 				cursor: ns-resize
 			.break-stretch-indicator
 				top: auto
@@ -689,6 +690,11 @@ stretchHandleActive(borderAlpha)
 				display: none
 			&:not(.handle-bottom) .break-stretch-indicator
 				height: 12px
+			&.handle-bottom
+				height: 6px
+				bottom: -3px
+				&::before
+					inset: 0 0 -4px 0
 	@media (hover: hover) and (pointer: fine)
 		&:hover:not(.dragging, .clone)
 			overflow: visible

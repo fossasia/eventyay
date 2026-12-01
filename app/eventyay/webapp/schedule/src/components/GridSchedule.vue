@@ -417,7 +417,7 @@ export default {
 			return groupContiguousBreaks(this.gridSessions, this.rooms, this.isShiftMode)
 		},
 		hasSessionsWithoutRoom () {
-			return this.gridSessions.some(s => !s.room)
+			return this.gridSessions.some(s => this.isProperSession(s) && !s.room)
 		},
 		printRoomChunks () {
 			const chunkSize = 4
@@ -740,10 +740,18 @@ export default {
 					'grid-column': col,
 				}
 			}
-			if (roomIndex === -1 && !session.room && this.rooms.length > 0) {
-				return {
-					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
-					'grid-column': `2 / ${this.rooms.length + 2}`,
+			if (roomIndex === -1 && !session.room) {
+				if (!this.isProperSession(session) && this.rooms.length > 0) {
+					return {
+						'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+						'grid-column': `2 / ${this.rooms.length + 2}`,
+					}
+				}
+				if (this.isProperSession(session)) {
+					return {
+						'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+						'grid-column': this.rooms.length + 2,
+					}
 				}
 			}
 			return {

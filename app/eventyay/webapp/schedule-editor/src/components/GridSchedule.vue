@@ -159,6 +159,7 @@ interface DragStartData {
   grabRoomOffset: number
   spanCount: number
   groupIds: Set<string>
+  groupSnapshotKey: string
 }
 
 interface DragEventPayload {
@@ -227,6 +228,7 @@ const stretchingBreak = ref<{
   sourceSignature: string
   sourceRoomId: string
   sourceSpanKey: string
+  pointerMinutesOffset?: number
 } | null>(null)
 const stretchTargetRoomId = ref<string | number | null>(null)
 const stretchTargetEnd = ref<Moment | null>(null)
@@ -901,6 +903,24 @@ const setTimesliceRef = (el: HTMLElement | null) => {
   if (el && !timesliceRefs.value.includes(el)) timesliceRefs.value.push(el)
 }
 
+const getDragGroupState = (session: SessionDatum, fromLive = false) => {
+  const id = String(session.id)
+  const liveLeadId = breakGrouping.value.leadIdByMemberId.get(id) ?? id
+  const liveGroup = breakGrouping.value.groupByLeadId.get(liveLeadId)
+  const anchor = fromLive
+    ? (liveGroup?.sessions[0] ?? visibleSessions.value.find((s) => String(s.id) === id))
+    : session
+  if (!anchor) return null
+  const members = liveGroup ? liveGroup.sessions : [anchor]
+  const startMs = anchor.start ? moment(anchor.start).valueOf() : ''
+  const endMs = anchor.end ? moment(anchor.end).valueOf() : ''
+  const roomKey = members.map((m) => getRoomIdsForSession(m)).join(',')
+  return {
+    ids: new Set(members.map((m) => String(m.id))),
+    snapshotKey: `${startMs}|${endMs}|${roomKey}`,
+  }
+}
+
 const startDragging = ({ session, event }: DragEventPayload) => {
   refreshGridOffset()
   dragPointerY = event.clientY
@@ -915,6 +935,7 @@ const startDragging = ({ session, event }: DragEventPayload) => {
     }
   }
   const actionSession = enrichSessionForAction(session)
+  const dragState = session.id != null ? getDragGroupState(session) : null
   dragStart.value = {
     x: event.clientX,
     y: event.clientY,
@@ -922,7 +943,8 @@ const startDragging = ({ session, event }: DragEventPayload) => {
     now: moment(),
     grabRoomOffset,
     spanCount,
-    groupIds: new Set((group ? group.sessions : [session]).map((s) => String(s.id))),
+    groupIds: dragState?.ids ?? new Set(),
+    groupSnapshotKey: dragState?.snapshotKey ?? '',
   }
   emit('startDragging', { event, session: actionSession })
 }
@@ -972,7 +994,7 @@ const getDurationStretchBounds = (start: Moment, currentEnd: Moment) => {
   const snapStep = getDurationSnapStep()
   const currentDuration = Math.max(0, currentEnd.diff(start, 'minutes'))
   const minDuration = currentDuration > 0 ? Math.min(snapStep, currentDuration) : snapStep
-  const maxDuration = Math.max(minDuration, start.clone().startOf('day').add(24, 'hours').diff(start, 'minutes'))
+  const maxDuration = Math.max(minDuration, start.clone().startOf('day').add(1, 'day').diff(start, 'minutes'))
   return { snapStep, minDuration, maxDuration }
 }
 
@@ -1014,6 +1036,32 @@ const getDurationStretchHeightPx = (start: Moment, targetEnd: Moment): number =>
   return Math.max(minCardHeight, Math.round(totalHeight - marginY * 2))
 }
 
+const clientYToRawMinutes = (clientY: number, start: Moment): number | null => {
+  if (!cachedGrid) {
+    getTimeAndRoomFromPoint(0, clientY)
+  } else {
+    syncCachedGridToScroll()
+  }
+  if (!cachedGrid) return null
+
+  const daySlices = cachedGrid.slices.filter((slice) => slice.time.isSame(start, 'day'))
+  if (!daySlices.length) return null
+
+  const step = timeStepMinutes()
+  const matchedIdx = daySlices.findIndex((slice) => clientY >= slice.top && clientY < slice.bottom)
+  if (matchedIdx !== -1) {
+    const slice = daySlices[matchedIdx]
+    const nextSlice = daySlices[matchedIdx + 1]
+    const sliceMins = nextSlice ? Math.max(1, nextSlice.time.diff(slice.time, 'minutes')) : step
+    const frac = (clientY - slice.top) / Math.max(1, slice.bottom - slice.top)
+    return slice.time.diff(start, 'minutes') + frac * sliceMins
+  }
+  if (clientY < daySlices[0].top) return 0
+  const last = daySlices[daySlices.length - 1]
+  const pxPerMin = Math.max(1, last.bottom - last.top) / step
+  return last.time.diff(start, 'minutes') + step + (clientY - last.bottom) / pxPerMin
+}
+
 const startStretchingBreak = ({
   session,
   event,
@@ -1041,6 +1089,15 @@ const startStretchingBreak = ({
   const initialTargetRoomId = (anchorFirst ? lastRoom : firstRoom).id
 
   refreshGridOffset()
+  let pointerMinutesOffset = 0
+  if (direction === 'bottom' && session.start && session.end) {
+    const startMoment = moment(session.start)
+    const endMoment = moment(session.end)
+    const initialRaw = clientYToRawMinutes(event.clientY, startMoment)
+    if (initialRaw !== null) {
+      pointerMinutesOffset = endMoment.diff(startMoment, 'minutes') - initialRaw
+    }
+  }
   stretchingBreak.value = {
     session: {
       ...session,
@@ -1056,6 +1113,7 @@ const startStretchingBreak = ({
     sourceSignature,
     sourceRoomId: roomId,
     sourceSpanKey: spanSessions.map((s) => `${s.id}:${getRoomIdsForSession(s)}`).join('|'),
+    pointerMinutesOffset,
   }
   stretchTargetRoomId.value = initialTargetRoomId
   stretchTargetEnd.value = direction === 'bottom' ? moment(session.end) : null
@@ -1068,36 +1126,22 @@ const updateStretchDuration = (clientY: number) => {
   const start = moment(s.start)
   const origEnd = moment(s.end)
 
-  if (!cachedGrid) {
-    getTimeAndRoomFromPoint(0, clientY)
-  } else {
-    syncCachedGridToScroll()
-  }
-  if (!cachedGrid) return
+  const pointerRaw = clientYToRawMinutes(clientY, start)
+  if (pointerRaw === null) return
 
-  const daySlices = cachedGrid.slices.filter((slice) => slice.time.isSame(start, 'day'))
-  if (!daySlices.length) return
-
-  const step = timeStepMinutes()
-  let rawMinutes: number
-  const matchedIdx = daySlices.findIndex((slice) => clientY >= slice.top && clientY < slice.bottom)
-  if (matchedIdx !== -1) {
-    const slice = daySlices[matchedIdx]
-    const nextSlice = daySlices[matchedIdx + 1]
-    const sliceMins = nextSlice ? Math.max(1, nextSlice.time.diff(slice.time, 'minutes')) : step
-    const frac = (clientY - slice.top) / Math.max(1, slice.bottom - slice.top)
-    rawMinutes = slice.time.diff(start, 'minutes') + frac * sliceMins
-  } else if (clientY < daySlices[0].top) {
-    rawMinutes = 0
-  } else {
-    const last = daySlices[daySlices.length - 1]
-    const pxPerMin = Math.max(1, last.bottom - last.top) / step
-    rawMinutes = last.time.diff(start, 'minutes') + step + (clientY - last.bottom) / pxPerMin
-  }
-
+  const origDuration = Math.max(0, origEnd.diff(start, 'minutes'))
+  const rawMinutes = pointerRaw + (stretchingBreak.value.pointerMinutesOffset ?? 0)
   const { snapStep, minDuration, maxDuration } = getDurationStretchBounds(start, origEnd)
-  const snappedMinutes = Math.round(rawMinutes / snapStep) * snapStep
-  const clampedMinutes = Math.max(minDuration, Math.min(maxDuration, snappedMinutes))
+  let clampedMinutes: number
+  if (Math.abs(rawMinutes - origDuration) < 0.5) {
+    clampedMinutes = origDuration
+  } else {
+    const snappedMinutes = Math.round(rawMinutes / snapStep) * snapStep
+    clampedMinutes = Math.max(minDuration, Math.min(maxDuration, snappedMinutes))
+    if (rawMinutes > origDuration && clampedMinutes < origDuration) {
+      clampedMinutes = Math.min(maxDuration, Math.ceil(rawMinutes / snapStep) * snapStep)
+    }
+  }
   stretchTargetEnd.value = start.clone().add(clampedMinutes, 'minutes')
 }
 
@@ -1369,11 +1413,12 @@ const stopDragging = (event: PointerEvent) => {
       emit('createSession', { session: newSessionData })
     } else {
       if (activeDrag?.groupIds?.size) {
-        const draggedId = String(props.draggedSession.id)
-        const liveLeadId = breakGrouping.value.leadIdByMemberId.get(draggedId) ?? draggedId
-        const liveGroup = breakGrouping.value.groupByLeadId.get(liveLeadId)
-        const liveIds = new Set((liveGroup ? liveGroup.sessions : [props.draggedSession]).map((s) => String(s.id)))
-        const groupChanged = liveIds.size !== activeDrag.groupIds.size || Array.from(activeDrag.groupIds).some((id) => !liveIds.has(id))
+        const liveState = getDragGroupState(props.draggedSession, true)
+        const groupChanged =
+          !liveState ||
+          liveState.ids.size !== activeDrag.groupIds.size ||
+          liveState.snapshotKey !== activeDrag.groupSnapshotKey ||
+          Array.from(activeDrag.groupIds).some((id) => !liveState.ids.has(id))
         if (groupChanged) {
           cachedGrid = null
           hoverSlice.value = null
