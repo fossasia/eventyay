@@ -36,7 +36,7 @@ For the full production deployment walkthrough including Nginx, SSL, and backups
 | `redis` | `eventyay-next-redis` | — | Message broker and cache |
 | `db` | `eventyay-next-db` | — | PostgreSQL 15 database |
 
-Janus, Coturn, and Jitsi are on the `video` profile. `video-test-sync` runs on `docker compose up` and reads `VIDEO_SERVER_TEST_MODE` from `.env.dev`: `1` adds those containers, `0` removes their containers, volumes, and images. The database volume and app image stay. Validate video-server changes through a Cloudflare Tunnel redirect rather than raw localhost.
+Janus, Coturn, and Jitsi are on the `video` profile. `video-test-sync` runs on `docker compose up` and reads `VIDEO_SERVER_TEST_MODE` from `.env.dev` (default `0` when unset): `1` adds those containers, `0` removes their containers and best-effort removes their volumes and images. The database volume and app image stay. Validate video-server changes through a Cloudflare Tunnel redirect rather than raw localhost.
 
 ---
 
