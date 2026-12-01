@@ -495,7 +495,7 @@ header .header-row-right {
 
 .product-row.variation-compact .variation-description {
     margin: 0;
-    font-size: 12px;
+    font-size: 14px; /* match classic ticket page */
     line-height: 1.3;
 }
 
