@@ -6138,18 +6138,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "刪除主辦單位"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "透過 gravatar 取得個人資料圖片"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"如果您註冊的電子郵件地址有 gravatar 帳號，我們可以從那裡取得您的個人資料圖片"
-"。"
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -32732,19 +32720,6 @@ msgstr "字元"
 msgid "Words"
 msgstr "字數"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-msgid "Enable Gravatar"
-msgstr ""
-
-#: eventyay/orga/forms/cfp.py:82
-#, fuzzy
-#| msgid "Allow submitters to share their proposal publicly"
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr "允許投稿者公開分享其投稿"
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -37555,12 +37530,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr "請提供個人資料圖片或允許我們從 gravatar 載入您的圖片！"
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

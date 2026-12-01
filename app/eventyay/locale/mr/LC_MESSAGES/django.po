@@ -6182,18 +6182,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "आयोजक हटवा"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "Gravatar द्वारे प्रोफाइल चित्र मिळवा"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"Gravatar खाते असलेल्या ईमेल पत्त्याने नोंदणी केली असल्यास, तिथून प्रोफाइल चित्र मिळवता "
-"येईल."
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -33213,17 +33201,6 @@ msgstr ""
 msgid "Words"
 msgstr "शब्द"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-msgid "Enable Gravatar"
-msgstr ""
-
-#: eventyay/orga/forms/cfp.py:82
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr ""
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -38132,13 +38109,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr ""
-"कृपया प्रोफाइल फोटो द्या किंवा Gravatar वरून फोटो लोड करण्यास अनुमती द्या!"
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

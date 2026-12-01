@@ -6161,18 +6161,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "주최자 삭제"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "Gravatar를 통해 프로필 사진을 가져옵니다"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"Gravatar 계정이 있는 이메일 주소로 등록한 경우, 그곳에서 프로필 사진을 "
-"가져올 수 있습니다."
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -33133,19 +33121,6 @@ msgstr "문자"
 msgid "Words"
 msgstr "단어"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-msgid "Enable Gravatar"
-msgstr ""
-
-#: eventyay/orga/forms/cfp.py:82
-#, fuzzy
-#| msgid "Allow submitters to share their proposal publicly"
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr "제안자가 자신의 제안을 공개적으로 공유할 수 있도록 허용"
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -38011,12 +37986,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr "프로필 사진을 제공하거나 gravatar에서 사진을 불러올 수 있도록 허용해 주세요!"
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

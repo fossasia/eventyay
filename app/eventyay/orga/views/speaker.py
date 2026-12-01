@@ -10,7 +10,6 @@ from django.db.models.expressions import OrderBy
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
-from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
@@ -45,7 +44,6 @@ from eventyay.base.services.talkimport import import_speakers
 from eventyay.base.templatetags.rich_text import compile_email_body
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.image import gravatar_csp
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import build_absolute_uri
 from eventyay.common.views.generic import CreateOrUpdateView, OrgaCRUDView
@@ -345,7 +343,6 @@ class SpeakerViewMixin(PermissionRequired):
         return self.get_permission_object()
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
 class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFromUrl, CreateOrUpdateView):
     template_name = 'orga/speaker/create.html'
     form_class = SpeakerProfileForm
@@ -566,7 +563,6 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
         )
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
 class SpeakerDetail(SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
     template_name = 'orga/speaker/form.html'
     form_class = SpeakerProfileForm

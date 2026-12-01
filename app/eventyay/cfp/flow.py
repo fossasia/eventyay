@@ -963,12 +963,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        email = getattr(self.request.user, 'email', None)
-        if email is None:
-            data = self.cfp_session.get('data', {}).get('user', {})
-            email = data.get('register_email', '')
-        if email:
-            result['gravatar_parameter'] = User(email=email).gravatar_parameter
         formset = kwargs.get('social_media_formset')
         if formset is None:
             formset = self.get_social_media_formset()
@@ -1098,13 +1092,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             'This information will be publicly displayed next to your session - '
             'you can always edit for as long as proposals are still open.'
         )
-
-    def get_csp_update(self, request):
-        return {
-            'img-src': 'https://www.gravatar.com',
-            'connect-src': 'https://www.gravatar.com',
-        }
-
 
 DEFAULT_STEPS = (
     InfoStep,

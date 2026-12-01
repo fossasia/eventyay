@@ -1074,8 +1074,6 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
             field_entry.pop('request', None)
 
         with transaction.atomic():
-            if field_key == 'avatar':
-                event.cfp.settings['cfp_enable_gravatar'] = True
             if field_key in default_fields():
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()

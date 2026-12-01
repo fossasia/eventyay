@@ -6348,18 +6348,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "Organisator löschen"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "Profilbild von Gravatar holen"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"Wenn Sie hier mit einer E-Mail-Adresse registriert sind, die bei Gravatar in "
-"Benutzung ist, können wir Ihr Profilbild von dort holen."
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -34332,22 +34320,6 @@ msgstr "Zeichen"
 msgid "Words"
 msgstr "Wörtern"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-#, fuzzy
-#| msgid "Use Gravatar"
-msgid "Enable Gravatar"
-msgstr "Gravatar einbinden"
-
-#: eventyay/orga/forms/cfp.py:82
-#, fuzzy
-#| msgid ""
-#| "Allow speakers to automatically include their gravatar profile image."
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr "Vortragende können ihr Profilbild automatisch von Gravatar einbinden."
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -39396,14 +39368,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr ""
-"Bitte laden Sie ein Profilbild hoch, oder erlauben Sie uns, ein Bild von "
-"Gravatar zu laden."
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

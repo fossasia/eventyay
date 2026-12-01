@@ -6267,18 +6267,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "Dzēst organizatoru"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "Iegūt profila attēlu, izmantojot Gravatar"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"Ja esat reģistrējies ar e-pasta adresi, kurai ir Gravatar konts, varam no "
-"turienes iegūt jūsu profila attēlu."
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -33788,19 +33776,6 @@ msgstr "Rakstzīmes"
 msgid "Words"
 msgstr "Vārdos"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-msgid "Enable Gravatar"
-msgstr ""
-
-#: eventyay/orga/forms/cfp.py:82
-#, fuzzy
-#| msgid "Allow submitters to share their proposal publicly"
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr "Atļaut iesniedzējiem publiski kopīgot savu priekšlikumu"
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -38796,14 +38771,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr ""
-"Lūdzu, augšupielādējiet profila attēlu vai ļaujiet mums ielādēt jūsu attēlu "
-"no gravatar!"
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

@@ -336,7 +336,7 @@ Avatar & Identicon
 **Files**: ``components/Avatar.vue``, ``components/Identicon.vue``
 
 User image display:
-- Gravatar integration
+- Uploaded avatar images
 - Generated identicons (when no avatar)
 - Size variants
 - Loading states
@@ -725,12 +725,6 @@ Additional Utilities
   - Emoji data and categories
   - Custom emoji support
   - Shortcode conversion
-
-**gravatar.js**
-  - Gravatar URL generation
-  - Size parameters
-  - Default image options
-  - Secure HTTPS URLs
 
 **identicon.js**
   - Generate unique avatar images

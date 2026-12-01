@@ -75,18 +75,12 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         widget=forms.RadioSelect(),
         required=False,
     )
-    cfp_enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their speaker photo.'),
-        required=False,
-    )
 
     def __init__(self, *args, obj, **kwargs):
         kwargs.pop('read_only')  # added in ActionFromUrl view mixin, but not needed here.
         self.instance = obj
         super().__init__(*args, **kwargs)
         self.initial['count_length_in'] = obj.cfp.settings.get('count_length_in', 'chars')
-        self.initial['cfp_enable_gravatar'] = obj.cfp.enable_gravatar
 
     def save(self, *args, **kwargs):
         persist_cfp = kwargs.pop('persist_cfp', True)
@@ -129,7 +123,6 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
 
     def __init__(self, *args, obj, **kwargs):
         super().__init__(*args, obj=obj, **kwargs)
-        self.fields.pop('cfp_enable_gravatar', None)
         self.length_fields = [
             'title',
             'abstract',
@@ -318,8 +311,6 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
         fields_config = self.instance.cfp.settings.get('fields_config')
 
         self.instance.cfp.settings['count_length_in'] = self.cleaned_data.get('count_length_in') or 'chars'
-        if 'cfp_enable_gravatar' in self.cleaned_data:
-            self.instance.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['cfp_enable_gravatar']
 
         # Restore fields_config after setting other values (also when it is an empty dict)
         if fields_config is not None:
@@ -1014,11 +1005,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         widget_kwargs={'attrs': {'rows': '2'}},
         required=False,
     )
-    enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their profile picture.'),
-        required=False,
-    )
 
     def clean_help_text(self):
         val = self.cleaned_data.get('help_text')
@@ -1042,12 +1028,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         self.field_key = field_key
         locales = event.locales
         super().__init__(*args, locales=locales, **kwargs)
-
-        if field_key != 'avatar':
-            self.fields.pop('enable_gravatar', None)
-        else:
-            self.initial['enable_gravatar'] = event.cfp.enable_gravatar
-            self.fields['enable_gravatar'].initial = event.cfp.enable_gravatar
 
         _, field_data = get_flow_field_entry(event, field_key, create=False)
         field_data = field_data or {}
@@ -1149,8 +1129,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
             field_entry['help_text'] = existing_help_text
 
         with transaction.atomic():
-            if self.field_key == 'avatar' and 'enable_gravatar' in self.cleaned_data:
-                self.event.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['enable_gravatar']
             self.event.cfp.settings['flow'] = config
             self.event.cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)

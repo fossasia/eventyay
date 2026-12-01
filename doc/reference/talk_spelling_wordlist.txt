@@ -45,7 +45,6 @@ frab
 frontend
 gettext
 Gmail
-gravatar
 GSuite
 gunicorn
 href

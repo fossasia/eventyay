@@ -6394,18 +6394,6 @@ msgstr ""
 msgid "Default organizer"
 msgstr "Verwijder organisator"
 
-#: eventyay/base/models/auth.py:276
-msgid "Retrieve profile picture via gravatar"
-msgstr "Profielfoto ophalen via Gravatar"
-
-#: eventyay/base/models/auth.py:278
-msgid ""
-"If you have registered with an email address that has a gravatar account, we "
-"can retrieve your profile picture from there."
-msgstr ""
-"Als je je hebt geregistreerd met een e-mailadres dat een Gravatar-account "
-"heeft, kunnen we je profielfoto daar ophalen."
-
 #: eventyay/base/models/auth.py:285
 #: eventyay/orga/templates/orga/submission/speakers.html:41
 #: eventyay/orga/views/cfp.py:296
@@ -34272,19 +34260,6 @@ msgstr "Tekens"
 msgid "Words"
 msgstr "Woorden"
 
-#: eventyay/orga/forms/cfp.py:81
-#: eventyay/orga/templates/orga/cfp/forms.html:1294
-#: eventyay/orga/templates/orga/cfp/forms.html:1297
-#: eventyay/orga/templates/orga/cfp/forms.html:1299
-msgid "Enable Gravatar"
-msgstr ""
-
-#: eventyay/orga/forms/cfp.py:82
-#, fuzzy
-#| msgid "Allow submitters to share their proposal publicly"
-msgid "Allow speakers to use Gravatar for their profile picture."
-msgstr "Sta inzenders toe hun voorstel openbaar te delen"
-
 #: eventyay/orga/forms/cfp.py:197
 #, fuzzy
 #| msgid "Maximum number of items per order"
@@ -39299,13 +39274,6 @@ msgstr ""
 #, python-brace-format
 msgid "SVG files are limited to {size}."
 msgstr ""
-
-#: eventyay/person/forms/profile.py:262
-msgid ""
-"Please provide a profile picture or allow us to load your picture from "
-"gravatar!"
-msgstr ""
-"Geef een profielfoto op of sta toe dat de foto wordt geladen via Gravatar!"
 
 #: eventyay/person/forms/profile.py:264
 #, fuzzy

@@ -120,7 +120,6 @@ class SpeakerProfileForm(
         'avatar',
         'avatar_source',
         'avatar_license',
-        'get_gravatar',
     ]
     FIRST_TIME_EXCLUDE = ['email']
 
@@ -250,10 +249,7 @@ class SpeakerProfileForm(
             self.fields.pop('avatar', None)
             self.fields.pop('avatar_source', None)
             self.fields.pop('avatar_license', None)
-            self.fields.pop('get_gravatar', None)
         else:
-            if not _cfp.enable_gravatar:
-                self.fields.pop('get_gravatar', None)
             if 'avatar' in self.fields:
                 self.fields['avatar'].required = False
                 self.fields['avatar'].widget.is_required = _cfp.require_avatar and not getattr(self, 'not_strict', False)
@@ -398,12 +394,8 @@ class SpeakerProfileForm(
             self.add_error('email', forms.ValidationError(_('This field is required.')))
 
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
-        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar') and not data.get('get_gravatar'):
-            if _cfp.enable_gravatar:
-                msg = _('Please provide a speaker photo or allow us to load your photo from gravatar!')
-            else:
-                msg = _('Please provide a speaker photo!')
-            self.add_error('avatar', forms.ValidationError(msg))
+        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar'):
+            self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
 
         fullname = self.cleaned_data.get('fullname')
         if (
@@ -473,13 +465,6 @@ class SpeakerProfileForm(
                     self.user.avatar = value
                     self.user.avatar_thumbnail = None
                     self.user.avatar_thumbnail_tiny = None
-            elif value is None and user_attribute == 'get_gravatar':
-                # Only reset get_gravatar if the field was actually present on
-                # the form (i.e. Gravatar is enabled). If the field was popped
-                # because enable_gravatar is False, we must not touch the
-                # user's saved preference.
-                if 'get_gravatar' in self.fields:
-                    self.user.get_gravatar = False
             else:
                 setattr(self.user, user_attribute, value)
 
@@ -512,14 +497,8 @@ class SpeakerProfileForm(
             'avatar': _('Speaker photo'),
             'avatar_source': _('Speaker photo source'),
             'avatar_license': _('Speaker photo license'),
-            'get_gravatar': _('Retrieve speaker photo via gravatar'),
         }
-        help_texts = {
-            'get_gravatar': _(
-                'If you have registered with an email address that has a gravatar account, '
-                'we can retrieve your speaker photo from there.'
-            ),
-        }
+        help_texts = {}
         widgets = {
             'biography': RichTextWidget,
             'avatar': AvatarInput,
