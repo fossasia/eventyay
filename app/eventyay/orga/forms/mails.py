@@ -3,7 +3,7 @@ from contextlib import suppress
 from copy import copy
 from datetime import timedelta
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 from django import forms
 from django.db import transaction
 from django.db.models import Count, Q
@@ -238,6 +238,11 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
             if original is not None and chip.get_text() == f'{{{variable}}}':
                 chip.clear()
                 chip.extend(copy(original).contents)
+        for document in (body, self.editor_document):
+            for block in document.find_all(['p', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']):
+                spacing = block.next_sibling
+                if isinstance(spacing, NavigableString) and not spacing.strip():
+                    spacing.extract()
         if body == self.editor_document:
             return self.original_text
         return str(body)

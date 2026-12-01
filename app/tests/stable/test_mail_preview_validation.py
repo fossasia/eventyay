@@ -224,9 +224,9 @@ def test_talk_outbox_editor_keeps_line_breaks_with_literal_data_variable(preview
 
 
 @pytest.mark.django_db
-def test_talk_outbox_editor_unchanged_legacy_link_not_logged_or_rewritten(preview_client, event):
-    """Preserve untouched legacy links without rewriting or logging an edit."""
-    original = 'See https://example.com'
+@pytest.mark.parametrize('original', ['See https://example.com', 'First paragraph.\n\nSecond paragraph.'])
+def test_talk_outbox_editor_unchanged_legacy_body_not_logged_or_rewritten(preview_client, event, original):
+    """Preserve untouched legacy content despite sanitized links and serialized block spacing."""
     with scope(event=event):
         queued = event.queued_mails.create(
             to='recipient@example.test',
@@ -245,7 +245,7 @@ def test_talk_outbox_editor_unchanged_legacy_link_not_logged_or_rewritten(previe
         {
             'to': queued.to,
             'subject': queued.subject,
-            'text': editor_html,
+            'text': editor_html.replace('>\n<', '><'),
             'form': 'save',
         },
         secure=True,
