@@ -1,14 +1,35 @@
 import rules
 
 
+def member_teams(event, user, *, reviewers_only=False):
+    """Teams that give ``user`` access to ``event``."""
+    if not user.is_authenticated:
+        return event.teams.none()
+    teams = event.teams.filter(members__in=[user])
+    if reviewers_only:
+        teams = teams.filter(is_reviewer=True)
+    return teams
+
+
+def all_teams_require(teams, requirement) -> bool:
+    """True when the user has teams and every one of them meets ``requirement``.
+
+    A restriction from one team does not remove access granted by another team.
+    """
+    teams = list(teams)
+    return bool(teams) and all(requirement(team) for team in teams)
+
+
 @rules.predicate
 def can_view_speaker_names(user, obj):
     """ONLY in use with users who don't have change permissions."""
     if not user.is_authenticated:
         return False
     event = obj.event
-    reviewer_teams = obj.event.teams.filter(members__in=[user], is_reviewer=True)
-    if reviewer_teams and all(team.force_hide_speaker_names for team in reviewer_teams):
+    if all_teams_require(
+        member_teams(event, user, reviewers_only=True),
+        lambda team: team.force_hide_speaker_names,
+    ):
         return False
     return bool(event.active_review_phase and event.active_review_phase.can_see_speaker_names)
 
@@ -33,8 +54,10 @@ def can_view_speaker_emails(user, obj):
     if not user.is_authenticated:
         return False
     event = obj.event
-    reviewer_teams = obj.event.teams.filter(members__in=[user], is_reviewer=True)
-    if reviewer_teams and any(team.force_hide_speaker_emails for team in reviewer_teams):
+    if all_teams_require(
+        member_teams(event, user, reviewers_only=True),
+        lambda team: team.force_hide_speaker_emails,
+    ):
         return False
     return can_view_speaker_names(user, obj)
 
@@ -44,8 +67,7 @@ def enforces_hide_speaker_emails(user, obj):
     if not user.is_authenticated:
         return False
     event = getattr(obj, 'event', obj)
-    user_teams = event.teams.filter(members__in=[user])
-    return bool(user_teams and any(team.force_hide_speaker_emails for team in user_teams))
+    return all_teams_require(member_teams(event, user), lambda team: team.force_hide_speaker_emails)
 
 
 @rules.predicate
@@ -53,5 +75,4 @@ def enforces_hide_speaker_names(user, obj):
     if not user.is_authenticated:
         return False
     event = getattr(obj, 'event', obj)
-    user_teams = event.teams.filter(members__in=[user])
-    return bool(user_teams and any(team.force_hide_speaker_names for team in user_teams))
+    return all_teams_require(member_teams(event, user), lambda team: team.force_hide_speaker_names)

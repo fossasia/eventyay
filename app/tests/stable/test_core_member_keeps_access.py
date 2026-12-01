@@ -1,0 +1,87 @@
+"""A core organizer keeps full access when they also belong to a narrower team."""
+
+import pytest
+from django.test import RequestFactory
+from django_scopes import scope
+
+from eventyay.base.models import ReviewPhase, Team, Track, User
+from eventyay.base.services.organizer_creation import create_core_team
+from eventyay.orga.views.review import ReviewSubmission
+from eventyay.talk_rules.orga import enforces_hide_speaker_emails, enforces_hide_speaker_names
+from eventyay.talk_rules.tracks import get_allowed_tracks
+
+
+@pytest.fixture
+def owner(db):
+    return User.objects.create_user('owner@example.com', 'ownerpass123', fullname='Owner')
+
+
+@pytest.fixture
+def core_team(organizer, owner):
+    return create_core_team(organizer, owner)
+
+
+@pytest.fixture
+def restricted_team(organizer, event):
+    with scope(event=event):
+        track = Track.objects.create(event=event, name='Main', color='#336699')
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Program committee',
+        all_events=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    team.limit_tracks.add(track)
+    return team
+
+
+@pytest.mark.django_db
+def test_core_member_keeps_grants_and_speaker_visibility(owner, event, core_team, restricted_team):
+    owner.teams.add(restricted_team)
+
+    permissions = owner.get_event_permission_set(event.organizer, event)
+    assert 'can_change_teams' in permissions
+    assert 'can_change_event_settings' in permissions
+    assert 'can_view_orders' in permissions
+    assert 'can_change_submissions' in owner.get_permissions_for_event(event)
+
+    assert enforces_hide_speaker_names(owner, event) is False
+    assert enforces_hide_speaker_emails(owner, event) is False
+    assert owner.has_perm('base.orga_list_speakerprofile', event)
+    with scope(event=event):
+        assert get_allowed_tracks(event, owner) is None
+
+
+@pytest.mark.django_db
+def test_restricted_team_alone_still_hides_speakers(event, restricted_team):
+    reviewer = User.objects.create_user('reviewer@example.com', 'reviewerpass123', fullname='Reviewer')
+    restricted_team.members.add(reviewer)
+
+    assert enforces_hide_speaker_names(reviewer, event) is True
+    assert enforces_hide_speaker_emails(reviewer, event) is True
+    assert not reviewer.has_perm('base.orga_list_speakerprofile', event)
+    assert 'can_change_event_settings' not in reviewer.get_event_permission_set(event.organizer, event)
+
+
+@pytest.mark.django_db
+def test_review_anonymisation_follows_the_viewer(owner, event, core_team, restricted_team):
+    owner.teams.add(restricted_team)
+    request = RequestFactory().get('/')
+    request.user = owner
+    request.event = event
+    view = ReviewSubmission()
+    view.request = request
+
+    with scope(event=event):
+        assert view.has_anonymised_review is False
+        ReviewPhase.objects.create(
+            event=event,
+            name='Blind review',
+            is_active=False,
+            can_see_speaker_names=False,
+        )
+        # cached_property is already filled by the assertion above.
+        del view.has_anonymised_review
+        assert view.has_anonymised_review is True
