@@ -28,7 +28,11 @@ def outbox_mail(client, event, user, settings, allow_all_entitlements):
 
 def editor_field(response):
     assert response.status_code == 200
-    return BeautifulSoup(response.content, 'html.parser').select_one('textarea[name="text"]')
+    field = BeautifulSoup(response.content, 'html.parser').select_one('textarea[name="text"]')
+    # Django inserts one newline after <textarea>. Browsers omit it from the value.
+    if field.string is not None:
+        field.string.replace_with(field.text.removeprefix('\n'))
+    return field
 
 
 def save_outbox_mail(client, mail, body, action='save'):
@@ -85,12 +89,12 @@ def test_outbox_leaves_unedited_legacy_body_in_its_original_format(client, outbo
     assert outbox_mail.text == legacy_body
 
 
-@pytest.mark.parametrize(('tag', 'structure'), [
-    ('table', '<table><tr><td>09:00</td></tr></table>'),
-    ('pre', '<pre>  09:00\n  10:00</pre>'),
+@pytest.mark.parametrize(('tag', 'structure', 'leading_newline'), [
+    ('table', '<table><tr><td>09:00</td></tr></table>', ''),
+    ('pre', '<pre>  09:00\n  10:00</pre>', '\n'),
 ])
-def test_outbox_preserves_unsupported_email_structure(client, outbox_mail, tag, structure):
-    body = f'<p>Hello, Alice!</p>\n{structure}'
+def test_outbox_preserves_unsupported_email_structure(client, outbox_mail, tag, structure, leading_newline):
+    body = f'{leading_newline}<p>Hello, Alice!</p>\n{structure}'
     with scope(event=outbox_mail.event):
         outbox_mail.text = body
         outbox_mail.save(update_fields=['text'])
