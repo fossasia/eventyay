@@ -1451,3 +1451,176 @@ def test_core_team_hides_membership_and_token_controls_for_non_core_manager(clie
     assert f'name="remove-token" value="{core_token.pk}"' not in core_section
     assert 'team_action" value="tokens"' in core_section
     assert f'name="team-{core_team.pk}-token-name"' not in core_section
+
+
+@pytest.mark.django_db
+def test_talk_api_members_and_invites_are_read_only_on_team_patch(org_events, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    owner = User.objects.create_user('talk-owner@example.com', 'pass1234')
+    admin_b = Team.objects.create(organizer=organizer, name='Owner Team', all_events=True, can_change_teams=True)
+    admin_b.members.add(owner)
+
+    flagged = Team.objects.create(
+        organizer=organizer,
+        name='Flagged Talk Team',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    flagged.limit_events.add(event_a)
+
+    other_team = Team.objects.create(
+        organizer=organizer,
+        name='Other Event A Team',
+        all_events=False,
+        can_view_orders=True,
+    )
+    other_team.limit_events.add(event_a)
+    other_invite = other_team.invites.create(email='other-invite@example.com')
+
+    actor = User.objects.create_user('talk-readonly@example.com', 'pass1234')
+    other_member = User.objects.create_user('other-member@example.com', 'pass1234')
+    flagged.members.add(actor, other_member)
+
+    token = UserApiToken.objects.create(
+        user=actor,
+        name='Talk Patch Token',
+        endpoints={key: list(WRITE_PERMISSIONS) for key in ENDPOINTS},
+    )
+    factory = APIRequestFactory()
+    view = TalkTeamViewSet.as_view({'patch': 'partial_update'})
+    req = factory.patch(
+        f'/api/organisers/{organizer.slug}/teams/{flagged.pk}/',
+        {
+            'name': 'Renamed Talk Team',
+            'members': [other_member.code],
+            'invites': [other_invite.pk],
+        },
+        format='json',
+    )
+    force_authenticate(req, user=actor, token=token)
+    req.organizer = organizer
+    req.organiser = organizer
+    req.resolver_match = SimpleNamespace(kwargs={'organizer': organizer.slug}, namespace=None)
+    req.session = SimpleNamespace(session_key=None, get=lambda *a, **k: False)
+    resp = view(req, organizer=organizer.slug, pk=flagged.pk)
+    assert resp.status_code == 200, resp.data
+
+    assert flagged.members.filter(pk=actor.pk).exists()
+    other_invite.refresh_from_db()
+    assert other_invite.team_id == other_team.pk
+
+
+@pytest.mark.django_db
+def test_narrowing_restricted_team_events_cannot_shed_speaker_emails(org_events, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    unflagged_a = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Event A Reviewer',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_emails=False,
+    )
+    unflagged_a.limit_events.add(event_a)
+
+    email_restricted = Team.objects.create(
+        organizer=organizer,
+        name='Email Restricted A+B',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_emails=True,
+    )
+    email_restricted.limit_events.add(event_a, event_b)
+
+    actor = User.objects.create_user('narrow-email@example.com', 'pass1234')
+    unflagged_a.members.add(actor)
+    email_restricted.members.add(actor)
+
+    # Removing Event A (where actor holds an unflagged reviewer team) must be blocked in TeamForm and API.
+    bad_form = TeamForm(
+        instance=email_restricted,
+        data={
+            'name': 'Only B',
+            'limit_events': [event_b.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_emails': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not bad_form.is_valid()
+    assert 'limit_events' in bad_form.errors
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    team_url = f'/api/v1/organizers/{organizer.slug}/teams/{email_restricted.pk}/'
+    assert api.patch(team_url, {'limit_events': [event_b.slug]}, format='json').status_code == 400
+
+    # Removing Event B (where actor holds no unflagged reviewer team) remains allowed.
+    ok_form = TeamForm(
+        instance=email_restricted,
+        data={
+            'name': 'Only A',
+            'limit_events': [event_a.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_emails': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert ok_form.is_valid(), ok_form.errors
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_organizer_teams_panel_gates_token_creation_when_speaker_privacy_forbids(
+    client, org_events, allow_all_entitlements
+):
+    organizer, event_a, _ = org_events
+    flagged = Team.objects.create(
+        organizer=organizer,
+        name='Privacy Source Team',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    flagged.limit_events.add(event_a)
+
+    unflagged = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Managed Team',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=False,
+    )
+    unflagged.limit_events.add(event_a)
+    existing_token = unflagged.tokens.create(name='Existing Token')
+
+    actor = User.objects.create_user('panel-token-ui@example.com', 'pass1234')
+    flagged.members.add(actor)
+
+    client.force_login(actor)
+    teams_url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    resp = client.get(teams_url)
+    assert resp.status_code == 200
+    panels = {p['team'].pk: p for p in resp.context['team_panels']}
+    assert panels[unflagged.pk]['can_manage_membership'] is True
+    assert panels[unflagged.pk]['can_create_team_token'] is False
+
+    html = resp.content.decode()
+    unflagged_start = html.index(f'id="team-accordion-{unflagged.pk}"')
+    flagged_start = html.index(f'id="team-accordion-{flagged.pk}"')
+    unflagged_section = (
+        html[unflagged_start:flagged_start] if unflagged_start < flagged_start else html[unflagged_start:]
+    )
+    assert f'name="remove-token" value="{existing_token.pk}"' in unflagged_section
+    assert f'name="team-{unflagged.pk}-token-name"' not in unflagged_section

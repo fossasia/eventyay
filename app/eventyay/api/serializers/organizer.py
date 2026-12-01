@@ -307,9 +307,10 @@ class TeamInviteSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         if 'email' not in validated_data:
             raise ValidationError('No email address given.')
+        team = validated_data.get('team') or self.context['team']
         try:
             return invite_to_team(
-                self.context['team'],
+                team,
                 validated_data['email'],
                 locale=get_language_without_region(),
                 log_kwargs=self.context['log_kwargs'],

@@ -42,10 +42,10 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         many=True, queryset=Track.objects.none(), required=False
     )
     members = serializers.SlugRelatedField(
-        slug_field="code", many=True, required=False, queryset=User.objects.none()
+        slug_field="code", many=True, read_only=True
     )
     invites = serializers.PrimaryKeyRelatedField(
-        many=True, required=False, queryset=TeamInvite.objects.none()
+        many=True, read_only=True
     )
 
     class Meta:
@@ -91,16 +91,10 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                 for name, queryset in (
                     ("limit_events", organiser.events.all()),
                     ("limit_tracks", Track.objects.filter(event__organizer=organiser)),
-                    ("invites", TeamInvite.objects.filter(team__organizer=organiser)),
                 ):
                     field = self.fields.get(name)
                     if hasattr(field, "child_relation"):
                         field.child_relation.queryset = queryset
-        if self.instance and not isinstance(self.instance, list) and self.instance.pk:
-            with scopes_disabled():
-                field = self.fields.get("members")
-                if hasattr(field, "child_relation"):
-                    field.child_relation.queryset = self.instance.members.all()
 
     def validate(self, data):
         all_events = self.get_with_fallback(data, "all_events")

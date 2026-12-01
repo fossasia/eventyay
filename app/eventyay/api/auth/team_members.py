@@ -25,6 +25,7 @@ from eventyay.base.services.team_permissions import (
     actor_can_invite_to_team,
     actor_can_manage_team,
     actor_can_mint_team_token,
+    actor_can_narrow_team_privacy,
     actor_can_remove_team_member,
     actor_covers_event_scope,
     actor_required_speaker_privacy,
@@ -157,6 +158,17 @@ def validate_team_ceiling_for_serializer(
             }
             if privacy_errors:
                 raise exceptions.ValidationError(privacy_errors)
+
+        if not actor_can_narrow_team_privacy(
+            organizer,
+            instance,
+            target_all_events=target_all_events,
+            target_limit_event_ids=event_ids,
+            user=user,
+            session_key=session_key,
+            token=token,
+        ):
+            raise exceptions.ValidationError({'limit_events': SPEAKER_PRIVACY_SHED_DENIED})
 
     grants_talk_access = bool(target_permissions.get('is_reviewer') or target_permissions.get('can_change_submissions'))
     if (

@@ -20,6 +20,7 @@ from eventyay.base.services.team_permissions import (
     actor_belongs_to_team,
     actor_can_grant_teamshifts,
     actor_can_manage_team,
+    actor_can_narrow_team_privacy,
     actor_covers_event_scope,
     actor_required_speaker_privacy,
     get_actor_organizer_permissions,
@@ -555,6 +556,21 @@ class TeamForm(forms.ModelForm):
                             privacy_field,
                             forms.ValidationError(SPEAKER_PRIVACY_DENIED),
                         )
+
+            if (
+                self.instance
+                and self.instance.pk
+                and not actor_can_narrow_team_privacy(
+                    self.organizer,
+                    self.instance,
+                    target_all_events=bool(all_events),
+                    target_limit_event_ids=limit_event_ids,
+                    user=self.user,
+                    session_key=self._actor_session_key(),
+                )
+            ):
+                target_field = 'limit_events' if 'limit_events' in self.fields else None
+                self.add_error(target_field, forms.ValidationError(SPEAKER_PRIVACY_SHED_DENIED))
 
             grants_talk_access = bool(
                 self._is_permission_requested('is_reviewer', data)

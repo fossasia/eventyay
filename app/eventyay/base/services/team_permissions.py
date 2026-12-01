@@ -433,14 +433,16 @@ def actor_required_speaker_privacy(
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> set[str]:
     """Return speaker privacy flags enforced on any overlapping team the actor belongs to."""
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return set()
 
     target_event_ids = set(limit_event_ids)
+    scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
     required: set[str] = set()
-    for scope in _actor_team_scopes(organizer, user=user, token=token):
+    for scope in scopes:
         if not _scopes_overlap(scope, all_events=all_events, target_event_ids=target_event_ids):
             continue
         if scope.force_hide_speaker_names:
@@ -520,6 +522,20 @@ def actor_belongs_to_team(
     return False
 
 
+def _actor_other_teams(
+    organizer: Organizer,
+    *,
+    exclude_team_pk: int,
+    acting_user: User,
+) -> list[Team]:
+    with scopes_disabled():
+        return list(
+            acting_user.teams.filter(organizer=organizer)
+            .exclude(pk=exclude_team_pk)
+            .prefetch_related('limit_events', 'limit_tracks')
+        )
+
+
 def actor_can_remove_team_member(
     organizer: Organizer,
     team: Team,
@@ -541,11 +557,7 @@ def actor_can_remove_team_member(
 
     with scopes_disabled():
         team_event_ids = set() if team.all_events else set(team.limit_events.values_list('pk', flat=True))
-        other_teams = list(
-            acting_user.teams.filter(organizer=organizer)
-            .exclude(pk=team.pk)
-            .prefetch_related('limit_events', 'limit_tracks')
-        )
+        other_teams = _actor_other_teams(organizer, exclude_team_pk=team.pk, acting_user=acting_user)
 
     for other in other_teams:
         other_scope = _scope_from_team(other)
@@ -556,6 +568,50 @@ def actor_can_remove_team_member(
         if team.force_hide_speaker_names and not other.force_hide_speaker_names:
             return False
         if team.force_hide_speaker_emails and not other.force_hide_speaker_emails:
+            return False
+    return True
+
+
+def actor_can_narrow_team_privacy(
+    organizer: Organizer,
+    team: Team,
+    *,
+    target_all_events: bool,
+    target_limit_event_ids: Iterable[int],
+    user: User | AnonymousUser | None = None,
+    session_key: str | None = None,
+    token: TeamAPIToken | Device | None = None,
+) -> bool:
+    """Prevent removing events from a team with ``force_hide_speaker_emails`` if another team lacks it there."""
+    if target_all_events or not getattr(team, 'force_hide_speaker_emails', False):
+        return True
+    if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
+        return True
+    if not isinstance(user, User) or not user.is_authenticated:
+        return True
+    if not actor_belongs_to_team(team, user=user, token=token):
+        return True
+
+    target_event_ids = set(target_limit_event_ids)
+    with scopes_disabled():
+        existing_event_ids = set() if team.all_events else set(team.limit_events.values_list('pk', flat=True))
+        if not team.all_events and not (existing_event_ids - target_event_ids):
+            return True
+        other_teams = _actor_other_teams(organizer, exclude_team_pk=team.pk, acting_user=user)
+        removed_all_events_gap = team.all_events and organizer.events.exclude(pk__in=target_event_ids).exists()
+
+    removed_event_ids = existing_event_ids - target_event_ids
+    for other in other_teams:
+        if not (other.is_reviewer or other.can_change_submissions) or other.force_hide_speaker_emails:
+            continue
+        other_scope = _scope_from_team(other)
+        if team.all_events:
+            if other_scope.all_events:
+                if removed_all_events_gap:
+                    return False
+            elif other_scope.limit_event_ids - target_event_ids:
+                return False
+        elif _scopes_overlap(other_scope, all_events=False, target_event_ids=removed_event_ids):
             return False
     return True
 
@@ -623,6 +679,7 @@ def actor_can_mint_team_token(
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> bool:
     """Prevent a privacy-restricted actor from creating tokens for an unflagged talk/reviewer team."""
     if not (team.is_reviewer or team.can_change_submissions):
@@ -630,7 +687,7 @@ def actor_can_mint_team_token(
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return True
     with scopes_disabled():
-        limit_event_ids = () if team.all_events else tuple(team.limit_events.values_list('pk', flat=True))
+        limit_event_ids = () if team.all_events else tuple(event.pk for event in team.limit_events.all())
     required = actor_required_speaker_privacy(
         organizer,
         all_events=bool(team.all_events),
@@ -638,5 +695,6 @@ def actor_can_mint_team_token(
         user=user,
         session_key=session_key,
         token=token,
+        actor_scopes=actor_scopes,
     )
     return all(getattr(team, field_name, False) for field_name in required)

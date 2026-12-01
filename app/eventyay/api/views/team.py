@@ -178,15 +178,22 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['delete'], url_path='invites/(?P<invite_id>[^/.]+)')
     def delete_invite(self, request, invite_id, *args, **kwargs):
         team = self.get_object()
-        invite = get_object_or_404(TeamInvite, pk=invite_id, team=team)
-        email = invite.email
-        invite.delete()
-        team.log_action(
-            'eventyay.team.invite.orga.retract',
-            person=request.user,
-            orga=True,
-            data={'email': email},
-        )
+        with transaction.atomic():
+            locked_team = get_object_or_404(
+                Team.objects.select_for_update(),
+                organizer=self.request.organizer,
+                pk=team.pk,
+            )
+            ensure_can_manage_team_members(request, locked_team)
+            invite = get_object_or_404(TeamInvite, pk=invite_id, team=locked_team)
+            email = invite.email
+            invite.delete()
+            locked_team.log_action(
+                'eventyay.team.invite.orga.retract',
+                person=request.user,
+                orga=True,
+                data={'email': email},
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(

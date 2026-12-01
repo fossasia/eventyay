@@ -383,6 +383,15 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             prefix=self._token_form_prefix(team),
         )
 
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        can_create_team_token = can_manage_membership and actor_can_mint_team_token(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+            actor_scopes=actor_scopes,
+        )
         return {
             'team': team,
             'form': form,
@@ -395,6 +404,7 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             'can_delete': self._can_delete_team(team, can_manage=can_manage_team, admin_team_ids=admin_team_ids),
             'can_manage_team': can_manage_team,
             'can_manage_membership': can_manage_membership,
+            'can_create_team_token': can_create_team_token,
             'is_permissions_open': open_permissions,
             'is_members_open': open_members,
         }
@@ -573,6 +583,19 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
         post = self.request.POST
 
         with transaction.atomic():
+            with scopes_disabled():
+                team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=team.pk,
+                )
+            if not can_manage_team_members(
+                team, user=self.request.user, session_key=self.request.session.session_key
+            ):
+                messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
+                return self._redirect_to_team_permissions(team.pk)
+            if not self._user_can_manage_team_membership(team):
+                raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
             if 'remove-member' in post:
                 return self._handle_remove_member(team, post)
             elif 'remove-invite' in post:
