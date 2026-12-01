@@ -1,14 +1,6 @@
 import rules
 
-
-def member_teams(event, user, *, reviewers_only=False):
-    """Teams that give ``user`` access to ``event``."""
-    if not user.is_authenticated:
-        return event.teams.none()
-    teams = event.teams.filter(members__in=[user])
-    if reviewers_only:
-        teams = teams.filter(is_reviewer=True)
-    return teams
+from eventyay.talk_rules.tracks import applicable_talk_teams
 
 
 def all_teams_require(teams, requirement) -> bool:
@@ -27,7 +19,7 @@ def can_view_speaker_names(user, obj):
         return False
     event = obj.event
     if all_teams_require(
-        member_teams(event, user, reviewers_only=True),
+        applicable_talk_teams(event, user, prefetch_tracks=False),
         lambda team: team.force_hide_speaker_names,
     ):
         return False
@@ -55,7 +47,7 @@ def can_view_speaker_emails(user, obj):
         return False
     event = obj.event
     if all_teams_require(
-        member_teams(event, user, reviewers_only=True),
+        applicable_talk_teams(event, user, prefetch_tracks=False),
         lambda team: team.force_hide_speaker_emails,
     ):
         return False
@@ -67,7 +59,10 @@ def enforces_hide_speaker_emails(user, obj):
     if not user.is_authenticated:
         return False
     event = getattr(obj, 'event', obj)
-    return all_teams_require(member_teams(event, user), lambda team: team.force_hide_speaker_emails)
+    return all_teams_require(
+        applicable_talk_teams(event, user, prefetch_tracks=False),
+        lambda team: team.force_hide_speaker_emails,
+    )
 
 
 @rules.predicate
@@ -75,4 +70,7 @@ def enforces_hide_speaker_names(user, obj):
     if not user.is_authenticated:
         return False
     event = getattr(obj, 'event', obj)
-    return all_teams_require(member_teams(event, user), lambda team: team.force_hide_speaker_names)
+    return all_teams_require(
+        applicable_talk_teams(event, user, prefetch_tracks=False),
+        lambda team: team.force_hide_speaker_names,
+    )

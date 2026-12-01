@@ -4,12 +4,18 @@ from django.db.models import Q
 from django_scopes import scope
 
 
-def applicable_talk_teams(event, user, *, reviewers_only=False):
-    """Return teams that grant talk access to *user* for *event*."""
+def applicable_talk_teams(event, user, *, reviewers_only=False, prefetch_tracks=True):
+    """Return teams that grant talk access to *user* for *event*.
+
+    ``prefetch_tracks`` loads track limits. Callers that only need the team
+    list can leave it off so the query does not require an event scope.
+    """
     if not user or user.is_anonymous:
         return []
 
-    teams = event.teams.filter(members__in=[user]).prefetch_related('limit_tracks')
+    teams = event.teams.filter(members__in=[user])
+    if prefetch_tracks:
+        teams = teams.prefetch_related('limit_tracks')
     if reviewers_only:
         teams = teams.filter(is_reviewer=True)
     else:

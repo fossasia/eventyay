@@ -66,6 +66,31 @@ def test_restricted_team_alone_still_hides_speakers(event, restricted_team):
 
 
 @pytest.mark.django_db
+def test_unrelated_team_does_not_restore_hidden_speakers(organizer, event, restricted_team):
+    reviewer = User.objects.create_user('boxoffice@example.com', 'boxofficepass123', fullname='Box office')
+    restricted_team.members.add(reviewer)
+    orders_team = Team.objects.create(
+        organizer=organizer,
+        name='Box office',
+        all_events=True,
+        can_view_orders=True,
+    )
+    orders_team.members.add(reviewer)
+
+    assert enforces_hide_speaker_names(reviewer, event) is True
+    assert enforces_hide_speaker_emails(reviewer, event) is True
+    assert not reviewer.has_perm('base.orga_list_speakerprofile', event)
+
+    request = RequestFactory().get('/')
+    request.user = reviewer
+    request.event = event
+    view = ReviewSubmission()
+    view.request = request
+    with scope(event=event):
+        assert view.has_anonymised_review is True
+
+
+@pytest.mark.django_db
 def test_review_anonymisation_follows_the_viewer(owner, event, core_team, restricted_team):
     owner.teams.add(restricted_team)
     request = RequestFactory().get('/')
