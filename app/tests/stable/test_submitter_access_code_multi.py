@@ -215,9 +215,12 @@ def test_bulk_deleting_all_allowed_tracks_removes_access_code(talk_event):
 @pytest.mark.django_db
 def test_bulk_deleting_all_allowed_types_removes_access_code(talk_event):
     with scope(event=talk_event):
-        type_a = talk_event.submission_types.first()
+        # Avoid CfP.default_type (PROTECT); use non-default session types only.
+        type_a = SubmissionType.objects.create(
+            event=talk_event, name='Bulk type A', default_duration=20
+        )
         type_b = SubmissionType.objects.create(
-            event=talk_event, name='Bulk type', default_duration=30
+            event=talk_event, name='Bulk type B', default_duration=30
         )
         code = SubmitterAccessCode.objects.create(event=talk_event, code='BULKTYPE')
         code.submission_types.set([type_a, type_b])
