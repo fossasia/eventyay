@@ -510,7 +510,7 @@ def test_ticket_page_sales_date_format_day_month_and_midnight(client, event, var
 def _compact_row_by_name(soup, name: str):
     for article in soup.select('article.variation-compact'):
         heading = article.select_one('h5')
-        if heading and name in heading.get_text():
+        if heading and heading.get_text(strip=True) == name:
             return article
     return None
 
@@ -572,7 +572,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
             ('Row7', future_from, None),
             ('Row8', future_from, future_until_later),
             # Row9: opens early after sold-out previous while from is still future
-            ('Row9prev', None, None),
+            ('Early Bird sold out', None, None),
             ('Row9', future_from, future_until_midnight),
         ]
 
@@ -589,11 +589,12 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
             quota.variations.add(var)
             created[value] = var
 
-        # Sell out Row9prev so Row9 opens early via start_next_variation_on_sellout
-        quota.variations.remove(created['Row9prev'])
-        q_prev = Quota.objects.create(event=event, name='Row9prev', size=0)
+        # Sell out previous so Row9 opens early via start_next_variation_on_sellout
+        prev_name = 'Early Bird sold out'
+        quota.variations.remove(created[prev_name])
+        q_prev = Quota.objects.create(event=event, name='Early Bird sold out', size=0)
         q_prev.products.add(product)
-        q_prev.variations.add(created['Row9prev'])
+        q_prev.variations.add(created[prev_name])
 
         expected_until = format_variation_sales_date(future_until_midnight, tz, until=True)
         expected_from = format_variation_sales_date(future_from, tz, until=False)
