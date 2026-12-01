@@ -382,7 +382,8 @@ def get_grouped_products(
                 product.min_per_order = 1
 
             now_dt = now()
-            event_tz = event.timezone
+            # Event.timezone is the Talk CharField (often UTC); ticket sales use settings.
+            event_tz = ZoneInfo(key=event.settings.timezone)
             for var in product.available_variations:
                 var.description = str(var.description)
                 for recv, resp in product_description.send(sender=event, product=product, variation=var):
