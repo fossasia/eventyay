@@ -10,8 +10,10 @@ from drf_spectacular.utils import (
 )
 from rest_framework import exceptions, serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from eventyay.api.auth.team_members import ensure_can_manage_team, ensure_can_manage_team_members
 from eventyay.api.documentation import build_expand_docs, build_search_docs
 from eventyay.api.mixins import PretalxViewSetMixin
 from eventyay.api.serializers.team import TeamInviteSerializer, TeamSerializer
@@ -67,6 +69,14 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     def dispatch(self, *args, **kwargs):
         with scopes_disabled():
             return super().dispatch(*args, **kwargs)
+
+    def check_object_permissions(self, request, obj):
+        super().check_object_permissions(request, obj)
+        if request.method not in SAFE_METHODS:
+            if self.action in ('invite', 'delete_invite', 'remove_member'):
+                ensure_can_manage_team_members(request, obj)
+            else:
+                ensure_can_manage_team(request, obj, organizer=self.request.organizer)
 
     def perform_update(self, serializer):
         try:

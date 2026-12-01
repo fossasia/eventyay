@@ -8,6 +8,7 @@ from django_scopes import scope
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
+from eventyay.api.auth.team_members import validate_team_ceiling_for_serializer
 from eventyay.api.serializers.i18n import I18nAwareModelSerializer
 from eventyay.api.serializers.order import CompatibleJSONField
 from eventyay.api.serializers.settings import SettingsSerializer
@@ -234,6 +235,22 @@ class TeamSerializer(serializers.ModelSerializer):
             if full_data.get(source):
                 for implied in implied_permissions:
                     data[implied] = True
+                    full_data[implied] = True
+
+        request = self.context.get('request')
+        organizer = self.context.get('organizer') or getattr(request, 'organizer', None)
+        validate_team_ceiling_for_serializer(
+            request=request,
+            organizer=organizer,
+            instance=self.instance,
+            target_all_events=bool(full_data.get('all_events')),
+            target_limit_event_ids=[event.pk for event in (full_data.get('limit_events') or [])],
+            target_permissions={perm: bool(full_data.get(perm)) for perm in Team._permission_field_names()},
+            target_speaker_privacy={
+                field: bool(full_data.get(field))
+                for field in ('force_hide_speaker_names', 'force_hide_speaker_emails')
+            },
+        )
         return data
 
 

@@ -26,6 +26,11 @@ from eventyay.base.services.organizer_creation import (
     removes_last_active_core_member,
 )
 from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
+from eventyay.base.services.team_permissions import (
+    TEAM_MANAGE_DENIED,
+    TEAM_MEMBERSHIP_DENIED,
+    actor_can_manage_team,
+)
 from eventyay.control.forms.filter import OrganizerFilterForm
 from eventyay.control.permissions import (
     OrganizerCreationPermissionMixin,
@@ -262,17 +267,19 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
                 )
         return self._team_queryset
 
+    def _user_can_manage_team(self, team: Team) -> bool:
+        """Check if acting user's permission ceiling covers all permissions and event scope of ``team``."""
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return actor_can_manage_team(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
+
     def _user_can_manage_team_membership(self, team: Team) -> bool:
-        """Check if acting user holds at least the permissions that the team holds."""
-        if getattr(self.request.user, 'is_superuser', False):
-            return True
-        if hasattr(self.request.user, 'has_active_staff_session') and self.request.user.has_active_staff_session(
-            self.request.session.session_key if hasattr(self.request, 'session') else None
-        ):
-            return True
-        user_perms = self.request.user.get_organizer_permission_set(self.request.organizer)
-        team_perms = team.permission_set()
-        return team_perms.issubset(user_perms)
+        return self._user_can_manage_team(team)
 
     def _get_team_create_form(self):
         if self._team_create_form_override is not None:
@@ -331,6 +338,7 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             'accepted_invite_user_ids': accepted_invite_user_ids,
             'tokens': team.active_tokens,
             'can_delete': self._can_delete_team(team),
+            'can_manage_team': self._user_can_manage_team(team),
             'can_manage_membership': self._user_can_manage_team_membership(team),
             'is_permissions_open': open_permissions,
             'is_members_open': open_members,
@@ -442,6 +450,8 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _handle_team_update(self):
         team = self._get_team_from_post()
+        if not self._user_can_manage_team(team):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
         with scopes_disabled():
             form = TeamForm(
                 data=self.request.POST,
@@ -485,14 +495,14 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _handle_team_members(self):
         team = self._get_team_from_post()
-        if not self._user_can_manage_team_membership(team):
-            raise PermissionDenied(_('You cannot manage members of a team with permissions beyond your own.'))
         self._forced_section = 'permissions'
         if not can_manage_team_members(
             team, user=self.request.user, session_key=self.request.session.session_key
         ):
             messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
             return self._redirect_to_team_permissions(team.pk)
+        if not self._user_can_manage_team_membership(team):
+            raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
         invite_form_prefix = self._invite_form_prefix(team)
         prefixed_user_field = f'{invite_form_prefix}-user'
         invite_form = InviteForm(
@@ -619,14 +629,14 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _handle_team_tokens(self):
         team = self._get_team_from_post()
-        if not self._user_can_manage_team_membership(team):
-            raise PermissionDenied(_('You cannot manage tokens of a team with permissions beyond your own.'))
         self._forced_section = 'permissions'
         if not can_manage_team_members(
             team, user=self.request.user, session_key=self.request.session.session_key
         ):
             messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
             return self._redirect_to_team_permissions(team.pk)
+        if not self._user_can_manage_team_membership(team):
+            raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
         token_form_prefix = self._token_form_prefix(team)
         prefixed_name_field = f'{token_form_prefix}-name'
         token_form = TokenForm(
@@ -678,6 +688,8 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _can_delete_team(self, team: Team) -> bool:
         if team.is_core_team:
+            return False
+        if not self._user_can_manage_team(team):
             return False
         return (
             self.request.organizer.teams.exclude(pk=team.pk)

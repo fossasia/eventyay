@@ -1,6 +1,7 @@
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions, serializers
 
+from eventyay.api.auth.team_members import validate_team_ceiling_for_serializer
 from eventyay.api.mixins import PretalxSerializer
 from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.event import Event
@@ -116,6 +117,36 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             raise exceptions.ValidationError(
                 "Please pick at least one permission for this team!"
             )
+
+        request = self.context.get("request")
+        organizer = getattr(request, "organizer", None) or getattr(request, "organiser", None)
+        if hasattr(limit_events, "all"):
+            limit_event_ids = list(limit_events.values_list("pk", flat=True))
+        else:
+            limit_event_ids = [event.pk for event in (limit_events or [])]
+        permission_fields = (
+            "can_create_events",
+            "can_change_teams",
+            "can_change_organiser_settings",
+            "can_change_event_settings",
+            "can_change_submissions",
+            "is_reviewer",
+            "can_change_exhibition_proposals",
+            "is_exhibition_reviewer",
+            "can_manage_social_media",
+        )
+        validate_team_ceiling_for_serializer(
+            request=request,
+            organizer=organizer,
+            instance=self.instance,
+            target_all_events=bool(all_events),
+            target_limit_event_ids=limit_event_ids,
+            target_permissions={perm: bool(self.get_with_fallback(data, perm)) for perm in permission_fields},
+            target_speaker_privacy={
+                field: bool(self.get_with_fallback(data, field))
+                for field in ("force_hide_speaker_names", "force_hide_speaker_emails")
+            },
+        )
         return data
 
     def create(self, validated_data):

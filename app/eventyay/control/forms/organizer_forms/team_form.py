@@ -10,6 +10,16 @@ from django_scopes.forms import SafeModelMultipleChoiceField
 
 from eventyay.base.models.organizer import Team
 from eventyay.base.models.track import Track
+from eventyay.base.services.team_permissions import (
+    SPEAKER_PRIVACY_DENIED,
+    SPEAKER_PRIVACY_FIELDS,
+    TEAM_GRANT_DENIED,
+    TEAM_MANAGE_DENIED,
+    actor_belongs_to_team,
+    actor_can_manage_team,
+    get_actor_organizer_permissions,
+    get_actor_permission_ceiling,
+)
 from eventyay.control.forms.event import SafeEventMultipleChoiceField
 
 
@@ -171,6 +181,9 @@ class TeamForm(forms.ModelForm):
             for name, field in self.fields.items():
                 if name != 'name':
                     field.disabled = True
+        if not self.actor_can_manage_instance:
+            for field in self.fields.values():
+                field.disabled = True
 
     def _exhibition_applies_to_team(self, data):
         """Whether any event this team covers actually has the exhibition plugin enabled."""
@@ -356,19 +369,49 @@ class TeamForm(forms.ModelForm):
                 forms.ValidationError(_('Please select at least one track, or grant access to all tracks.')),
             )
 
+    def _actor_session_key(self) -> str | None:
+        if self.request is None:
+            return None
+        auth = getattr(self.request, 'auth', None)
+        session = getattr(self.request, 'session', None)
+        return session.session_key if (session is not None and auth is None) else None
+
     @property
     def user_permission_ceiling(self):
         if not self.user:
             return None
-        if getattr(self.user, 'is_superuser', False):
-            return None
-        if hasattr(self.user, 'has_active_staff_session') and self.user.has_active_staff_session(
-            self.request.session.session_key if self.request and hasattr(self.request, 'session') else None
-        ):
-            return None
-        if hasattr(self.user, 'get_organizer_permission_set'):
-            return self.user.get_organizer_permission_set(self.organizer)
-        return None
+        return get_actor_organizer_permissions(
+            self.organizer,
+            user=self.user,
+            session_key=self._actor_session_key(),
+        )
+
+    @property
+    def actor_can_manage_instance(self) -> bool:
+        if not self.user or not (self.instance and self.instance.pk):
+            return True
+        return actor_can_manage_team(
+            self.organizer,
+            self.instance,
+            user=self.user,
+            session_key=self._actor_session_key(),
+        )
+
+    def _is_permission_requested(self, perm: str, data: dict) -> bool:
+        if data.get(perm):
+            return True
+        if not self.is_bound:
+            return False
+        field_key = self.add_prefix(perm)
+        if field_key in self.data:
+            raw_val = self.data.get(field_key)
+        elif perm in self.data:
+            raw_val = self.data.get(perm)
+        else:
+            return False
+        if isinstance(raw_val, str):
+            return raw_val.strip().lower() not in ('', '0', 'false', 'off', 'no')
+        return bool(raw_val)
 
     def clean(self):
         data = super().clean()
@@ -413,35 +456,42 @@ class TeamForm(forms.ModelForm):
         if not self._exhibition_applies_to_team(data):
             effective_permissions = tuple(p for p in permissions if p not in EXHIBITION_PERMISSIONS)
 
-        ceiling = self.user_permission_ceiling
-        if ceiling is not None:
+        if self.user and not self.actor_can_manage_instance:
+            self.add_error(None, forms.ValidationError(TEAM_MANAGE_DENIED))
+
+        target_ceiling = (
+            get_actor_permission_ceiling(
+                self.organizer,
+                all_events=bool(all_events),
+                limit_event_ids=[event.pk for event in (limit_events or [])],
+                user=self.user,
+                session_key=self._actor_session_key(),
+            )
+            if self.user
+            else None
+        )
+        if target_ceiling is not None:
             for perm in TEAM_PERMISSION_FIELDS:
-                field_key = self.add_prefix(perm)
-                raw_submitted = bool(self.data.get(field_key) or self.data.get(perm)) if self.is_bound else False
-                if (data.get(perm) or raw_submitted) and perm not in ceiling:
-                    if not (self.instance and self.instance.pk and getattr(self.instance, perm, False)):
+                if self._is_permission_requested(perm, data):
+                    implied = Team.PERMISSION_IMPLICATIONS.get(perm, ())
+                    if perm not in target_ceiling or any(p not in target_ceiling for p in implied):
                         target_field = perm if perm in self.fields else None
                         self.add_error(
                             target_field,
-                            forms.ValidationError(_('You cannot grant permissions that you do not hold yourself.')),
+                            forms.ValidationError(TEAM_GRANT_DENIED),
                         )
 
-            if self.instance and self.instance.pk and self.user and getattr(self.user, 'is_authenticated', False):
-                with scopes_disabled():
-                    is_member = self.instance.members.filter(pk=self.user.pk).exists()
-                if is_member:
-                    for privacy_field in ('force_hide_speaker_names', 'force_hide_speaker_emails'):
-                        if (
-                            privacy_field in self.fields
-                            and getattr(self.instance, privacy_field, False)
-                            and not data.get(privacy_field)
-                        ):
-                            self.add_error(
-                                privacy_field,
-                                forms.ValidationError(
-                                    _('You cannot remove speaker privacy restrictions from a team you belong to.')
-                                ),
-                            )
+            if self.instance and self.instance.pk and actor_belongs_to_team(self.instance, user=self.user):
+                for privacy_field in SPEAKER_PRIVACY_FIELDS:
+                    if (
+                        privacy_field in self.fields
+                        and getattr(self.instance, privacy_field, False)
+                        and not data.get(privacy_field)
+                    ):
+                        self.add_error(
+                            privacy_field,
+                            forms.ValidationError(SPEAKER_PRIVACY_DENIED),
+                        )
 
         has_any_permission = any(data.get(permission) for permission in effective_permissions)
         if not has_any_permission and not data.get('teamshifts_role'):

@@ -15,6 +15,12 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models.organizer import Team, TeamAPIToken, TeamInvite
 from eventyay.base.models.auth import User
+from eventyay.base.services.organizer_creation import CORE_TEAM_MEMBERS_DENIED, can_manage_team_members
+from eventyay.base.services.team_permissions import (
+    TEAM_MANAGE_DENIED,
+    TEAM_MEMBERSHIP_DENIED,
+    actor_can_manage_team,
+)
 from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
 from eventyay.control.views.organizer import OrganizerDetailViewMixin
 
@@ -71,16 +77,15 @@ class TeamMemberView(
         return get_object_or_404(Team, organizer=self.request.organizer, pk=self.kwargs.get('team'))
 
     def _user_can_manage_team_membership(self, team: Team) -> bool:
-        """Check if acting user holds at least the permissions that the team holds."""
-        if getattr(self.request.user, 'is_superuser', False):
-            return True
-        if hasattr(self.request.user, 'has_active_staff_session') and self.request.user.has_active_staff_session(
-            self.request.session.session_key if hasattr(self.request, 'session') else None
-        ):
-            return True
-        user_perms = self.request.user.get_organizer_permission_set(self.request.organizer)
-        team_perms = team.permission_set()
-        return team_perms.issubset(user_perms)
+        """Check if acting user's permission ceiling covers all permissions and event scope of ``team``."""
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return actor_can_manage_team(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
 
     @cached_property
     def add_form(self):
@@ -107,8 +112,13 @@ class TeamMemberView(
     @transaction.atomic
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
+        session = getattr(request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not can_manage_team_members(self.object, user=request.user, session_key=session_key):
+            messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
+            return redirect(self.get_success_url())
         if not self._user_can_manage_team_membership(self.object):
-            raise PermissionDenied(_('You cannot manage members or tokens of a team with permissions beyond your own.'))
+            raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
 
         if 'remove-member' in request.POST:
             try:
@@ -328,6 +338,19 @@ class TeamUpdateView(
             kwargs={'organizer': self.request.organizer.slug},
         )
 
+    def post(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        session = getattr(request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_manage_team(
+            self.request.organizer,
+            self.object,
+            user=self.request.user,
+            session_key=session_key,
+        ):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
+        return super().post(request, *args, **kwargs)
+
 
     @transaction.atomic
     @scopes_disabled()
@@ -402,8 +425,33 @@ class TeamDeleteView(
         context['cancel_url'] = context['next_url'] or teams_default
         return context
 
+    def _user_can_manage_target_team(self, team: Team) -> bool:
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return actor_can_manage_team(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
+
+    def get(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        if not self._user_can_manage_target_team(self.object):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
+        context = self.get_context_data(object=self.object)
+        return self.render_to_response(context)
+
+    def post(self, request, *args, **kwargs):
+        self.object = self.get_object()
+        if not self._user_can_manage_target_team(self.object):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
+        return super().post(request, *args, **kwargs)
+
     def can_deleted(self) -> bool:
         if self.object.is_core_team:
+            return False
+        if not self._user_can_manage_target_team(self.object):
             return False
         return (
             self.request.organizer.teams.exclude(pk=self.kwargs.get('team'))

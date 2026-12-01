@@ -25,7 +25,11 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from eventyay.api.auth.permission import _TOKEN_AUTH_TYPES
-from eventyay.api.auth.team_members import ensure_can_manage_team_members, ensure_core_team_keeps_a_member
+from eventyay.api.auth.team_members import (
+    ensure_can_manage_team,
+    ensure_can_manage_team_members,
+    ensure_core_team_keeps_a_member,
+)
 from eventyay.api.models import OAuthAccessToken
 from eventyay.api.serializers.organizer import (
     DeviceSerializer,
@@ -387,6 +391,11 @@ class TeamViewSet(viewsets.ModelViewSet):
         ctx = super().get_serializer_context()
         ctx['organizer'] = self.request.organizer
         return ctx
+
+    def check_object_permissions(self, request, obj):
+        super().check_object_permissions(request, obj)
+        if request.method not in SAFE_METHODS:
+            ensure_can_manage_team(request, obj, organizer=self.request.organizer)
 
     @transaction.atomic()
     def perform_create(self, serializer):

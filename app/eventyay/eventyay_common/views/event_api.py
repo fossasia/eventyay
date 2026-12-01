@@ -15,6 +15,7 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Team, UserApiToken
 from eventyay.base.models.organizer import TeamAPIToken
 from eventyay.base.services.organizer_creation import CORE_TEAM_MEMBERS_DENIED, can_manage_team_members
+from eventyay.base.services.team_permissions import TEAM_MEMBERSHIP_DENIED, actor_can_manage_team
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.event import EventSettingsViewMixin
 from eventyay.control.views.organizer import TokenForm
@@ -144,10 +145,20 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
         return self.get_event_teams().filter(pk=team_id).first()
 
     def _may_change_tokens(self, request, team: Team) -> bool:
-        if can_manage_team_members(team, user=request.user, session_key=request.session.session_key):
-            return True
-        messages.error(request, CORE_TEAM_MEMBERS_DENIED)
-        return False
+        session = getattr(request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not can_manage_team_members(team, user=request.user, session_key=session_key):
+            messages.error(request, CORE_TEAM_MEMBERS_DENIED)
+            return False
+        if not actor_can_manage_team(
+            request.organizer,
+            team,
+            user=request.user,
+            session_key=session_key,
+        ):
+            messages.error(request, TEAM_MEMBERSHIP_DENIED)
+            return False
+        return True
 
     def _create_token(self, request):
         team = self._get_team(request)
