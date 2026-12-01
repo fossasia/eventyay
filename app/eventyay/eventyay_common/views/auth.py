@@ -206,7 +206,9 @@ def _respond_to_invite(request, invite):
     action = request.POST.get('action')
     try:
         if action == 'accept':
-            accept_team_invite(invite, request.user)
+            session = getattr(request, 'session', None)
+            session_key = session.session_key if session is not None else None
+            accept_team_invite(invite, request.user, session_key=session_key)
         elif action == 'decline':
             decline_team_invite(invite, request.user)
         else:

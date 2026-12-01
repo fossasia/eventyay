@@ -158,24 +158,76 @@ def _actor_team_scopes(
     return []
 
 
+def get_actor_team_scopes(
+    organizer: Organizer,
+    *,
+    user: User | AnonymousUser | None = None,
+    session_key: str | None = None,
+    token: TeamAPIToken | Device | None = None,
+) -> list[_ActorScope] | None:
+    """Return preloaded actor team scopes within ``organizer``, or None when bypassed."""
+    if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
+        return None
+    return _actor_team_scopes(organizer, user=user, token=token)
+
+
 def get_actor_organizer_permissions(
     organizer: Organizer,
     *,
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> set[str] | None:
     """Return all permissions the actor holds on any team of ``organizer``, or None if unrestricted."""
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return None
+    scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
     perms: set[str] = set()
-    for scope in _actor_team_scopes(organizer, user=user, token=token):
+    for scope in scopes:
         perms.update(scope.permissions)
     return perms
 
 
 def _scope_covers_event(scope: _ActorScope, event_id: int) -> bool:
     return scope.all_events or event_id in scope.limit_event_ids
+
+
+def _scopes_cover_event_scope(
+    scopes: list[_ActorScope],
+    *,
+    all_events: bool,
+    target_event_ids: set[int],
+) -> bool:
+    """Return True if at least one actor scope grants access to every target event."""
+    if all_events:
+        return any(scope.all_events for scope in scopes)
+    if target_event_ids:
+        return all(any(_scope_covers_event(scope, event_id) for scope in scopes) for event_id in target_event_ids)
+    return True
+
+
+def actor_covers_event_scope(
+    organizer: Organizer,
+    *,
+    all_events: bool = False,
+    limit_event_ids: Iterable[int] = (),
+    user: User | AnonymousUser | None = None,
+    session_key: str | None = None,
+    token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
+) -> bool:
+    """Return True if the actor holds team event access covering ``all_events`` or ``limit_event_ids``."""
+    if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
+        return True
+    scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
+    if not scopes:
+        return False
+    return _scopes_cover_event_scope(
+        scopes,
+        all_events=all_events,
+        target_event_ids=set(limit_event_ids),
+    )
 
 
 def _track_scope_allows_permission(
@@ -223,12 +275,13 @@ def get_actor_permission_ceiling(
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> set[str] | None:
     """Return permissions the actor may grant/manage for the given event and track scope, or None if unrestricted."""
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return None
 
-    scopes = _actor_team_scopes(organizer, user=user, token=token)
+    scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
     if not scopes:
         return set()
 
@@ -259,6 +312,7 @@ def get_actor_permission_ceiling(
     if track_perms_present:
         track_events: dict[int, int] = {}
         if target_track_ids:
+            # Explicit organizer-scoped authorization lookup: teams can select tracks across multiple events.
             with scopes_disabled():
                 track_events = dict(
                     Track.objects.filter(event__organizer=organizer, pk__in=target_track_ids).values_list(
@@ -290,6 +344,7 @@ def actor_can_grant_teamshifts(
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> bool:
     """Return True if the actor holds TeamShifts access covering the target role, roles, and events."""
     if not teamshifts_role:
@@ -297,7 +352,7 @@ def actor_can_grant_teamshifts(
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return True
 
-    scopes = _actor_team_scopes(organizer, user=user, token=token)
+    scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
     if not scopes:
         return False
 
@@ -330,6 +385,7 @@ def actor_can_grant_teamshifts(
         role_events: dict[int, int] = {}
         if apps.is_installed('teamshifts'):
             TeamRole = apps.get_model('teamshifts', 'TeamRole')
+            # Explicit organizer-scoped authorization lookup: teams can select TeamShifts roles across events.
             with scopes_disabled():
                 role_events = dict(
                     TeamRole.objects.filter(event__organizer=organizer, pk__in=target_role_ids).values_list(
@@ -401,13 +457,28 @@ def actor_can_manage_team(
     user: User | AnonymousUser | None = None,
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
+    actor_scopes: list[_ActorScope] | None = None,
 ) -> bool:
     """Return True if the actor's ceiling covers all permissions, event/track scope, and TeamShifts access."""
     if team.organizer_id != organizer.pk:
         return False
     with scopes_disabled():
-        limit_event_ids = () if team.all_events else tuple(team.limit_events.values_list('pk', flat=True))
-        limit_track_ids = tuple(team.limit_tracks.values_list('pk', flat=True))
+        limit_event_ids = () if team.all_events else tuple(event.pk for event in team.limit_events.all())
+        limit_track_ids = tuple(track.pk for track in team.limit_tracks.all())
+    if not actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
+        scopes = actor_scopes if actor_scopes is not None else _actor_team_scopes(organizer, user=user, token=token)
+        if not actor_covers_event_scope(
+            organizer,
+            all_events=bool(team.all_events),
+            limit_event_ids=limit_event_ids,
+            user=user,
+            session_key=session_key,
+            token=token,
+            actor_scopes=scopes,
+        ):
+            return False
+    else:
+        scopes = None
     ceiling = get_actor_permission_ceiling(
         organizer,
         all_events=bool(team.all_events),
@@ -416,6 +487,7 @@ def actor_can_manage_team(
         user=user,
         session_key=session_key,
         token=token,
+        actor_scopes=scopes,
     )
     if ceiling is not None and not team.permission_set().issubset(ceiling):
         return False
@@ -429,6 +501,7 @@ def actor_can_manage_team(
         user=user,
         session_key=session_key,
         token=token,
+        actor_scopes=scopes,
     )
 
 
@@ -518,3 +591,52 @@ def actor_can_invite_to_team(
         if not getattr(team, field_name, False):
             return False
     return True
+
+
+def actor_can_delete_team(
+    organizer: Organizer,
+    team: Team,
+    *,
+    acting_user: User | AnonymousUser | None = None,
+    session_key: str | None = None,
+    token: TeamAPIToken | Device | None = None,
+) -> bool:
+    """Prevent a member from deleting a privacy-restricted team when doing so removes their restriction."""
+    if not isinstance(acting_user, User) or not acting_user.is_authenticated:
+        return True
+    if not actor_belongs_to_team(team, user=acting_user):
+        return True
+    return actor_can_remove_team_member(
+        organizer,
+        team,
+        acting_user,
+        acting_user=acting_user,
+        session_key=session_key,
+        token=token,
+    )
+
+
+def actor_can_mint_team_token(
+    organizer: Organizer,
+    team: Team,
+    *,
+    user: User | AnonymousUser | None = None,
+    session_key: str | None = None,
+    token: TeamAPIToken | Device | None = None,
+) -> bool:
+    """Prevent a privacy-restricted actor from creating tokens for an unflagged talk/reviewer team."""
+    if not (team.is_reviewer or team.can_change_submissions):
+        return True
+    if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
+        return True
+    with scopes_disabled():
+        limit_event_ids = () if team.all_events else tuple(team.limit_events.values_list('pk', flat=True))
+    required = actor_required_speaker_privacy(
+        organizer,
+        all_events=bool(team.all_events),
+        limit_event_ids=limit_event_ids,
+        user=user,
+        session_key=session_key,
+        token=token,
+    )
+    return all(getattr(team, field_name, False) for field_name in required)

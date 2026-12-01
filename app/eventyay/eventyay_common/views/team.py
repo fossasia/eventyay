@@ -20,8 +20,10 @@ from eventyay.base.services.team_permissions import (
     SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
+    actor_can_delete_team,
     actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_mint_team_token,
     actor_can_remove_team_member,
 )
 from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
@@ -233,12 +235,35 @@ class TeamMemberView(
             return redirect(self.get_success_url())
 
         elif 'name' in self.request.POST and self.add_token_form.is_valid() and self.add_token_form.has_changed():
-            token = self.object.tokens.create(name=self.add_token_form.cleaned_data['name'])
-            self.object.log_action(
-                'eventyay.team.token.created',
-                user=self.request.user,
-                data={'name': self.add_token_form.cleaned_data['name'], 'id': token.pk},
-            )
+            with transaction.atomic():
+                locked_team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=self.object.pk,
+                )
+                if not can_manage_team_members(locked_team, user=self.request.user, session_key=session_key):
+                    messages.error(self.request, CORE_TEAM_MEMBERS_DENIED)
+                    return redirect(self.get_success_url())
+                if not actor_can_manage_team(
+                    self.request.organizer,
+                    locked_team,
+                    user=self.request.user,
+                    session_key=session_key,
+                ):
+                    raise PermissionDenied(TEAM_MEMBERSHIP_DENIED)
+                if not actor_can_mint_team_token(
+                    self.request.organizer,
+                    locked_team,
+                    user=self.request.user,
+                    session_key=session_key,
+                ):
+                    raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+                token = locked_team.tokens.create(name=self.add_token_form.cleaned_data['name'])
+                locked_team.log_action(
+                    'eventyay.team.token.created',
+                    user=self.request.user,
+                    data={'name': self.add_token_form.cleaned_data['name'], 'id': token.pk},
+                )
             messages.success(self.request, api_token_created_message(token))
             return redirect(self.get_success_url())
         else:
@@ -465,10 +490,22 @@ class TeamDeleteView(
             session_key=session_key,
         )
 
+    def _user_can_leave_target_team(self, team: Team) -> bool:
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return actor_can_delete_team(
+            self.request.organizer,
+            team,
+            acting_user=self.request.user,
+            session_key=session_key,
+        )
+
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
         if not self._user_can_manage_target_team(self.object):
             raise PermissionDenied(TEAM_MANAGE_DENIED)
+        if not self._user_can_leave_target_team(self.object):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
         context = self.get_context_data(object=self.object)
         return self.render_to_response(context)
 
@@ -476,12 +513,16 @@ class TeamDeleteView(
         self.object = self.get_object()
         if not self._user_can_manage_target_team(self.object):
             raise PermissionDenied(TEAM_MANAGE_DENIED)
+        if not self._user_can_leave_target_team(self.object):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
         return super().post(request, *args, **kwargs)
 
     def can_deleted(self) -> bool:
         if self.object.is_core_team:
             return False
         if not self._user_can_manage_target_team(self.object):
+            return False
+        if not self._user_can_leave_target_team(self.object):
             return False
         return (
             self.request.organizer.teams.exclude(pk=self.kwargs.get('team'))
@@ -492,7 +533,15 @@ class TeamDeleteView(
     @transaction.atomic
     def form_valid(self, form):
         success_url = self.get_success_url()
-        self.object = self.get_object()
+        self.object = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.kwargs.get('team'),
+        )
+        if not self._user_can_manage_target_team(self.object):
+            raise PermissionDenied(TEAM_MANAGE_DENIED)
+        if not self._user_can_leave_target_team(self.object):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
         if self.can_deleted():
             team_name = self.object.name
             members = list(self.object.members.all())

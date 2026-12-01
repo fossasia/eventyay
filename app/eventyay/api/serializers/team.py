@@ -1,3 +1,4 @@
+from django_scopes import scopes_disabled
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions, serializers
 
@@ -82,19 +83,24 @@ class TeamSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         request = kwargs.get("context", {}).get("request")
-        if request and hasattr(request, "organiser"):
-            self.fields["limit_events"].queryset = request.organiser.events.all()
-            self.fields["limit_tracks"].queryset = Track.objects.filter(
-                event__organiser=request.organiser
-            )
-            self.fields["invites"].queryset = TeamInvite.objects.filter(
-                team__organiser=request.organiser
-            )
+        organiser = getattr(request, "organiser", None) or getattr(request, "organizer", None)
+        if not organiser and self.instance and not isinstance(self.instance, list):
+            organiser = self.instance.organizer
+        if organiser is not None:
+            with scopes_disabled():
+                for name, queryset in (
+                    ("limit_events", organiser.events.all()),
+                    ("limit_tracks", Track.objects.filter(event__organizer=organiser)),
+                    ("invites", TeamInvite.objects.filter(team__organizer=organiser)),
+                ):
+                    field = self.fields.get(name)
+                    if hasattr(field, "child_relation"):
+                        field.child_relation.queryset = queryset
         if self.instance and not isinstance(self.instance, list) and self.instance.pk:
-            self.fields["limit_events"].queryset = Track.objects.filter(
-                event__in=self.instance.events.all()
-            )
-            self.fields["members"].queryset = self.instance.members.all()
+            with scopes_disabled():
+                field = self.fields.get("members")
+                if hasattr(field, "child_relation"):
+                    field.child_relation.queryset = self.instance.members.all()
 
     def validate(self, data):
         all_events = self.get_with_fallback(data, "all_events")

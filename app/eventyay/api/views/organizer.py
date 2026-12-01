@@ -26,9 +26,11 @@ from rest_framework.viewsets import GenericViewSet
 
 from eventyay.api.auth.permission import _TOKEN_AUTH_TYPES
 from eventyay.api.auth.team_members import (
+    ensure_can_delete_team,
     ensure_can_invite_to_team,
     ensure_can_manage_team,
     ensure_can_manage_team_members,
+    ensure_can_mint_team_token,
     ensure_can_remove_team_member,
     ensure_core_team_keeps_a_member,
 )
@@ -410,9 +412,30 @@ class TeamViewSet(viewsets.ModelViewSet):
         )
 
     @transaction.atomic()
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        instance = get_object_or_404(
+            self.get_queryset().select_for_update(),
+            **{self.lookup_field: self.kwargs[lookup_url_kwarg]},
+        )
+        self.check_object_permissions(request, instance)
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        if getattr(instance, '_prefetched_objects_cache', None):
+            instance._prefetched_objects_cache = {}
+        return Response(serializer.data)
+
+    @transaction.atomic()
     def perform_update(self, serializer):
-        locked_team = Team.objects.select_for_update().get(pk=serializer.instance.pk)
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=serializer.instance.pk,
+        )
         ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
+        serializer.instance = locked_team
         inst = serializer.save()
         inst.log_action(
             'eventyay.team.changed',
@@ -422,11 +445,19 @@ class TeamViewSet(viewsets.ModelViewSet):
         )
         return inst
 
+    @transaction.atomic()
     def perform_destroy(self, instance):
-        if instance.is_core_team:
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=instance.pk,
+        )
+        ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
+        if locked_team.is_core_team:
             raise PermissionDenied(_('The Core Organizing Team cannot be deleted.'))
-        instance.log_action('eventyay.team.deleted', user=self.request.user, auth=self.request.auth)
-        instance.delete()
+        ensure_can_delete_team(self.request, locked_team)
+        locked_team.log_action('eventyay.team.deleted', user=self.request.user, auth=self.request.auth)
+        locked_team.delete()
 
 
 class TeamMemberViewSet(DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -449,14 +480,19 @@ class TeamMemberViewSet(DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
 
     @transaction.atomic()
     def perform_destroy(self, instance):
-        ensure_can_manage_team_members(self.request, self.team)
-        ensure_can_remove_team_member(self.request, self.team, instance)
-        if self.team.is_core_team:
-            lock_core_team_memberships(Team.objects.filter(pk=self.team.pk))
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.team.pk,
+        )
+        ensure_can_manage_team_members(self.request, locked_team)
+        ensure_can_remove_team_member(self.request, locked_team, instance)
+        if locked_team.is_core_team:
+            lock_core_team_memberships(Team.objects.filter(pk=locked_team.pk))
             instance.refresh_from_db(fields=['email'])
-        ensure_core_team_keeps_a_member(self.team, instance)
-        self.team.members.remove(instance)
-        self.team.log_action(
+        ensure_core_team_keeps_a_member(locked_team, instance)
+        locked_team.members.remove(instance)
+        locked_team.log_action(
             'eventyay.team.member.removed',
             user=self.request.user,
             auth=self.request.auth,
@@ -489,8 +525,13 @@ class TeamInviteViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyMo
 
     @transaction.atomic()
     def perform_destroy(self, instance):
-        ensure_can_manage_team_members(self.request, self.team)
-        self.team.log_action(
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.team.pk,
+        )
+        ensure_can_manage_team_members(self.request, locked_team)
+        locked_team.log_action(
             'eventyay.team.invite.deleted',
             user=self.request.user,
             auth=self.request.auth,
@@ -502,9 +543,14 @@ class TeamInviteViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyMo
 
     @transaction.atomic()
     def perform_create(self, serializer):
-        ensure_can_manage_team_members(self.request, self.team)
-        ensure_can_invite_to_team(self.request, self.team, serializer.validated_data.get('email', ''))
-        serializer.save(team=self.team)
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.team.pk,
+        )
+        ensure_can_manage_team_members(self.request, locked_team)
+        ensure_can_invite_to_team(self.request, locked_team, serializer.validated_data.get('email', ''))
+        serializer.save(team=locked_team)
 
 
 class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -532,10 +578,15 @@ class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
     @transaction.atomic()
     def perform_destroy(self, instance):
-        ensure_can_manage_team_members(self.request, self.team)
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.team.pk,
+        )
+        ensure_can_manage_team_members(self.request, locked_team)
         instance.active = False
         instance.save()
-        self.team.log_action(
+        locked_team.log_action(
             'eventyay.team.token.deleted',
             user=self.request.user,
             auth=self.request.auth,
@@ -546,8 +597,13 @@ class TeamAPITokenViewSet(CreateModelMixin, DestroyModelMixin, viewsets.ReadOnly
 
     @transaction.atomic()
     def perform_create(self, serializer):
-        locked_team = Team.objects.select_for_update().get(pk=self.team.pk)
+        locked_team = get_object_or_404(
+            Team.objects.select_for_update(),
+            organizer=self.request.organizer,
+            pk=self.team.pk,
+        )
         ensure_can_manage_team_members(self.request, locked_team)
+        ensure_can_mint_team_token(self.request, locked_team)
         instance = serializer.save(team=locked_team)
         locked_team.log_action(
             'eventyay.team.token.created',

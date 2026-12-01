@@ -23,6 +23,7 @@ from eventyay.base.models.organizer import (
     generate_invite_token,
 )
 from eventyay.base.services.mail import SendMailException, mail
+from eventyay.base.services.team_permissions import SPEAKER_PRIVACY_SHED_DENIED, actor_can_invite_to_team
 from eventyay.base.signals import periodic_task
 from eventyay.eventyay_common.video.traits_sync import sync_video_traits_for_team
 from eventyay.helpers.periodic import minimum_interval
@@ -410,7 +411,7 @@ def _lock_open_invite(invite, user):
     return invite
 
 
-def accept_team_invite(invite: TeamInvite, user: User) -> TeamInvite:
+def accept_team_invite(invite: TeamInvite, user: User, *, session_key: str | None = None) -> TeamInvite:
     """Add the active recipient of an open invite to the invited team."""
     with transaction.atomic():
         # Match user deactivation's lock order so its membership check sees the committed invite response.
@@ -419,6 +420,14 @@ def accept_team_invite(invite: TeamInvite, user: User) -> TeamInvite:
             raise TeamInviteError(_('You must have an active account to accept this invitation.'))
         invite = _lock_open_invite(invite, user)
         team = invite.team
+        if not actor_can_invite_to_team(
+            team.organizer,
+            team,
+            user.email,
+            acting_user=user,
+            session_key=session_key,
+        ):
+            raise TeamInviteError(SPEAKER_PRIVACY_SHED_DENIED)
         team.members.add(user)
         sync_video_traits_for_team(team, members=[user])
         invite.user = user

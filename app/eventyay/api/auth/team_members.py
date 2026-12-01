@@ -17,11 +17,16 @@ from eventyay.base.services.team_permissions import (
     TEAM_GRANT_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
+    TEAMSHIFTS_GRANT_DENIED,
     actor_belongs_to_team,
     actor_bypasses_team_permission_ceiling,
+    actor_can_delete_team,
+    actor_can_grant_teamshifts,
     actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_mint_team_token,
     actor_can_remove_team_member,
+    actor_covers_event_scope,
     actor_required_speaker_privacy,
     canonical_permission_name,
     get_actor_permission_ceiling,
@@ -84,6 +89,30 @@ def ensure_can_invite_to_team(request: Request, team: Team, email: str) -> None:
         email,
         acting_user=user,
         session_key=session_key,
+    ):
+        raise exceptions.PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+
+
+def ensure_can_delete_team(request: Request, team: Team) -> None:
+    user, session_key, token = resolve_actor_from_request(request)
+    if not actor_can_delete_team(
+        team.organizer,
+        team,
+        acting_user=user,
+        session_key=session_key,
+        token=token,
+    ):
+        raise exceptions.PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
+
+
+def ensure_can_mint_team_token(request: Request, team: Team) -> None:
+    user, session_key, token = resolve_actor_from_request(request)
+    if not actor_can_mint_team_token(
+        team.organizer,
+        team,
+        user=user,
+        session_key=session_key,
+        token=token,
     ):
         raise exceptions.PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
 
@@ -164,6 +193,31 @@ def validate_team_ceiling_for_serializer(
         return
 
     errors: dict[str, object] = {}
+    if not actor_covers_event_scope(
+        organizer,
+        all_events=target_all_events,
+        limit_event_ids=event_ids,
+        user=user,
+        session_key=session_key,
+        token=token,
+    ):
+        errors['all_events' if target_all_events else 'limit_events'] = TEAM_GRANT_DENIED
+
+    if instance is not None and instance.pk and getattr(instance, 'teamshifts_role', ''):
+        if not actor_can_grant_teamshifts(
+            organizer,
+            teamshifts_role=instance.teamshifts_role,
+            all_teamshifts_roles=bool(instance.all_teamshifts_roles),
+            limit_teamshifts_roles=instance.limit_teamshifts_roles or (),
+            all_events=target_all_events,
+            limit_event_ids=event_ids,
+            user=user,
+            session_key=session_key,
+            token=token,
+        ):
+            scope_field = 'all_events' if target_all_events else 'limit_events'
+            errors.setdefault(scope_field, TEAMSHIFTS_GRANT_DENIED)
+
     for field_name, enabled in target_permissions.items():
         if not enabled:
             continue

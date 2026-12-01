@@ -29,9 +29,12 @@ from eventyay.base.services.team_permissions import (
     SPEAKER_PRIVACY_SHED_DENIED,
     TEAM_MANAGE_DENIED,
     TEAM_MEMBERSHIP_DENIED,
+    actor_can_delete_team,
     actor_can_invite_to_team,
     actor_can_manage_team,
+    actor_can_mint_team_token,
     actor_can_remove_team_member,
+    get_actor_team_scopes,
 )
 from eventyay.base.services.teams import TeamInviteError, invite_to_team, resend_team_invite
 from eventyay.control.forms.filter import OrganizerFilterForm
@@ -189,17 +192,32 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
         if self.can_manage_teams:
             teams_qs = self._get_team_queryset()
-            ctx['team_create_form'] = self._get_team_create_form()
+            session = getattr(self.request, 'session', None)
+            session_key = session.session_key if session is not None else None
+            actor_scopes = get_actor_team_scopes(
+                self.request.organizer,
+                user=self.request.user,
+                session_key=session_key,
+            )
+            ctx['team_create_form'] = self._get_team_create_form(actor_scopes=actor_scopes)
             # Iterate within scopes_disabled to avoid scope errors when accessing related objects
             with scopes_disabled():
                 ctx['teams'] = list(teams_qs)
                 accepted_by_team = self._accepted_invite_user_ids_by_team(ctx['teams'])
+                admin_team_ids = set(
+                    self.request.organizer.teams.filter(
+                        can_change_teams=True,
+                        members__isnull=False,
+                    ).values_list('pk', flat=True)
+                )
                 ctx['team_panels'] = [
                     self._build_team_panel(
                         team,
                         selected_team_id,
                         selected_panel,
                         accepted_by_team.get(team.pk, frozenset()),
+                        actor_scopes=actor_scopes,
+                        admin_team_ids=admin_team_ids,
                     )
                     for team in ctx['teams']
                 ]
@@ -265,12 +283,13 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
                         Prefetch('invites', queryset=TeamInvite.objects.order_by('pk')),
                         'tokens',
                         'limit_events',
+                        'limit_tracks',
                     )
                     .order_by('name')
                 )
         return self._team_queryset
 
-    def _user_can_manage_team(self, team: Team) -> bool:
+    def _user_can_manage_team(self, team: Team, *, actor_scopes=None) -> bool:
         """Check if acting user's permission ceiling covers all permissions and event scope of ``team``."""
         session = getattr(self.request, 'session', None)
         session_key = session.session_key if session is not None else None
@@ -279,12 +298,29 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             team,
             user=self.request.user,
             session_key=session_key,
+            actor_scopes=actor_scopes,
         )
 
-    def _user_can_manage_team_membership(self, team: Team) -> bool:
-        return self._user_can_manage_team(team)
+    def _user_can_manage_team_membership(
+        self,
+        team: Team,
+        *,
+        actor_scopes=None,
+        can_manage: bool | None = None,
+    ) -> bool:
+        if can_manage is None:
+            can_manage = self._user_can_manage_team(team, actor_scopes=actor_scopes)
+        if not can_manage:
+            return False
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return can_manage_team_members(
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
 
-    def _get_team_create_form(self):
+    def _get_team_create_form(self, *, actor_scopes=None):
         if self._team_create_form_override is not None:
             return self._team_create_form_override
         with scopes_disabled():
@@ -293,6 +329,7 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
                 organizer=self.request.organizer,
                 user=self.request.user,
                 request=self.request,
+                actor_scopes=actor_scopes,
             )
 
     def _accepted_invite_user_ids_by_team(self, teams) -> dict[int, frozenset[int]]:
@@ -306,12 +343,25 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
         return {team_id: frozenset(user_ids) for team_id, user_ids in accepted.items()}
 
     def _build_team_panel(
-        self, team, selected_team_id, selected_panel, accepted_invite_user_ids: frozenset[int] = frozenset()
+        self,
+        team,
+        selected_team_id,
+        selected_panel,
+        accepted_invite_user_ids: frozenset[int] = frozenset(),
+        *,
+        actor_scopes=None,
+        admin_team_ids: set[int] | None = None,
     ):
         is_selected_team = str(team.pk) == str(selected_team_id) if selected_team_id else False
         open_panel = selected_panel if is_selected_team else None
         open_permissions = open_panel in (None, 'permissions') and is_selected_team
         open_members = open_panel == 'members'
+        can_manage_team = self._user_can_manage_team(team, actor_scopes=actor_scopes)
+        can_manage_membership = self._user_can_manage_team_membership(
+            team,
+            actor_scopes=actor_scopes,
+            can_manage=can_manage_team,
+        )
 
         override = self._team_form_overrides.get(team.pk, {})
         form = override.get('form')
@@ -323,6 +373,8 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
                     instance=team,
                     user=self.request.user,
                     request=self.request,
+                    actor_scopes=actor_scopes,
+                    can_manage_instance=can_manage_team,
                 )
         invite_form = override.get('invite_form') or InviteForm(
             prefix=self._invite_form_prefix(team),
@@ -340,9 +392,9 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
             'invites': team.invites.all(),
             'accepted_invite_user_ids': accepted_invite_user_ids,
             'tokens': team.active_tokens,
-            'can_delete': self._can_delete_team(team),
-            'can_manage_team': self._user_can_manage_team(team),
-            'can_manage_membership': self._user_can_manage_team_membership(team),
+            'can_delete': self._can_delete_team(team, can_manage=can_manage_team, admin_team_ids=admin_team_ids),
+            'can_manage_team': can_manage_team,
+            'can_manage_membership': can_manage_membership,
             'is_permissions_open': open_permissions,
             'is_members_open': open_members,
         }
@@ -718,6 +770,15 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
 
     def _handle_create_token(self, team, token_form):
         """Handle creating a new token."""
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_mint_team_token(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        ):
+            raise PermissionDenied(SPEAKER_PRIVACY_SHED_DENIED)
         token = team.tokens.create(name=token_form.cleaned_data['name'])
         team.log_action(
             'eventyay.team.token.created',
@@ -727,11 +788,30 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
         messages.success(self.request, api_token_created_message(token))
         return self._redirect_to_team_permissions(team.pk)
 
-    def _can_delete_team(self, team: Team) -> bool:
+    def _can_delete_team(
+        self,
+        team: Team,
+        *,
+        can_manage: bool | None = None,
+        admin_team_ids: set[int] | None = None,
+    ) -> bool:
         if team.is_core_team:
             return False
-        if not self._user_can_manage_team(team):
+        if can_manage is None:
+            can_manage = self._user_can_manage_team(team)
+        if not can_manage:
             return False
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        if not actor_can_delete_team(
+            self.request.organizer,
+            team,
+            acting_user=self.request.user,
+            session_key=session_key,
+        ):
+            return False
+        if admin_team_ids is not None:
+            return bool(admin_team_ids - {team.pk})
         return (
             self.request.organizer.teams.exclude(pk=team.pk)
             .filter(can_change_teams=True, members__isnull=False)

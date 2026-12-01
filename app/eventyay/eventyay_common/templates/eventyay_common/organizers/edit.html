@@ -306,7 +306,7 @@
                                                 <tr>
                                                     <td>{{ token.name }}</td>
                                                     <td class="text-right flip">
-                                                        {% if panel.can_manage_team %}
+                                                        {% if panel.can_manage_membership %}
                                                         <button type="submit" name="remove-token" value="{{ token.id }}"
                                                                 class="btn btn-delete btn-sm btn-block">
                                                             <i class="fa fa-times"></i> {% translate "Remove" %}
@@ -322,7 +322,7 @@
                                                 </tr>
                                                 {% endfor %}
                                             </tbody>
-                                            {% if panel.can_manage_team %}
+                                            {% if panel.can_manage_membership %}
                                             <tfoot>
                                                 <tr>
                                                     <td>

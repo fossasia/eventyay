@@ -14,6 +14,7 @@ from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
 from eventyay.api.auth.team_members import (
+    ensure_can_delete_team,
     ensure_can_invite_to_team,
     ensure_can_manage_team,
     ensure_can_manage_team_members,
@@ -83,11 +84,35 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             else:
                 ensure_can_manage_team(request, obj, organizer=self.request.organizer)
 
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        try:
+            with transaction.atomic():
+                instance = get_object_or_404(
+                    self.request.organizer.teams.select_for_update(),
+                    **{self.lookup_field: self.kwargs[lookup_url_kwarg]},
+                )
+                self.check_object_permissions(request, instance)
+                serializer = self.get_serializer(instance, data=request.data, partial=partial)
+                serializer.is_valid(raise_exception=True)
+                self.perform_update(serializer)
+                if getattr(instance, '_prefetched_objects_cache', None):
+                    instance._prefetched_objects_cache = {}
+                return Response(serializer.data)
+        except TeamPermissionError as e:
+            raise exceptions.ValidationError(str(e))
+
     def perform_update(self, serializer):
         try:
             with transaction.atomic():
-                locked_team = Team.objects.select_for_update().get(pk=serializer.instance.pk)
+                locked_team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=serializer.instance.pk,
+                )
                 ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
+                serializer.instance = locked_team
                 super().perform_update(serializer)
                 check_access_permissions(self.request.organizer)
         except TeamPermissionError as e:
@@ -96,9 +121,16 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         try:
             with transaction.atomic():
-                organizer = instance.organizer
-                instance.logged_actions().delete()
-                super().perform_destroy(instance)
+                locked_team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=instance.pk,
+                )
+                ensure_can_manage_team(self.request, locked_team, organizer=self.request.organizer)
+                ensure_can_delete_team(self.request, locked_team)
+                organizer = locked_team.organizer
+                locked_team.logged_actions().delete()
+                super().perform_destroy(locked_team)
                 check_access_permissions(organizer)
         except TeamPermissionError as e:
             raise exceptions.ValidationError(str(e))
@@ -115,12 +147,18 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         input_serializer = TeamInviteCreateSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         email = input_serializer.validated_data['email']
-        ensure_can_invite_to_team(request, team, email)
 
         with transaction.atomic():
+            locked_team = get_object_or_404(
+                Team.objects.select_for_update(),
+                organizer=self.request.organizer,
+                pk=team.pk,
+            )
+            ensure_can_manage_team_members(request, locked_team)
+            ensure_can_invite_to_team(request, locked_team, email)
             try:
                 invite = invite_to_team(
-                    team,
+                    locked_team,
                     email,
                     invited_by=request.user if request.user.is_authenticated else None,
                     locale=request.LANGUAGE_CODE,
@@ -175,13 +213,18 @@ class TeamViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         if not team.members.filter(pk=user_to_remove.pk).exists():
             raise exceptions.ValidationError('This user is not a member of this team.')
 
-        ensure_can_remove_team_member(request, team, user_to_remove)
-
         try:
             with transaction.atomic():
-                team.members.remove(user_to_remove)
+                locked_team = get_object_or_404(
+                    Team.objects.select_for_update(),
+                    organizer=self.request.organizer,
+                    pk=team.pk,
+                )
+                ensure_can_manage_team_members(request, locked_team)
+                ensure_can_remove_team_member(request, locked_team, user_to_remove)
+                locked_team.members.remove(user_to_remove)
                 check_access_permissions(self.request.organizer)
-                team.log_action(
+                locked_team.log_action(
                     'eventyay.team.remove_member',
                     person=request.user,
                     orga=True,

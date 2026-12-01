@@ -15,7 +15,12 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Team, UserApiToken
 from eventyay.base.models.organizer import TeamAPIToken
 from eventyay.base.services.organizer_creation import CORE_TEAM_MEMBERS_DENIED, can_manage_team_members
-from eventyay.base.services.team_permissions import TEAM_MEMBERSHIP_DENIED, actor_can_manage_team
+from eventyay.base.services.team_permissions import (
+    SPEAKER_PRIVACY_SHED_DENIED,
+    TEAM_MEMBERSHIP_DENIED,
+    actor_can_manage_team,
+    actor_can_mint_team_token,
+)
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.event import EventSettingsViewMixin
 from eventyay.control.views.organizer import TokenForm
@@ -90,6 +95,7 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
         for team in teams:
             team.token_form = TokenForm(prefix=f'token-{team.pk}')
             team.can_manage_tokens = self._may_manage_team_tokens(team)
+            team.can_create_tokens = team.can_manage_tokens and self._may_mint_team_tokens(team)
             # Tokens inherit the team's permissions; surface the effective set.
             # permission_set() is a method; permission_set_display incorrectly
             # treats it as a property in some code paths, so build labels here.
@@ -157,6 +163,16 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
             session_key=session_key,
         )
 
+    def _may_mint_team_tokens(self, team: Team) -> bool:
+        session = getattr(self.request, 'session', None)
+        session_key = session.session_key if session is not None else None
+        return actor_can_mint_team_token(
+            self.request.organizer,
+            team,
+            user=self.request.user,
+            session_key=session_key,
+        )
+
     def _may_change_tokens(self, request, team: Team) -> bool:
         session = getattr(request, 'session', None)
         session_key = session.session_key if session is not None else None
@@ -192,6 +208,17 @@ class EventAPIView(EventSettingsViewMixin, EventPermissionRequiredMixin, Templat
                 return redirect(self.get_success_url())
 
             if not self._may_change_tokens(request, team):
+                return redirect(self.get_success_url() + '#tokens')
+
+            session = getattr(request, 'session', None)
+            session_key = session.session_key if session is not None else None
+            if not actor_can_mint_team_token(
+                request.organizer,
+                team,
+                user=request.user,
+                session_key=session_key,
+            ):
+                messages.error(request, SPEAKER_PRIVACY_SHED_DENIED)
                 return redirect(self.get_success_url() + '#tokens')
 
             if not form.is_valid() or not form.cleaned_data.get('name'):

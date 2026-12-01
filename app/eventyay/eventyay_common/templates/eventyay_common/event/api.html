@@ -237,7 +237,7 @@
                   </tbody>
                 </table>
               </form>
-              {% if team.can_manage_tokens %}
+              {% if team.can_create_tokens %}
               <form method="post" class="form-inline" action="{% url 'eventyay_common:event.api' organizer=request.event.organizer.slug event=request.event.slug %}#tokens">
                 {% csrf_token %}
                 <input type="hidden" name="token_action" value="create">

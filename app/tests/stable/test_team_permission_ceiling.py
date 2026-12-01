@@ -17,6 +17,7 @@ from eventyay.api.views.team import TeamViewSet as TalkTeamViewSet
 from eventyay.base.models import Event, Organizer, Team, TeamAPIToken, TeamInvite, Track, User, UserApiToken
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.auth_token import ENDPOINTS, WRITE_PERMISSIONS
+from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.team_permissions import (
     TEAM_GRANT_DENIED,
     TEAM_MANAGE_DENIED,
@@ -24,8 +25,9 @@ from eventyay.base.services.team_permissions import (
     actor_can_grant_teamshifts,
     resolve_actor_from_request,
 )
+from eventyay.base.services.teams import TeamInviteError, accept_team_invite
 from eventyay.control.forms.organizer_forms.team_form import TEAM_PERMISSION_FIELDS, TeamForm
-from eventyay.eventyay_common.views.team import TeamUpdateView
+from eventyay.eventyay_common.views.team import TeamDeleteView, TeamUpdateView
 
 
 @pytest.fixture
@@ -719,9 +721,11 @@ def test_talk_api_team_viewset_enforces_ceiling_and_aliases(
     org_settings_team = Team.objects.create(
         organizer=organizer,
         name='Canonical Orga Settings',
+        all_events=False,
         can_change_teams=True,
         can_change_organizer_settings=True,
     )
+    org_settings_team.limit_events.add(event_a)
     org_settings_user = User.objects.create_user('org-settings-talk@example.com', 'pass1234')
     org_settings_team.members.add(org_settings_user)
     org_req = SimpleNamespace(
@@ -1138,3 +1142,312 @@ def test_organizer_teams_panel_hides_unusable_controls_for_higher_team(client, o
     assert 'Save permissions' not in high_section
     assert f'name="remove-token" value="{token.pk}"' not in high_section
     assert 'name="remove-member"' not in high_section
+
+
+@pytest.mark.django_db
+def test_permissionless_team_cannot_cover_unheld_events(org_events, scoped_actor, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    actor, _, _ = scoped_actor
+
+    # Permissionless team on Event B still grants event membership (ProductViewSet/QuotaViewSet read).
+    event_b_empty = Team.objects.create(organizer=organizer, name='Event B Empty', all_events=False)
+    event_b_empty.limit_events.add(event_b)
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+
+    assert (
+        api.patch(
+            f'/api/v1/organizers/{organizer.slug}/teams/{event_b_empty.pk}/', {'name': 'X'}, format='json'
+        ).status_code
+        == 403
+    )
+    assert api.delete(f'/api/v1/organizers/{organizer.slug}/teams/{event_b_empty.pk}/').status_code == 403
+    assert (
+        api.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/',
+            {'name': 'Empty B', 'all_events': False, 'limit_events': [event_b.slug]},
+            format='json',
+        ).status_code
+        == 400
+    )
+    assert (
+        api.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/',
+            {'name': 'Org Perm All', 'all_events': True, 'limit_events': [], 'can_change_teams': True},
+            format='json',
+        ).status_code
+        == 400
+    )
+
+    form = TeamForm(
+        data={'name': 'Form Org Perm B', 'limit_events': [event_b.pk], 'can_change_teams': True},
+        organizer=organizer,
+        user=actor,
+    )
+    assert not form.is_valid()
+    assert 'limit_events' in form.errors
+
+    # Assigning a team strictly within Event A remains allowed.
+    allowed_form = TeamForm(
+        data={'name': 'Form Org Perm A', 'limit_events': [event_a.pk], 'can_change_teams': True},
+        organizer=organizer,
+        user=actor,
+    )
+    assert allowed_form.is_valid(), allowed_form.errors
+
+
+@pytest.mark.django_db
+def test_talk_api_serializer_accepts_valid_limit_tracks_and_blocks_escalation(org_events, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    with scopes_disabled():
+        track_a = Track.objects.create(event=event_a, name='Track A', color='#112233')
+        track_b = Track.objects.create(event=event_b, name='Track B', color='#445566')
+
+    team_a = Team.objects.create(
+        organizer=organizer,
+        name='Event A Track Reviewer',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+    )
+    team_a.limit_events.add(event_a)
+    team_a.limit_tracks.add(track_a)
+    actor = User.objects.create_user('talk-track@example.com', 'pass1234')
+    team_a.members.add(actor)
+
+    factory = APIRequestFactory()
+    token = UserApiToken.objects.create(
+        user=actor,
+        name='Talk Track Token',
+        endpoints={key: list(WRITE_PERMISSIONS) for key in ENDPOINTS},
+    )
+    view = TalkTeamViewSet.as_view({'post': 'create'})
+    request = factory.post(
+        f'/api/organisers/{organizer.slug}/teams/',
+        {
+            'name': 'Child Reviewer Team',
+            'all_events': False,
+            'limit_events': [event_a.slug],
+            'limit_tracks': [track_a.pk],
+            'is_reviewer': True,
+        },
+        format='json',
+    )
+    force_authenticate(request, user=actor, token=token)
+    request.organizer = organizer
+    request.organiser = organizer
+    request.resolver_match = SimpleNamespace(kwargs={'organizer': organizer.slug}, namespace=None)
+    request.session = SimpleNamespace(session_key=None, get=lambda *a, **k: False)
+    resp = view(request, organizer=organizer.slug)
+    assert resp.status_code == 201, resp.data
+
+    bad_req = factory.post(
+        f'/api/organisers/{organizer.slug}/teams/',
+        {
+            'name': 'Escalated Track Team',
+            'all_events': False,
+            'limit_events': [event_a.slug, event_b.slug],
+            'limit_tracks': [track_a.pk, track_b.pk],
+            'is_reviewer': True,
+        },
+        format='json',
+    )
+    force_authenticate(bad_req, user=actor, token=token)
+    bad_req.organizer = organizer
+    bad_req.organiser = organizer
+    bad_req.resolver_match = SimpleNamespace(kwargs={'organizer': organizer.slug}, namespace=None)
+    bad_req.session = SimpleNamespace(session_key=None, get=lambda *a, **k: False)
+    bad_resp = view(bad_req, organizer=organizer.slug)
+    assert bad_resp.status_code == 400
+
+
+@pytest.mark.django_db
+def test_retained_teamshifts_role_blocked_on_scope_expansion(org_events, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    all_orders = Team.objects.create(
+        organizer=organizer,
+        name='All Orders Manager',
+        all_events=True,
+        can_change_teams=True,
+        can_view_orders=True,
+    )
+    event_a_coord = Team.objects.create(
+        organizer=organizer,
+        name='Event A Coordinator',
+        all_events=False,
+        can_view_orders=True,
+        teamshifts_role='coordinator',
+    )
+    event_a_coord.limit_events.add(event_a)
+
+    actor = User.objects.create_user('shifts-expand@example.com', 'pass1234')
+    all_orders.members.add(actor)
+    event_a_coord.members.add(actor)
+
+    # Even with hidden TeamShifts fields, TeamForm must block widening a retained role to all_events or Event B.
+    form_hidden = TeamForm(
+        instance=event_a_coord,
+        data={'name': 'Widened Coordinator', 'all_events': True, 'can_view_orders': True},
+        organizer=organizer,
+        user=actor,
+    )
+    assert not form_hidden.is_valid()
+    assert 'all_events' in form_hidden.errors
+
+    # Organizer API PATCH must block widening to all_events while allowing a rename preserving Event A.
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    team_url = f'/api/v1/organizers/{organizer.slug}/teams/{event_a_coord.pk}/'
+    assert api.patch(team_url, {'all_events': True, 'limit_events': []}, format='json').status_code == 400
+    assert (
+        api.patch(
+            team_url,
+            {'name': 'Event A Coordinator Renamed', 'all_events': False, 'limit_events': [event_a.slug]},
+            format='json',
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_speaker_privacy_enforced_on_delete_invite_accept_and_tokens(client, org_events, allow_all_entitlements):
+    organizer, event_a, _ = org_events
+    flagged = Team.objects.create(
+        organizer=organizer,
+        name='Flagged Team',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    flagged.limit_events.add(event_a)
+
+    unflagged = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Talk Team',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=False,
+    )
+    unflagged.limit_events.add(event_a)
+
+    actor = User.objects.create_user('privacy-guard@example.com', 'pass1234')
+    # Pending invite issued before actor became privacy-restricted.
+    invite = TeamInvite.objects.create(
+        team=unflagged,
+        email=actor.email,
+        user=actor,
+        expires=now() + timedelta(days=1),
+    )
+
+    flagged.members.add(actor)
+
+    # 1. Accepting previously issued invite after becoming restricted must fail.
+    with pytest.raises(TeamInviteError):
+        accept_team_invite(invite, actor)
+    assert not unflagged.members.filter(pk=actor.pk).exists()
+
+    # 2. Minting a token for overlapping unflagged team must fail via EventAPIView, OrganizerTeamsView, and REST API.
+    client.force_login(actor)
+    event_api_url = reverse('eventyay_common:event.api', kwargs={'organizer': organizer.slug, 'event': event_a.slug})
+    client.post(
+        event_api_url,
+        {'token_action': 'create', 'team_id': unflagged.pk, f'token-{unflagged.pk}-name': 'Bypass Token'},
+    )
+    assert not unflagged.tokens.exists()
+
+    teams_url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    token_resp = client.post(
+        teams_url,
+        {'team_action': 'tokens', 'team_id': unflagged.pk, f'team-{unflagged.pk}-token-name': 'Bypass Token'},
+    )
+    assert token_resp.status_code == 403
+    assert not unflagged.tokens.exists()
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    assert (
+        api.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/{unflagged.pk}/tokens/',
+            {'name': 'API Bypass Token'},
+            format='json',
+        ).status_code
+        == 403
+    )
+
+    # 3. Deleting flagged team while actor belongs to overlapping unflagged team must be blocked everywhere.
+    unflagged.members.add(actor)
+    assert api.delete(f'/api/v1/organizers/{organizer.slug}/teams/{flagged.pk}/').status_code == 403
+    assert Team.objects.filter(pk=flagged.pk).exists()
+
+    req = RequestFactory().post(
+        f'/common/organizer/{organizer.slug}/team/{flagged.pk}/delete',
+        {},
+    )
+    req.organizer = organizer
+    req.user = actor
+    del_view = TeamDeleteView()
+    del_view.setup(req, organizer=organizer.slug, team=str(flagged.pk))
+    with pytest.raises(PermissionDenied):
+        del_view.post(req, organizer=organizer.slug, team=str(flagged.pk))
+    assert Team.objects.filter(pk=flagged.pk).exists()
+
+    talk_factory = APIRequestFactory()
+    talk_token = UserApiToken.objects.create(
+        user=actor,
+        name='Talk Delete Token',
+        endpoints={key: list(WRITE_PERMISSIONS) for key in ENDPOINTS},
+    )
+    talk_del_view = TalkTeamViewSet.as_view({'delete': 'destroy'})
+    talk_req = talk_factory.delete(f'/api/organisers/{organizer.slug}/teams/{flagged.pk}/')
+    force_authenticate(talk_req, user=actor, token=talk_token)
+    talk_req.organizer = organizer
+    talk_req.organiser = organizer
+    talk_req.resolver_match = SimpleNamespace(kwargs={'organizer': organizer.slug}, namespace=None)
+    talk_req.session = SimpleNamespace(session_key=None, get=lambda *a, **k: False)
+    assert talk_del_view(talk_req, organizer=organizer.slug, pk=flagged.pk).status_code == 403
+    assert Team.objects.filter(pk=flagged.pk).exists()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_core_team_hides_membership_and_token_controls_for_non_core_manager(client, org_events):
+    organizer, _, _ = org_events
+    owner = User.objects.create_user('core-owner@example.com', 'pass1234')
+    core_team = create_core_team(organizer, owner)
+    core_token = core_team.tokens.create(name='Core Secret Token')
+
+    # Non-core full-permission manager (not a member of core_team)
+    manager_team = Team.objects.create(
+        organizer=organizer,
+        name='Shadow Admins',
+        all_events=True,
+        **{perm: True for perm in Team._permission_field_names()},
+    )
+    manager = User.objects.create_user('shadow-admin@example.com', 'pass1234')
+    manager_team.members.add(manager)
+
+    client.force_login(manager)
+    teams_url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    resp = client.get(teams_url)
+    assert resp.status_code == 200
+    panels = {p['team'].pk: p for p in resp.context['team_panels']}
+    assert panels[core_team.pk]['can_manage_membership'] is False
+
+    html = resp.content.decode()
+    core_start = html.index(f'id="team-accordion-{core_team.pk}"')
+    manager_start = html.index(f'id="team-accordion-{manager_team.pk}"')
+    if core_start < manager_start:
+        core_section = html[core_start:manager_start]
+    else:
+        core_section = html[core_start:]
+
+    assert 'Core Secret Token' in core_section
+    assert f'name="remove-token" value="{core_token.pk}"' not in core_section
+    assert 'team_action" value="tokens"' in core_section
+    assert f'name="team-{core_team.pk}-token-name"' not in core_section

@@ -20,6 +20,7 @@ from eventyay.base.services.team_permissions import (
     actor_belongs_to_team,
     actor_can_grant_teamshifts,
     actor_can_manage_team,
+    actor_covers_event_scope,
     actor_required_speaker_privacy,
     get_actor_organizer_permissions,
     get_actor_permission_ceiling,
@@ -94,6 +95,8 @@ class TeamForm(forms.ModelForm):
         self.organizer = organizer
         self.user = kwargs.pop('user', None)
         self.request = kwargs.pop('request', None)
+        self._actor_scopes = kwargs.pop('actor_scopes', None)
+        self._can_manage_instance_override = kwargs.pop('can_manage_instance', None)
         if self.user is None and self.request is not None:
             self.user = getattr(self.request, 'user', None)
         super().__init__(*args, **kwargs)
@@ -388,10 +391,13 @@ class TeamForm(forms.ModelForm):
             self.organizer,
             user=self.user,
             session_key=self._actor_session_key(),
+            actor_scopes=self._actor_scopes,
         )
 
     @property
     def actor_can_manage_instance(self) -> bool:
+        if self._can_manage_instance_override is not None:
+            return self._can_manage_instance_override
         if not self.user or not (self.instance and self.instance.pk):
             return True
         return actor_can_manage_team(
@@ -399,6 +405,7 @@ class TeamForm(forms.ModelForm):
             self.instance,
             user=self.user,
             session_key=self._actor_session_key(),
+            actor_scopes=self._actor_scopes,
         )
 
     def _is_permission_requested(self, perm: str, data: dict) -> bool:
@@ -473,11 +480,24 @@ class TeamForm(forms.ModelForm):
                 limit_track_ids=limit_track_ids,
                 user=self.user,
                 session_key=self._actor_session_key(),
+                actor_scopes=self._actor_scopes,
             )
             if self.user
             else None
         )
         if target_ceiling is not None:
+            if not actor_covers_event_scope(
+                self.organizer,
+                all_events=bool(all_events),
+                limit_event_ids=limit_event_ids,
+                user=self.user,
+                session_key=self._actor_session_key(),
+                actor_scopes=self._actor_scopes,
+            ):
+                scope_field = 'all_events' if all_events else 'limit_events'
+                target_field = scope_field if scope_field in self.fields else None
+                self.add_error(target_field, forms.ValidationError(TEAM_GRANT_DENIED))
+
             for perm in permissions:
                 if self._is_permission_requested(perm, data):
                     implied = Team.PERMISSION_IMPLICATIONS.get(perm, ())
@@ -488,23 +508,40 @@ class TeamForm(forms.ModelForm):
                             forms.ValidationError(TEAM_GRANT_DENIED),
                         )
 
-            if getattr(self, 'teamshifts_plugin_enabled', False) and data.get('teamshifts_role'):
+            if 'teamshifts_role' in self.fields:
+                effective_role = data.get('teamshifts_role', '')
+                effective_all_roles = bool(all_teamshifts_roles)
                 raw_role_ids = data.get('limit_teamshifts_roles') or []
                 if hasattr(raw_role_ids, 'values_list'):
-                    role_ids = list(raw_role_ids.values_list('pk', flat=True))
+                    effective_role_ids = list(raw_role_ids.values_list('pk', flat=True))
                 else:
-                    role_ids = list(raw_role_ids)
+                    effective_role_ids = list(raw_role_ids)
+            elif self.instance and self.instance.pk:
+                effective_role = getattr(self.instance, 'teamshifts_role', '') or ''
+                effective_all_roles = bool(getattr(self.instance, 'all_teamshifts_roles', False))
+                effective_role_ids = list(getattr(self.instance, 'limit_teamshifts_roles', None) or ())
+            else:
+                effective_role = ''
+                effective_all_roles = False
+                effective_role_ids = []
+
+            if effective_role:
                 if not actor_can_grant_teamshifts(
                     self.organizer,
-                    teamshifts_role=data.get('teamshifts_role', ''),
-                    all_teamshifts_roles=bool(all_teamshifts_roles),
-                    limit_teamshifts_roles=role_ids,
+                    teamshifts_role=effective_role,
+                    all_teamshifts_roles=effective_all_roles,
+                    limit_teamshifts_roles=effective_role_ids,
                     all_events=bool(all_events),
                     limit_event_ids=limit_event_ids,
                     user=self.user,
                     session_key=self._actor_session_key(),
+                    actor_scopes=self._actor_scopes,
                 ):
-                    target_field = 'teamshifts_role' if 'teamshifts_role' in self.fields else None
+                    if 'teamshifts_role' in self.fields:
+                        target_field = 'teamshifts_role'
+                    else:
+                        scope_field = 'all_events' if all_events else 'limit_events'
+                        target_field = scope_field if scope_field in self.fields else None
                     self.add_error(target_field, forms.ValidationError(TEAMSHIFTS_GRANT_DENIED))
 
             if self.instance and self.instance.pk and actor_belongs_to_team(self.instance, user=self.user):
