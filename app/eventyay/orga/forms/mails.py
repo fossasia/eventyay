@@ -1,5 +1,6 @@
 from collections import defaultdict
 from contextlib import suppress
+from copy import copy
 from datetime import timedelta
 
 from bs4 import BeautifulSoup
@@ -16,11 +17,17 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
 from eventyay.base.models.submission import Submission, SubmissionStates
+from eventyay.base.templatetags.rich_text import email_body_to_editor_html
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.forms.fields import I18nEmailBodyFormField
+from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
 from eventyay.common.forms.mixins import I18nHelpText, ReadOnlyFlag, ScheduledAtValidationMixin
 from eventyay.common.forms.renderers import InlineFormRenderer, TabularFormRenderer
-from eventyay.common.forms.widgets import EnhancedSelectMultiple, I18nEmailEditorWidget, SelectMultipleWithCount
+from eventyay.common.forms.widgets import (
+    EmailEditorWidget,
+    EnhancedSelectMultiple,
+    I18nEmailEditorWidget,
+    SelectMultipleWithCount,
+)
 from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import SplitDateTimeField
@@ -188,8 +195,19 @@ class DraftRemindersForm(MailTemplateForm):
 
 
 class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
+    text = EmailBodyField(label=_('Text'))
+
     def __init__(self, *args, **kwargs):
+        """Load the queued message into the shared editor without losing legacy line breaks."""
         super().__init__(*args, **kwargs)
+        if not self.read_only:
+            self.initial['text'] = email_body_to_editor_html(self.initial.get('text') or '')
+            self.resolved_chips = {
+                chip['data-variable']: chip
+                for chip in BeautifulSoup(self.initial['text'], 'html.parser').select('span[data-variable]')
+            }
+            self.fields['text'].widget = EmailEditorWidget(placeholders=sorted(self.resolved_chips))
+
         if not self.instance or not self.instance.to_users.all().count():
             self.fields.pop('to_users')
         else:
@@ -199,6 +217,21 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 | Q(teams__in=self.instance.event.teams.all())
             ).distinct()
             self.fields['to_users'].required = False
+
+    def clean_text(self):
+        """Restore resolved chip values when the editor serializes them as template tokens."""
+        text = self.cleaned_data['text']
+        if self.read_only or not self.resolved_chips or 'data-variable' not in text:
+            return text
+
+        body = BeautifulSoup(text, 'html.parser')
+        for chip in body.select('span[data-variable]'):
+            variable = chip['data-variable']
+            original = self.resolved_chips.get(variable)
+            if original is not None and chip.get_text() == f'{{{variable}}}':
+                chip.clear()
+                chip.extend(copy(original).contents)
+        return str(body)
 
     def clean(self, *args, **kwargs):
         cleaned_data = super().clean(*args, **kwargs)

@@ -14,6 +14,7 @@ from django.utils.translation import override, pgettext_lazy
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
+from eventyay.base.templatetags.rich_text import email_html_to_plain_text, is_tiptap_email_html
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import get_reply_to_address
 from eventyay.common.urls import EventUrls
@@ -489,7 +490,7 @@ class QueuedMail(PretalxModel):
                 str(event.settings.get('mail_text_signature') or '')
                 or event.mail_settings.get('signature', '')
             ) or None
-        text = self.text
+        text = email_html_to_plain_text(self.text) if is_tiptap_email_html(self.text) else self.text
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:
