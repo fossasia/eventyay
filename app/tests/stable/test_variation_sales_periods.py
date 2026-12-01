@@ -503,8 +503,8 @@ def test_ticket_page_headline_price_ignores_expired_phases(client, event, variat
 
 
 @pytest.mark.django_db
-def test_ticket_page_shows_sold_out_variants_even_when_hide_sold_out(client, event, variation_cart_setup):
-    """Sold-out variations stay as compact non-buyable rows despite hide_sold_out."""
+def test_ticket_page_hides_sold_out_variants_when_hide_sold_out(client, event, variation_cart_setup):
+    """hide_sold_out removes sold-out variation rows, matching classic ticket pages."""
     with scope(organizer=event.organizer, event=event):
         event.settings.hide_sold_out = True
         for quota in Quota.objects.filter(event=event, variations=variation_cart_setup.shirt_red):
@@ -520,8 +520,8 @@ def test_ticket_page_shows_sold_out_variants_even_when_hide_sold_out(client, eve
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
     assert response.status_code == 200
     html = response.content.decode()
-    assert f'id="item-{shirt_id}"' in html
-    assert 'variation-sold-out' in html
+    assert f'id="item-{shirt_id}"' not in html
+    assert 'variation-sold-out' not in html
     assert f'name="variation_{shirt_id}_{red_id}"' not in html
     assert f'name="variation_{shirt_id}_{blue_id}"' not in html
 

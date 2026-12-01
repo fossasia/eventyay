@@ -116,15 +116,19 @@ def product_group_by_category(products):
 
 
 def _product_is_free(product):
-    """Return True if every currently purchasable offer on the product is free.
+    """Return True if every current offer on the product is free.
 
-    Variation products with no buyable phase (sold out / upcoming / expired)
-    are not free — ``all([])`` is True in Python and must not flip the CTA.
+    Ignore ended/upcoming phases only. Sold-out variants still count (same as
+    classic ticket pages) so they do not flip Register/Order via ``all([])``.
     """
     if not product.has_variations:
         return product.display_price.gross == Decimal('0.00')
-    buyable = [v for v in product.available_variations if v.order_max > 0]
-    return bool(buyable) and all(v.display_price.gross == Decimal('0.00') for v in buyable)
+    current = [
+        v
+        for v in product.available_variations
+        if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
+    ]
+    return bool(current) and all(v.display_price.gross == Decimal('0.00') for v in current)
 
 
 def get_grouped_products(
@@ -467,18 +471,25 @@ def get_grouped_products(
                 and (not voucher or not voucher.quota_id or v in restrict_vars)
             ]
 
-            # Do not apply hide_sold_out to variation rows: sold-out phases stay
-            # visible as compact non-buyable lines (#7674). Simple products still
-            # honor hide_sold_out earlier in this function.
+            if event.settings.hide_sold_out:
+                product.available_variations = [
+                    v
+                    for v in product.available_variations
+                    if v.cached_availability[0] >= Quota.AVAILABILITY_RESERVED
+                ]
 
             if voucher and voucher.variation_id:
                 product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
 
             if len(product.available_variations) > 0:
-                # Headline range reflects currently buyable phases only so an
-                # expired Early Bird at $10 does not widen "from $10 – $50".
-                # Fall back to all visible phases when none are buyable yet.
-                price_vars = [v for v in product.available_variations if v.order_max > 0]
+                # Headline range uses current offers (active + sold out), not
+                # ended/upcoming phases, so an expired Early Bird cannot widen
+                # the range while sold-out prices still count like on classic pages.
+                price_vars = [
+                    v
+                    for v in product.available_variations
+                    if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
+                ]
                 if not price_vars:
                     price_vars = product.available_variations
                 price_values = [

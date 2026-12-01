@@ -124,12 +124,12 @@
                                             </span>
                                         {% endif %}
                                     </div>
-                                    {% if var.order_max > 0 and var.description %}
+                                    {% if var.sales_state != 'expired' and var.sales_state != 'upcoming' and var.description %}
                                         <div class="variation-description">
                                             {{ var.description|event_localize|rich_text }}
                                         </div>
                                     {% endif %}
-                                    {% if product.do_show_quota_left and var.order_max > 0 %}
+                                    {% if product.do_show_quota_left and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
                                         {% include "pretixpresale/event/fragment_quota_left.html" with avail=var.cached_availability %}
                                     {% endif %}
                                 </div>
