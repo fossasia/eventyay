@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+
+from django.db import transaction
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import serializers
 
@@ -6,6 +9,21 @@ from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.access_code import SubmitterAccessCode
 from eventyay.base.models.track import Track
 from eventyay.base.models.type import SubmissionType
+
+
+def _as_scalar(value):
+    """Unwrap QueryDict.pop() lists to a single form value."""
+    if isinstance(value, (list, tuple)):
+        return value[0] if value else None
+    return value
+
+
+def _assign_list(data, key, values):
+    """Assign a list field without QueryDict treating the list as one value."""
+    if hasattr(data, 'setlist'):
+        data.setlist(key, [str(v) for v in values])
+    else:
+        data[key] = values
 
 
 @register_serializer(versions=CURRENT_VERSIONS)
@@ -54,21 +72,28 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
 
     def to_internal_value(self, data):
         # Accept legacy singular track/submission_type from existing API clients.
+        if not isinstance(data, Mapping):
+            return super().to_internal_value(data)
+
         if hasattr(data, "copy"):
             data = data.copy()
         else:
             data = dict(data)
 
         if "tracks" not in data and "track" in data:
-            track = data.pop("track")
-            data["tracks"] = [] if track in (None, "") else [track]
+            track = _as_scalar(data.pop("track"))
+            _assign_list(
+                data, "tracks", [] if track in (None, "") else [track]
+            )
         else:
             data.pop("track", None)
 
         if "submission_types" not in data and "submission_type" in data:
-            submission_type = data.pop("submission_type")
-            data["submission_types"] = (
-                [] if submission_type in (None, "") else [submission_type]
+            submission_type = _as_scalar(data.pop("submission_type"))
+            _assign_list(
+                data,
+                "submission_types",
+                [] if submission_type in (None, "") else [submission_type],
             )
         else:
             data.pop("submission_type", None)
@@ -86,6 +111,7 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
         )
         return data
 
+    @transaction.atomic
     def create(self, validated_data):
         tracks = validated_data.pop("tracks", [])
         submission_types = validated_data.pop("submission_types", [])
@@ -97,6 +123,7 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
             instance.submission_types.set(submission_types)
         return instance
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         tracks = validated_data.pop("tracks", None)
         submission_types = validated_data.pop("submission_types", None)

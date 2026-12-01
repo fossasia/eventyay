@@ -244,3 +244,30 @@ def test_api_serializer_accepts_plural_tracks(talk_event):
         data = SubmitterAccessCodeSerializer(code, context={'request': request}).data
         assert set(data['tracks']) == {track_a.pk, track_b.pk}
         assert data['track'] is None  # singular only when exactly one
+
+
+@pytest.mark.django_db
+def test_api_serializer_accepts_form_encoded_legacy_singular_fields(talk_event):
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='Form Track', color='#abcdef')
+        stype = talk_event.submission_types.first()
+        request = _serializer_request(talk_event)
+        form_data = QueryDict(mutable=True)
+        form_data.update(
+            {
+                'code': 'FORMLEGACY01',
+                'track': str(track.pk),
+                'submission_type': str(stype.pk),
+                'maximum_uses': '1',
+            }
+        )
+        serializer = SubmitterAccessCodeSerializer(
+            data=form_data,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        code = serializer.save()
+        assert list(code.tracks.values_list('pk', flat=True)) == [track.pk]
+        assert list(code.submission_types.values_list('pk', flat=True)) == [stype.pk]

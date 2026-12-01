@@ -271,7 +271,8 @@ class InfoForm(
                 track = self.default_values.get('track')
             if access_code.tracks.exists():
                 if not track:
-                    if 'track' in self.fields:
+                    # Draft saves skip required-step checks; keep missing track optional there.
+                    if 'track' in self.fields and not self.draft_save:
                         self.add_error(
                             'track',
                             forms.ValidationError(
@@ -309,6 +310,7 @@ class InfoForm(
                     if (
                         'submission_type' in self.fields
                         and not self.fields['submission_type'].disabled
+                        and not self.draft_save
                     ):
                         self.add_error(
                             'submission_type',
