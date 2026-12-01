@@ -2,11 +2,12 @@
 .c-grid-schedule(ref="rootEl", :class="['density-' + density, timeDensityMinutes <= 10 ? 'fine-steps' : '']")
 	.grid(ref="grid", :style="gridStyle", :class="gridClasses", @click="onGridClick($event)", @pointerup="stopDragging($event)")
 		template(v-for="slice of visibleTimeslices", :key="slice.name")
-			.timeslice(:ref="setTimesliceRef", :class="slice.classes", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="expandTimeslice(slice)") {{ slice.label }}
-				svg(viewBox="0 0 10 10", v-if="slice.classes && slice.classes.expandable").expand
+			.timeslice(:ref="setTimesliceRef", :class="[slice.classes, { 'sub-slice': !slice.isStepAligned }]", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="slice.isStepAligned && expandTimeslice(slice)")
+				span.timeslice-label(v-if="slice.isStepAligned") {{ slice.label }}
+				svg(viewBox="0 0 10 10", v-if="slice.isStepAligned && slice.classes && slice.classes.expandable").expand
 					path(d="M 0 4 L 5 0 L 10 4 z")
 					path(d="M 0 6 L 5 10 L 10 6 z")
-			.timeseparator(:class="slice.classes", :style="slice.separatorStyle")
+			.timeseparator(v-if="slice.isStepAligned", :class="slice.classes", :style="slice.separatorStyle")
 		.room(:style="cornerRoomStyle")
 		.room(v-for="room of visibleRooms", :key="room.id", :style="roomHeaderStyles.get(String(room.id))")
 			span.room-name(:title="getLocalizedString(room.name)") {{ getLocalizedString(room.name) }}
@@ -24,8 +25,10 @@
 				v-if="hasValidPosition(session)"
 				:session="session",
 				:canEdit="canEdit",
-				:canStretch="canStretch",
+				:canStretch="canStretch && !allowOverlap",
 				:isStretching="Boolean(stretchingBreak && String(stretchingBreak.session.id) === String(session.id))",
+				:isStretchingDuration="Boolean(stretchingBreak && stretchingBreak.direction === 'bottom' && String(stretchingBreak.session.id) === String(session.id))",
+				:overrideEnd="stretchingBreak && stretchingBreak.direction === 'bottom' && String(stretchingBreak.session.id) === String(session.id) ? stretchTargetEnd : null",
 				:warnings="warningsFor(session)",
 				:isDragged="draggedSession && (String(session.id) === String(draggedSession.id))",
 				:style="sessionStyles.get(session.id)",
@@ -61,6 +64,7 @@ import TalkSession from './Session.vue'
 import ShiftSession from '~/teamshifts-adapter/Session.vue'
 import { resolveMode, computeShiftColumnLayout, buildShiftGridTemplateColumns, computeShiftOverlapSubcolumn, assignRoomTracks } from '~/teamshifts-adapter'
 import { getLocalizedString } from '~/utils'
+import { translate as $t } from '~/lib/i18n'
 
 const mode = resolveMode()
 const Session = mode === 'shifts' || mode === 'public-shifts' ? ShiftSession : TalkSession
@@ -117,6 +121,7 @@ interface Timeslice {
   isExpanded?: boolean
   datebreak?: boolean
   gap?: boolean
+  isStepAligned?: boolean
   iso?: string
   label?: string
   classes?: { datebreak: boolean; gap: boolean; expandable: boolean }
@@ -179,6 +184,7 @@ const props = defineProps<{
   canEdit?: boolean
   canStretch?: boolean
   isUnassigning?: boolean
+  pendingRoomIds?: string[]
 }>()
 
 const emit = defineEmits([
@@ -190,7 +196,9 @@ const emit = defineEmits([
   'createSession',
   'rescheduleSession',
   'changeDay',
-  'stretchBreakDrop'
+  'stretchBreakDrop',
+  'stretchBreakDurationDrop',
+  'actionError'
 ])
 
 const talkSessionBindings = mode === 'talks' ? { allowUnschedule: true } : {}
@@ -212,7 +220,7 @@ const stretchingBreak = ref<{
   session: SessionDatum
   spanSessions: SessionDatum[]
   spanRooms: Room[]
-  direction: 'left' | 'right'
+  direction: 'left' | 'right' | 'bottom'
   anchorRoomId: string | number
   pointerId: number
   isRtl: boolean
@@ -221,6 +229,7 @@ const stretchingBreak = ref<{
   sourceSpanKey: string
 } | null>(null)
 const stretchTargetRoomId = ref<string | number | null>(null)
+const stretchTargetEnd = ref<Moment | null>(null)
 
 const stretchAnchorRoomIndex = computed(() => {
   if (!stretchingBreak.value) return -1
@@ -446,13 +455,19 @@ const timeslices = computed<Timeslice[]>(() => {
   return slices
 })
 
+const isSliceStepAligned = (slice: Timeslice, stepMinutes: number): boolean => {
+  return Boolean(slice.datebreak || slice.isExpanded || slice.date.minute() % stepMinutes === 0)
+}
+
 const visibleTimeslices = computed<Timeslice[]>(() => {
   const minimumSliceMins = timeStepMinutes()
   return timeslices.value.map((slice, index) => {
     const nextSlice = timeslices.value[index + 1]
     const expandable = !!nextSlice && nextSlice.date.diff(slice.date, 'minutes') > minimumSliceMins
+    const isStepAligned = isSliceStepAligned(slice, minimumSliceMins)
     return {
       ...slice,
+      isStepAligned,
       iso: slice.date.format(),
       label: slice.datebreak ? slice.date.format('ddd[\n]DD. MMM') : slice.date.format('LT'),
       classes: {
@@ -474,7 +489,7 @@ const densityScale = computed(() => {
 
 const rowHeightPx = computed(() => {
   const step = timeStepMinutes()
-  return Math.round(60 * (step / 30) * densityScale.value)
+  return Math.round(120 * (step / 30) * densityScale.value)
 })
 
 const floorToStep = (date: Moment): Moment => {
@@ -499,6 +514,14 @@ const gridRowSpan = (start: Moment, end: Moment): string => {
   return startName
 }
 
+const visibleRooms = computed(() => {
+  return props.rooms.filter(room => !hiddenRooms.value.includes(room))
+})
+
+const visibleSessions = computed(() => {
+  return props.sessions.filter(session => !hiddenRooms.value.includes(session.room))
+})
+
 const shiftMinColWidth = computed(() => '320px')
 
 const shiftColumnLayout = computed(() => {
@@ -516,18 +539,69 @@ const shiftTrackMap = computed(() => {
   return merged
 })
 
-const gridStyle = computed(() => {
+const sliceMetrics = computed(() => {
   const scale = densityScale.value
   const height = rowHeightPx.value
-  let rows = `[header] ${Math.round(52 * scale)}px `
   const step = timeStepMinutes()
-  rows += timeslices.value.map((slice, index) => {
-    const labelMin = slice.datebreak ? 52 : 36
-    const next = timeslices.value[index + 1]
+  const shortRowMin = props.density === 'compact' ? 26 : props.density === 'comfortable' ? 42 : 34
+  const slices = timeslices.value
+
+  const shortSingleSliceIndices = new Set<number>()
+  for (let i = 0; i < slices.length; i++) {
+    const curr = slices[i]
+    const next = slices[i + 1]
+    if (!next) continue
+    const sliceMins = next.date.diff(curr.date, 'minutes')
+    if (sliceMins <= 0 || sliceMins >= step) continue
+    const currMs = curr.date.valueOf()
+    const nextMs = next.date.valueOf()
+    const hasSingleSliceSession = visibleSessions.value.some(
+      (s) => s.start && s.end && s.start.valueOf() >= currMs && s.end.valueOf() <= nextMs && s.end.diff(s.start, 'minutes') <= 15
+    )
+    if (hasSingleSliceSession) {
+      shortSingleSliceIndices.add(i)
+    }
+  }
+
+  const sliceHeights = slices.map((slice, index) => {
+    const labelMin = slice.datebreak
+      ? Math.round(52 * scale)
+      : isSliceStepAligned(slice, step)
+        ? Math.round(36 * scale)
+        : 0
+    const next = slices[index + 1]
     const minutes = next ? next.date.diff(slice.date, 'minutes') : step
-    const sliceHeight = minutes > 0 && minutes < step ? Math.round(height * (minutes / step)) : height
-    return `[${slice.name}] minmax(${Math.max(sliceHeight, labelMin)}px, auto)`
-  }).join(' ')
+    const proportional = minutes > 0 && minutes < step ? Math.round(height * (minutes / step)) : height
+    const minNeeded = shortSingleSliceIndices.has(index) ? Math.max(proportional, shortRowMin) : proportional
+    return Math.max(minNeeded, labelMin)
+  })
+
+  // Keep step intervals (e.g., 30 min) uniform when an early sub-slice expands for a short pill
+  for (let i = 0; i < slices.length - 1; i++) {
+    if (!shortSingleSliceIndices.has(i)) continue
+    const curr = slices[i]
+    const next = slices[i + 1]
+    if (curr.datebreak || isSliceStepAligned(next, step)) continue
+    const following = slices[i + 2]
+    const currMins = next.date.diff(curr.date, 'minutes')
+    const nextMins = following ? following.date.diff(next.date, 'minutes') : 0
+    if (currMins <= 0 || nextMins <= 0 || currMins + nextMins > step) continue
+    const targetCombined = Math.round(height * ((currMins + nextMins) / step))
+    const excess = sliceHeights[i] + sliceHeights[i + 1] - targetCombined
+    if (excess > 0) {
+      const floorNext = shortSingleSliceIndices.has(i + 1) ? shortRowMin : Math.round(24 * scale)
+      sliceHeights[i + 1] = Math.max(floorNext, sliceHeights[i + 1] - excess)
+    }
+  }
+
+  return { slices, sliceHeights }
+})
+
+const gridStyle = computed(() => {
+  const scale = densityScale.value
+  let rows = `[header] ${Math.round(52 * scale)}px `
+  const { slices, sliceHeights } = sliceMetrics.value
+  rows += slices.map((slice, index) => `[${slice.name}] minmax(${sliceHeights[index]}px, auto)`).join(' ')
 
   if (props.allowOverlap && visibleRooms.value.length) {
     return {
@@ -567,24 +641,56 @@ const findSpanConflicts = (
 }
 
 const stretchConflictIndices = computed<number[]>(() => {
-  if (props.allowOverlap) return []
-  if (!stretchingBreak.value || stretchTargetRoomId.value === null) return []
+  if (props.allowOverlap || !stretchingBreak.value) return []
   const s = stretchingBreak.value.session
   if (!s.start || !s.end) return []
+  const spanIds = new Set(stretchingBreak.value.spanSessions.map((item) => String(item.id)))
+
+  if (stretchingBreak.value.direction === 'bottom') {
+    if (!stretchTargetEnd.value) return []
+    const roomIndices = stretchingBreak.value.spanRooms
+      .map((r) => visibleRooms.value.findIndex((vr) => String(vr.id) === String(r.id)))
+      .filter((idx) => idx !== -1)
+    if (!roomIndices.length) return []
+    return findSpanConflicts(
+      Math.min(...roomIndices),
+      Math.max(...roomIndices),
+      moment(s.start).valueOf(),
+      stretchTargetEnd.value.valueOf(),
+      spanIds,
+    )
+  }
+
+  if (stretchTargetRoomId.value === null) return []
   const anchor = stretchAnchorRoomIndex.value
   const target = stretchTargetRoomIndex.value
   if (anchor === -1 || target === -1) return []
-  const spanIds = new Set(stretchingBreak.value.spanSessions.map((item) => String(item.id)))
   return findSpanConflicts(anchor, target, moment(s.start).valueOf(), moment(s.end).valueOf(), spanIds)
 })
 
-const stretchConflicted = computed(() => stretchConflictIndices.value.length > 0)
+const hasPendingStretchRoom = (roomsToCheck: Room[]): boolean => {
+  if (!props.pendingRoomIds?.length) return false
+  const pending = new Set(props.pendingRoomIds.map(String))
+  return roomsToCheck.some((r) => pending.has(String(r.id)))
+}
+
+const stretchConflicted = computed(() => {
+  if (stretchConflictIndices.value.length > 0) return true
+  if (props.allowOverlap || !stretchingBreak.value || stretchingBreak.value.direction === 'bottom') return false
+  const anchor = stretchAnchorRoomIndex.value
+  const target = stretchTargetRoomIndex.value
+  return anchor !== -1 && target !== -1 && !areRoomsContiguous(Math.min(anchor, target), Math.max(anchor, target))
+})
 
 const stretchConflictIndicatorStyles = computed<Record<string, string | number>[]>(() => {
   if (!stretchingBreak.value || !stretchConflictIndices.value.length) return []
   const s = stretchingBreak.value.session
   if (!s.start || !s.end) return []
-  const rowSpan = gridRowSpan(moment(s.start), moment(s.end))
+  const endMoment =
+    stretchingBreak.value.direction === 'bottom' && stretchTargetEnd.value
+      ? stretchTargetEnd.value
+      : moment(s.end)
+  const rowSpan = gridRowSpan(moment(s.start), endMoment)
   return stretchConflictIndices.value.map((roomIdx) => {
     const col = roomIdx + 2
     return {
@@ -598,7 +704,10 @@ const gridClasses = computed(() => {
   const result: string[] = []
   if (props.draggedSession) result.push('is-dragging')
   if (hoverSlice.value && props.draggedSession && !hoverSliceLegal.value) result.push('illegal-hover')
-  if (stretchingBreak.value) result.push('is-stretching-break')
+  if (stretchingBreak.value) {
+    result.push('is-stretching-break')
+    if (stretchingBreak.value.direction === 'bottom') result.push('is-stretching-duration')
+  }
   if (stretchingBreak.value && stretchConflicted.value) result.push('illegal-stretch')
   return result
 })
@@ -653,16 +762,8 @@ const staticOffsetTop = computed(() => {
   return rect.top
 })
 
-const visibleRooms = computed(() => {
-  return props.rooms.filter(room => !hiddenRooms.value.includes(room))
-})
-
 watch([visibleRooms, visibleTimeslices, gridStyle], () => {
   cachedGrid = null
-})
-
-const visibleSessions = computed(() => {
-  return props.sessions.filter(session => !hiddenRooms.value.includes(session.room))
 })
 
 const getRoomIdsForSession = (session: SessionDatum): string => {
@@ -834,17 +935,21 @@ const buildStretchDropPayload = (
   endIdx: number,
   conflicted: boolean,
 ) => {
-  if (conflicted) {
+  const minIdx = Math.min(startIdx, endIdx)
+  const maxIdx = Math.max(startIdx, endIdx)
+  const newRooms = startIdx !== -1 && endIdx !== -1
+    ? visibleRooms.value.slice(minIdx, maxIdx + 1)
+    : []
+  const hiddenRoomGap = newRooms.length > 1 && !areRoomsContiguous(minIdx, maxIdx)
+  if (conflicted || hiddenRoomGap) {
     return {
       session: leadSession,
       targetRooms: [] as Room[],
       removeSessions: [] as SessionDatum[],
-      conflicted: true,
+      conflicted: Boolean(conflicted),
+      hiddenRoomGap,
     }
   }
-  const minIdx = Math.min(startIdx, endIdx)
-  const maxIdx = Math.max(startIdx, endIdx)
-  const newRooms = visibleRooms.value.slice(minIdx, maxIdx + 1)
   const oldRoomIds = new Set(spanRooms.map((r) => String(r.id)))
   const newRoomIds = new Set(newRooms.map((r) => String(r.id)))
   const targetRooms = newRooms.filter((r) => !oldRoomIds.has(String(r.id)))
@@ -854,11 +959,60 @@ const buildStretchDropPayload = (
     targetRooms,
     removeSessions,
     conflicted: false,
+    hiddenRoomGap: false,
   }
 }
 
 const isStretchEnabled = (): boolean =>
-  Boolean(props.canStretch) && !window.matchMedia?.('(hover: none), (pointer: coarse)').matches
+  Boolean(props.canStretch) && !props.allowOverlap && !window.matchMedia?.('(hover: none), (pointer: coarse)').matches
+
+const getDurationSnapStep = (): number => Math.min(5, timeStepMinutes())
+
+const getDurationStretchBounds = (start: Moment, currentEnd: Moment) => {
+  const snapStep = getDurationSnapStep()
+  const currentDuration = Math.max(0, currentEnd.diff(start, 'minutes'))
+  const minDuration = currentDuration > 0 ? Math.min(snapStep, currentDuration) : snapStep
+  const maxDuration = Math.max(minDuration, start.clone().startOf('day').add(24, 'hours').diff(start, 'minutes'))
+  return { snapStep, minDuration, maxDuration }
+}
+
+const getDurationStretchHeightPx = (start: Moment, targetEnd: Moment): number => {
+  const { slices, sliceHeights } = sliceMetrics.value
+  const step = timeStepMinutes()
+  const pxPerMin = rowHeightPx.value / step
+  const marginY = props.density === 'compact' ? 3 : props.density === 'comfortable' ? 6 : 4
+  const minCardHeight = props.density === 'compact' ? 20 : props.density === 'comfortable' ? 30 : 26
+  const startMs = start.valueOf()
+  const endMs = targetEnd.valueOf()
+  let totalHeight = 0
+  let coveredUntilMs = startMs
+
+  for (let i = 0; i < slices.length; i++) {
+    const slice = slices[i]
+    if (!slice.date.isSame(start, 'day')) continue
+    const sliceStartMs = slice.date.valueOf()
+    if (sliceStartMs >= endMs) break
+    const next = slices[i + 1]
+    const nextMs =
+      next && next.date.isSame(start, 'day')
+        ? next.date.valueOf()
+        : sliceStartMs + step * 60_000
+    if (nextMs <= startMs) continue
+    const overlapStartMs = Math.max(sliceStartMs, startMs)
+    const overlapEndMs = Math.min(nextMs, endMs)
+    if (overlapEndMs > overlapStartMs) {
+      const sliceDurationMs = Math.max(60_000, nextMs - sliceStartMs)
+      totalHeight += sliceHeights[i] * ((overlapEndMs - overlapStartMs) / sliceDurationMs)
+      coveredUntilMs = Math.max(coveredUntilMs, overlapEndMs)
+    }
+  }
+
+  if (endMs > coveredUntilMs) {
+    totalHeight += ((endMs - coveredUntilMs) / 60_000) * pxPerMin
+  }
+
+  return Math.max(minCardHeight, Math.round(totalHeight - marginY * 2))
+}
 
 const startStretchingBreak = ({
   session,
@@ -867,7 +1021,7 @@ const startStretchingBreak = ({
 }: {
   session: SessionDatum
   event: PointerEvent
-  direction: 'left' | 'right'
+  direction: 'left' | 'right' | 'bottom'
 }) => {
   if (!isStretchEnabled()) return
   const roomId = getRoomIdsForSession(session)
@@ -878,10 +1032,11 @@ const startStretchingBreak = ({
   const group = breakGrouping.value.groupByLeadId.get(String(session.id))
   const spanRooms = group ? group.rooms : [originRoom]
   const spanSessions = group ? group.sessions : [session]
+  if (hasPendingStretchRoom(spanRooms)) return
   const firstRoom = spanRooms[0]
   const lastRoom = spanRooms[spanRooms.length - 1]
   const rtl = getIsRtl()
-  const anchorFirst = (direction === 'right') !== rtl
+  const anchorFirst = direction === 'bottom' || (direction === 'right') !== rtl
   const anchorRoomId = (anchorFirst ? firstRoom : lastRoom).id
   const initialTargetRoomId = (anchorFirst ? lastRoom : firstRoom).id
 
@@ -903,6 +1058,47 @@ const startStretchingBreak = ({
     sourceSpanKey: spanSessions.map((s) => `${s.id}:${getRoomIdsForSession(s)}`).join('|'),
   }
   stretchTargetRoomId.value = initialTargetRoomId
+  stretchTargetEnd.value = direction === 'bottom' ? moment(session.end) : null
+}
+
+const updateStretchDuration = (clientY: number) => {
+  if (!stretchingBreak.value || stretchingBreak.value.direction !== 'bottom') return
+  const s = stretchingBreak.value.session
+  if (!s.start || !s.end) return
+  const start = moment(s.start)
+  const origEnd = moment(s.end)
+
+  if (!cachedGrid) {
+    getTimeAndRoomFromPoint(0, clientY)
+  } else {
+    syncCachedGridToScroll()
+  }
+  if (!cachedGrid) return
+
+  const daySlices = cachedGrid.slices.filter((slice) => slice.time.isSame(start, 'day'))
+  if (!daySlices.length) return
+
+  const step = timeStepMinutes()
+  let rawMinutes: number
+  const matchedIdx = daySlices.findIndex((slice) => clientY >= slice.top && clientY < slice.bottom)
+  if (matchedIdx !== -1) {
+    const slice = daySlices[matchedIdx]
+    const nextSlice = daySlices[matchedIdx + 1]
+    const sliceMins = nextSlice ? Math.max(1, nextSlice.time.diff(slice.time, 'minutes')) : step
+    const frac = (clientY - slice.top) / Math.max(1, slice.bottom - slice.top)
+    rawMinutes = slice.time.diff(start, 'minutes') + frac * sliceMins
+  } else if (clientY < daySlices[0].top) {
+    rawMinutes = 0
+  } else {
+    const last = daySlices[daySlices.length - 1]
+    const pxPerMin = Math.max(1, last.bottom - last.top) / step
+    rawMinutes = last.time.diff(start, 'minutes') + step + (clientY - last.bottom) / pxPerMin
+  }
+
+  const { snapStep, minDuration, maxDuration } = getDurationStretchBounds(start, origEnd)
+  const snappedMinutes = Math.round(rawMinutes / snapStep) * snapStep
+  const clampedMinutes = Math.max(minDuration, Math.min(maxDuration, snappedMinutes))
+  stretchTargetEnd.value = start.clone().add(clampedMinutes, 'minutes')
 }
 
 const updateStretchRoom = (clientX: number, clientY: number) => {
@@ -937,22 +1133,46 @@ const stopStretching = (event?: PointerEvent) => {
     cancelStretching()
     return
   }
-  const { session, spanSessions, spanRooms } = stretchingBreak.value
-  const anchorIndex = stretchAnchorRoomIndex.value
-  const targetIndex = stretchTargetRoomIndex.value
+  const { session, spanSessions, spanRooms, direction } = stretchingBreak.value
   const conflicted = stretchConflicted.value
 
-  if (anchorIndex !== -1 && targetIndex !== -1) {
-    const newRooms = visibleRooms.value.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
-    const oldRoomIds = new Set(spanRooms.map((r) => String(r.id)))
-    const hasChanged = newRooms.length !== spanRooms.length || newRooms.some((r) => !oldRoomIds.has(String(r.id)))
-    if (hasChanged) {
-      emit('stretchBreakDrop', buildStretchDropPayload(session, spanSessions, spanRooms, anchorIndex, targetIndex, conflicted))
+  if (direction === 'bottom') {
+    if (stretchTargetEnd.value && session.start && session.end) {
+      const start = moment(session.start)
+      const prevEnd = moment(session.end)
+      const nextEnd = stretchTargetEnd.value
+      if (nextEnd.valueOf() !== prevEnd.valueOf()) {
+        emit('stretchBreakDurationDrop', {
+          session,
+          spanSessions,
+          start: start.format(),
+          end: nextEnd.format(),
+          duration: Math.max(1, nextEnd.diff(start, 'minutes')),
+          conflicted,
+        })
+      }
+    }
+  } else {
+    const anchorIndex = stretchAnchorRoomIndex.value
+    const targetIndex = stretchTargetRoomIndex.value
+
+    if (anchorIndex !== -1 && targetIndex !== -1) {
+      const newRooms = visibleRooms.value.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+      if (hasPendingStretchRoom(spanRooms) || hasPendingStretchRoom(newRooms)) {
+        emit('actionError', $t('Cannot stretch break: an operation is already pending for target room.'))
+      } else {
+        const oldRoomIds = new Set(spanRooms.map((r) => String(r.id)))
+        const hasChanged = newRooms.length !== spanRooms.length || newRooms.some((r) => !oldRoomIds.has(String(r.id)))
+        if (hasChanged) {
+          emit('stretchBreakDrop', buildStretchDropPayload(session, spanSessions, spanRooms, anchorIndex, targetIndex, conflicted))
+        }
+      }
     }
   }
 
   stretchingBreak.value = null
   stretchTargetRoomId.value = null
+  stretchTargetEnd.value = null
   cachedGrid = null
 }
 
@@ -963,6 +1183,7 @@ const cancelStretching = (event?: PointerEvent) => {
   }
   stretchingBreak.value = null
   stretchTargetRoomId.value = null
+  stretchTargetEnd.value = null
   cachedGrid = null
 }
 
@@ -981,10 +1202,54 @@ const hasValidStretchSource = (current: NonNullable<typeof stretchingBreak.value
   )
 }
 
+let pendingKeyboardFocus: {
+  direction: 'left' | 'right' | 'bottom'
+  targetRoomId: string
+  startMs: number
+  prevEl: HTMLElement | null
+} | null = null
+
+const captureKeyboardStretchFocus = (direction: 'left' | 'right' | 'bottom', targetRoomId: string, startMs: number) => {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || !active.classList.contains('break-stretch-handle')) return
+  pendingKeyboardFocus = { direction, targetRoomId, startMs, prevEl: active }
+}
+
 watch([breakGrouping, visibleRooms], () => {
   if (stretchingBreak.value && !hasValidStretchSource(stretchingBreak.value)) {
     cancelStretching()
   }
+  if (!pendingKeyboardFocus) return
+  const pending = pendingKeyboardFocus
+  void nextTick(() => {
+    const active = document.activeElement
+    const movedElsewhere =
+      active instanceof HTMLElement &&
+      active !== pending.prevEl &&
+      active !== document.body &&
+      rootEl.value?.contains(active) &&
+      !active.classList.contains('break-stretch-handle')
+    if (movedElsewhere) {
+      pendingKeyboardFocus = null
+      return
+    }
+    const targetLead = breakGrouping.value.renderedSessions.find((s) => {
+      if (s.code || !s.start || s.start.valueOf() !== pending.startMs) return false
+      const g = breakGrouping.value.groupByLeadId.get(String(s.id))
+      const firstRoom = g ? g.rooms[0] : s.room
+      return String(firstRoom?.id ?? firstRoom) === pending.targetRoomId
+    })
+    if (!targetLead || !rootEl.value) return
+    const handle = rootEl.value.querySelector(
+      `.c-linear-schedule-session[data-session-id="${String(targetLead.id)}"] .break-stretch-handle.handle-${pending.direction}`
+    )
+    if (handle instanceof HTMLElement) {
+      if (document.activeElement !== handle) handle.focus()
+      if (!String(targetLead.id).startsWith('temp-')) {
+        pendingKeyboardFocus = null
+      }
+    }
+  })
 })
 
 const stepStretchingBreak = ({
@@ -993,7 +1258,7 @@ const stepStretchingBreak = ({
   delta,
 }: {
   session: SessionDatum
-  direction: 'left' | 'right'
+  direction: 'left' | 'right' | 'bottom'
   delta: -1 | 1
 }) => {
   if (!isStretchEnabled() || !session.start || !session.end) return
@@ -1003,9 +1268,34 @@ const stepStretchingBreak = ({
   const group = breakGrouping.value.groupByLeadId.get(String(session.id))
   const spanRooms = group ? group.rooms : [originRoom]
   const spanSessions = group ? group.sessions : [session]
+  if (hasPendingStretchRoom(spanRooms)) return
   const firstIdx = visibleRooms.value.findIndex((r) => String(r.id) === String(spanRooms[0].id))
   const lastIdx = visibleRooms.value.findIndex((r) => String(r.id) === String(spanRooms[spanRooms.length - 1].id))
   if (firstIdx === -1 || lastIdx === -1) return
+
+  const spanIds = new Set(spanSessions.map((s) => String(s.id)))
+  if (direction === 'bottom') {
+    const start = moment(session.start)
+    const origEnd = moment(session.end)
+    const { snapStep, minDuration, maxDuration } = getDurationStretchBounds(start, origEnd)
+    const currentDuration = origEnd.diff(start, 'minutes')
+    const nextDuration = Math.max(minDuration, Math.min(maxDuration, currentDuration + delta * snapStep))
+    if (nextDuration === currentDuration) return
+    const nextEnd = start.clone().add(nextDuration, 'minutes')
+    const conflicted = findSpanConflicts(firstIdx, lastIdx, start.valueOf(), nextEnd.valueOf(), spanIds).length > 0
+    if (!conflicted) {
+      captureKeyboardStretchFocus('bottom', String(spanRooms[0].id), start.valueOf())
+    }
+    emit('stretchBreakDurationDrop', {
+      session,
+      spanSessions,
+      start: start.format(),
+      end: nextEnd.format(),
+      duration: nextDuration,
+      conflicted,
+    })
+    return
+  }
 
   const rtl = getIsRtl()
   const idxDelta = rtl ? -delta : delta
@@ -1019,16 +1309,18 @@ const stepStretchingBreak = ({
   }
   if (newFirst === firstIdx && newLast === lastIdx) return
 
-  const spanIds = new Set(spanSessions.map((s) => String(s.id)))
-  const conflicted = findSpanConflicts(
-    newFirst,
-    newLast,
-    moment(session.start).valueOf(),
-    moment(session.end).valueOf(),
-    spanIds,
-  ).length > 0
+  const targetSlice = visibleRooms.value.slice(newFirst, newLast + 1)
+  if (hasPendingStretchRoom(targetSlice)) {
+    emit('actionError', $t('Cannot stretch break: an operation is already pending for target room.'))
+    return
+  }
+
+  const conflicted = findSpanConflicts(newFirst, newLast, moment(session.start).valueOf(), moment(session.end).valueOf(), spanIds).length > 0
   const payload = buildStretchDropPayload(session, spanSessions, spanRooms, newFirst, newLast, conflicted)
-  if (conflicted || payload.targetRooms.length > 0 || payload.removeSessions.length > 0) {
+  if (payload.conflicted || payload.hiddenRoomGap || payload.targetRooms.length > 0 || payload.removeSessions.length > 0) {
+    if (!payload.conflicted && !payload.hiddenRoomGap) {
+      captureKeyboardStretchFocus(direction, String(visibleRooms.value[newFirst].id), moment(session.start).valueOf())
+    }
     emit('stretchBreakDrop', payload)
   }
 }
@@ -1076,6 +1368,19 @@ const stopDragging = (event: PointerEvent) => {
       
       emit('createSession', { session: newSessionData })
     } else {
+      if (activeDrag?.groupIds?.size) {
+        const draggedId = String(props.draggedSession.id)
+        const liveLeadId = breakGrouping.value.leadIdByMemberId.get(draggedId) ?? draggedId
+        const liveGroup = breakGrouping.value.groupByLeadId.get(liveLeadId)
+        const liveIds = new Set((liveGroup ? liveGroup.sessions : [props.draggedSession]).map((s) => String(s.id)))
+        const groupChanged = liveIds.size !== activeDrag.groupIds.size || Array.from(activeDrag.groupIds).some((id) => !liveIds.has(id))
+        if (groupChanged) {
+          cachedGrid = null
+          hoverSlice.value = null
+          emit('actionError', $t('Schedule changed while dragging. Please drag again.'))
+          return
+        }
+      }
       const spanCount = activeDrag?.spanCount ?? 1
       const grabOffset = activeDrag?.grabRoomOffset ?? 0
       const startRoomIdx = hoverSlice.value.roomIndex - grabOffset
@@ -1309,7 +1614,11 @@ const scheduleHoverUpdate = () => {
 }
 const onDocPointerMove = (e: PointerEvent) => {
   if (stretchingBreak.value && e.pointerId === stretchingBreak.value.pointerId) {
-    updateStretchRoom(e.clientX, e.clientY)
+    if (stretchingBreak.value.direction === 'bottom') {
+      updateStretchDuration(e.clientY)
+    } else {
+      updateStretchRoom(e.clientX, e.clientY)
+    }
     return
   }
   if (props.draggedSession && e.isPrimary) {
@@ -1399,10 +1708,17 @@ const sessionStyles = computed(() => {
   const map = new Map<number | string, Record<string, string | number>>()
   const anchorIndex = stretchAnchorRoomIndex.value
   const targetIndex = stretchTargetRoomIndex.value
-  const isStretching =
-    stretchingBreak.value &&
+  const activeStretch = stretchingBreak.value
+  const isStretchingRooms =
+    activeStretch &&
+    activeStretch.direction !== 'bottom' &&
     anchorIndex !== -1 &&
     targetIndex !== -1
+  const isStretchingDuration =
+    activeStretch &&
+    activeStretch.direction === 'bottom' &&
+    stretchTargetEnd.value !== null &&
+    Boolean(activeStretch.session.start)
   const anchorCol = anchorIndex + 2
   const targetCol = targetIndex + 2
   const stretchColStart = Math.min(anchorCol, targetCol)
@@ -1410,25 +1726,44 @@ const sessionStyles = computed(() => {
 
   for (const session of breakGrouping.value.renderedSessions) {
     const base = getSessionStyle(session)
-    if (
-      isStretching &&
-      String(session.id) === String(stretchingBreak.value?.session.id)
-    ) {
-      map.set(session.id, {
-        ...base,
-        'grid-column': `${stretchColStart} / ${stretchColEnd}`,
-        'z-index': 50,
-      })
-    } else {
-      const group = breakGrouping.value.groupByLeadId.get(String(session.id))
-      if (group && group.rooms.length > 1) {
+    const group = breakGrouping.value.groupByLeadId.get(String(session.id))
+    const colStyle = group && group.rooms.length > 1
+      ? `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`
+      : base['grid-column']
+
+    if (activeStretch && String(session.id) === String(activeStretch.session.id)) {
+      if (isStretchingRooms) {
         map.set(session.id, {
           ...base,
-          'grid-column': `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`,
+          'grid-column': `${stretchColStart} / ${stretchColEnd}`,
+          'z-index': 50,
         })
-      } else {
-        map.set(session.id, base)
+        continue
       }
+      if (isStretchingDuration && stretchTargetEnd.value && activeStretch.session.start) {
+        const heightPx = getDurationStretchHeightPx(moment(activeStretch.session.start), stretchTargetEnd.value)
+        map.set(session.id, {
+          ...base,
+          ...(colStyle ? { 'grid-column': colStyle } : {}),
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          'min-height': 0,
+          height: `${heightPx}px`,
+          'z-index': 50,
+        })
+        continue
+      }
+    }
+
+    if (group && group.rooms.length > 1) {
+      map.set(session.id, {
+        ...base,
+        'grid-column': `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`,
+      })
+    } else {
+      map.set(session.id, base)
     }
   }
   return map
@@ -1637,6 +1972,10 @@ onUnmounted(() => {
 			cursor: ew-resize
 			.c-linear-schedule-session
 				cursor: ew-resize
+		&.is-stretching-duration
+			cursor: ns-resize
+			.c-linear-schedule-session
+				cursor: ns-resize
 		&.illegal-hover
 			cursor: not-allowed
 			.c-linear-schedule-session
@@ -1703,21 +2042,102 @@ onUnmounted(() => {
 				&:hover
 					background-color: $clr-grey-200
 
-		.c-linear-schedule-session
+		> .c-linear-schedule-session
 			min-width: 0
+			min-height: 80px
+			margin: 4px 8px
 			z-index: 10
 			transition: padding 0.2s ease, font-size 0.2s ease
 			&.short-session
 				align-self: start
+				min-height: 26px
+				margin: 4px 8px
+				.time-box
+					width: auto
+					min-width: 72px
+					padding: 2px 10px
+					flex-direction: row
+					align-items: center
+					justify-content: center
+					gap: 4px
+					.start
+						flex-direction: row
+						align-items: baseline
+						justify-content: center
+						align-self: center
+						gap: 4px
+						width: auto
+						margin-bottom: 0
+						line-height: 1.2
+						.clock
+							flex-direction: row
+							align-items: baseline
+							gap: 3px
+							max-width: none
+						.time
+							font-size: 13px
+							line-height: 1.2
+						.ampm
+							font-size: 10px
+							line-height: 1.2
+							margin-top: 0
+						.duration
+							font-size: 11px
+							line-height: 1.2
+							margin-top: 0
+					> .duration
+						font-size: 11px
+						line-height: 1.2
+						margin-top: 0
+				.info
+					padding: 2px 8px
+					flex-direction: row
+					align-items: center
+					gap: 8px
+					min-height: 0
+					overflow: hidden
+					.title
+						font-size: 13px
+						line-height: 1.2
+						margin-bottom: 0
+						display: block
+						white-space: nowrap
+						overflow: hidden
+						text-overflow: ellipsis
+						flex: 0 1 auto
+					.session-type
+						margin-bottom: 0
+						flex-shrink: 0
+					.speakers
+						font-size: 12px
+						display: block
+						white-space: nowrap
+						overflow: hidden
+						text-overflow: ellipsis
+						flex: 0 1 auto
+					.bottom-info
+						flex: 0 1 auto
+						align-items: center
+				&.isbreak .info .title
+					font-size: 13px
+				.unschedule-btn
+					top: 50%
+					transform: translateY(-50%)
+				&:has(.unschedule-btn) .info
+					padding-right: 28px
+				&:hover .info .title
+					white-space: nowrap
 	&.fine-steps
 		.timeslice
-			padding: 4px 4px 0 4px
+			padding: 0 4px
 			font-size: 11px
 			line-height: 1.15
+			.timeslice-label
+				padding: 0 2px
 	.timeslice
 		color: $clr-secondary-text-light
-		padding: 8px 10px 0 10px
-		overflow: hidden
+		padding: 0 6px
+		overflow: visible
 		white-space: nowrap
 		position: sticky
 		left: 0
@@ -1729,8 +2149,19 @@ onUnmounted(() => {
 		background-color: $clr-grey-50
 		border-top: 1px solid $clr-dividers-light
 		z-index: 25
-		contain: paint
 		transition: padding 0.2s ease, font-size 0.2s ease
+		.timeslice-label
+			display: inline-block
+			position: relative
+			top: 0
+			transform: translateY(-50%)
+			background-color: $clr-grey-50
+			padding: 0 4px
+			line-height: 1.2
+		&.sub-slice
+			padding: 0
+			border-top: none
+			pointer-events: none
 		.expand
 			display: none
 		&.datebreak
@@ -1741,11 +2172,20 @@ onUnmounted(() => {
 			flex-direction: column
 			justify-content: center
 			align-items: center
+			overflow: hidden
 			line-height: 1.3
-			padding: 4px
+			padding: 4px 4px 10px 4px
+			.timeslice-label
+				position: static
+				transform: none
+				background-color: transparent
+				padding: 0
+				line-height: 1.3
 		&.expandable:hover
 			background-color: $clr-grey-200
 			cursor: pointer
+			.timeslice-label
+				background-color: $clr-grey-200
 			.expand
 				display: block
 				width: 20px
@@ -1756,37 +2196,61 @@ onUnmounted(() => {
 	// Density: compact
 	&.density-compact
 		.timeslice
-			padding: 4px 6px 0 6px
+			padding: 0 4px
 			font-size: 12px
-		.grid-viewport .grid
-			.c-linear-schedule-session, .break
-				margin: 4px 3px
-				min-height: 48px
-				font-size: 12px
-		.c-linear-schedule-session
+			&.sub-slice
+				padding: 0
+			&.datebreak
+				padding: 4px 4px 8px 4px
+		.grid > .c-linear-schedule-session
+			margin: 3px 3px
 			min-height: 48px
 			font-size: 12px
-			.time-box
-				width: 50px
-				padding: 4px 4px 2px 4px
-				.start
-					font-size: 13px
-					margin-bottom: 4px
-					.duration
-						font-size: 11px
-			.info
-				padding: 4px 6px
-				.title
-					font-size: 13px
-					margin-bottom: 2px
-				.session-type
-					font-size: 10px
-					margin-bottom: 2px
-				.speakers
-					font-size: 11px
-				.bottom-info
-					.track
+			&.short-session
+				min-height: 20px
+				margin: 3px 3px
+				.time-box
+					width: auto
+					min-width: 56px
+					padding: 1px 6px
+					.start
+						.time
+							font-size: 12px
+						.ampm
+							font-size: 9px
+						.duration
+							font-size: 10px
+					> .duration
 						font-size: 10px
+				.info
+					padding: 1px 6px
+				.info .title,
+				&.isbreak .info .title
+					font-size: 12px
+				.break-stretch-handle:not(.handle-bottom) .break-stretch-indicator
+					height: 10px
+			&:not(.short-session)
+				.time-box
+					width: 50px
+					padding: 4px 4px 2px 4px
+					.start
+						font-size: 13px
+						margin-bottom: 4px
+						.duration
+							font-size: 11px
+				.info
+					padding: 4px 6px
+					.title
+						font-size: 13px
+						margin-bottom: 2px
+					.session-type
+						font-size: 10px
+						margin-bottom: 2px
+					.speakers
+						font-size: 11px
+					.bottom-info
+						.track
+							font-size: 10px
 		.grid > .room
 			font-size: 14px
 			padding: 4px
@@ -1794,37 +2258,59 @@ onUnmounted(() => {
 	// Density: comfortable
 	&.density-comfortable
 		.timeslice
-			padding: 12px 14px 0 14px
+			padding: 0 8px
 			font-size: 15px
-		.grid-viewport .grid
-			.c-linear-schedule-session, .break
-				margin: 12px 9px
-				min-height: 120px
-				font-size: 15px
-		.c-linear-schedule-session
-			min-height: 120px
+			&.sub-slice
+				padding: 0
+			&.datebreak
+				padding: 6px 6px 12px 6px
+		.grid > .c-linear-schedule-session
+			margin: 6px 9px
+			min-height: 110px
 			font-size: 15px
-			.time-box
-				width: 72px
-				padding: 14px 10px 8px 10px
-				.start
-					font-size: 18px
-					margin-bottom: 10px
-					.duration
+			&.short-session
+				min-height: 30px
+				margin: 6px 9px
+				.time-box
+					width: auto
+					min-width: 78px
+					padding: 2px 10px
+					.start
+						.time
+							font-size: 14px
+						.ampm
+							font-size: 11px
+						.duration
+							font-size: 12px
+					> .duration
+						font-size: 12px
+				.info
+					padding: 2px 10px
+				.info .title,
+				&.isbreak .info .title
+					font-size: 15px
+			&:not(.short-session)
+				.time-box
+					width: 72px
+					padding: 14px 10px 8px 10px
+					.start
+						font-size: 18px
+						margin-bottom: 10px
+						.duration
+							font-size: 14px
+				.info
+					padding: 12px
+					.title
+						font-size: 18px
+						margin-bottom: 4px
+					.session-type
+						font-size: 12px
+						margin-bottom: 4px
+					.speakers
 						font-size: 14px
-			.info
-				padding: 12px
-				.title
-					font-size: 18px
-					margin-bottom: 4px
-				.session-type
-					font-size: 12px
-					margin-bottom: 4px
-				.speakers
-					font-size: 14px
-				.bottom-info
-					.track
-						font-size: 13px
+					.bottom-info
+						.track
+							font-size: 13px
 		.grid > .room
 			font-size: 20px
 			padding: 12px
@@ -1939,6 +2425,9 @@ html.rtl
 			left: auto
 			border-left: 1px solid $clr-dividers-light
 			border-right: none
+		.grid > .c-linear-schedule-session.short-session:has(.unschedule-btn) .info
+			padding-right: 8px
+			padding-left: 28px
 	#hidden-rooms
 		left: 16px
 		right: auto

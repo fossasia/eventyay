@@ -174,6 +174,7 @@
 					:allowOverlap="caps.allowOverlap",
 					:canEdit="caps.canEdit",
 					:canStretch="canStretchBreaks",
+					:pendingRoomIds="pendingStretchRoomIds",
 					@changeDay="changeDay",
 					@startDragging="caps.canDrag ? startDragging($event) : null",
 					@rescheduleSession="caps.canDrag ? rescheduleSession($event) : null",
@@ -182,6 +183,8 @@
 					@deleteSession="caps.canDelete ? deleteSessionDirect($event) : null",
 					@assignMembers="caps.canAssignMembers ? openAssignModal($event) : null",
 					@stretchBreakDrop="caps.canEdit ? onStretchBreakDrop($event) : null",
+					@stretchBreakDurationDrop="caps.canEdit ? onStretchBreakDurationDrop($event) : null",
+					@actionError="showScheduleActionError($event)",
 					@unscheduleSession="caps.canDrag ? unscheduleSession($event) : null")
 			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel", @pointerdown.stop="", @pointerup.stop="")
 				form#session-editor(@click.stop="", @pointerdown.stop="", @pointerup.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
@@ -470,8 +473,17 @@ let breakDeleteIds: (number | string)[] = []
 const pendingBreakCreations = new Map<string, { dismissed: boolean }>()
 const pendingBreakDeletions = new Set<string>()
 const deletedBreakIds = new Set<string>()
-const pendingStretchRooms = new Map<string, symbol>()
+const pendingStretchRooms = reactive(new Map<string, symbol>())
+const pendingStretchRoomIds = computed<string[]>(() => Array.from(pendingStretchRooms.keys()))
+const talkSaveGeneration = new Map<string, number>()
 let tempBreakCounter = 0
+
+function nextTalkSaveGeneration(id: number | string): number {
+  const key = String(id)
+  const next = (talkSaveGeneration.get(key) ?? 0) + 1
+  talkSaveGeneration.set(key, next)
+  return next
+}
 
 function getRoomId(room: Room | number | string | null | undefined): string | null {
   if (room == null) return null
@@ -567,10 +579,37 @@ async function deleteBreakSlotsByIds(ids: (number | string)[]): Promise<{
   return { failedIds, failedRooms }
 }
 
+let breakConfirmInitialMulti = false
+
+function updateBreakConfirmLead(ids: (number | string)[]) {
+  const idSet = new Set(ids.map((id) => String(id)))
+  const roomNames = Array.from(
+    new Set(
+      (schedule.value?.talks ?? [])
+        .filter((s) => idSet.has(String(s.id)))
+        .map((s) => (s.room != null ? getLocalizedString(roomsLookup.value[lookupKey(s.room)]?.name) : ''))
+        .filter(Boolean)
+    )
+  )
+  if (roomNames.length > 1) {
+    breakConfirmLead.value = $t('Are you sure you want to delete this break across {{count}} rooms ({{rooms}})?', {
+      count: roomNames.length,
+      rooms: roomNames.join(', '),
+    })
+  } else if (breakConfirmInitialMulti && roomNames.length === 1) {
+    breakConfirmLead.value = $t('Are you sure you want to delete this break in {{room}}?', {
+      room: roomNames[0],
+    })
+  } else {
+    breakConfirmLead.value = $t('Are you sure you want to delete this break?')
+  }
+}
+
 function showBreakConfirmDialog(ids: number | string | (number | string)[]): Promise<boolean> {
-  breakDeleteIds = Array.isArray(ids) ? [...ids] : [ids]
+  breakDeleteIds = Array.from(new Set((Array.isArray(ids) ? ids : [ids]).map((id) => id)))
+  breakConfirmInitialMulti = breakDeleteIds.length > 1
   breakConfirmTitle.value = $t('Delete break')
-  breakConfirmLead.value = $t('Are you sure you want to delete this break?')
+  updateBreakConfirmLead(breakDeleteIds)
   breakConfirmError.value = ''
   breakConfirmBusy.value = false
   return new Promise((resolve) => {
@@ -588,6 +627,7 @@ async function confirmBreakDelete() {
     const { failedIds } = await deleteBreakSlotsByIds(breakDeleteIds)
     if (failedIds.length > 0) {
       breakDeleteIds = failedIds
+      updateBreakConfirmLead(failedIds)
       breakConfirmError.value = $t('Failed to delete break. Please try again.')
       return
     }
@@ -601,6 +641,7 @@ async function confirmBreakDelete() {
 }
 
 function cancelBreakDelete() {
+  if (breakConfirmBusy.value) return
   breakConfirmDialogEl.value?.close()
   breakConfirmResolve?.(false)
   breakConfirmResolve = null
@@ -1203,13 +1244,16 @@ watch(currentDay, (newDay) => {
   })
 })
 
-async function saveTalk(session: Talk): Promise<void> {
+async function saveTalk(session: Talk, expectedGen?: number): Promise<void> {
+  const idKey = String(session.id)
+  const gen = expectedGen ?? nextTalkSaveGeneration(idKey)
   const response: any = await api.saveTalk(session as any)
+  if (talkSaveGeneration.get(idKey) !== gen) return
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
       writeWarning(session.code, response.warnings)
     }
-    const talk = schedule.value.talks.find((s) => String(s.id) === String(session.id))
+    const talk = schedule.value.talks.find((s) => String(s.id) === idKey)
     if (talk) {
       Object.assign(talk, {
         start: response.start,
@@ -1220,6 +1264,47 @@ async function saveTalk(session: Talk): Promise<void> {
       schedule.value.talks = [...schedule.value.talks]
     }
   }
+}
+
+async function rollbackGroupedSaves(
+  results: PromiseSettledResult<unknown>[],
+  entries: {
+    talk: Talk
+    gen: number
+    prev: Partial<Talk>
+    context: string
+  }[],
+): Promise<boolean> {
+  const rejections = results
+    .map((result, idx) => (result.status === 'rejected' ? { entry: entries[idx], reason: result.reason } : null))
+    .filter((item): item is { entry: (typeof entries)[number]; reason: unknown } => item !== null)
+  if (!rejections.length) return false
+
+  for (const { entry, reason } of rejections) {
+    console.error(`Failed to ${entry.context}`, { sessionId: entry.talk.id, error: reason })
+  }
+
+  const serverRollbacks: Promise<void>[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const { talk, gen, prev } = entries[i]
+    if (talkSaveGeneration.get(String(talk.id)) !== gen) continue
+    Object.assign(talk, prev)
+    if (results[i].status === 'fulfilled') {
+      serverRollbacks.push(saveTalk({ ...talk }, nextTalkSaveGeneration(talk.id)))
+    }
+  }
+  if (schedule.value) {
+    schedule.value.talks = [...schedule.value.talks]
+  }
+  if (serverRollbacks.length) {
+    const rollbackResults = await Promise.allSettled(serverRollbacks)
+    rollbackResults.forEach((res) => {
+      if (res.status === 'rejected') {
+        console.error('Failed to roll back grouped save', res.reason)
+      }
+    })
+  }
+  return true
 }
 
 interface RescheduleEvent {
@@ -1252,9 +1337,9 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
 
   const moves: {
     talk: Talk
-    prevStart: string | null | undefined
-    prevEnd: string | null | undefined
-    prevRoom: string | number | undefined
+    gen: number
+    prev: Partial<Talk>
+    context: string
   }[] = []
 
   for (let i = 0; i < groupMembers.length; i++) {
@@ -1265,9 +1350,13 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
     if (!movedSession) continue
     moves.push({
       talk: movedSession,
-      prevStart: movedSession.start,
-      prevEnd: movedSession.end,
-      prevRoom: movedSession.room,
+      gen: nextTalkSaveGeneration(movedSession.id),
+      prev: {
+        start: movedSession.start,
+        end: movedSession.end,
+        room: movedSession.room,
+      },
+      context: 'reschedule session',
     })
     movedSession.start = e.start as string
     movedSession.end = e.end as string
@@ -1275,20 +1364,11 @@ async function rescheduleSession(e: RescheduleEvent): Promise<void> {
   }
   if (!moves.length) return
 
-  const results = await Promise.allSettled(moves.map((m) => saveTalk(m.talk)))
-  let hadFailure = false
-  results.forEach((result, idx) => {
-    if (result.status === 'rejected') {
-      hadFailure = true
-      const m = moves[idx]
-      m.talk.start = m.prevStart
-      m.talk.end = m.prevEnd
-      m.talk.room = m.prevRoom
-    }
-  })
+  const results = await Promise.allSettled(moves.map((m) => saveTalk(m.talk, m.gen)))
+  const hadFailure = await rollbackGroupedSaves(results, moves)
   if (hadFailure) {
-    schedule.value.talks = [...schedule.value.talks]
     showScheduleActionError($t('Failed to reschedule session. Please try again.'))
+    return
   }
   const primary = moves[0].talk
   if (primary.code) {
@@ -1403,16 +1483,18 @@ async function createSession(e: CreateSessionEvent): Promise<CreateSessionResult
     }
     delete realSession.uncreated
     if (schedule.value) {
+      const realIdStr = String(realSession.id)
       const idx = schedule.value.talks.findIndex((s) => String(s.id) === tempId)
-      if (idx !== -1) {
-        schedule.value.talks[idx] = realSession
-        schedule.value.talks = [...schedule.value.talks]
+      const talks = schedule.value.talks.filter(
+        (s, i) => (i === idx && idx !== -1) || (String(s.id) !== tempId && String(s.id) !== realIdStr)
+      )
+      const tempPos = talks.findIndex((s) => String(s.id) === tempId)
+      if (tempPos !== -1) {
+        talks[tempPos] = realSession
       } else {
-        const exists = schedule.value.talks.some((s) => String(s.id) === String(realSession.id))
-        if (!exists) {
-          schedule.value.talks = [...schedule.value.talks, realSession]
-        }
+        talks.push(realSession)
       }
+      schedule.value.talks = talks
     }
     if (e.session.code) {
       fetchAdditionalScheduleData().catch((error) => {
@@ -1528,57 +1610,64 @@ async function editorSave(): Promise<void> {
     ? activeEditor.groupSessions
     : [activeEditor]
 
+  const entries = targets.map((target) => {
+    const scheduleTalk = schedule.value?.talks.find((s) => String(s.id) === String(target.id))
+    const talk: Talk = {
+      id: target.id,
+      code: target.code ?? activeEditor.code ?? '',
+      title: normalizedTitle,
+      duration: activeEditor.duration ?? 0,
+      start: startIso,
+      end: endIso,
+      room: typeof target.room === 'object' && target.room !== null ? (target.room as { id: string | number }).id : target.room,
+      speakers: activeEditor.speakers?.map((s) => (typeof s === 'string' ? s : s.name)) || [],
+      track: activeEditor.track?.id,
+      abstract: activeEditor.abstract,
+      state: activeEditor.state,
+    }
+    if (caps.canEditRoles) {
+      talk.roles = activeEditor.roles?.filter((r) => r.id !== undefined)
+    }
+    const base = scheduleTalk ?? ({ ...talk } as Talk)
+    return {
+      payload: talk,
+      talk: base,
+      gen: nextTalkSaveGeneration(target.id),
+      prev: {
+        start: base.start,
+        end: base.end,
+        duration: base.duration,
+        title: base.title,
+        roles: base.roles ? base.roles.map((r) => ({ ...r })) : base.roles,
+      },
+      context: 'save session',
+    }
+  })
+
   try {
     const results = await Promise.allSettled(
-      targets.map(async (target) => {
-        const talk: Talk = {
-          id: target.id,
-          code: target.code ?? activeEditor.code ?? '',
-          title: normalizedTitle,
-          duration: activeEditor.duration ?? 0,
-          start: startIso,
-          end: endIso,
-          room: typeof target.room === 'object' && target.room !== null ? (target.room as { id: string | number }).id : target.room,
-          speakers: activeEditor.speakers?.map((s) => (typeof s === 'string' ? s : s.name)) || [],
-          track: activeEditor.track?.id,
-          abstract: activeEditor.abstract,
-          state: activeEditor.state,
-        }
-        if (caps.canEditRoles) {
-          talk.roles = activeEditor.roles?.filter((r) => r.id !== undefined)
-        }
-        await saveTalk(talk)
-        return target
-      })
+      entries.map((entry) => saveTalk(entry.payload, entry.gen))
     )
 
-    const failedTargets: SessionData[] = []
-    results.forEach((result, idx) => {
-      if (result.status === 'fulfilled') {
-        const savedTarget = result.value
-        const sessionInSchedule = schedule.value?.talks.find((s) => String(s.id) === String(savedTarget.id))
+    const hadFailure = await rollbackGroupedSaves(results, entries)
+    if (hadFailure) {
+      editorSessionError.value = $t('Failed to save. Please try again.')
+      return
+    }
+
+    if (schedule.value) {
+      for (const entry of entries) {
+        const sessionInSchedule = schedule.value.talks.find((s) => String(s.id) === String(entry.talk.id))
         if (sessionInSchedule) {
+          sessionInSchedule.start = startIso
           sessionInSchedule.end = endIso
+          sessionInSchedule.duration = activeEditor.duration ?? 0
           if (!('submission' in sessionInSchedule)) {
             sessionInSchedule.title = normalizedTitle as Record<string, string>
           }
         }
-      } else {
-        failedTargets.push(targets[idx])
       }
-    })
-    if (schedule.value && results.some((r) => r.status === 'fulfilled')) {
       schedule.value.talks = [...schedule.value.talks]
-    }
-
-    if (failedTargets.length > 0) {
-      if (activeEditor.groupSessions) {
-        activeEditor.groupSessions = failedTargets
-        activeEditor.id = failedTargets[0].id
-        activeEditor.room = failedTargets[0].room
-      }
-      editorSessionError.value = $t('Failed to save. Please try again.')
-      return
     }
 
     editorSession.value = null
@@ -1634,6 +1723,17 @@ async function editorDelete(): Promise<void> {
     if (deleted) {
       editorSession.value = null
       lastModalClosedAt = Date.now()
+    } else if (editorSession.value.groupSessions?.length) {
+      const survivingIds = new Set((schedule.value?.talks ?? []).map((t) => String(t.id)))
+      const surviving = editorSession.value.groupSessions.filter((s) => survivingIds.has(String(s.id)))
+      if (surviving.length === 0) {
+        editorSession.value = null
+        lastModalClosedAt = Date.now()
+      } else if (surviving.length < editorSession.value.groupSessions.length) {
+        editorSession.value.groupSessions = surviving
+        editorSession.value.id = surviving[0].id
+        editorSession.value.room = surviving[0].room
+      }
     }
   } finally {
     editorDeleteWaiting.value = false
@@ -1645,7 +1745,12 @@ async function onStretchBreakDrop(payload: {
   targetRooms: Room[]
   removeSessions?: SessionData[]
   conflicted: boolean
+  hiddenRoomGap?: boolean
 }): Promise<void> {
+  if (payload.hiddenRoomGap) {
+    showScheduleActionError($t('Cannot stretch break across hidden rooms.'))
+    return
+  }
   if (payload.conflicted) {
     showScheduleActionError($t('Cannot stretch break: conflicting session exists in target room.'))
     return
@@ -1674,6 +1779,7 @@ async function onStretchBreakDrop(payload: {
     ? new Set([String(payload.session.id)])
     : undefined
   const failedAddRooms: string[] = []
+  const createdIds: (number | string)[] = []
   let failedRemoveRooms: string[] = []
   let hadConflict = false
   try {
@@ -1697,12 +1803,18 @@ async function onStretchBreakDrop(payload: {
             hadConflict = true
           } else if (!result.success && !result.dismissed) {
             failedAddRooms.push(getLocalizedString(room.name) || String(room.name))
+          } else if (result.success && result.session?.id != null) {
+            createdIds.push(result.session.id)
           }
         })
       )
     }
 
-    if (toRemove.length) {
+    if (hadConflict || failedAddRooms.length > 0) {
+      if (createdIds.length) {
+        await deleteBreakSlotsByIds(createdIds)
+      }
+    } else if (toRemove.length) {
       const { failedRooms } = await deleteBreakSlotsByIds(toRemove.map((s) => s.id))
       failedRemoveRooms = failedRooms
     }
@@ -1724,6 +1836,100 @@ async function onStretchBreakDrop(payload: {
     )
   } else if (failedRemoveRooms.length > 0) {
     showScheduleActionError($t('Failed to delete break. Please try again.'))
+  }
+}
+
+async function onStretchBreakDurationDrop(payload: {
+  session: SessionData
+  spanSessions: SessionData[]
+  start: string
+  end: string
+  duration: number
+  conflicted: boolean
+}): Promise<void> {
+  if (payload.conflicted) {
+    showScheduleActionError($t('Cannot stretch break: conflicting session exists in target room.'))
+    return
+  }
+  if (!schedule.value) return
+  const members = payload.spanSessions?.length ? payload.spanSessions : [payload.session]
+  if (members.some((m) => String(m.id).startsWith('temp-'))) {
+    showScheduleActionError($t('Cannot stretch break: an operation is already pending for target room.'))
+    return
+  }
+
+  const uniqueRoomIds = Array.from(
+    new Set(members.map((m) => getRoomId(m.room)).filter((id): id is string => id !== null))
+  )
+  if (uniqueRoomIds.some((roomId) => pendingStretchRooms.has(roomId))) {
+    showScheduleActionError($t('Cannot stretch break: an operation is already pending for target room.'))
+    return
+  }
+
+  const excludeIds = new Set(members.map((m) => String(m.id)))
+  if (uniqueRoomIds.some((roomId) => hasRoomOverlap(roomId, payload.start, payload.end, excludeIds))) {
+    showScheduleActionError($t('Cannot stretch break: conflicting session exists in target room.'))
+    return
+  }
+
+  const stretchToken = Symbol('stretch-duration')
+  for (const roomId of uniqueRoomIds) {
+    pendingStretchRooms.set(roomId, stretchToken)
+  }
+
+  const updates: {
+    talk: Talk
+    gen: number
+    prev: Partial<Talk>
+    context: string
+  }[] = []
+  for (const member of members) {
+    const talk = schedule.value.talks.find(
+      (s) => String(s.id) === String(member.id) || (Number(s.id) && Number(s.id) === Number(member.id))
+    )
+    if (!talk) continue
+    updates.push({
+      talk,
+      gen: nextTalkSaveGeneration(talk.id),
+      prev: {
+        start: talk.start,
+        end: talk.end,
+        duration: talk.duration,
+      },
+      context: 'resize break duration',
+    })
+    talk.start = payload.start
+    talk.end = payload.end
+    talk.duration = payload.duration
+  }
+  if (!updates.length) {
+    for (const roomId of uniqueRoomIds) {
+      if (pendingStretchRooms.get(roomId) === stretchToken) {
+        pendingStretchRooms.delete(roomId)
+      }
+    }
+    return
+  }
+  schedule.value.talks = [...schedule.value.talks]
+
+  try {
+    const results = await Promise.allSettled(
+      updates.map(({ talk, gen }) =>
+        saveTalk({
+          ...talk,
+          duration: payload.duration,
+        }, gen)
+      )
+    )
+    if (await rollbackGroupedSaves(results, updates)) {
+      showScheduleActionError($t('Failed to save. Please try again.'))
+    }
+  } finally {
+    for (const roomId of uniqueRoomIds) {
+      if (pendingStretchRooms.get(roomId) === stretchToken) {
+        pendingStretchRooms.delete(roomId)
+      }
+    }
   }
 }
 

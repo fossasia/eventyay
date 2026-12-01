@@ -1,5 +1,5 @@
 <template lang="pug">
-.c-linear-schedule-session(:style="style", @pointerdown.stop="onPointerDown", :class="classes")
+.c-linear-schedule-session(:style="style", :data-session-id="session.id", @pointerdown.stop="onPointerDown", :class="classes")
 	.time-box
 		.start(:class="{'has-ampm': startTime?.ampm}", v-if="startTime")
 			.clock
@@ -47,6 +47,16 @@
 			svg.break-corner-arc(v-for="corner in STRETCH_CORNERS", :key="corner", :class="corner", viewBox="0 0 12 12", width="12", height="12", aria-hidden="true")
 				path.arc-outline(:d="CORNER_ARC_PATH")
 				path.arc-fill(:d="CORNER_ARC_PATH")
+			span.break-stretch-indicator(aria-hidden="true")
+		button.break-stretch-handle.handle-bottom(
+			type="button",
+			@pointerdown.stop="onStretchStart('bottom', $event)",
+			@click.stop,
+			@keydown.up.prevent.stop="onStretchKey('bottom', -1)",
+			@keydown.down.prevent.stop="onStretchKey('bottom', 1)",
+			:aria-label="$t('Drag bottom edge to adjust break duration')",
+			:title="$t('Drag to resize break duration')"
+		)
 			span.break-stretch-indicator(aria-hidden="true")
 </template>
 
@@ -100,16 +110,18 @@ const props = defineProps<{
   isDragged?: boolean
   isDragClone?: boolean
   overrideStart?: Moment | null
+  overrideEnd?: Moment | null
   allowUnschedule?: boolean
   canEdit?: boolean
   canStretch?: boolean
   isStretching?: boolean
+  isStretchingDuration?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'startDragging', payload: { session: Session; event: PointerEvent }): void
-  (e: 'stretchBreak', payload: { session: Session; event: PointerEvent; direction: 'left' | 'right' }): void
-  (e: 'stretchBreakStep', payload: { session: Session; direction: 'left' | 'right'; delta: -1 | 1 }): void
+  (e: 'stretchBreak', payload: { session: Session; event: PointerEvent; direction: 'left' | 'right' | 'bottom' }): void
+  (e: 'stretchBreakStep', payload: { session: Session; direction: 'left' | 'right' | 'bottom'; delta: -1 | 1 }): void
   (e: 'editSession', payload: Session): void
   (e: 'deleteSession', payload: Session): void
   (e: 'unscheduleSession', payload: Session): void
@@ -170,6 +182,7 @@ const classes = computed(() => {
   if (props.isDragged) cls.push('dragging')
   if (props.isDragClone) cls.push('clone')
   if (props.isStretching) cls.push('is-stretching')
+  if (props.isStretchingDuration) cls.push('is-stretching-duration')
   if (isShortSession.value) cls.push('short-session')
 
   return cls
@@ -195,8 +208,9 @@ const startTime = computed<{ time: string; ampm?: string } | undefined>(() => {
 })
 
 const durationMinutes = computed<number>(() => {
-  if (!props.session.start || !props.session.end) return props.session.duration
-  return moment(props.session.end).diff(props.session.start, 'minutes')
+  const endTime = props.overrideEnd || props.session.end
+  if (!props.session.start || !endTime) return props.session.duration
+  return moment(endTime).diff(props.session.start, 'minutes')
 })
 
 const isShortSession = computed<boolean>(() => {
@@ -238,12 +252,12 @@ function onUnschedule(): void {
   emit('unscheduleSession', props.session)
 }
 
-function onStretchStart(direction: 'left' | 'right', event: PointerEvent): void {
+function onStretchStart(direction: 'left' | 'right' | 'bottom', event: PointerEvent): void {
   if (!event.isPrimary || event.button !== 0) return
   emit('stretchBreak', { session: props.session, event, direction })
 }
 
-function onStretchKey(direction: 'left' | 'right', delta: -1 | 1): void {
+function onStretchKey(direction: 'left' | 'right' | 'bottom', delta: -1 | 1): void {
   emit('stretchBreakStep', { session: props.session, direction, delta })
 }
 </script>
@@ -386,6 +400,27 @@ stretchHandleActive(borderAlpha)
 				bottom: 0
 				right: 0
 				transform: scale(-1)
+		&.handle-bottom
+			top: auto
+			bottom: -2px
+			left: 12px
+			right: 12px
+			width: auto
+			height: 14px
+			cursor: ns-resize
+			&::before
+				cursor: ns-resize
+			.break-stretch-indicator
+				top: auto
+				bottom: 0.25px
+				left: 50%
+				width: 14px
+				height: 3.5px
+				transform: translateX(-50%) scaleX(0.85)
+			&:hover,
+			&:focus-visible
+				.break-stretch-indicator
+					transform: translateX(-50%) scaleX(1.08)
 		&:hover,
 		&:focus-visible
 			stretchHandleActive(0.34)
@@ -408,9 +443,13 @@ stretchHandleActive(borderAlpha)
 				opacity: 1
 				.break-stretch-indicator
 					transform: translateY(-50%) scaleY(1)
+				&.handle-bottom .break-stretch-indicator
+					transform: translateX(-50%) scaleX(1)
 		&.is-stretching
 			z-index: 50
 			cursor: ew-resize
+			&.is-stretching-duration
+				cursor: ns-resize
 			.break-stretch-handle
 				stretchHandleActive(0.38)
 		.time-box
@@ -645,6 +684,11 @@ stretchHandleActive(borderAlpha)
 		.info
 			overflow: hidden
 			min-height: 0
+		.break-stretch-handle
+			.break-corner-arc
+				display: none
+			&:not(.handle-bottom) .break-stretch-indicator
+				height: 12px
 	@media (hover: hover) and (pointer: fine)
 		&:hover:not(.dragging, .clone)
 			overflow: visible
