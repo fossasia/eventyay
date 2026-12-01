@@ -2,6 +2,7 @@
 {% load i18n %}
 {% load bootstrap3 %}
 {% load rich_text %}
+{% load auth_login_tags %}
 
 {% block title %}{% trans "Social login settings" %}{% endblock %}
 {% block content %}
@@ -13,6 +14,9 @@
             {% include "pretixcontrol/event/component_link.html" %}
         </div>
     </nav>
+    {% if invalid_login_providers %}
+        <p class="alert alert-danger">{% trans "The saved social login settings are invalid. Ask the instance operator to repair them before saving." %}</p>
+    {% else %}
     <form action="" method="post" class="form-horizontal form-plugins">
         {% csrf_token %}
         {% if "success" in request.GET %}
@@ -28,7 +32,7 @@
                         {% for provider, settings in login_providers.items %}
                             <tr class="{% if settings.state %}success{% else %}default{% endif %}">
                                 <td>
-                                    {% with provider|capfirst as provider_capitalized %}
+                                    {% with provider|provider_label:"" as provider_capitalized %}
                                         <strong>{% trans provider_capitalized %}</strong>
                                         <p>{% blocktrans %}Login with {{ provider_capitalized }}{% endblocktrans %}</p>
                                     {% endwith %}
@@ -59,9 +63,25 @@
                                     {% endif %}
                                 </td>
                             </tr>
-                            {% if settings.state %}
+                            {% if settings.state or provider == 'openid_connect' %}
                             <tr>
                                 <td colspan="3">
+                                    {% if provider == 'openid_connect' %}
+                                        <div class="form-group">
+                                            <label for="oidc-issuer" class="col-sm-3 control-label">{% trans "Issuer URL" %}</label>
+                                            <div class="col-sm-9">
+                                                <input id="oidc-issuer" type="url" class="form-control" name="openid_connect_issuer" value="{{ settings.issuer }}" {% if settings.state %}disabled{% endif %}>
+                                                {% if oidc_callback %}<p>{% trans "Callback URL" %} <code>{{ oidc_callback }}</code></p>{% endif %}
+                                                <p class="help-block">{% trans "Disable OpenID Connect before changing its issuer or client ID. Changing either switches which accounts are linked. The previous links are kept." %}</p>
+                                            </div>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="oidc-label" class="col-sm-3 control-label">{% trans "Login button label" %}</label>
+                                            <div class="col-sm-9">
+                                                <input id="oidc-label" class="form-control" name="openid_connect_display_name" value="{{ settings.display_name }}" placeholder="OpenID Connect">
+                                            </div>
+                                        </div>
+                                    {% endif %}
                                     <div class="form-group">
                                         <label class="col-sm-3 control-label">
                                             {% if provider == "mediawiki" %}
@@ -71,7 +91,7 @@
                                             {% endif %}
                                         </label>
                                         <div class="col-sm-9">
-                                            <input type="text" class="form-control" name="{{ provider }}_client_id" value="{{ settings.client_id }}">
+                                            <input type="text" class="form-control" name="{{ provider }}_client_id" value="{{ settings.client_id }}" {% if provider == 'openid_connect' and settings.state %}disabled{% endif %}>
                                         </div>
                                     </div>
                                     <div class="form-group">
@@ -83,7 +103,12 @@
                                             {% endif %}
                                         </label>
                                         <div class="col-sm-9">
-                                            <input type="password" class="form-control" name="{{ provider }}_secret" value="{{ settings.secret }}">
+                                            {% if provider == 'openid_connect' %}
+                                                <input type="password" class="form-control" name="openid_connect_secret" autocomplete="new-password">
+                                                <p class="help-block">{% trans "Leave blank to keep the saved secret for the same issuer and client ID." %}</p>
+                                            {% else %}
+                                                <input type="password" class="form-control" name="{{ provider }}_secret" value="{{ settings.secret }}">
+                                            {% endif %}
                                         </div>
                                     </div>
                                 </td>
@@ -113,4 +138,5 @@
             </button>
         </div>
     </form>
+    {% endif %}
 {% endblock %}

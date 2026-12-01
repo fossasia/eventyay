@@ -6,6 +6,7 @@ import requests
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from allauth.socialaccount.models import SocialApp
 from django.conf import settings
 from django.contrib import messages
 from django.http import HttpRequest, HttpResponseRedirect
@@ -17,24 +18,19 @@ from eventyay.base.models import User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
 from eventyay.base.settings import GlobalSettingsObject
 
+from .oidc import ManagedOIDCProvider, OIDCRequestsSession, get_oidc_provider, oidc_error
+from .schemas.login_providers import read_login_providers
+
+
 logger = logging.getLogger(__name__)
 
 
 def require_provider_enabled(request, provider):
-    gs = GlobalSettingsObject()
-    login_providers = gs.settings.get('login_providers', as_type=dict) or {}
-    cfg = login_providers.get(provider)
-    if (
-        not isinstance(cfg, dict)
-        or not cfg.get('state')
-        or not cfg.get('client_id')
-        or not cfg.get('secret')
-    ):
+    cfg = read_login_providers(GlobalSettingsObject()).get(provider)
+    if not isinstance(cfg, dict) or not cfg.get('state') or not cfg.get('client_id') or not cfg.get('secret'):
         logger.warning('Social login attempt for unavailable provider: %s', provider)
         messages.error(request, _('This login method is not available.'))
-        raise ImmediateHttpResponse(
-            HttpResponseRedirect(reverse('auth.login'))
-        )
+        raise ImmediateHttpResponse(HttpResponseRedirect(reverse('auth.login')))
 
 
 def require_not_spam(request, user):
@@ -77,6 +73,20 @@ def lookup_by_wikimedia_username(sociallogin) -> User | None:
 
 
 class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
+    def get_provider(self, request, provider, client_id=None):
+        if provider == 'openid_connect' or provider.startswith('oidc-'):
+            match = request.resolver_match if request else None
+            # Managed OIDC supports Eventyay login. Allauth's logout endpoints
+            # use a separate adapter without the managed discovery checks.
+            if match and match.url_name in ('openid_connect_logout', 'openid_connect_backchannel_logout'):
+                raise SocialApp.DoesNotExist
+            return get_oidc_provider(request, provider, client_id)
+        instance = super().get_provider(request, provider, client_id)
+        # A different OIDC app is not an Eventyay-configured authentication method.
+        if instance.id == 'openid_connect':
+            raise SocialApp.DoesNotExist
+        return instance
+
     # https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
     def get_requests_session(self):
         dj_request = cast(HttpRequest, self.request)
@@ -87,12 +97,19 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
             contact = 'webmaster@eventyay.com'
         user_agent = f'eventyay/1.0 ({site_url}; {contact})'
 
-        session = requests.Session()
+        url_name = getattr(getattr(dj_request, 'resolver_match', None), 'url_name', None)
+        session = (
+            OIDCRequestsSession()
+            if url_name in ('openid_connect_login', 'openid_connect_callback')
+            else requests.Session()
+        )
         session.headers.update({'User-Agent': user_agent})
         session.request = functools.partial(session.request, timeout=app_settings.REQUESTS_TIMEOUT)
         return session
 
     def on_authentication_error(self, request, provider, error=None, exception=None, extra_context=None):
+        if isinstance(provider, ManagedOIDCProvider):
+            raise ImmediateHttpResponse(oidc_error(request, exception))
         log_event(
             'core',
             'auth.login',
@@ -110,7 +127,8 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def pre_social_login(self, request, sociallogin):
         super().pre_social_login(request, sociallogin)
-        require_provider_enabled(request, sociallogin.account.provider)
+        if not isinstance(getattr(sociallogin, 'provider', None), ManagedOIDCProvider):
+            require_provider_enabled(request, sociallogin.account.provider)
 
         # Email lookup failed — MediaWiki consumer likely lacks email permission.
         # Fall back to matching by wikimedia_username set on the User profile.

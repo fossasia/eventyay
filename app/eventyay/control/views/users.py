@@ -49,6 +49,7 @@ from eventyay.control.forms.users import UserEditForm
 from eventyay.control.permissions import AdministratorPermissionRequiredMixin
 from eventyay.control.views import CreateView, UpdateView
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
+from eventyay.plugins.socialauth.schemas.login_providers import is_oidc_provider_id, read_login_providers
 
 logger = logging.getLogger(__name__)
 
@@ -454,24 +455,40 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
         )
 
         gs = GlobalSettingsObject()
-        login_providers = gs.settings.get('login_providers', as_type=dict) or {}
+        login_providers = read_login_providers(gs)
         active_providers = {
-            key for key, cfg in login_providers.items()
+            cfg.get('provider_id', key) if key == 'openid_connect' else key for key, cfg in login_providers.items()
             if isinstance(cfg, dict) and cfg.get('state') and cfg.get('client_id') and cfg.get('secret')
+            and (key != 'openid_connect' or is_oidc_provider_id(cfg.get('provider_id', key)))
         }
         ctx['sso_providers_active'] = bool(active_providers)
 
         provider_labels = dict(providers.registry.as_choices())
+        oidc = login_providers.get('openid_connect')
+        if isinstance(oidc, dict) and is_oidc_provider_id(oidc.get('provider_id', 'openid_connect')):
+            provider_labels[oidc.get('provider_id', 'openid_connect')] = oidc.get('display_name') or 'OpenID Connect'
         social_accounts = SocialAccount.objects.filter(user=self.object).order_by('provider')
         connected_accounts = []
         for sa in social_accounts:
-            extra = sa.extra_data or {}
+            extra = sa.extra_data if isinstance(sa.extra_data, dict) else {}
+            is_oidc = is_oidc_provider_id(sa.provider)
+            username, email = extra.get('username', ''), extra.get('email', '')
+            if is_oidc:
+                claims = [extra.get('userinfo'), extra.get('id_token'), extra]
+                username, email = (
+                    next(
+                        (claim[key] for claim in claims if isinstance(claim, dict) and isinstance(claim.get(key), str)
+                         and claim[key]),
+                        '',
+                    )
+                    for key in ('preferred_username', 'email')
+                )
             connected_accounts.append({
                 'provider': sa.provider,
-                'provider_label': provider_labels.get(sa.provider, sa.provider),
+                'provider_label': provider_labels.get(sa.provider, 'OpenID Connect' if is_oidc else sa.provider),
                 'uid': sa.uid,
-                'username': extra.get('username', ''),
-                'email': extra.get('email', ''),
+                'username': username,
+                'email': email,
                 'date_joined': sa.date_joined,
                 'is_active_provider': sa.provider in active_providers,
             })

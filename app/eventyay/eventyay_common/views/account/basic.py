@@ -23,6 +23,7 @@ from django_scopes import scopes_disabled
 from eventyay.base.forms.user import UserSettingsForm
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.notifications import get_all_notification_types
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_enforce_ui_language_cookie_name,
@@ -30,6 +31,7 @@ from eventyay.common.utils.language import (
     strict_match_language,
 )
 from eventyay.helpers.cookies import set_cookie_without_samesite
+from eventyay.plugins.socialauth.schemas.login_providers import is_oidc_provider_id, read_login_providers
 
 from ...navigation import get_account_navigation
 from .common import AccountMenuMixIn
@@ -51,6 +53,12 @@ def get_social_account_provider_label(user: User) -> str:
     provider_id = social_account.provider if social_account else None
     if not provider_id:
         return ''
+    if is_oidc_provider_id(provider_id):
+        login_providers = read_login_providers(GlobalSettingsObject())
+        oidc = login_providers.get('openid_connect')
+        if isinstance(oidc, dict) and oidc.get('provider_id', 'openid_connect') == provider_id:
+            return oidc.get('display_name') or 'OpenID Connect'
+        return 'OpenID Connect'
     # Get the first matching provider name from django-allauth's registry.
     return next((name for pid, name in providers.registry.as_choices() if pid == provider_id), provider_id)
 

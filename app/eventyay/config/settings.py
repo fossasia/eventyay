@@ -332,6 +332,7 @@ _LIBRARY_APPS = (
     'allauth.socialaccount.providers.google',
     'allauth.socialaccount.providers.github',
     'allauth.socialaccount.providers.mediawiki',
+    'allauth.socialaccount.providers.openid_connect',
 )
 
 if DEBUG and importlib.util.find_spec('django_extensions'):
@@ -1366,6 +1367,7 @@ SOCIALACCOUNT_ADAPTER = 'eventyay.plugins.socialauth.adapter.CustomSocialAccount
 SOCIALACCOUNT_EMAIL_REQUIRED = True
 SOCIALACCOUNT_QUERY_EMAIL = True
 SOCIALACCOUNT_LOGIN_ON_GET = True
+SOCIALACCOUNT_OPENID_CONNECT_URL_PREFIX = 'oidc'
 
 SOCIALACCOUNT_PROVIDERS = {
     'mediawiki': {
