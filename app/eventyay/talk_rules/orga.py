@@ -3,6 +3,11 @@ import rules
 from eventyay.talk_rules.tracks import applicable_talk_teams
 
 
+def team_hides_speaker_emails(team) -> bool:
+    """Hiding speaker names also hides email addresses."""
+    return bool(team.force_hide_speaker_names or team.force_hide_speaker_emails)
+
+
 def all_teams_require(teams, requirement) -> bool:
     """True when the user has teams and every one of them meets ``requirement``.
 
@@ -48,7 +53,7 @@ def can_view_speaker_emails(user, obj):
     event = obj.event
     if all_teams_require(
         applicable_talk_teams(event, user, prefetch_tracks=False),
-        lambda team: team.force_hide_speaker_emails,
+        team_hides_speaker_emails,
     ):
         return False
     return can_view_speaker_names(user, obj)
@@ -61,7 +66,7 @@ def enforces_hide_speaker_emails(user, obj):
     event = getattr(obj, 'event', obj)
     return all_teams_require(
         applicable_talk_teams(event, user, prefetch_tracks=False),
-        lambda team: team.force_hide_speaker_emails,
+        team_hides_speaker_emails,
     )
 
 

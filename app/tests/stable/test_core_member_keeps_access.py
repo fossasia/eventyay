@@ -91,6 +91,49 @@ def test_unrelated_team_does_not_restore_hidden_speakers(organizer, event, restr
 
 
 @pytest.mark.django_db
+def test_split_hide_flags_still_hide_emails(organizer, event):
+    reviewer = User.objects.create_user('split@example.com', 'splitpass123', fullname='Split')
+    names_team = Team.objects.create(
+        organizer=organizer,
+        name='Hide names',
+        all_events=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+    )
+    emails_team = Team.objects.create(
+        organizer=organizer,
+        name='Hide emails',
+        all_events=True,
+        is_reviewer=True,
+        force_hide_speaker_emails=True,
+    )
+    names_team.members.add(reviewer)
+    emails_team.members.add(reviewer)
+
+    assert enforces_hide_speaker_names(reviewer, event) is False
+    assert enforces_hide_speaker_emails(reviewer, event) is True
+    assert not reviewer.has_perm('base.orga_view_speaker_emails', event)
+
+
+@pytest.mark.django_db
+def test_event_limited_team_still_hides_speakers(organizer, event):
+    reviewer = User.objects.create_user('limited@example.com', 'limitedpass123', fullname='Limited')
+    team = Team.objects.create(
+        organizer=organizer,
+        name='One event',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    team.limit_events.add(event)
+    team.members.add(reviewer)
+
+    assert enforces_hide_speaker_names(reviewer, event) is True
+    assert enforces_hide_speaker_emails(reviewer, event) is True
+
+
+@pytest.mark.django_db
 def test_review_anonymisation_follows_the_viewer(owner, event, core_team, restricted_team):
     owner.teams.add(restricted_team)
     request = RequestFactory().get('/')

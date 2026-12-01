@@ -20,7 +20,8 @@ def applicable_talk_teams(event, user, *, reviewers_only=False, prefetch_tracks=
         teams = teams.filter(is_reviewer=True)
     else:
         teams = teams.filter(Q(is_reviewer=True) | Q(can_change_submissions=True))
-    return [team for team in teams if team.permission_for_event(event)]
+    # ``event.teams`` already limits this to the organizer and this event.
+    return list(teams)
 
 
 def get_allowed_tracks(event, user, *, reviewers_only=False):
