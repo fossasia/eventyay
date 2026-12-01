@@ -830,6 +830,8 @@ class SubmitterAccessCodeForm(forms.ModelForm):
             initial['tracks'] = [initial.pop('track')]
         kwargs['initial'] = initial
         super().__init__(*args, **kwargs)
+        if not self.instance.event_id:
+            self.instance.event = event
         self.fields['submission_types'].queryset = SubmissionType.objects.filter(event=self.event)
         self.fields['submission_types'].required = False
         if event.tracks.exists():

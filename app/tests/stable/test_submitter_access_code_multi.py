@@ -11,9 +11,17 @@ from eventyay.submission.forms import InfoForm
 
 @pytest.fixture
 def talk_event(event):
-    """Ensure CfP / default session type exist for talk-side forms."""
+    """Ensure CfP / default session type exist and tracks are askable on InfoForm."""
     with scopes_disabled():
         event.build_initial_data()
+        event.feature_flags = {**(event.feature_flags or {}), 'use_tracks': True}
+        event.save(update_fields=['feature_flags'])
+        fields = dict(event.cfp.fields or {})
+        track_field = dict(fields.get('track') or {})
+        track_field['visibility'] = 'optional'
+        fields['track'] = track_field
+        event.cfp.fields = fields
+        event.cfp.save(update_fields=['fields'])
         event.refresh_from_db()
     return event
 
