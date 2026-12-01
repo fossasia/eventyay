@@ -671,7 +671,7 @@ class RoomModule(BaseModule):
         )
         if body.get("_visibility_changed") and can_view_private:
             return
-        if not body.get("_show_publicly", True) and not can_view_private:
+        if not body.get("_visibility_changed") and not body.get("_show_publicly", True) and not can_view_private:
             return
         await self.consumer.send_json(
             [

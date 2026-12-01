@@ -33,7 +33,6 @@ from eventyay.base.services.user import (
     end_view,
     get_account_label_for_video_user,
     get_blocked_users,
-    get_profile_update_sync_state,
     get_public_user,
     get_public_users,
     get_user_by_id,
@@ -46,6 +45,7 @@ from eventyay.base.services.user import (
     unblock_user,
     update_user,
     user_broadcast,
+    video_contact_email_from_profile,
 )
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
@@ -76,6 +76,7 @@ class AuthModule(BaseModule):
     def __init__(self, consumer):
         super().__init__(consumer)
         self._current_view = None
+        self._allow_platform_sync = True
 
     def _event_config(self):
         """Return event config dict (never None)."""
@@ -167,6 +168,9 @@ class AuthModule(BaseModule):
                 for t in token_traits
             )
             kwargs["token"] = token
+            session_user = self.consumer.scope.get("user")
+            if session_user and getattr(session_user, "is_authenticated", False):
+                kwargs["session_user"] = session_user
             # Only grant organizer mode to tokens if requested in organizer area AND holding organizer traits
             kwargs["is_organizer"] = bool(is_organizer_requested and token_has_organizer)
 
@@ -182,6 +186,20 @@ class AuthModule(BaseModule):
 
         self.consumer.user = login_result.user
         self._current_view = login_result.view
+        if "platform_user" in kwargs:
+            self._allow_platform_sync = True
+        elif "token" in kwargs:
+            session_user = kwargs.get("session_user")
+            session_email = (getattr(session_user, "email", None) or "").strip().lower()
+            user_email = video_contact_email_from_profile(login_result.user.profile).lower()
+            self._allow_platform_sync = bool(
+                session_user
+                and getattr(session_user, "is_authenticated", False)
+                and session_email
+                and session_email == user_email
+            )
+        else:
+            self._allow_platform_sync = False
 
         live_features = (getattr(self.consumer.event, "config", None) or {}).get("live_features", {})
         if self.consumer.user.type == User.UserType.KIOSK and not live_features.get("kiosks", False):
@@ -356,38 +374,41 @@ class AuthModule(BaseModule):
     @command("update")
     @require_event_permission(Permission.EVENT_VIEW)
     async def update(self, body):
-        user = await database_sync_to_async(update_user)(
+        user, sync_info = await database_sync_to_async(update_user)(
             self.consumer.event.id,
             self.consumer.user.id,
             data=body,
             is_admin=False,
             serialize=False,
+            allow_platform_sync=self._allow_platform_sync,
+            return_sync_info=True,
         )
         self.consumer.user = user
         await self.consumer.send_success()
-        sync_version, sibling_ids = await database_sync_to_async(get_profile_update_sync_state)(user)
         payload = user.serialize_public(
             trait_badges_map=self._event_config().get("trait_badges_map"),
             include_client_state=True,
             include_personal_data=True,
         )
-        payload["_profile_version"] = sync_version
+        if sync_info["profile_changed"]:
+            payload["_profile_version"] = sync_info["sync_version"]
         await user_broadcast(
             "user.updated",
             payload,
             user.pk,
             self.consumer.socket_id,
         )
-        for sibling_id in sibling_ids:
-            await user_broadcast(
-                "user.updated",
-                {
-                    "profile": payload["profile"],
-                    "_profile_version": sync_version,
-                },
-                sibling_id,
-                self.consumer.socket_id,
-            )
+        if sync_info["profile_changed"]:
+            for sibling_id in sync_info["sibling_ids"]:
+                await user_broadcast(
+                    "user.updated",
+                    {
+                        "profile": sync_info["committed_profile"],
+                        "_profile_version": sync_info["sync_version"],
+                    },
+                    sibling_id,
+                    self.consumer.socket_id,
+                )
         await self.consumer.user.refresh_from_db_if_outdated(allowed_age=0)
         await ChatService(self.consumer.event).enforce_forced_joins(self.consumer.user)
 
@@ -404,6 +425,7 @@ class AuthModule(BaseModule):
         summary = await database_sync_to_async(set_visibility_for_platform_or_video_user)(
             video_user=self.consumer.user,
             show_publicly=show_publicly,
+            allow_platform_sync=self._allow_platform_sync,
         )
         if summary.get("origin_user") is not None:
             self.consumer.user = summary["origin_user"]

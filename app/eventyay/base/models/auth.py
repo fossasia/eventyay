@@ -217,8 +217,8 @@ def display_name_sort_key(prefix: str = '') -> Lower:
     )
 
 
-# Profile keys only visible to admins (exposed via admin fields, not the public profile).
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+# Server-managed profile keys stripped from public serialization and client writes.
+PRIVATE_PROFILE_KEYS = frozenset({'contact_email', '_platform_linked', '_profile_initialized', '_moderated_profile'})
 
 
 def public_profile(profile):

@@ -14,18 +14,22 @@ from django.utils.html import format_html
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Team
+from eventyay.base.models.auth import public_profile
 from eventyay.base.services.user import (
     _has_meaningful_public_profile,
     get_account_label_for_video_user,
     get_user,
     list_users,
+    refresh_account_hash_cache,
     resolve_account_fields_by_token_ids,
     resolve_platform_user_by_token_id,
     update_user,
 )
 from eventyay.common.signals import user_dashboard_links
 from eventyay.eventyay_common.utils import encode_email
+from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.auth import AuthModule
+from eventyay.features.live.modules.room import RoomModule
 from eventyay.multidomain.views import VideoSPAView
 
 
@@ -78,6 +82,12 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
             'X</script><script>alert(1)</script>',
         )
 
+    def invalid_url_receiver(sender, **kwargs):
+        return '<a class="dropdown-item" href="https://[invalid"><i class="fa fa-ban"></i> Invalid</a>'
+
+    def hidden_anchor_receiver(sender, **kwargs):
+        return '<a class="dropdown-item sr-only" href="/common/hidden/"><i class="fa fa-ban"></i> Hidden</a>'
+
     def unsafe_receiver(sender, **kwargs):
         return '<a class="dropdown-item" href="javascript:alert(1)"><i class="fa fa-bug"></i> Bad</a>'
 
@@ -87,6 +97,8 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
     user_dashboard_links.connect(exhibitions_receiver, dispatch_uid='test_video_spa_exhibitions')
     user_dashboard_links.connect(failing_receiver, dispatch_uid='test_video_spa_failing')
     user_dashboard_links.connect(script_injection_receiver, dispatch_uid='test_video_spa_xss')
+    user_dashboard_links.connect(invalid_url_receiver, dispatch_uid='test_video_spa_invalid_url')
+    user_dashboard_links.connect(hidden_anchor_receiver, dispatch_uid='test_video_spa_hidden_anchor')
     user_dashboard_links.connect(unsafe_receiver, dispatch_uid='test_video_spa_unsafe')
     try:
         request = RequestFactory().get(f'/{organizer.slug}/{event.slug}/video')
@@ -134,6 +146,8 @@ def test_video_spa_injects_account_label_and_sorted_dashboard_links(organizer, e
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_exhibitions')
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_failing')
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_xss')
+        user_dashboard_links.disconnect(dispatch_uid='test_video_spa_invalid_url')
+        user_dashboard_links.disconnect(dispatch_uid='test_video_spa_hidden_anchor')
         user_dashboard_links.disconnect(dispatch_uid='test_video_spa_unsafe')
         user_dashboard_links.sender_receivers_cache.clear()
 
@@ -187,13 +201,27 @@ def test_video_public_profile_is_unified_across_organizer_public_and_events(orga
         public_user.refresh_from_db()
         second_event_user.refresh_from_db()
 
-        assert user.profile == {'display_name': 'Unified Public Name', 'avatar': {'identicon': 'custom-id'}}
+        assert public_profile(user.profile) == {
+            'display_name': 'Unified Public Name',
+            'avatar': {'identicon': 'custom-id'},
+        }
+        assert user.profile['_profile_initialized'] is True
         for scoped_user in (orga_user, public_user, second_event_user):
             assert scoped_user.profile['display_name'] == 'Unified Public Name'
             assert scoped_user.profile['avatar'] == {'identicon': 'custom-id'}
             assert scoped_user.profile['contact_email'] == user.email
 
-        # Admin moderation edits must stay scoped to the event row and not overwrite the global account profile.
+        # Non-string display_name must be rejected before storing.
+        with pytest.raises(ConsumerException):
+            update_user(
+                event.id,
+                public_user.id,
+                data={'profile': {'display_name': 123}},
+                is_admin=False,
+                serialize=False,
+            )
+
+        # Admin moderation edits stay scoped to that event row and survive reconnect.
         update_user(
             event.id,
             public_user.id,
@@ -203,7 +231,50 @@ def test_video_public_profile_is_unified_across_organizer_public_and_events(orga
         )
         user.refresh_from_db()
         assert user.profile['display_name'] == 'Unified Public Name'
+        reconnected = get_user(event, with_platform_user=user, is_organizer=False)
+        assert reconnected.profile['display_name'] == 'Moderated Name'
         assert _has_meaningful_public_profile({'bio': 'Speaker bio'}) is True
+
+        # Cleared public profile stays cleared across subsequent logins once initialized.
+        update_user(
+            event.id,
+            public_user.id,
+            data={'profile': {}},
+            is_admin=False,
+            serialize=False,
+        )
+        reconnected_cleared = get_user(event, with_platform_user=user, is_organizer=False)
+        assert public_profile(reconnected_cleared.profile) == {}
+
+        # Unverified standalone JWT login matching user's email hash cannot overwrite the global platform profile.
+        token_only_event = Event.objects.create(
+            organizer=organizer,
+            name='Third Event',
+            slug='thirdevent',
+            date_from=now + timedelta(days=50),
+            date_to=now + timedelta(days=52),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='third@example.com',
+        )
+        token_only_user = get_user(
+            token_only_event,
+            with_token={'uid': encode_email(user.email), 'profile': {'display_name': 'JWT Alias'}},
+            is_organizer=False,
+        )
+        assert token_only_user is not None
+        assert not (token_only_user.profile or {}).get('_platform_linked')
+        update_user(
+            token_only_event.id,
+            token_only_user.id,
+            data={'profile': {'display_name': 'Tampered Name'}},
+            is_admin=False,
+            serialize=False,
+        )
+        user.refresh_from_db()
+        assert public_profile(user.profile) == {}
 
 
 @pytest.mark.django_db
@@ -214,6 +285,7 @@ def test_ambiguous_email_hash_is_rejected_for_account_linking(user, monkeypatch)
 
     accounts = resolve_account_fields_by_token_ids(['ABC1234'])
     assert accounts['ABC1234']['ambiguous'] is True
+    refresh_account_hash_cache(user.email, 'UpdatedWiki')
     assert resolve_platform_user_by_token_id('ABC1234') is None
     assert resolve_platform_user_by_token_id('ABC1234:orga') is None
 
@@ -289,3 +361,24 @@ def test_video_visibility_sync_and_organizer_identification(organizer, event, us
         accounts = resolve_account_fields_by_token_ids([orga_token])
         assert accounts[orga_token]['email'] == user.email
         assert get_account_label_for_video_user(orga_user) == 'Test'
+
+        # Visibility-hide room removal must reach normal attendees lacking ROOM_VIEWERS permission.
+        viewer_consumer = MagicMock()
+        viewer_consumer.event = event
+        viewer_consumer.event.has_permission_async = AsyncMock(return_value=False)
+        viewer_consumer.event.has_organizer_role_async = AsyncMock(return_value=False)
+        viewer_consumer.user = MagicMock()
+        viewer_consumer.send_json = AsyncMock()
+        room_module = RoomModule(viewer_consumer)
+        room_module._room_from_viewer_event = MagicMock(return_value=MagicMock())
+        async_to_sync(room_module.push_viewer_removed)({
+            'type': 'room.viewer.removed',
+            'user_id': str(public_user.id),
+            '_show_publicly': False,
+            '_visibility_changed': True,
+            '_room': 'room-1',
+        })
+        viewer_consumer.send_json.assert_awaited_once_with([
+            'room.viewer.removed',
+            {'user_id': str(public_user.id)},
+        ])

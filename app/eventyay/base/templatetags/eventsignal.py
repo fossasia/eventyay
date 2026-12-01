@@ -125,12 +125,21 @@ class _DropdownLinkParser(HTMLParser):
         self._tag_stack: list[tuple[str, bool]] = []
         self.parts: list[str] = []
 
+    @staticmethod
+    def _is_hidden_attrs(attr_map: dict[str, str | None]) -> bool:
+        classes = set((attr_map.get('class') or '').split())
+        return (
+            'hidden' in attr_map
+            or attr_map.get('aria-hidden') == 'true'
+            or bool(classes & _VisibleTextParser.HIDDEN_CLASSES)
+        )
+
     def handle_starttag(self, tag, attrs):
         attr_map = dict(attrs)
         if tag == 'a' and not self.in_anchor and not self.href:
             self.href = (attr_map.get('href') or '').strip()
             self.in_anchor = True
-            self._tag_stack.clear()
+            self._tag_stack = [('a', self._is_hidden_attrs(attr_map))]
             return
         if not self.in_anchor:
             return
@@ -140,13 +149,7 @@ class _DropdownLinkParser(HTMLParser):
             if tag == 'br' and not any(is_hidden for _, is_hidden in self._tag_stack):
                 self.parts.append(' ')
             return
-        classes = set((attr_map.get('class') or '').split())
-        is_hidden = (
-            'hidden' in attr_map
-            or attr_map.get('aria-hidden') == 'true'
-            or bool(classes & _VisibleTextParser.HIDDEN_CLASSES)
-        )
-        self._tag_stack.append((tag, is_hidden))
+        self._tag_stack.append((tag, self._is_hidden_attrs(attr_map)))
 
     def handle_endtag(self, tag):
         if tag == 'a' and self.in_anchor:
@@ -155,7 +158,7 @@ class _DropdownLinkParser(HTMLParser):
             return
         if not self.in_anchor or tag in _VisibleTextParser.VOID_TAGS:
             return
-        for idx in range(len(self._tag_stack) - 1, -1, -1):
+        for idx in range(len(self._tag_stack) - 1, 0, -1):
             if self._tag_stack[idx][0] == tag:
                 del self._tag_stack[idx:]
                 break
@@ -173,7 +176,11 @@ def parse_dropdown_link(html: str) -> DropdownLink | None:
     label = ' '.join(''.join(parser.parts).split())
     if not parser.href or not label:
         return None
-    if urlparse(parser.href).scheme not in ('', 'http', 'https'):
+    try:
+        parsed_url = urlparse(parser.href)
+    except ValueError:
+        return None
+    if parsed_url.scheme not in ('', 'http', 'https'):
         return None
     return {
         'href': parser.href,

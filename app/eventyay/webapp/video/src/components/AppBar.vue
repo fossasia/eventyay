@@ -76,15 +76,16 @@
 						i.fa.fa-caret-down.hidden-xs(aria-hidden="true")
 					transition(name="dropdown-reveal")
 						.dropdown-content.dropdown-content-sw(v-if="profileMenuOpen", role="menu", @click.stop)
-							template(v-for="item in menuItems", :key="item.key")
-								hr(v-if="item.separatorBefore")
-								a.dropdown-item(
-									:href="getItemHref(item)",
-									role="menuitem",
-									@click.prevent="onMenuItem(item)"
-								)
-									i(:class="item.iconClass", aria-hidden="true")
-									| {{ item.label }}
+							.dropdown-items
+								template(v-for="item in menuItems", :key="item.key")
+									hr(v-if="item.separatorBefore")
+									a.dropdown-item(
+										:href="getItemHref(item)",
+										role="menuitem",
+										@click.prevent="onMenuItem(item)"
+									)
+										i(:class="item.iconClass", aria-hidden="true")
+										| {{ item.label }}
 </template>
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
@@ -865,6 +866,11 @@ onBeforeUnmount(() => {
 					left: auto
 					border: 7px solid transparent
 					border-bottom-color: white
+				.dropdown-items
+					max-height: calc(100vh - 64px)
+					overflow-y: auto
+					overscroll-behavior: contain
+					border-radius: var(--size-border-radius, 0.25rem)
 				.dropdown-item
 					display: flex
 					align-items: center

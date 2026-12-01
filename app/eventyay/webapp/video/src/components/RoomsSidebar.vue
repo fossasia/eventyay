@@ -146,8 +146,12 @@ aside.c-rooms-sidebar(
 								span {{ $t('New Message') }}
 
 				//- Profile & Preferences
-				li(v-if="hasUserProfile")
-					router-link.nav-link(:to="{name: 'preferences'}", @click="onNavClick")
+				li(v-if="canAccessProfile")
+					router-link.nav-link(
+						:to="{name: 'preferences'}",
+						:aria-label="$t('Profile')",
+						@click="onNavClick"
+					)
 						span.fa.mdi.mdi-account-circle-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Profile') }}
 
@@ -311,9 +315,9 @@ export default {
 			if (!this.liveFeatures.chat_rooms) return false
 			return (this.rooms || []).some(room => room.modules?.length === 1 && room.modules[0].type === 'chat.native')
 		},
-		hasUserProfile() {
-			const profile = this.$store.state.user?.profile
-			return Boolean(profile && Object.keys(profile).length > 0)
+		canAccessProfile() {
+			const user = this.$store.state.user
+			return Boolean(user?.id && user?.type !== 'kiosk')
 		}
 	},
 	methods: {

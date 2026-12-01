@@ -1,3 +1,4 @@
+import logging
 import operator
 from collections import namedtuple
 from datetime import timedelta
@@ -14,6 +15,7 @@ from django.db.models.functions import Cast, Lower
 from django.db.transaction import atomic
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
+from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog, Event
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
@@ -32,6 +34,8 @@ _WIKI_PROFILE_FIELD_KEYS = (
     "wikimania_username",
     "wiki_username",
 )
+
+logger = logging.getLogger(__name__)
 
 # Non-empty sentinel: Redis cache may not round-trip empty strings reliably.
 _EMAIL_HASH_CACHE_MISS = "-"
@@ -146,9 +150,9 @@ def _cache_account_hash_hits(email, wikimedia_username=''):
     for h in _order_email_hash_keys(email):
         key = _account_hash_cache_key(h)
         existing = cache.get(key)
-        if (
-            isinstance(existing, dict)
-            and (existing.get('email') or '').strip().lower() not in ('', normalized_email)
+        if isinstance(existing, dict) and (
+            existing.get('ambiguous')
+            or (existing.get('email') or '').strip().lower() not in ('', normalized_email)
         ):
             cache.set(
                 key,
@@ -176,11 +180,10 @@ def invalidate_account_hash_cache_for_emails(emails):
 
 
 def refresh_account_hash_cache(email, wikimedia_username=''):
-    """Invalidate then write-through current account fields for an email."""
+    """Refresh current account fields for an email while preserving ambiguity markers."""
     normalized = (email or '').strip()
     if not normalized:
         return
-    invalidate_account_hash_cache_for_emails([normalized])
     _cache_account_hash_hits(normalized, wikimedia_username)
 
 
@@ -192,12 +195,16 @@ def _unresolved_hash_tokens(token_ids, ticket_by_token):
     ]
 
 
+def _safe_str(value):
+    return value if isinstance(value, str) else ""
+
+
 def video_contact_email_from_profile(profile):
-    return ((profile or {}).get("contact_email") or "").strip()
+    return _safe_str((profile or {}).get("contact_email") if isinstance(profile, dict) else "").strip()
 
 
 def video_display_name_from_profile(profile):
-    return ((profile or {}).get("display_name") or "").strip()
+    return _safe_str((profile or {}).get("display_name") if isinstance(profile, dict) else "").strip()
 
 
 def admin_users_list_q():
@@ -260,6 +267,8 @@ def admin_public_fields_from_user_row(user_row, ticket_by_token, account_by_toke
     tid = user_row["token_id"]
     ticket = _ticket_lookup(ticket_by_token, tid)
     account = _ticket_lookup(account_by_token, tid)
+    if account.get("ambiguous"):
+        account = {}
     profile = user_row.get("profile") or {}
     return {
         "moderation_state": user_row["moderation_state"],
@@ -398,6 +407,8 @@ def resolve_video_jwt_contact_email(event_id, token_id):
         accounts = resolve_account_fields_by_token_ids([base_hash])
         for key, account in accounts.items():
             if key.upper() == base_hash.upper():
+                if account.get("ambiguous"):
+                    continue
                 email = (account.get("email") or "").strip()
                 if email:
                     return email.lower()
@@ -430,13 +441,16 @@ def resolve_platform_user_by_token_id(token_id):
     return _resolve_unique_platform_user_by_email(account.get("email"))
 
 
-def resolve_platform_user_for_video_user(video_user):
+def resolve_platform_user_for_video_user(video_user, *, require_verified_link=True):
     """Return the linked platform User for an event-scoped person User, or None."""
     if not isinstance(video_user, User) or not video_user.pk or not video_user.event_id:
         return None
     if video_user.type != User.UserType.PERSON:
         return None
-    stored_email = video_contact_email_from_profile(video_user.profile)
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    if require_verified_link and not profile.get("_platform_linked"):
+        return None
+    stored_email = video_contact_email_from_profile(profile)
     if stored_email:
         platform_user = _resolve_unique_platform_user_by_email(stored_email)
         if platform_user:
@@ -502,15 +516,29 @@ def linked_video_users_qs(platform_user):
 
 def _iter_event_scoped_siblings(platform_user, *, exclude_user_id=None, lock=False):
     """Yield ``(event, queryset_list)`` pairs with ``scope(event=event)`` active."""
+    if not isinstance(platform_user, User) or platform_user.event_id is not None:
+        return
     with scopes_disabled():
         base_qs = linked_video_users_qs(platform_user)
         if exclude_user_id is not None:
             base_qs = base_qs.exclude(pk=exclude_user_id)
-        pairs = list(base_qs.order_by("event_id", "id").values_list("event_id", "id"))
+        pairs = set(base_qs.values_list("event_id", "id"))
+        normalized_email = (platform_user.email or "").strip()
+        if normalized_email:
+            pseudonym_qs = User.objects.filter(
+                event__isnull=False,
+                deleted=False,
+                type=User.UserType.PERSON,
+                profile___platform_linked=True,
+                profile__contact_email__iexact=normalized_email,
+            )
+            if exclude_user_id is not None:
+                pseudonym_qs = pseudonym_qs.exclude(pk=exclude_user_id)
+            pairs.update(pseudonym_qs.values_list("event_id", "id"))
     if not pairs:
         return
     ids_by_event = {}
-    for event_id, user_id in pairs:
+    for event_id, user_id in sorted(pairs, key=lambda item: (item[0], str(item[1]))):
         ids_by_event.setdefault(event_id, []).append(user_id)
     events = Event.objects.in_bulk(ids_by_event.keys())
     for event_id, user_ids in ids_by_event.items():
@@ -527,6 +555,9 @@ def _iter_event_scoped_siblings(platform_user, *, exclude_user_id=None, lock=Fal
 def _merge_public_into_event_profile(existing_profile, canonical_public):
     merged = dict(canonical_public) if isinstance(canonical_public, dict) else {}
     if isinstance(existing_profile, dict):
+        moderated = existing_profile.get("_moderated_profile")
+        if isinstance(moderated, dict):
+            merged.update(public_profile(moderated))
         for key in PRIVATE_PROFILE_KEYS:
             if key in existing_profile:
                 merged[key] = existing_profile[key]
@@ -545,8 +576,11 @@ def _has_meaningful_public_profile(profile):
 
 def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None, current_video_user=None):
     """Return the account-level public profile dict for ``platform_user``, seeding if needed."""
-    platform_profile = public_profile(platform_user.profile) if isinstance(platform_user.profile, dict) else {}
+    raw_platform_profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    platform_profile = public_profile(raw_platform_profile)
     if _has_meaningful_public_profile(platform_profile):
+        return platform_profile
+    if raw_platform_profile.get("_profile_initialized"):
         return platform_profile
 
     seed = None
@@ -596,16 +630,23 @@ def _resolve_canonical_platform_profile(platform_user, *, fallback_profile=None,
             seed = cleaned_fallback
 
     if seed:
-        merged_platform = {**seed, **platform_profile}
-        if merged_platform != platform_profile:
-            platform_user.profile = merged_platform
+        merged_public = {**seed, **platform_profile}
+        stored_platform = {**merged_public, "_profile_initialized": True}
+        if stored_platform != raw_platform_profile:
+            platform_user.profile = stored_platform
             platform_user.save(update_fields=["profile"])
-        return merged_platform
+        return merged_public
 
     return platform_profile
 
 
-def sync_platform_profile_to_video_user(video_user, platform_user, *, fallback_profile=None):
+def sync_platform_profile_to_video_user(
+    video_user,
+    platform_user,
+    *,
+    fallback_profile=None,
+    mark_platform_linked=False,
+):
     """Align ``video_user`` public profile and visibility with ``platform_user``."""
     canonical_public = _resolve_canonical_platform_profile(
         platform_user,
@@ -613,6 +654,8 @@ def sync_platform_profile_to_video_user(video_user, platform_user, *, fallback_p
         current_video_user=video_user,
     )
     target_profile = _merge_public_into_event_profile(video_user.profile, canonical_public)
+    if mark_platform_linked:
+        target_profile["_platform_linked"] = True
     target_show_publicly = bool(platform_user.show_publicly)
     save_fields = []
     if target_profile != (video_user.profile if isinstance(video_user.profile, dict) else {}):
@@ -649,18 +692,6 @@ def sync_platform_profile_to_linked_video_users(platform_user, *, exclude_user_i
     return updated_users
 
 
-def get_profile_update_sync_state(video_user):
-    """Return ``(sync_version, sibling_user_ids)`` across all events for broadcast sync."""
-    platform_user = resolve_platform_user_for_video_user(video_user)
-    if not platform_user:
-        return video_user.version, []
-    sibling_ids = []
-    for _ev, siblings in _iter_event_scoped_siblings(platform_user, exclude_user_id=video_user.pk):
-        for sibling in siblings:
-            sibling_ids.append(sibling.pk)
-    return platform_user.version, sibling_ids
-
-
 @atomic
 def sync_platform_show_publicly_to_video_users(platform_user, *, exclude_user_id=None):
     """Lock ``platform_user`` and propagate ``platform_user.show_publicly`` to linked video users."""
@@ -680,15 +711,50 @@ def sync_platform_show_publicly_to_video_users(platform_user, *, exclude_user_id
     return updated_count
 
 
+def _record_and_update_visibility_target(event, scoped_user, show_publicly, *, is_origin, targets, handled_user_ids):
+    handled_user_ids.add(scoped_user.pk)
+    was_public = bool(scoped_user.show_publicly)
+    if was_public != show_publicly:
+        scoped_user.show_publicly = show_publicly
+        scoped_user.save(update_fields=["show_publicly"])
+    needs_viewer_sync = (not show_publicly) or (was_public != show_publicly)
+    active_room_ids = []
+    if needs_viewer_sync:
+        active_room_ids = list(
+            RoomView.objects.filter(user=scoped_user, end__isnull=True)
+            .values_list("room_id", flat=True)
+            .distinct()
+        )
+    serialized_public = None
+    if show_publicly and active_room_ids:
+        trait_badges_map = (getattr(event, "config", None) or {}).get("trait_badges_map")
+        serialized_public = scoped_user.serialize_public(trait_badges_map=trait_badges_map)
+    targets.append({
+        "user_id": scoped_user.pk,
+        "event_id": scoped_user.event_id,
+        "is_origin": is_origin,
+        "was_public": was_public,
+        "needs_viewer_sync": needs_viewer_sync,
+        "active_room_ids": active_room_ids,
+        "serialized_public": serialized_public,
+    })
+
+
 @atomic
-def set_visibility_for_platform_or_video_user(*, video_user=None, platform_user=None, show_publicly: bool):
+def set_visibility_for_platform_or_video_user(
+    *,
+    video_user=None,
+    platform_user=None,
+    show_publicly: bool,
+    allow_platform_sync: bool = True,
+):
     """Atomically update ``show_publicly`` on the platform account and all linked event users.
 
     Locks the shared platform user before any event-scoped rows to avoid lock-order deadlocks.
     Returns broadcast metadata covering active room viewers and linked sessions across all events.
     """
     resolved_platform = platform_user
-    if resolved_platform is None and video_user is not None:
+    if resolved_platform is None and video_user is not None and allow_platform_sync:
         resolved_platform = resolve_platform_user_for_video_user(video_user)
 
     locked_platform = None
@@ -704,38 +770,19 @@ def set_visibility_for_platform_or_video_user(*, video_user=None, platform_user=
     targets = []
     handled_user_ids = set()
 
-    def _record_and_update(event, scoped_user, *, is_origin):
-        handled_user_ids.add(scoped_user.pk)
-        was_public = bool(scoped_user.show_publicly)
-        if was_public != show_publicly:
-            scoped_user.show_publicly = show_publicly
-            scoped_user.save(update_fields=["show_publicly"])
-        active_room_ids = []
-        if was_public != show_publicly:
-            active_room_ids = list(
-                RoomView.objects.filter(user=scoped_user, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
-        serialized_public = None
-        if show_publicly and active_room_ids:
-            trait_badges_map = (getattr(event, "config", None) or {}).get("trait_badges_map")
-            serialized_public = scoped_user.serialize_public(trait_badges_map=trait_badges_map)
-        targets.append({
-            "user_id": scoped_user.pk,
-            "event_id": scoped_user.event_id,
-            "is_origin": is_origin,
-            "was_public": was_public,
-            "active_room_ids": active_room_ids,
-            "serialized_public": serialized_public,
-        })
-
     locked_origin = None
     if video_user is not None and video_user.pk:
         origin_event = video_user.event
         with scope(event=origin_event):
             locked_origin = User.objects.select_for_update().get(pk=video_user.pk, event=origin_event)
-            _record_and_update(origin_event, locked_origin, is_origin=True)
+            _record_and_update_visibility_target(
+                origin_event,
+                locked_origin,
+                show_publicly,
+                is_origin=True,
+                targets=targets,
+                handled_user_ids=handled_user_ids,
+            )
 
     if locked_platform is not None:
         exclude_id = locked_origin.pk if locked_origin is not None else None
@@ -744,7 +791,14 @@ def set_visibility_for_platform_or_video_user(*, video_user=None, platform_user=
         ):
             for sibling in siblings:
                 if sibling.pk not in handled_user_ids:
-                    _record_and_update(ev, sibling, is_origin=False)
+                    _record_and_update_visibility_target(
+                        ev,
+                        sibling,
+                        show_publicly,
+                        is_origin=False,
+                        targets=targets,
+                        handled_user_ids=handled_user_ids,
+                    )
 
     sync_version = (
         locked_platform.version
@@ -766,7 +820,7 @@ async def broadcast_visibility_change(summary, *, exclude_socket_id=None, channe
     show_publicly = bool(summary["show_publicly"])
     sync_version = summary.get("sync_version", 0)
     for target in summary.get("targets", ()):
-        if target["was_public"] != show_publicly and layer is not None:
+        if target.get("needs_viewer_sync") and layer is not None:
             for room_id in target["active_room_ids"]:
                 group_name = GROUP_ROOM_VIEWERS.format(id=room_id)
                 if show_publicly:
@@ -790,13 +844,12 @@ async def broadcast_visibility_change(summary, *, exclude_socket_id=None, channe
                             "_room": str(room_id),
                         },
                     )
-        if not target["is_origin"]:
-            await user_broadcast(
-                "user.updated",
-                {"show_publicly": show_publicly, "_visibility_version": sync_version},
-                target["user_id"],
-                exclude_socket_id,
-            )
+        await user_broadcast(
+            "user.updated",
+            {"show_publicly": show_publicly, "_visibility_version": sync_version},
+            target["user_id"],
+            exclude_socket_id,
+        )
 
 
 def broadcast_visibility_change_sync(summary, *, exclude_socket_id=None):
@@ -805,8 +858,11 @@ def broadcast_visibility_change_sync(summary, *, exclude_socket_id=None):
         return
     try:
         async_to_sync(broadcast_visibility_change)(summary, exclude_socket_id=exclude_socket_id)
-    except Exception:
-        pass
+    except (RedisError, OSError, TimeoutError, RuntimeError):
+        logger.exception(
+            "Failed to broadcast visibility change for %s",
+            [t["user_id"] for t in summary.get("targets", ())],
+        )
 
 
 def apply_video_jwt_contact_to_profile(user, event_id, token_id):
@@ -1176,6 +1232,7 @@ def get_user(
     with_client_id=None,
     with_invite_token=None,
     with_platform_user=None,
+    with_session_user=None,
     with_session_key=None,
     is_organizer=False,
 ):
@@ -1214,33 +1271,63 @@ def get_user(
             # On attendee side, account MUST ONLY have attendee traits!
             token_traits = base_traits
 
+        if isinstance(with_platform_user, User) and with_platform_user.pk:
+            with atomic():
+                locked_platform = User.objects.select_for_update().get(
+                    pk=with_platform_user.pk,
+                    event__isnull=True,
+                )
+                user = get_user_by_token_id(event.id, token_id)
+                if not user:
+                    fallback_profile = {
+                        'display_name': locked_platform.fullname or locked_platform.email.split('@')[0],
+                    }
+                    canonical_public = _resolve_canonical_platform_profile(
+                        locked_platform,
+                        fallback_profile=fallback_profile,
+                    )
+                    initial_profile = _merge_public_into_event_profile(
+                        {
+                            'contact_email': locked_platform.email,
+                            '_platform_linked': True,
+                        },
+                        canonical_public,
+                    )
+                    return create_user(
+                        event_id=event.id,
+                        token_id=token_id,
+                        traits=token_traits,
+                        profile=initial_profile,
+                        show_publicly=bool(locked_platform.show_publicly),
+                    )
+                platform_user = locked_platform
+                if set(user.traits or []) != set(token_traits or []):
+                    update_user(event.id, id=user.id, traits=token_traits, serialize=False)
+                    user = get_user_by_id(event.id, user.id)
+                apply_video_jwt_contact_to_profile(user, event.id, token_id)
+                sync_platform_profile_to_video_user(
+                    user,
+                    locked_platform,
+                    mark_platform_linked=True,
+                )
+                return user
+
         user = get_user_by_token_id(event.id, token_id)
         if not user:
             fallback_profile = {
                 'display_name': with_platform_user.fullname or with_platform_user.email.split('@')[0],
             }
-            if isinstance(with_platform_user, User) and with_platform_user.pk:
-                canonical_public = _resolve_canonical_platform_profile(
-                    with_platform_user,
-                    fallback_profile=fallback_profile,
-                )
-                initial_profile = _merge_public_into_event_profile(
-                    {'contact_email': with_platform_user.email},
-                    canonical_public,
-                )
-                initial_show_publicly = bool(with_platform_user.show_publicly)
-            else:
-                initial_profile = {
-                    **fallback_profile,
-                    'contact_email': with_platform_user.email,
-                }
-                initial_show_publicly = None
+            initial_profile = {
+                **fallback_profile,
+                'contact_email': with_platform_user.email,
+                '_platform_linked': True,
+            }
             user = create_user(
                 event_id=event.id,
                 token_id=token_id,
                 traits=token_traits,
                 profile=initial_profile,
-                show_publicly=initial_show_publicly,
+                show_publicly=None,
             )
             return user
     elif with_token:
@@ -1269,11 +1356,19 @@ def get_user(
             if attendee_trait not in token_traits:
                 token_traits.append(attendee_trait)
         user = get_user_by_token_id(event.id, token_id)
-        platform_user, _resolved_ticket_email = _resolve_platform_user_for_token_login(
+        candidate_platform, _resolved_ticket_email = _resolve_platform_user_for_token_login(
             event.id,
             token_id,
             existing_user=user,
         )
+        # Require authenticated session ownership matching the resolved account before linking.
+        if (
+            candidate_platform is not None
+            and with_session_user is not None
+            and getattr(with_session_user, "is_authenticated", False)
+            and candidate_platform.pk == getattr(with_session_user, "pk", None)
+        ):
+            platform_user = candidate_platform
     elif with_client_id:
         user = get_user_by_client_id(event.id, with_client_id)
         if not user and with_invite_token:
@@ -1299,7 +1394,17 @@ def get_user(
                 apply_video_jwt_contact_to_profile(user, event.id, token_id)
             if isinstance(user, User) and isinstance(platform_user, User) and platform_user.pk:
                 fallback = with_token.get("profile") if with_token else None
-                sync_platform_profile_to_video_user(user, platform_user, fallback_profile=fallback)
+                with atomic():
+                    locked_platform = User.objects.select_for_update().get(
+                        pk=platform_user.pk,
+                        event__isnull=True,
+                    )
+                    sync_platform_profile_to_video_user(
+                        user,
+                        locked_platform,
+                        fallback_profile=fallback,
+                        mark_platform_linked=True,
+                    )
         return user
 
     traits = token_traits if with_token else None
@@ -1314,14 +1419,30 @@ def get_user(
     if token_id:
         contact_email = resolve_video_jwt_contact_email(event.id, token_id)
         profile = with_token.get("profile") if with_token else None
-        initial_show_publicly = None
         if isinstance(platform_user, User) and platform_user.pk:
-            canonical_public = _resolve_canonical_platform_profile(
-                platform_user,
-                fallback_profile=profile,
-            )
-            profile = dict(canonical_public)
-            initial_show_publicly = bool(platform_user.show_publicly)
+            with atomic():
+                locked_platform = User.objects.select_for_update().get(
+                    pk=platform_user.pk,
+                    event__isnull=True,
+                )
+                canonical_public = _resolve_canonical_platform_profile(
+                    locked_platform,
+                    fallback_profile=profile,
+                )
+                merged_profile = {
+                    **canonical_public,
+                    "_platform_linked": True,
+                }
+                if contact_email:
+                    merged_profile["contact_email"] = contact_email
+                return create_user(
+                    event_id=event.id,
+                    token_id=token_id,
+                    profile=merged_profile,
+                    traits=traits,
+                    pretalx_id=with_token.get("pretalx_id") if with_token else None,
+                    show_publicly=bool(locked_platform.show_publicly),
+                )
         if contact_email:
             profile = dict(profile or {})
             profile["contact_email"] = contact_email
@@ -1331,7 +1452,7 @@ def get_user(
             profile=profile,
             traits=traits,
             pretalx_id=with_token.get("pretalx_id") if with_token else None,
-            show_publicly=initial_show_publicly,
+            show_publicly=None,
         )
     else:
         user = create_user(
@@ -1385,28 +1506,38 @@ def create_user(
 
 @atomic
 def update_user(
-    event_id, id, *, traits=None, data=None, is_admin=False, serialize=True
+    event_id,
+    id,
+    *,
+    traits=None,
+    data=None,
+    is_admin=False,
+    serialize=True,
+    allow_platform_sync=True,
+    return_sync_info=False,
 ):
     # Lock the shared platform user before the event row to preserve global lock order.
     locked_platform = None
-    if not is_admin and isinstance(data, dict) and "profile" in data:
+    if not is_admin and allow_platform_sync and isinstance(data, dict) and "profile" in data:
         lookup = (
             User.objects.filter(id=id, event_id=event_id)
             .values("type", "token_id", "profile")
             .first()
         )
         if lookup and lookup["type"] == User.UserType.PERSON:
-            stored_email = video_contact_email_from_profile(lookup.get("profile"))
-            candidate_platform = (
-                _resolve_unique_platform_user_by_email(stored_email)
-                if stored_email
-                else resolve_platform_user_by_token_id(lookup.get("token_id"))
-            )
-            if candidate_platform is not None and candidate_platform.pk:
-                locked_platform = User.objects.select_for_update().get(
-                    pk=candidate_platform.pk,
-                    event__isnull=True,
+            lookup_profile = lookup.get("profile") if isinstance(lookup.get("profile"), dict) else {}
+            if lookup_profile.get("_platform_linked"):
+                stored_email = video_contact_email_from_profile(lookup_profile)
+                candidate_platform = (
+                    _resolve_unique_platform_user_by_email(stored_email)
+                    if stored_email
+                    else resolve_platform_user_by_token_id(lookup.get("token_id"))
                 )
+                if candidate_platform is not None and candidate_platform.pk:
+                    locked_platform = User.objects.select_for_update().get(
+                        pk=candidate_platform.pk,
+                        event__isnull=True,
+                    )
 
     # TODO: Exception handling
     user = (
@@ -1430,15 +1561,32 @@ def update_user(
             user.traits = traits
         user.save(update_fields=["traits"])
 
+    sync_info = {
+        "profile_changed": False,
+        "committed_profile": None,
+        "sync_version": user.version,
+        "sibling_ids": [],
+    }
+
     if data is not None:
         save_fields = []
         if "profile" in data and not isinstance(data["profile"], dict):
             raise ConsumerException("user.profile.invalid", "Profile must be an object.")
         if "profile" in data:
-            # Server-only keys are set from the ticket, never by the client.
+            if (
+                "display_name" in data["profile"]
+                and data["profile"]["display_name"] is not None
+                and not isinstance(data["profile"]["display_name"], str)
+            ):
+                raise ConsumerException("user.profile.invalid", "Display name must be a string.")
+            # Server-only keys are set by server workflows, never by the client.
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
             stored = user.profile if isinstance(user.profile, dict) else {}
             profile.update({k: v for k, v in stored.items() if k in PRIVATE_PROFILE_KEYS})
+            if is_admin and user.type == User.UserType.PERSON:
+                profile["_moderated_profile"] = public_profile(profile)
+            elif not is_admin:
+                profile.pop("_moderated_profile", None)
             data = {**data, "profile": profile}
         if "profile" in data and data["profile"] != user.profile:
             AuditLog.objects.create(
@@ -1487,7 +1635,13 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
-            if not is_admin and "profile" in save_fields and user.type == User.UserType.PERSON:
+            sync_info["sync_version"] = user.version
+            if (
+                not is_admin
+                and allow_platform_sync
+                and "profile" in save_fields
+                and user.type == User.UserType.PERSON
+            ):
                 if locked_platform is None:
                     platform_user = resolve_platform_user_for_video_user(user)
                     if platform_user is not None and platform_user.pk:
@@ -1497,18 +1651,34 @@ def update_user(
                         )
                 if locked_platform is not None:
                     new_public = public_profile(user.profile)
-                    if locked_platform.profile != new_public:
-                        locked_platform.profile = new_public
+                    stored_platform = {**new_public, "_profile_initialized": True}
+                    if locked_platform.profile != stored_platform:
+                        locked_platform.profile = stored_platform
                         locked_platform.save(update_fields=["profile"])
                     sync_platform_profile_to_linked_video_users(locked_platform, exclude_user_id=user.pk)
+                    sibling_ids = []
+                    for _ev, siblings in _iter_event_scoped_siblings(
+                        locked_platform, exclude_user_id=user.pk
+                    ):
+                        for sibling in siblings:
+                            sibling_ids.append(sibling.pk)
+                    sync_info = {
+                        "profile_changed": True,
+                        "committed_profile": new_public,
+                        "sync_version": locked_platform.version,
+                        "sibling_ids": sibling_ids,
+                    }
 
-    return (
+    result = (
         user.serialize_public(
             trait_badges_map=user.event.config.get("trait_badges_map")
         )
         if serialize
         else user
     )
+    if return_sync_info:
+        return result, sync_info
+    return result
 
 
 
@@ -1566,6 +1736,7 @@ def login(
     client_id=None,
     invite_token=None,
     platform_user=None,
+    session_user=None,
     session_key=None,
     is_organizer=False,
 ) -> LoginResult:
@@ -1578,6 +1749,7 @@ def login(
         with_token=token,
         with_invite_token=invite_token,
         with_platform_user=platform_user,
+        with_session_user=session_user,
         with_session_key=session_key,
         is_organizer=is_organizer,
     )
@@ -1868,7 +2040,11 @@ def list_users(
                     for u in p.object_list
                 ),
                 key=lambda u: (
-                    u["profile"]["display_name"].lower(),
+                    _safe_str(
+                        u["profile"].get("display_name")
+                        if isinstance(u.get("profile"), dict)
+                        else ""
+                    ).lower(),
                     int(u["inactive"] or 0),
                 ),
             ),
