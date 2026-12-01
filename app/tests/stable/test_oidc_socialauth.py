@@ -280,6 +280,8 @@ def test_backchannel_redirects_and_plain_http_are_refused(admin, client, idp, ca
     idp.post('http://id.example.com/token', json={'access_token': 'at', 'id_token': 'x'})
     oidc_login(client, app)
     assert logged_in_user(client) is None
+    if 'token' in case:
+        assert any(call.request.url == IDP + '/token' for call in idp.calls)
     assert not any(call.request.url.startswith(('https://evil', 'http://')) for call in idp.calls)
 
 

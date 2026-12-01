@@ -19,8 +19,8 @@ Enable OIDC after saving the credentials. Private HTTPS providers are supported
 when their endpoints are reachable and their TLS certificates are trusted.
 Discovery and backchannel endpoints must respond directly over HTTPS.
 
-Eventyay uses stock django-allauth 65.23.0. Choose a provider configuration
-with the following profile:
+Eventyay's lockfile pins django-allauth 65.23.0, the version tested for this
+integration. Choose a provider configuration with the following profile:
 
 * Advertise the token endpoint authentication methods explicitly. Allauth
   prefers ``client_secret_post`` when it is advertised and uses

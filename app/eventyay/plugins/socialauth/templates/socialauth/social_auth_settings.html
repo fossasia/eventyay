@@ -30,7 +30,7 @@
                         {% for provider, settings in login_providers.items %}
                             <tr class="{% if settings.state %}success{% else %}default{% endif %}">
                                 <td>
-                                    {% if provider == "openid_connect" %}
+                                    {% if provider == 'openid_connect' %}
                                         <strong>OpenID Connect</strong>
                                         <p>{% trans "Let users sign in with your identity provider." %}</p>
                                     {% else %}
@@ -66,7 +66,7 @@
                                     {% endif %}
                                 </td>
                             </tr>
-                            {% if provider == "openid_connect" %}
+                            {% if provider == 'openid_connect' %}
                             <tr>
                                 <td colspan="3">
                                     <details id="oidc-configuration"{% if settings.state %} open{% endif %}>
@@ -94,7 +94,7 @@
                                         <div class="form-group">
                                             <label class="col-sm-3 control-label" for="oidc-secret">{% trans "Secret" %}</label>
                                             <div class="col-sm-9">
-                                                <input type="password" class="form-control" id="oidc-secret" name="openid_connect_secret" autocomplete="new-password" {% if settings.secret %}placeholder="{% trans "Leave empty to keep the saved secret" %}"{% endif %}>
+                                                <input type="password" class="form-control" id="oidc-secret" name="openid_connect_secret" autocomplete="new-password" {% if settings.secret %}placeholder="{% trans 'Leave empty to keep the saved secret' %}"{% endif %}>
                                             </div>
                                         </div>
                                         <div class="form-group">
