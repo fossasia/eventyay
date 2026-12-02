@@ -16,6 +16,9 @@
             <script defer src="{% static 'orga/js/submission_video.js' %}"></script>
         {% endcompress %}
     {% endif %}
+    {% if can_bulk_change %}
+        <script type="module" src="{% static 'orga/js/submission_bulk_select.js' %}"></script>
+    {% endif %}
 {% endblock scripts %}
 
 {% block stylesheets %}
@@ -79,11 +82,52 @@
     {% include "orga/includes/submission_filter_form.html" %}
 
     <div data-ajax-results-region>
+    {% if can_bulk_change %}
+        <form
+            method="post"
+            class="submission-bulk-form"
+            action="{{ request.event.orga_urls.submission_bulk }}{% querystring %}"
+            data-submission-bulk
+            data-total="{{ page_obj.paginator.count }}"
+            data-pages="{{ page_obj.paginator.num_pages }}"
+        >
+            {% csrf_token %}
+            <input type="hidden" name="select_all" value="" data-bulk-select-all>
+            <div class="submission-bulk-bar" data-bulk-bar hidden>
+                <span data-bulk-count></span>
+                <button type="button" class="btn btn-link p-0 submission-bulk-bar__match" data-bulk-match hidden></button>
+                <label class="sr-only" for="submission-bulk-target">{% translate "Change status to: …" %}</label>
+                <select id="submission-bulk-target" name="target" data-bulk-target>
+                    <option value="">{% translate "Change status to: …" %}</option>
+                    {% for state, label in bulk_status_choices %}
+                        <option value="{{ state }}">{% blocktranslate with status=label %}Change status to: {{ status }}{% endblocktranslate %}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" name="action" value="change" class="btn btn-info" data-bulk-change disabled>
+                    {% translate "Change status" %}
+                </button>
+                <button type="submit" name="action" value="delete" class="btn btn-info">
+                    <i class="fa fa-trash" aria-hidden="true"></i>
+                    {{ phrases.base.delete_button }}
+                </button>
+                <button type="button" class="btn btn-link p-0 submission-bulk-bar__clear" data-bulk-clear>
+                    {% translate "Clear selection" %}
+                </button>
+            </div>
+    {% endif %}
     <div class="table-responsive-sm">
 
         <table class="table table-sm table-flip table-sticky">
             <thead>
                 <tr>
+                    {% if can_bulk_change %}
+                        <th class="checkbox-column">
+                            <div class="form-check d-inline-block">
+                                <input type="checkbox" id="submission-bulk-page" data-bulk-page aria-label="{% translate "Select all" %}">
+                                <label for="submission-bulk-page" aria-hidden="true"></label>
+                            </div>
+                        </th>
+                    {% endif %}
                     <th>
                         {% translate "Title" %}
                         {% include 'orga/includes/sort_link.html' with key='title' icon='down' label=_('Sort by title (a-z)') %}
@@ -134,6 +178,21 @@
             <tbody>
                 {% for submission in submissions %}
                     <tr>
+                        {% if can_bulk_change %}
+                            <td class="checkbox-column">
+                                <div class="form-check d-inline-block">
+                                    <input
+                                        type="checkbox"
+                                        name="codes"
+                                        value="{{ submission.code }}"
+                                        class="submission-bulk-checkbox"
+                                        id="bulk_{{ submission.code }}"
+                                        aria-label="{% translate "Select" %}"
+                                    >
+                                    <label for="bulk_{{ submission.code }}" aria-hidden="true"></label>
+                                </div>
+                            </td>
+                        {% endif %}
                         <td>
                             <a href="{{ submission.orga_urls.base }}">
                                 {% if can_view_speakers %}
@@ -238,6 +297,9 @@
     </div>
 
     {% include "orga/includes/pagination.html" %}
+    {% if can_bulk_change %}
+        </form>
+    {% endif %}
     </div>
 
     {% if can_change_submission and session_videos_enabled %}

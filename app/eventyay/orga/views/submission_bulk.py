@@ -1,0 +1,227 @@
+from typing import NamedTuple
+
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.http import HttpRequest, HttpResponse
+from django.shortcuts import redirect
+from django.utils.translation import gettext as _
+from django.views.generic import FormView, View
+
+from eventyay.base.models import SubmissionStates
+from eventyay.common.views.mixins import EventPermissionRequired
+from eventyay.orga.forms.submission import SubmissionStateChangeForm
+from eventyay.orga.submission_bulk import (
+    ACTION_CHANGE,
+    ACTION_DELETE,
+    BULK_STATUS_STATES,
+    apply_one,
+    changed_message,
+    confirmation_heading,
+    preview_rows,
+    resolve_filtered_codes,
+    resolve_posted_codes,
+    skip_sentences,
+    stale_mail_warning,
+)
+
+
+SESSION_KEY = 'eventyay_submission_bulk'
+CODE_MAX_LENGTH = 16
+
+
+class BulkSnapshot(NamedTuple):
+    action: str
+    target: str
+    codes: tuple[str, ...]
+    query: str
+
+
+class SubmissionBulkPermission(EventPermissionRequired):
+    """Organisers who can change sessions. Reviewers get 403, not the orga 404."""
+
+    permission_required = 'base.orga_update_submission'
+
+    def handle_no_permission(self):
+        request = self.request
+        if (
+            request.user.is_authenticated
+            and getattr(request.user, 'is_staff', False)
+            and not request.user.has_active_staff_session(request.session.session_key)
+        ):
+            return super().handle_no_permission()
+        if request.user.is_authenticated:
+            raise PermissionDenied(_('You do not have permission to access this page.'))
+        return super().handle_no_permission()
+
+
+def clean_codes(posted) -> tuple[str, ...]:
+    if isinstance(posted, str):
+        posted = [posted]
+    codes = []
+    seen = set()
+    for raw in posted:
+        code = str(raw).strip()
+        if not code or len(code) > CODE_MAX_LENGTH or code in seen:
+            continue
+        seen.add(code)
+        codes.append(code)
+    return tuple(codes)
+
+
+def submissions_list_url(event, query: str) -> str:
+    base = str(event.orga_urls.submissions)
+    if not query:
+        return base
+    return f'{base}?{query}'
+
+
+def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
+    if not isinstance(raw, dict):
+        return None
+    if raw.get('event_id') != request.event.pk or raw.get('user_id') != request.user.pk:
+        return None
+    action = raw.get('action')
+    if action not in (ACTION_CHANGE, ACTION_DELETE):
+        return None
+    target = raw.get('target')
+    if action == ACTION_DELETE:
+        target = SubmissionStates.DELETED
+    elif target not in BULK_STATUS_STATES:
+        return None
+    codes = raw.get('codes')
+    if not isinstance(codes, list) or not codes:
+        return None
+    if not all(isinstance(code, str) and code and len(code) <= CODE_MAX_LENGTH for code in codes):
+        return None
+    query = raw.get('query')
+    if not isinstance(query, str):
+        query = ''
+    return BulkSnapshot(action, target, tuple(codes), query)
+
+
+def store_snapshot(request: HttpRequest, snapshot: BulkSnapshot) -> None:
+    request.session[SESSION_KEY] = {
+        'event_id': request.event.pk,
+        'user_id': request.user.pk,
+        'action': snapshot.action,
+        'target': snapshot.target,
+        'codes': list(snapshot.codes),
+        'query': snapshot.query,
+    }
+
+
+class SubmissionBulkStart(SubmissionBulkPermission, View):
+    """POST from the session list: resolve codes, snapshot them, open confirmation."""
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        return redirect(request.event.orga_urls.submissions)
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        action = request.POST.get('action')
+        if action == ACTION_DELETE:
+            target = SubmissionStates.DELETED
+        else:
+            target = request.POST.get('target') or ''
+            if action != ACTION_CHANGE or target not in BULK_STATUS_STATES:
+                messages.error(request, _('Choose a status to change these sessions to.'))
+                return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+
+        if request.POST.get('select_all') == '1':
+            codes = tuple(resolve_filtered_codes(request))
+        else:
+            codes = tuple(resolve_posted_codes(request, clean_codes(request.POST.getlist('codes'))))
+        if not codes:
+            messages.warning(request, _('Select at least one session.'))
+            return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+
+        store_snapshot(
+            request,
+            BulkSnapshot(action, target, codes, request.GET.urlencode()),
+        )
+        return redirect(request.event.orga_urls.submission_bulk_confirm)
+
+
+class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
+    """GET shows the snapshot. POST consumes it and applies each allowed session."""
+
+    form_class = SubmissionStateChangeForm
+    template_name = 'orga/submission/bulk_state_change.html'
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        self.snapshot = load_snapshot(request.session.get(SESSION_KEY), request)
+        if self.snapshot is None:
+            messages.error(
+                request,
+                _('This bulk change has already been applied or is no longer available.'),
+            )
+            return redirect(request.event.orga_urls.submissions)
+        self.rows = preview_rows(request, self.snapshot.codes, self.snapshot.target)
+        if not self.rows:
+            messages.error(
+                request,
+                _('This bulk change has already been applied or is no longer available.'),
+            )
+            return redirect(request.event.orga_urls.submissions)
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        delete = self.snapshot.action == ACTION_DELETE
+        count = len(self.rows)
+        context.update(
+            {
+                'rows': self.rows,
+                'count': count,
+                'target': self.snapshot.target,
+                'heading': confirmation_heading(count, delete=delete),
+                'back_url': submissions_list_url(self.request.event, self.snapshot.query),
+            }
+        )
+        return context
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        # Consume before any state change so a second submit cannot send another email.
+        raw = request.session.pop(SESSION_KEY, None)
+        request.session.modified = True
+        request.session.save()
+        snapshot = load_snapshot(raw, request)
+        if snapshot is None:
+            messages.error(
+                request,
+                _('This bulk change has already been applied or is no longer available.'),
+            )
+            return redirect(request.event.orga_urls.submissions)
+
+        form = self.get_form()
+        if not form.is_valid():
+            messages.error(request, _('This bulk change could not be applied.'))
+            return redirect(request.event.orga_urls.submissions)
+
+        pending = bool(form.cleaned_data.get('pending'))
+        delete = snapshot.action == ACTION_DELETE
+        changed = 0
+        groups: dict[str, list[str]] = {}
+        stale = False
+        for code in snapshot.codes:
+            result = apply_one(request, code, snapshot.target, pending=pending)
+            if result is None:
+                continue
+            if result.changed:
+                changed += 1
+                stale = stale or result.stale_mail
+            else:
+                groups.setdefault(result.reason, []).append(result.title)
+
+        if changed:
+            messages.success(
+                request,
+                changed_message(changed, snapshot.target, pending=pending, delete=delete),
+            )
+        sentences = skip_sentences(groups)
+        if sentences:
+            messages.warning(request, ' '.join(sentences))
+        if stale:
+            messages.warning(request, stale_mail_warning())
+        if not changed and not sentences:
+            messages.info(request, _('No sessions were changed.'))
+        return redirect(request.event.orga_urls.submissions)

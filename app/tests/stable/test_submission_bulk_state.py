@@ -1,0 +1,478 @@
+import re
+from datetime import timedelta
+from html import unescape
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+from django_scopes import scope
+
+from eventyay.base.models import (
+    Event,
+    QueuedMail,
+    ReviewPhase,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    Track,
+    User,
+)
+from eventyay.base.models.mail import MailTemplateRoles
+
+
+@pytest.fixture
+def orga_client(client: Client, user: User, team) -> Client:
+    team.can_change_submissions = True
+    team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+    return client
+
+
+def _make(event, submission_type, title, *speakers, state=SubmissionStates.SUBMITTED, track=None) -> Submission:
+    submission = Submission.objects.create(
+        title=title,
+        event=event,
+        submission_type=submission_type,
+        abstract='Abstract',
+        content_locale='en',
+        state=state,
+        track=track,
+    )
+    if speakers:
+        submission.speakers.add(*speakers)
+    return submission
+
+
+def _reload(event, submission) -> Submission:
+    with scope(event=event):
+        return Submission.all_objects.get(pk=submission.pk)
+
+
+def _actions(event, submission) -> list[str]:
+    with scope(event=event):
+        current = Submission.all_objects.get(pk=submission.pk)
+        return list(current.logged_actions().values_list('action_type', flat=True))
+
+
+def _mail_count(event) -> int:
+    with scope(event=event):
+        return event.queued_mails.count()
+
+
+def _text(response) -> str:
+    # Templates escape quotes in titles and skip reasons. Compare the text a browser shows.
+    return unescape(response.content.decode())
+
+
+def _start(client, event, *, action='change', target='withdrawn', codes=(), select_all=False, query=''):
+    url = str(event.orga_urls.submission_bulk)
+    if query:
+        url = f'{url}?{query}'
+    data = {
+        'action': action,
+        'select_all': '1' if select_all else '',
+    }
+    if action == 'change':
+        data['target'] = target
+    if codes:
+        data['codes'] = list(codes)
+    return client.post(url, data)
+
+
+def _apply(client, event, *, pending=False):
+    data = {'pending': 'on'} if pending else {}
+    response = client.post(event.orga_urls.submission_bulk_confirm, data)
+    assert response.status_code == 302
+    page = client.get(response.url)
+    return response, page
+
+
+@pytest.mark.django_db
+def test_changes_selected_sessions_only(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        chosen = [
+            _make(event, submission_type, 'Running Postgres on Kubernetes'),
+            _make(event, submission_type, 'Testing Is Everyone’s Job'),
+            _make(event, submission_type, 'GitOps for Small Teams'),
+        ]
+        left_out = _make(event, submission_type, 'Observability on a Budget')
+
+    start = _start(orga_client, event, target='withdrawn', codes=[item.code for item in chosen])
+    assert start.status_code == 302
+    assert start.url.rstrip('/') == str(event.orga_urls.submission_bulk_confirm).rstrip('/')
+
+    redirect, page = _apply(orga_client, event)
+
+    assert '?' not in redirect.url
+    assert redirect.url.rstrip('/') == str(event.orga_urls.submissions).rstrip('/')
+    assert '3 sessions were changed to withdrawn.' in _text(page)
+    for item in chosen:
+        assert _reload(event, item).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, left_out).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_skips_confirmed_withdraw_and_returns_to_unfiltered_list(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        moving = [
+            _make(event, submission_type, 'Running Postgres on Kubernetes'),
+            _make(event, submission_type, 'Testing Is Everyone’s Job'),
+            _make(event, submission_type, 'GitOps for Small Teams'),
+        ]
+        confirmed = _make(
+            event,
+            submission_type,
+            'Vector Search in Postgres',
+            state=SubmissionStates.CONFIRMED,
+        )
+
+    codes = [item.code for item in moving] + [confirmed.code]
+    assert _start(orga_client, event, target='withdrawn', codes=codes, query='q=Arjun+Mehta').status_code == 302
+    preview = orga_client.get(event.orga_urls.submission_bulk_confirm)
+    preview_text = _text(preview)
+    assert preview.status_code == 200
+    assert 'Change status of 4 sessions' in preview_text
+    assert 'Will be skipped: confirmed sessions cannot be withdrawn. Use "canceled" instead.' in preview_text
+    assert 'fa-arrow-right' in preview_text
+    assert 'q=Arjun+Mehta' in preview_text
+    for item in moving:
+        assert _reload(event, item).state == SubmissionStates.SUBMITTED
+    assert _reload(event, confirmed).state == SubmissionStates.CONFIRMED
+
+    redirect, page = _apply(orga_client, event)
+    text = _text(page)
+
+    assert '?' not in redirect.url
+    assert redirect.url.rstrip('/') == str(event.orga_urls.submissions).rstrip('/')
+    assert '3 sessions were changed to withdrawn.' in text
+    assert (
+        '1 session could not be changed: "Vector Search in Postgres" '
+        '(confirmed sessions cannot be withdrawn, use "canceled" instead).'
+    ) in text
+    for item in moving:
+        assert _reload(event, item).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, confirmed).state == SubmissionStates.CONFIRMED
+
+
+@pytest.mark.django_db
+def test_back_returns_to_the_filtered_list_without_changes(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = _make(event, submission_type, 'Keep this submitted')
+
+    assert _start(orga_client, event, target='withdrawn', codes=[submission.code], query='q=Keep').status_code == 302
+    preview = _text(orga_client.get(event.orga_urls.submission_bulk_confirm))
+    href = re.search(r'class="btn btn-lg btn-outline-info" href="([^"]+)"', preview).group(1)
+
+    assert 'q=Keep' in href
+    assert _reload(event, submission).state == SubmissionStates.SUBMITTED
+    back = orga_client.get(href)
+    assert back.status_code == 200
+    assert _reload(event, submission).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_delete_marks_deleted_and_keeps_the_row(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = _make(event, submission_type, 'Retire this session')
+
+    assert _start(orga_client, event, action='delete', codes=[submission.code]).status_code == 302
+    preview = _text(orga_client.get(event.orga_urls.submission_bulk_confirm))
+    assert 'Delete 1 session' in preview
+
+    redirect, page = _apply(orga_client, event)
+
+    assert '1 session was deleted.' in _text(page)
+    deleted = _reload(event, submission)
+    assert deleted.state == SubmissionStates.DELETED
+    with scope(event=event):
+        assert Submission.all_objects.filter(pk=submission.pk).exists()
+        assert not Submission.objects.filter(pk=submission.pk).exists()
+    assert 'eventyay.submission.deleted' in _actions(event, submission)
+    assert '?' not in redirect.url
+
+
+@pytest.mark.django_db
+def test_pending_sets_pending_state_without_mail_or_history(orga_client, user, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        speaker = User.objects.create_user(email='speaker@example.com', password='x', fullname='Ada Speaker')
+        submission = _make(event, submission_type, 'Pending accept', speaker)
+
+    before_mail = _mail_count(event)
+    before_actions = _actions(event, submission)
+    assert _start(orga_client, event, target='accepted', codes=[submission.code]).status_code == 302
+    redirect, page = _apply(orga_client, event, pending=True)
+
+    current = _reload(event, submission)
+    assert current.state == SubmissionStates.SUBMITTED
+    assert current.pending_state == SubmissionStates.ACCEPTED
+    assert _mail_count(event) == before_mail
+    assert _actions(event, submission) == before_actions
+    assert 'eventyay.submission.accept' not in _actions(event, submission)
+    assert '1 session was marked pending.' in _text(page)
+    assert '?' not in redirect.url
+
+
+@pytest.mark.django_db
+def test_reviewer_sees_no_checkboxes_and_bulk_urls_are_forbidden(client, user, team, event) -> None:
+    team.can_change_submissions = False
+    team.is_reviewer = True
+    team.save()
+    with scope(event=event):
+        ReviewPhase.objects.create(
+            event=event,
+            name='Review',
+            is_active=True,
+            can_change_submission_state=True,
+            can_see_speaker_names=True,
+        )
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = _make(event, submission_type, 'Reviewer can open the list')
+    client.force_login(user)
+
+    page = client.get(event.orga_urls.submissions)
+    assert page.status_code == 200
+    html = _text(page)
+    assert 'submission-bulk-checkbox' not in html
+    assert 'data-submission-bulk' not in html
+    assert 'submission_bulk_select.js' not in html
+
+    assert client.get(event.orga_urls.submission_bulk).status_code == 403
+    assert (
+        client.post(
+            event.orga_urls.submission_bulk,
+            {'action': 'change', 'target': 'withdrawn', 'codes': [submission.code]},
+        ).status_code
+        == 403
+    )
+    assert client.get(event.orga_urls.submission_bulk_confirm).status_code == 403
+    assert client.post(event.orga_urls.submission_bulk_confirm, {}).status_code == 403
+    assert _reload(event, submission).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_organizer_sees_bulk_checkboxes_and_featured_checkbox(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        _make(event, submission_type, 'Shown in the list')
+
+    html = _text(orga_client.get(event.orga_urls.submissions))
+
+    bulk_inputs = re.findall(r'<input[^>]*class="submission-bulk-checkbox"[^>]*>', html)
+    assert bulk_inputs
+    assert all('submission_featured' not in tag for tag in bulk_inputs)
+    assert 'class="submission_featured"' in html
+    assert 'btn-danger' in html
+    assert 'data-bulk-bar hidden' in html
+    assert 'data-bulk-match hidden' in html
+    assert 'Change status to: …' in html
+    assert 'Change status to: withdrawn' in html
+    assert 'Change status to: canceled' in html
+    assert 'name="select_all"' in html
+    assert 'submission_bulk_select.js' in html
+    assert 'Clear selection' in html
+    assert 'fa-trash' in html
+    assert 'btn btn-info' in html
+
+
+@pytest.mark.django_db
+def test_select_all_with_speaker_search_changes_only_that_speaker(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        arjun = User.objects.create_user(email='arjun@example.com', password='x', fullname='Arjun Mehta')
+        tom = User.objects.create_user(email='tom@example.com', password='x', fullname='Tom Becker')
+        listed = _make(event, submission_type, 'Vector Search in Postgres', arjun)
+        unlisted = _make(event, submission_type, 'Running Postgres on Kubernetes', arjun)
+        other = _make(event, submission_type, 'Observability on a Budget', tom)
+
+    response = _start(
+        orga_client,
+        event,
+        target='withdrawn',
+        codes=[other.code],
+        select_all=True,
+        query='q=Arjun+Mehta',
+    )
+    assert response.status_code == 302
+    _apply(orga_client, event)
+
+    assert _reload(event, listed).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, unlisted).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, other).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_other_event_other_track_and_draft_codes_are_ignored(orga_client, team, event, organizer) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        own_track = Track.objects.create(event=event, name='Databases', color='#112233')
+        other_track = Track.objects.create(event=event, name='Cloud', color='#332211')
+        team.limit_tracks.add(own_track)
+        allowed = _make(event, submission_type, 'In the allowed track', track=own_track)
+        blocked = _make(event, submission_type, 'Outside the track', track=other_track)
+        draft = _make(event, submission_type, 'Still a draft', state=SubmissionStates.DRAFT, track=own_track)
+
+    other_event = Event.objects.create(
+        organizer=organizer,
+        name='Other Event',
+        slug='otherevent',
+        date_from=timezone.now() + timedelta(days=30),
+        date_to=timezone.now() + timedelta(days=32),
+        currency='USD',
+        locale='en',
+        is_public=True,
+        live=True,
+        email='other@example.com',
+    )
+    with scope(event=other_event):
+        other_type = SubmissionType.objects.create(event=other_event, name='Talk')
+        foreign = _make(other_event, other_type, 'Belongs to another event')
+
+    assert (
+        _start(
+            orga_client,
+            event,
+            target='withdrawn',
+            codes=[allowed.code, blocked.code, draft.code, foreign.code],
+        ).status_code
+        == 302
+    )
+    _apply(orga_client, event)
+
+    assert _reload(event, allowed).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, blocked).state == SubmissionStates.SUBMITTED
+    assert _reload(event, draft).state == SubmissionStates.DRAFT
+    assert _reload(other_event, foreign).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_accept_mail_matches_single_accept_and_second_submit_sends_none(orga_client, user, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        speaker = User.objects.create_user(email='mail@example.com', password='x', fullname='Mai Nguyen')
+        single = _make(event, submission_type, 'Accepted alone', speaker)
+        bulk = _make(event, submission_type, 'Accepted in bulk', speaker)
+        skipped = _make(event, submission_type, 'Stays confirmed', speaker, state=SubmissionStates.CONFIRMED)
+        pending = _make(event, submission_type, 'Pending only', speaker)
+
+    before = _mail_count(event)
+    with scope(event=event):
+        single.accept(person=user, orga=True, force=False)
+    single_delta = _mail_count(event) - before
+    assert single_delta == 1
+
+    before = _mail_count(event)
+    assert _start(orga_client, event, target='accepted', codes=[bulk.code]).status_code == 302
+    _apply(orga_client, event)
+    assert _mail_count(event) - before == single_delta
+    assert _reload(event, bulk).state == SubmissionStates.ACCEPTED
+
+    after_accept = _mail_count(event)
+    second = orga_client.post(event.orga_urls.submission_bulk_confirm, {})
+    assert second.status_code == 302
+    assert _mail_count(event) == after_accept
+    assert _actions(event, bulk).count('eventyay.submission.accept') == 1
+
+    before = _mail_count(event)
+    assert _start(orga_client, event, target='withdrawn', codes=[skipped.code]).status_code == 302
+    _apply(orga_client, event)
+    assert _mail_count(event) == before
+    assert _reload(event, skipped).state == SubmissionStates.CONFIRMED
+
+    before = _mail_count(event)
+    assert _start(orga_client, event, target='accepted', codes=[pending.code]).status_code == 302
+    _apply(orga_client, event, pending=True)
+    assert _mail_count(event) == before
+    current = _reload(event, pending)
+    assert current.state == SubmissionStates.SUBMITTED
+    assert current.pending_state == SubmissionStates.ACCEPTED
+
+
+@pytest.mark.django_db
+def test_history_is_written_only_for_applied_changes(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        changed = _make(event, submission_type, 'Will be withdrawn')
+        skipped = _make(event, submission_type, 'Stays confirmed', state=SubmissionStates.CONFIRMED)
+        pending = _make(event, submission_type, 'Pending reject')
+
+    assert (
+        _start(
+            orga_client,
+            event,
+            target='withdrawn',
+            codes=[changed.code, skipped.code],
+        ).status_code
+        == 302
+    )
+    _apply(orga_client, event)
+    assert 'eventyay.submission.withdraw' in _actions(event, changed)
+    assert 'eventyay.submission.withdraw' not in _actions(event, skipped)
+
+    assert _start(orga_client, event, target='rejected', codes=[pending.code]).status_code == 302
+    _apply(orga_client, event, pending=True)
+    assert 'eventyay.submission.reject' not in _actions(event, pending)
+    assert _reload(event, pending).pending_state == SubmissionStates.REJECTED
+    assert _reload(event, pending).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_accepted_to_rejected_warns_once_about_unsent_mail(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        speaker = User.objects.create_user(email='old-mail@example.com', password='x', fullname='Mai Nguyen')
+        submission = _make(event, submission_type, 'Flip this decision', speaker, state=SubmissionStates.ACCEPTED)
+        template = event.get_mail_template(MailTemplateRoles.SUBMISSION_ACCEPT)
+        queued = QueuedMail.objects.create(
+            event=event,
+            template=template,
+            subject='Accepted',
+            text='You are in.',
+        )
+        queued.to_users.add(speaker)
+
+    before = _mail_count(event)
+    assert _start(orga_client, event, target='rejected', codes=[submission.code]).status_code == 302
+    redirect, page = _apply(orga_client, event)
+    text = _text(page)
+
+    assert _reload(event, submission).state == SubmissionStates.REJECTED
+    assert text.count('There may be pending emails for this proposal that are now incorrect or outdated.') == 1
+    assert _mail_count(event) == before + 1
+    assert '?' not in redirect.url
+
+
+@pytest.mark.django_db
+def test_many_skips_with_one_reason_name_the_rest(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        sessions = [
+            _make(event, submission_type, f'Skip {index:02d}', state=SubmissionStates.CONFIRMED)
+            for index in range(1, 22)
+        ]
+
+    assert (
+        _start(
+            orga_client,
+            event,
+            target='withdrawn',
+            codes=[item.code for item in sessions],
+        ).status_code
+        == 302
+    )
+    redirect, page = _apply(orga_client, event)
+    text = _text(page)
+
+    assert '21 sessions could not be changed:' in text
+    assert '"Skip 01"' in text
+    assert '"Skip 20"' in text
+    assert 'and 1 more' in text
+    assert '"Skip 21"' not in text
+    assert 'confirmed sessions cannot be withdrawn, use "canceled" instead' in text
+    assert all(_reload(event, item).state == SubmissionStates.CONFIRMED for item in sessions)
+    assert '?' not in redirect.url
