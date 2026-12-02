@@ -73,6 +73,7 @@ const initSubmissionTags = () => {
     let assignedTagIds = new Set()
     let currentQuery = ''
     let requestInFlight = false
+    let startedCreatingTag = false
 
     tagsDisplayContainer.querySelectorAll('.badge[data-tag-id]').forEach((badge) => {
         const id = Number.parseInt(badge.getAttribute('data-tag-id'), 10)
@@ -277,6 +278,7 @@ const initSubmissionTags = () => {
         const newTagName = (createTagName.textContent || tagsSearchInput.value || '').trim()
         if (!newTagName || requestInFlight) return
 
+        startedCreatingTag = true
         createTagBtn.disabled = true
         requestInFlight = true
         showError('')
@@ -350,6 +352,8 @@ const initSubmissionTags = () => {
             return response.json()
         })
         .then((data) => {
+            // A refresh started before tag creation must not replace its result.
+            if (startedCreatingTag) return
             const fetched = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : []
             if (fetched.length || allTags.length === 0) {
                 allTags = fetched.map((tag) => ({ ...tag, id: Number(tag.id) }))
