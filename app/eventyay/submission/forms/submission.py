@@ -47,7 +47,12 @@ from eventyay.submission.forms.resource import (
 
 class EventLocalizedSafeModelChoiceField(SafeModelChoiceField):
     def label_from_instance(self, obj):
-        return localize_event_text(getattr(obj, 'name', obj))
+        name = localize_event_text(getattr(obj, 'name', obj))
+        # Keep session-type duration in the public proposal form (Talk (30 minutes)).
+        get_choice_label = getattr(obj, 'get_choice_label', None)
+        if callable(get_choice_label):
+            return get_choice_label(name=name)
+        return name
 
 
 class InfoForm(
@@ -526,7 +531,9 @@ class InfoForm(
             'abstract': RichTextWidget,
             'description': RichTextWidget,
             'notes': RichTextWidget,
+            # Track colour swatches via data-color + Choices.js on the public CfP form.
             'track': EnhancedSelect(description_field='description', color_field='color'),
+            'submission_type': EnhancedSelect,
         }
         field_classes = {
             'submission_type': EventLocalizedSafeModelChoiceField,

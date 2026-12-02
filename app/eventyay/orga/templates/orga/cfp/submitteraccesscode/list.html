@@ -51,7 +51,9 @@
                             <td data-label="{% translate 'Tracks' %}">
                                 {% with tracks=code.tracks.all %}
                                     {% if tracks %}
-                                        {% for track in tracks %}{{ track.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                                        {% for track in tracks %}
+                                            <span class="color-square" style="background-color: {{ track.color }}" aria-hidden="true"></span>{{ track.name }}{% if not forloop.last %}, {% endif %}
+                                        {% endfor %}
                                     {% else %}
                                         <span class="text-muted">{% translate "All tracks" %}</span>
                                     {% endif %}
@@ -61,7 +63,7 @@
                         <td data-label="{% translate 'Session types' %}">
                             {% with types=code.submission_types.all %}
                                 {% if types %}
-                                    {% for stype in types %}{{ stype.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                                    {% for stype in types %}{{ stype }}{% if not forloop.last %}, {% endif %}{% endfor %}
                                 {% else %}
                                     <span class="text-muted">{% translate "All session types" %}</span>
                                 {% endif %}

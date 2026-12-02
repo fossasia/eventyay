@@ -112,6 +112,14 @@ def test_proposal_form_offers_only_allowed_tracks_and_types(talk_event):
             type_a.pk,
             type_b.pk,
         }
+        # Public form: track colour swatches + session-type duration labels (Saksham / #7808).
+        assert getattr(form.fields['track'].widget, 'color_field', None) == 'color'
+        type_labels = {
+            form.fields['submission_type'].label_from_instance(obj)
+            for obj in form.fields['submission_type'].queryset
+        }
+        assert any('minutes' in label for label in type_labels)
+        assert any('Workshop' in label and '60' in label for label in type_labels)
 
 
 @pytest.mark.django_db
