@@ -324,8 +324,7 @@ body:has(.td-dashboard) #page-content {
   color: #1a6fb3
 }
 .td-attention-layout {
-  display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(200px,220px);
+  display: flex;
   gap: var(--td-card-gap,12px);
   align-items: stretch
 }
@@ -337,10 +336,11 @@ body:has(.td-dashboard) #page-content {
   padding: 18px;
   display: flex;
   flex-direction: column;
+  flex: 0 1 220px;
   gap: 8px;
   height: 100%;
   min-height: var(--td-action-min-height);
-  min-width: 0
+  min-width: 200px
 }
 .td-upcoming-list,
 .td-upcoming-list ul {
@@ -396,10 +396,16 @@ body:has(.td-dashboard) #page-content {
   font-weight: 600
 }
 .td-action-grid {
+  flex: 1 1 0;
+  min-width: 0;
   display: grid;
-  grid-template-columns: repeat(4,minmax(0,1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0,1fr);
   gap: var(--td-card-gap,12px);
   align-items: stretch
+}
+.td-action-grid:not(:has(> .td-action-card)) {
+  display: none
 }
 .td-action-card {
   background: #fff;
@@ -805,10 +811,18 @@ body:has(.td-dashboard) #page-content {
     grid-template-columns: repeat(3,minmax(0,1fr))
   }
   .td-action-grid {
+    flex: none;
+    grid-auto-flow: row;
+    grid-auto-columns: unset;
     grid-template-columns: repeat(2,minmax(0,1fr))
   }
   .td-attention-layout {
+    display: grid;
     grid-template-columns: 1fr
+  }
+  .td-upcoming-card {
+    flex: none;
+    min-width: 0
   }
 }
 @media (max-width:991px) {
