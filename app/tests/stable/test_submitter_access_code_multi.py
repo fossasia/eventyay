@@ -310,3 +310,116 @@ def test_api_serializer_accepts_form_encoded_legacy_singular_fields(talk_event):
         code = serializer.save()
         assert list(code.tracks.values_list('pk', flat=True)) == [track.pk]
         assert list(code.submission_types.values_list('pk', flat=True)) == [stype.pk]
+
+
+@pytest.mark.django_db
+def test_api_update_omits_form_fields_keeps_restrictions(talk_event):
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='Kept', color='#112233')
+        stype = talk_event.submission_types.first()
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='KEEPFIELDS01', maximum_uses=1)
+        code.tracks.set([track])
+        code.submission_types.set([stype])
+        request = _serializer_request(talk_event)
+        form_data = QueryDict(mutable=True)
+        form_data.update({'code': code.code, 'maximum_uses': '4'})
+        serializer = SubmitterAccessCodeSerializer(
+            code,
+            data=form_data,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        updated = serializer.save()
+        assert list(updated.tracks.values_list('pk', flat=True)) == [track.pk]
+        assert list(updated.submission_types.values_list('pk', flat=True)) == [stype.pk]
+        assert updated.maximum_uses == 4
+
+
+@pytest.mark.django_db
+def test_api_update_empty_tracks_clears_restriction(talk_event):
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='Cleared', color='#445566')
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='CLEARTRACK01', maximum_uses=1)
+        code.tracks.set([track])
+        request = _serializer_request(talk_event)
+        form_data = QueryDict(mutable=True)
+        form_data.update({'code': code.code, 'maximum_uses': '1', 'tracks': ''})
+        serializer = SubmitterAccessCodeSerializer(code, data=form_data, context={'request': request})
+        assert serializer.is_valid(), serializer.errors
+        updated = serializer.save()
+        assert list(updated.tracks.values_list('pk', flat=True)) == []
+
+
+@pytest.mark.django_db
+def test_api_sparse_fields_track_uses_instance(talk_event):
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='Sparse', color='#778899')
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='SPARSETRACK1', maximum_uses=1)
+        code.tracks.set([track])
+        request = SimpleNamespace(event=talk_event, query_params=QueryDict('fields=track'))
+        data = SubmitterAccessCodeSerializer(code, context={'request': request}).data
+        assert data['track'] == track.pk
+        assert 'tracks' not in data
+
+
+@pytest.mark.django_db
+def test_proposal_questions_ignore_tracks_the_code_does_not_allow(talk_event):
+    from eventyay.base.models.question import TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
+
+    with scope(event=talk_event):
+        allowed = Track.objects.create(event=talk_event, name='Allowed', color='#101010')
+        blocked = Track.objects.create(event=talk_event, name='Blocked', color='#202020')
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='QUESTIONFLT1', maximum_uses=1)
+        code.tracks.set([allowed])
+        blocked_question = TalkQuestion.objects.create(
+            event=talk_event,
+            question='Blocked track only',
+            variant=TalkQuestionVariant.STRING,
+            target=TalkQuestionTarget.SUBMISSION,
+            question_required='required',
+            active=True,
+        )
+        blocked_question.tracks.add(blocked)
+        open_question = TalkQuestion.objects.create(
+            event=talk_event,
+            question='Every track',
+            variant=TalkQuestionVariant.STRING,
+            target=TalkQuestionTarget.SUBMISSION,
+            active=True,
+        )
+        form = InfoForm(event=talk_event, access_code=code)
+        assert f'question_{blocked_question.pk}' not in form.fields
+        assert f'question_{open_question.pk}' in form.fields
+
+
+@pytest.mark.django_db
+def test_proposal_questions_ignore_session_types_the_code_does_not_allow(talk_event):
+    from eventyay.base.models.question import TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
+
+    with scope(event=talk_event):
+        allowed = talk_event.submission_types.first()
+        blocked = SubmissionType.objects.create(event=talk_event, name='Workshop', default_duration=60)
+        default_type = talk_event.cfp.default_type
+        if default_type and default_type.pk == allowed.pk and talk_event.submission_types.count() == 1:
+            allowed = SubmissionType.objects.create(event=talk_event, name='Lightning', default_duration=10)
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='TYPEQUEST01', maximum_uses=1)
+        code.submission_types.set([allowed])
+        blocked_question = TalkQuestion.objects.create(
+            event=talk_event,
+            question='Blocked type only',
+            variant=TalkQuestionVariant.STRING,
+            target=TalkQuestionTarget.SUBMISSION,
+            question_required='required',
+            active=True,
+        )
+        blocked_question.submission_types.add(blocked)
+        if default_type and default_type.pk not in (allowed.pk, blocked.pk):
+            blocked_question.submission_types.add(default_type)
+        form = InfoForm(event=talk_event, access_code=code)
+        assert f'question_{blocked_question.pk}' not in form.fields

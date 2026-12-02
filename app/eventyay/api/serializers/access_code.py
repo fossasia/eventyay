@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 from django.db import transaction
+from django.http import QueryDict
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import serializers
 
@@ -24,6 +25,53 @@ def _assign_list(data, key, values):
         data.setlist(key, [str(v) for v in values])
     else:
         data[key] = values
+
+
+def submitted_mapping(data):
+    """Return only keys the client actually sent.
+
+    A form-encoded QueryDict reports every missing HTML field as an empty list.
+    Passing that through would clear tracks and session types on an update that
+    never mentioned them. A plain mapping of submitted keys leaves omitted
+    relations out of validated_data.
+    """
+    if isinstance(data, QueryDict):
+        plain = {}
+        for key, values in data.lists():
+            if key in ('tracks', 'submission_types'):
+                plain[key] = [value for value in values if value not in (None, '')]
+            elif len(values) == 1:
+                plain[key] = values[0]
+            else:
+                plain[key] = list(values)
+        return plain
+    if hasattr(data, 'copy'):
+        return data.copy()
+    return dict(data)
+
+
+def requested_field_names(serializer):
+    """Comma-separated ``fields`` query values, or None when the client asked for the full object."""
+    request = serializer.context.get('request') if serializer.context else None
+    if request is None:
+        return None
+    raw = None
+    if hasattr(request, 'query_params'):
+        raw = request.query_params.get('fields')
+    elif hasattr(request, 'GET'):
+        raw = request.GET.get('fields')
+    if not raw:
+        return None
+    names = {part.strip() for part in str(raw).split(',') if part.strip()}
+    return names or None
+
+
+def single_restriction_pk(relation):
+    """Primary key when exactly one track or session type is allowed, otherwise None."""
+    pks = list(relation.values_list('pk', flat=True)[:2])
+    if len(pks) == 1:
+        return pks[0]
+    return None
 
 
 @register_serializer(versions=CURRENT_VERSIONS)
@@ -75,10 +123,7 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
         if not isinstance(data, Mapping):
             return super().to_internal_value(data)
 
-        if hasattr(data, "copy"):
-            data = data.copy()
-        else:
-            data = dict(data)
+        data = submitted_mapping(data)
 
         if "tracks" not in data and "track" in data:
             track = _as_scalar(data.pop("track"))
@@ -102,13 +147,13 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        tracks = data.get("tracks") or []
-        submission_types = data.get("submission_types") or []
-        # Legacy singular aliases: set only when exactly one restriction exists.
-        data["track"] = tracks[0] if len(tracks) == 1 else None
-        data["submission_type"] = (
-            submission_types[0] if len(submission_types) == 1 else None
-        )
+        # Legacy singular aliases come from the instance, not the already-filtered
+        # payload, so ``?fields=track`` still returns the single allowed track.
+        requested = requested_field_names(self)
+        if requested is None or 'track' in requested:
+            data['track'] = single_restriction_pk(instance.tracks)
+        if requested is None or 'submission_type' in requested:
+            data['submission_type'] = single_restriction_pk(instance.submission_types)
         return data
 
     @transaction.atomic

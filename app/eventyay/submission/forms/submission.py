@@ -55,6 +55,30 @@ class EventLocalizedSafeModelChoiceField(SafeModelChoiceField):
         return name
 
 
+def allowed_choice(choices, *candidates):
+    """Pick a track or session type the access code actually allows.
+
+    An empty ``choices`` list means the field is unrestricted. Exactly one
+    choice is always preselected. Several choices keep a posted or current
+    value only when it is in the set, so an excluded event default is not used.
+    """
+    if not choices:
+        for candidate in candidates:
+            if candidate not in (None, ''):
+                return candidate
+        return None
+    if len(choices) == 1:
+        return choices[0]
+    by_pk = {str(item.pk): item for item in choices}
+    for candidate in candidates:
+        if candidate in (None, ''):
+            continue
+        match = by_pk.get(str(getattr(candidate, 'pk', candidate)))
+        if match is not None:
+            return match
+    return None
+
+
 class InfoForm(
     CfPFormMixin, ConfiguredFieldOrderMixin, QuestionFieldsMixin, RequestRequire, PublicContent, forms.ModelForm
 ):
@@ -76,22 +100,23 @@ class InfoForm(
         initial = kwargs.pop('initial', {}) or {}
         if initial.get('title') == AUTO_DRAFT_TITLE or getattr(instance, 'title', None) == AUTO_DRAFT_TITLE:
             initial['title'] = ''
+        posted = kwargs.get('data')
+        restricted_types = []
+        restricted_tracks = []
+        if self.access_code:
+            restricted_types = list(self.access_code.submission_types.all())
+            restricted_tracks = list(self.access_code.tracks.all())
         if not instance or not instance.submission_type:
-            access_type = None
-            if self.access_code:
-                restricted_types = list(self.access_code.submission_types.all()[:2])
-                if len(restricted_types) == 1:
-                    access_type = restricted_types[0]
-            initial['submission_type'] = (
-                access_type
-                or initial.get('submission_type')
-                or (self.event.cfp.default_type if hasattr(self.event, 'cfp') else None)
-                or ''
+            posted_type = posted.get('submission_type') if posted else None
+            fallback = initial.get('submission_type') or (
+                self.event.cfp.default_type if hasattr(self.event, 'cfp') else None
             )
-        if not instance and self.access_code:
-            restricted_tracks = list(self.access_code.tracks.all()[:2])
-            if len(restricted_tracks) == 1:
-                initial['track'] = restricted_tracks[0]
+            initial['submission_type'] = allowed_choice(restricted_types, posted_type, fallback) or ''
+        if not instance and restricted_tracks:
+            posted_track = posted.get('track') if posted else None
+            chosen_track = allowed_choice(restricted_tracks, posted_track, initial.get('track'))
+            if chosen_track:
+                initial['track'] = chosen_track
         if not instance or not instance.content_locale:
             initial['content_locale'] = self.event.locale
 
@@ -115,12 +140,16 @@ class InfoForm(
             self.fields['slides'].widget.existing_resources = slides_resources
             self.fields['slides'].set_max_items(get_slides_max_count(self.event))
 
+        question_track = initial.get('track') or getattr(instance, 'track', None) or None
+        question_type = initial.get('submission_type') or getattr(instance, 'submission_type', None) or None
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SUBMISSION,
             event=self.event,
             submission=instance,
-            track=initial.get('track'),
-            submission_type=initial.get('submission_type'),
+            track=question_track,
+            submission_type=question_type,
+            allowed_tracks=restricted_tracks if restricted_tracks and not question_track else None,
+            allowed_submission_types=restricted_types if restricted_types and not question_type else None,
             readonly=self.readonly,
         )
 
