@@ -6,7 +6,7 @@ from enum import StrEnum
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Annotated, cast
-from urllib.parse import parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 import django.conf.locale
 import importlib_metadata
@@ -243,8 +243,6 @@ KOMBU_ALLOWED_QUERY_KEYS = frozenset({
     'heartbeat',
     'insist',
     'credential_provider',
-    'username',
-    'password',
 })
 
 
@@ -254,7 +252,9 @@ def increase_redis_db(url: str, increment: int, sanitize_broker: bool = True) ->
     If the provided URL specifies the database via path (e.g. '/0') or query (e.g. '?db=0'),
     that number is incremented. If missing, 0 is assumed.
     If sanitize_broker is True, strips query parameters that are incompatible with
-    Kombu / Celery broker connections (e.g. client options like 'protocol').
+    Kombu / Celery broker connections (e.g. client options like 'protocol') and
+    normalizes query-string credentials ('username', 'password') into percent-encoded
+    URL userinfo, giving precedence to any non-empty credentials already in userinfo.
     """
     parsed = urlparse(url)
     query_params = parse_qsl(parsed.query, keep_blank_values=True)
@@ -281,6 +281,21 @@ def increase_redis_db(url: str, increment: int, sanitize_broker: bool = True) ->
     new_db = db_number + increment
     new_path = f'/{new_db}'
 
+    new_netloc = parsed.netloc
+    if sanitize_broker and parsed.netloc:
+        # Match redis-py precedence: existing non-empty URL userinfo overrides query credentials
+        query_username = next((v for k, v in query_params if k == 'username' and v), None)
+        query_password = next((v for k, v in query_params if k == 'password' and v), None)
+        existing_user = parsed.username or ''
+        existing_pass = parsed.password or ''
+        encoded_user = existing_user or (quote(query_username, safe='') if query_username else '')
+        encoded_pass = existing_pass or (quote(query_password, safe='') if query_password else '')
+
+        if encoded_user != existing_user or encoded_pass != existing_pass:
+            userinfo = f'{encoded_user}:{encoded_pass}' if encoded_pass else encoded_user
+            host_port = parsed.netloc.rsplit('@', 1)[-1]
+            new_netloc = f'{userinfo}@{host_port}'
+
     filtered = []
     for k, v in query_params:
         if k == 'db':
@@ -291,7 +306,7 @@ def increase_redis_db(url: str, increment: int, sanitize_broker: bool = True) ->
         else:
             filtered.append((k, v))
 
-    return parsed._replace(path=new_path, query=urlencode(filtered)).geturl()
+    return parsed._replace(netloc=new_netloc, path=new_path, query=urlencode(filtered)).geturl()
 
 
 conf = BaseSettings()
