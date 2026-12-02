@@ -183,9 +183,28 @@
     margin-top: 8px;
 }
 
-.refund-option-controls .radio {
-    display: block;
+.refund-option-controls .form-control {
+    max-width: 100%;
+}
+
+.refund-choose-form .radio,
+.refund-choose-form .checkbox,
+.refund-choose-form .radio > label,
+.refund-choose-form .checkbox > label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 0;
     margin: 4px 0;
+    cursor: pointer;
+}
+
+.refund-choose-form .radio input[type="radio"],
+.refund-choose-form .checkbox input[type="checkbox"] {
+    position: static;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: #2563eb;
 }
 
 .refund-option-amount {
