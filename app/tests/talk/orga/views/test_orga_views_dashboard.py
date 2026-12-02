@@ -276,3 +276,49 @@ def test_teams_link_requires_organizer_settings(orga_client, orga_user, event):
     assert response.context_data['can_view_teams'] is True
     assert teams_url in response.content.decode()
 
+
+
+@pytest.mark.django_db
+def test_upcoming_card_follows_visible_action_cards(orga_client, orga_user, event):
+    """The Upcoming card must not be pushed to the far right of the
+    "Needs your attention" section when some or all action cards are
+    hidden by permissions (#7895)."""
+    response = orga_client.get(event.orga_urls.base)
+    assert response.status_code == 200
+    assert response.context_data['action_card_count'] == 4
+    content = response.content.decode()
+    assert 'td-attention-layout td-action-count-4' in content
+    assert 'class="td-action-grid"' in content
+
+    with scopes_disabled():
+        reviewer = User.objects.create_user(
+            password='reviewer',
+            email='reviewer-only@orga.org',
+            fullname='Reviewer Only',
+        )
+        team = Team.objects.create(
+            organizer=event.organizer,
+            name='Reviewers only',
+            is_reviewer=True,
+        )
+        team.limit_events.add(event)
+        team.members.add(reviewer)
+
+    orga_client.force_login(reviewer)
+    response = orga_client.get(event.orga_urls.base)
+    assert response.status_code == 200
+    context = response.context_data
+    assert context['action_card_count'] == sum(
+        (
+            context['can_update_submission'],
+            context['can_view_schedule'],
+            context['can_list_speaker'],
+            context['can_send_mail'],
+        )
+    )
+    assert context['action_card_count'] < 4
+    content = response.content.decode()
+    assert f'td-attention-layout td-action-count-{context["action_card_count"]}' in content
+    assert 'td-upcoming-card' in content
+    if context['action_card_count'] == 0:
+        assert 'class="td-action-grid"' not in content

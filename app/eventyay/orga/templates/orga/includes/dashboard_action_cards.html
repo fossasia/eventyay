@@ -7,7 +7,8 @@
             {% trans "Needs your attention" %}
         </h2>
     </div>
-    <div class="td-attention-layout">
+    <div class="td-attention-layout td-action-count-{{ action_card_count }}">
+        {% if action_card_count %}
         <div class="td-action-grid">
             {% if can_update_submission %}
             <article class="td-action-card {% if action_required.unconfirmed_sessions > 0 %}td-action-danger td-action-card-active{% else %}td-action-ok-card{% endif %}">
@@ -97,6 +98,7 @@
             </article>
             {% endif %}
         </div>
+        {% endif %}
 
         <aside class="td-upcoming-card" aria-labelledby="td-upcoming-title">
             <div class="td-action-header">

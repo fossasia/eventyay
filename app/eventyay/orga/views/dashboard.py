@@ -393,6 +393,11 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'can_send_mail': can_send_mail,
             'can_view_mails': can_view_mails,
             'can_view_teams': can_view_teams,
+            # Number of "Needs your attention" cards the user can see; the
+            # template uses it to place the Upcoming card right after them.
+            'action_card_count': sum(
+                (can_update_submission, can_view_schedule, can_list_speaker, can_send_mail)
+            ),
             'can_review': self.request.user.is_administrator or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
         })
         can_change_submissions = can_update_submission

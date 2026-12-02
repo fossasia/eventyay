@@ -325,7 +325,7 @@ body:has(.td-dashboard) #page-content {
 }
 .td-attention-layout {
   display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(200px,220px);
+  grid-template-columns: repeat(4,minmax(0,1fr)) minmax(200px,220px);
   gap: var(--td-card-gap,12px);
   align-items: stretch
 }
@@ -400,6 +400,26 @@ body:has(.td-dashboard) #page-content {
   grid-template-columns: repeat(4,minmax(0,1fr));
   gap: var(--td-card-gap,12px);
   align-items: stretch
+}
+/* The action grid spans only as many card columns as there are visible
+   cards, so the Upcoming card follows the last card instead of being
+   pinned to the far right. With no cards it starts the row. (#7895) */
+@media (min-width:1201px) {
+  .td-attention-layout > .td-action-grid {
+    grid-column: span 4
+  }
+  .td-action-count-3 > .td-action-grid {
+    grid-column: span 3;
+    grid-template-columns: repeat(3,minmax(0,1fr))
+  }
+  .td-action-count-2 > .td-action-grid {
+    grid-column: span 2;
+    grid-template-columns: repeat(2,minmax(0,1fr))
+  }
+  .td-action-count-1 > .td-action-grid {
+    grid-column: span 1;
+    grid-template-columns: minmax(0,1fr)
+  }
 }
 .td-action-card {
   background: #fff;
