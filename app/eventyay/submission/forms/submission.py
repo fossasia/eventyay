@@ -55,6 +55,19 @@ class EventLocalizedSafeModelChoiceField(SafeModelChoiceField):
         return name
 
 
+def persisted_choice(value):
+    """Return a track or session type only when it can be used in a query.
+
+    An unsaved model has no primary key, and Django refuses to filter a
+    relation with it. Posted primary keys and saved rows are usable.
+    """
+    if value in (None, ''):
+        return None
+    if getattr(value, 'pk', value) in (None, ''):
+        return None
+    return value
+
+
 def allowed_choice(choices, *candidates):
     """Pick a track or session type the access code actually allows.
 
@@ -140,8 +153,10 @@ class InfoForm(
             self.fields['slides'].widget.existing_resources = slides_resources
             self.fields['slides'].set_max_items(get_slides_max_count(self.event))
 
-        question_track = initial.get('track') or getattr(instance, 'track', None) or None
-        question_type = initial.get('submission_type') or getattr(instance, 'submission_type', None) or None
+        question_track = persisted_choice(initial.get('track')) or persisted_choice(getattr(instance, 'track', None))
+        question_type = persisted_choice(initial.get('submission_type')) or persisted_choice(
+            getattr(instance, 'submission_type', None)
+        )
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SUBMISSION,
             event=self.event,
