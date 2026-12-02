@@ -1348,14 +1348,6 @@ class OrderRefundView(OrderView):
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
                 for r in refunds:
-                    if r.provider == 'giftcard' and r.payment_id is None:
-                        giftcard = self.request.organizer.issued_gift_cards.create(
-                            expires=self.request.organizer.default_gift_card_expiry,
-                            currency=self.request.event.currency,
-                            testmode=self.order.testmode,
-                        )
-                        giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
-                        r.info_data = {'gift_card': giftcard.pk}
                     r.save()
                     self.order.log_action(
                         'eventyay.event.order.refund.created',
@@ -1366,9 +1358,32 @@ class OrderRefundView(OrderView):
                         user=self.request.user,
                     )
                     if r.provider != 'manual':
+                        is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
+                        prev_info = r.info
+                        giftcard = None
                         try:
-                            r.payment_provider.execute_refund(r)
+                            if is_new_giftcard:
+                                with transaction.atomic():
+                                    card_id = r.info_data.get('gift_card')
+                                    if not card_id:
+                                        giftcard = self.request.organizer.issued_gift_cards.create(
+                                            expires=self.request.organizer.default_gift_card_expiry,
+                                            currency=self.request.event.currency,
+                                            testmode=self.order.testmode,
+                                        )
+                                        giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
+                                        info = dict(r.info_data)
+                                        info['gift_card'] = giftcard.pk
+                                        r.info_data = info
+                                        r.save(update_fields=['info'])
+                                    else:
+                                        giftcard = self.request.organizer.issued_gift_cards.get(pk=card_id)
+                                    r.payment_provider.execute_refund(r)
+                            else:
+                                r.payment_provider.execute_refund(r)
                         except PaymentException as e:
+                            if is_new_giftcard:
+                                r.info = prev_info
                             r.state = OrderRefund.REFUND_STATE_FAILED
                             r.save()
                             messages.error(
@@ -1382,7 +1397,7 @@ class OrderRefundView(OrderView):
                         else:
                             any_success = True
                             if r.state == OrderRefund.REFUND_STATE_DONE:
-                                if r.provider == 'giftcard' and r.payment_id is None:
+                                if is_new_giftcard and giftcard:
                                     completed_giftcard = giftcard
                                 messages.success(
                                     self.request,
