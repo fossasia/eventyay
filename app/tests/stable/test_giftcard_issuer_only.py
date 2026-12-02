@@ -220,3 +220,44 @@ def test_zero_decimal_refund_preview(organizer_client, paid_order):
     preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'do_nothing'})
     assert preview.status_code == 200
     assert b'value="10.00"' not in preview.content
+
+
+@pytest.mark.django_db
+def test_refund_to_gift_card_with_non_giftcard_payment_preserves_metadata(paid_order, own_card):
+    payment = paid_order.payments.get()
+    refund = paid_order.refunds.create(
+        provider='giftcard',
+        state='created',
+        payment=payment,
+        amount=4,
+        info='{"gift_card": ' + str(own_card.pk) + ', "staff_note": "keep"}',
+    )
+    GiftCardPayment(paid_order.event).execute_refund(refund)
+    refund.refresh_from_db()
+    assert own_card.value == Decimal('24.00')
+    assert refund.info_data['gift_card'] == own_card.pk
+    assert refund.info_data['staff_note'] == 'keep'
+    assert refund.info_data['gift_card_code'] == own_card.secret
+    assert 'transaction_id' in refund.info_data
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_failed_gift_card_refund_leaves_no_orphaned_card(organizer_client, paid_order):
+    event = paid_order.event
+    with patch.object(GiftCardPayment, 'execute_refund', side_effect=PaymentException('Boom')):
+        response = organizer_client.post(
+            f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund',
+            {
+                'start-mode': 'partial',
+                'start-partial_amount': '5.00',
+                'start-action': 'do_nothing',
+                'perform': 'on',
+                'refund-new-giftcard': '5.00',
+            },
+        )
+    assert response.status_code in (200, 302)
+    assert not event.organizer.issued_gift_cards.exists()
+    refund = paid_order.refunds.get()
+    assert refund.state == refund.REFUND_STATE_FAILED
+    assert refund.info_data == {}

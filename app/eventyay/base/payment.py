@@ -48,6 +48,7 @@ from eventyay.base.signals import register_payment_providers
 from eventyay.base.templatetags.money import money_filter
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.helpers.countries import CachedCountries
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.money import DecimalTextInput
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
 from eventyay.presale.views import get_cart, get_cart_total
@@ -1429,13 +1430,13 @@ class GiftCardPayment(BasePaymentProvider):
 
     @transaction.atomic()
     def execute_refund(self, refund: OrderRefund):
-        refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=('self',)))
+        refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=OF_SELF))
         if refund.state == OrderRefund.REFUND_STATE_DONE:
             return
         if refund.state != OrderRefund.REFUND_STATE_CREATED or refund.amount <= 0:
             raise PaymentException(_('This refund cannot be processed.'))
         card_id = refund.info_data.get('gift_card')
-        if refund.payment_id:
+        if card_id is None and refund.payment_id:
             card_id = refund.payment.info_data.get('gift_card')
         if isinstance(card_id, bool):
             raise PaymentException(_('No eligible gift card was found for this refund.'))
@@ -1447,11 +1448,13 @@ class GiftCardPayment(BasePaymentProvider):
         except (GiftCard.DoesNotExist, ValueError, TypeError) as exc:
             raise PaymentException(_('No eligible gift card was found for this refund.')) from exc
         trans = gc.transactions.create(value=refund.amount, order=refund.order, refund=refund)
-        refund.info_data = {
+        info_data = dict(refund.info_data)
+        info_data.update({
             'gift_card': gc.pk,
             'gift_card_code': gc.secret,
             'transaction_id': trans.pk,
-        }
+        })
+        refund.info_data = info_data
         refund.done()
 
 
