@@ -1440,7 +1440,7 @@ class Event(
             )
 
         def is_payment_key(k):
-            return k.startswith('payment_') or k.startswith('invoice_')
+            return k.startswith('payment_') or k.startswith('invoice_') or k.startswith('refund_')
 
         if clone_common or clone_payment_settings:
             for s in other.settings._objects.all():

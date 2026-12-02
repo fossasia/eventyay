@@ -1,13 +1,15 @@
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
+from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 from rest_framework.test import APIClient
 
-from eventyay.base.models import Order, Organizer, Team
+from eventyay.base.models import Event, Order, Organizer, Team
 from eventyay.base.payment import GiftCardPayment, PaymentException
 from eventyay.base.services.cart import get_fees
 from eventyay.base.services.orders import _try_auto_refund
@@ -162,10 +164,14 @@ def test_foreign_refund_destination_rejected(paid_order, foreign_card, original_
 @pytest.mark.parametrize('allocated,expected', [('5.00', 5), ('6.00', 0), ('-1.00', 0)])
 def test_manual_gift_card_refund_allocation(organizer_client, paid_order, allocated, expected):
     event = paid_order.event
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(
+        url, {'start-mode': 'partial', 'start-partial_amount': '5.00', 'start-action': 'do_nothing'}
+    )
     response = organizer_client.post(
-        f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund',
+        url,
         {'start-mode': 'partial', 'start-partial_amount': '5.00', 'start-action': 'do_nothing',
-         'perform': 'on', 'refund_revision': '0', 'refund-new-giftcard': allocated},
+         'perform': 'on', 'refund_revision': preview.context['refund_revision'], 'refund-new-giftcard': allocated},
     )
     assert response.status_code in (200, 302)
     if expected:
@@ -276,7 +282,7 @@ def test_organizer_refund_policy_and_repeated_submission(organizer_client, paid_
     assert b'name="refund-manual"' in preview.content
     assert b'name="refund-new-giftcard"' not in preview.content
     assert preview.context['refund_amount'] == 3
-    perform = {**data, 'perform': 'on', 'refund_revision': '0'}
+    perform = {**data, 'perform': 'on', 'refund_revision': preview.context['refund_revision']}
     organizer_client.post(url, {**perform, 'refund-new-giftcard': '3'})
     assert not paid_order.refunds.exists()
     manual = {**perform, 'refund-manual': '3', 'internal_note': 'Finance will transfer on Friday'}
@@ -306,9 +312,11 @@ def test_manual_refund_notification_and_private_note(organizer_client, paid_orde
     paid_order.save(update_fields=['email'])
     event = paid_order.event
     url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'do_nothing'})
     with patch.object(Order, 'send_mail') as send_mail, django_capture_on_commit_callbacks(execute=True):
         response = organizer_client.post(url, {
-            'start-mode': 'full', 'start-action': 'do_nothing', 'perform': 'on', 'refund_revision': '0',
+            'start-mode': 'full', 'start-action': 'do_nothing', 'perform': 'on',
+            'refund_revision': preview.context['refund_revision'],
             'refund-manual': '10', 'manual_state': 'done', 'notify_attendee': 'on', 'internal_note': 'Private note',
         })
     assert response.status_code == 302
@@ -361,9 +369,11 @@ def test_manual_refund_persists_when_cancellation_fails(organizer_client, paid_o
 
     event = paid_order.event
     url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'mark_refunded'})
     with patch('eventyay.control.views.orders.mark_order_refunded', side_effect=OrderError('Cannot cancel order')):
         response = organizer_client.post(url, {
-            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on', 'refund_revision': '0',
+            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on',
+            'refund_revision': preview.context['refund_revision'],
             'refund-manual': '10', 'manual_state': 'done',
         })
     assert response.status_code == 302
@@ -385,9 +395,11 @@ def test_split_refund_does_not_cancel_order_when_one_part_fails(organizer_client
     paid_order.total = 15
     paid_order.save(update_fields=['total'])
     url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'mark_refunded'})
     with patch.object(GiftCardPayment, 'execute_refund', side_effect=PaymentException('Card refund failed')):
         response = organizer_client.post(url, {
-            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on', 'refund_revision': '0',
+            'start-mode': 'full', 'start-action': 'mark_refunded', 'perform': 'on',
+            'refund_revision': preview.context['refund_revision'],
             f'refund-{payment.pk}': '5', 'refund-manual': '10', 'manual_state': 'done',
         })
     assert response.status_code == 302
@@ -395,3 +407,119 @@ def test_split_refund_does_not_cancel_order_when_one_part_fails(organizer_client
     assert paid_order.status == Order.STATUS_PAID
     assert paid_order.refunds.filter(provider='manual', state='done', amount=10).exists()
     assert paid_order.refunds.filter(provider='giftcard', state='failed', amount=5).exists()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_revision_detects_state_transition(organizer_client, paid_order):
+    event = paid_order.event
+    existing = paid_order.refunds.create(provider='manual', state='transit', amount=3)
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    data = {'start-mode': 'partial', 'start-partial_amount': '3.00', 'start-action': 'do_nothing'}
+    preview = organizer_client.post(url, data)
+    existing.state = existing.REFUND_STATE_FAILED
+    existing.save(update_fields=['state'])
+    response = organizer_client.post(
+        url,
+        {**data, 'perform': 'on', 'refund_revision': preview.context['refund_revision'], 'refund-manual': '3'},
+    )
+    assert response.status_code == 302
+    assert paid_order.refunds.count() == 1
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_declined_provider_persists_failed_state_and_skips_attendee_mail(
+    organizer_client, paid_order, own_card, django_capture_on_commit_callbacks
+):
+    paid_order.email = 'buyer@example.org'
+    paid_order.save(update_fields=['email'])
+    event = paid_order.event
+    payment = paid_order.payments.create(provider='giftcard', amount=5, state='confirmed')
+    payment.info_data = {'gift_card': own_card.pk}
+    payment.save()
+    paid_order.total = 15
+    paid_order.save(update_fields=['total'])
+
+    def decline_without_save(refund):
+        refund.state = refund.REFUND_STATE_FAILED
+
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(
+        url, {'start-mode': 'partial', 'start-partial_amount': '5.00', 'start-action': 'do_nothing'}
+    )
+    with (
+        patch.object(GiftCardPayment, 'execute_refund', side_effect=decline_without_save),
+        patch.object(Order, 'send_mail') as send_mail,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        response = organizer_client.post(
+            url,
+            {
+                'start-mode': 'partial',
+                'start-partial_amount': '5.00',
+                'start-action': 'do_nothing',
+                'perform': 'on',
+                'refund_revision': preview.context['refund_revision'],
+                f'refund-{payment.pk}': '5',
+                'notify_attendee': 'on',
+            },
+        )
+    assert response.status_code == 302
+    refund = paid_order.refunds.get()
+    assert refund.state == refund.REFUND_STATE_FAILED
+    assert paid_order.all_logentries().filter(action_type='eventyay.event.order.refund.failed').exists()
+    send_mail.assert_not_called()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_split_failure_keeps_giftcard_email_redirect(organizer_client, paid_order, own_card):
+    paid_order.email = 'buyer@example.org'
+    paid_order.save(update_fields=['email'])
+    event = paid_order.event
+    payment = paid_order.payments.create(provider='giftcard', amount=5, state='confirmed')
+    payment.info_data = {'gift_card': own_card.pk}
+    payment.save()
+    paid_order.total = 15
+    paid_order.save(update_fields=['total'])
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'mark_refunded'})
+
+    orig_execute = GiftCardPayment.execute_refund
+
+    def fail_original_only(self, refund):
+        if refund.payment_id is not None:
+            raise PaymentException('Original card failed')
+        return orig_execute(self, refund)
+
+    with patch.object(GiftCardPayment, 'execute_refund', autospec=True, side_effect=fail_original_only):
+        response = organizer_client.post(
+            url,
+            {
+                'start-mode': 'full',
+                'start-action': 'mark_refunded',
+                'perform': 'on',
+                'refund_revision': preview.context['refund_revision'],
+                f'refund-{payment.pk}': '5',
+                'refund-new-giftcard': '10',
+            },
+        )
+    assert response.status_code == 302
+    assert '/sendmail?' in response['Location']
+    paid_order.refresh_from_db()
+    assert paid_order.status == Order.STATUS_PAID
+
+
+@pytest.mark.django_db
+def test_event_copy_payment_settings_copies_refund_settings(event, organizer):
+    event.settings.refund_original_method = False
+    event.settings.refund_specific_methods = True
+    event.settings.refund_methods = ['giftcard']
+    clone = Event.objects.create(organizer=organizer, name='Clone', slug='clone', date_from=now() + timedelta(days=7))
+    clone.copy_data_from(
+        event,
+        clone_options={'clone_common_data': False, 'clone_settings': False, 'clone_payment_settings': True},
+    )
+    assert clone.settings.refund_original_method is False
+    assert clone.settings.refund_methods == ['giftcard']
