@@ -582,8 +582,9 @@ def actor_can_narrow_team_privacy(
     session_key: str | None = None,
     token: TeamAPIToken | Device | None = None,
 ) -> bool:
-    """Prevent removing events from a team with ``force_hide_speaker_emails`` if another team lacks it there."""
-    if target_all_events or not getattr(team, 'force_hide_speaker_emails', False):
+    """Prevent removing events from a privacy-restricted team if another team lacks those restrictions there."""
+    active_privacy_fields = tuple(field for field in SPEAKER_PRIVACY_FIELDS if getattr(team, field, False))
+    if target_all_events or not active_privacy_fields:
         return True
     if actor_bypasses_team_permission_ceiling(user=user, session_key=session_key):
         return True
@@ -601,7 +602,9 @@ def actor_can_narrow_team_privacy(
 
     removed_event_ids = existing_event_ids - target_event_ids
     for other in other_teams:
-        if not (other.is_reviewer or other.can_change_submissions) or other.force_hide_speaker_emails:
+        if not (other.is_reviewer or other.can_change_submissions):
+            continue
+        if all(getattr(other, field, False) for field in active_privacy_fields):
             continue
         other_scope = _scope_from_team(other)
         if team.all_events:

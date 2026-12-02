@@ -1734,3 +1734,141 @@ def test_restricted_manager_cannot_grant_talk_access_on_non_member_team_without_
         user=actor,
     )
     assert good_form.is_valid(), good_form.errors
+
+
+@pytest.mark.django_db
+def test_narrowing_restricted_team_events_cannot_shed_speaker_names(org_events, allow_all_entitlements):
+    organizer, event_a, event_b = org_events
+    unflagged_a = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Names Event A Reviewer',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=False,
+    )
+    unflagged_a.limit_events.add(event_a)
+
+    names_restricted = Team.objects.create(
+        organizer=organizer,
+        name='Names Restricted A+B',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=False,
+    )
+    names_restricted.limit_events.add(event_a, event_b)
+
+    actor = User.objects.create_user('narrow-names@example.com', 'pass1234')
+    unflagged_a.members.add(actor)
+    names_restricted.members.add(actor)
+
+    bad_form = TeamForm(
+        instance=names_restricted,
+        data={
+            'name': 'Only B',
+            'limit_events': [event_b.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert not bad_form.is_valid()
+    assert 'limit_events' in bad_form.errors
+
+    api = APIClient()
+    api.force_authenticate(user=actor)
+    team_url = f'/api/v1/organizers/{organizer.slug}/teams/{names_restricted.pk}/'
+    assert api.patch(team_url, {'limit_events': [event_b.slug]}, format='json').status_code == 400
+
+    ok_form = TeamForm(
+        instance=names_restricted,
+        data={
+            'name': 'Only A',
+            'limit_events': [event_a.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': True,
+        },
+        organizer=organizer,
+        user=actor,
+    )
+    assert ok_form.is_valid(), ok_form.errors
+
+    # Having force_hide_speaker_emails=True on the other team must not satisfy missing force_hide_speaker_names.
+    email_only_a = Team.objects.create(
+        organizer=organizer,
+        name='Email Only Event A Reviewer',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=True,
+    )
+    email_only_a.limit_events.add(event_a)
+    both_restricted = Team.objects.create(
+        organizer=organizer,
+        name='Both Restricted A+B',
+        all_events=False,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=True,
+    )
+    both_restricted.limit_events.add(event_a, event_b)
+    mixed_actor = User.objects.create_user('mixed-narrow@example.com', 'pass1234')
+    email_only_a.members.add(mixed_actor)
+    both_restricted.members.add(mixed_actor)
+    mixed_bad_form = TeamForm(
+        instance=both_restricted,
+        data={
+            'name': 'Only B',
+            'limit_events': [event_b.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': True,
+            'force_hide_speaker_emails': True,
+        },
+        organizer=organizer,
+        user=mixed_actor,
+    )
+    assert not mixed_bad_form.is_valid()
+    assert 'limit_events' in mixed_bad_form.errors
+
+    unflagged_all = Team.objects.create(
+        organizer=organizer,
+        name='Unflagged Names All Reviewer',
+        all_events=True,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=False,
+    )
+    restricted_all = Team.objects.create(
+        organizer=organizer,
+        name='Names Restricted All',
+        all_events=True,
+        can_change_teams=True,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+        force_hide_speaker_emails=False,
+    )
+    all_actor = User.objects.create_user('all-narrow-names@example.com', 'pass1234')
+    unflagged_all.members.add(all_actor)
+    restricted_all.members.add(all_actor)
+    narrow_all_form = TeamForm(
+        instance=restricted_all,
+        data={
+            'name': 'Current Events Only',
+            'all_events': False,
+            'limit_events': [event_a.pk, event_b.pk],
+            'can_change_teams': True,
+            'is_reviewer': True,
+            'force_hide_speaker_names': True,
+        },
+        organizer=organizer,
+        user=all_actor,
+    )
+    assert not narrow_all_form.is_valid()
+    assert 'limit_events' in narrow_all_form.errors
