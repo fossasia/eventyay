@@ -307,3 +307,11 @@ def confirmation_heading(count: int, *, delete: bool) -> str:
 
 def stale_mail_warning() -> str:
     return _('There may be pending emails for this proposal that are now incorrect or outdated.')
+
+
+def unavailable_message(count: int) -> str:
+    return ngettext(
+        '%(count)s session is no longer available and was not changed.',
+        '%(count)s sessions are no longer available and were not changed.',
+        count,
+    ) % {'count': count}

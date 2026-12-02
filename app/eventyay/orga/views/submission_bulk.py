@@ -1,3 +1,4 @@
+import secrets
 from typing import NamedTuple
 
 from django.contrib import messages
@@ -22,6 +23,7 @@ from eventyay.orga.submission_bulk import (
     resolve_posted_codes,
     skip_sentences,
     stale_mail_warning,
+    unavailable_message,
 )
 
 
@@ -34,6 +36,7 @@ class BulkSnapshot(NamedTuple):
     target: str
     codes: tuple[str, ...]
     query: str
+    token: str
 
 
 class SubmissionBulkPermission(EventPermissionRequired):
@@ -96,7 +99,10 @@ def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
     query = raw.get('query')
     if not isinstance(query, str):
         query = ''
-    return BulkSnapshot(action, target, tuple(codes), query)
+    token = raw.get('token')
+    if not isinstance(token, str) or not token or len(token) > 64:
+        return None
+    return BulkSnapshot(action, target, tuple(codes), query, token)
 
 
 def store_snapshot(request: HttpRequest, snapshot: BulkSnapshot) -> None:
@@ -107,6 +113,7 @@ def store_snapshot(request: HttpRequest, snapshot: BulkSnapshot) -> None:
         'target': snapshot.target,
         'codes': list(snapshot.codes),
         'query': snapshot.query,
+        'token': snapshot.token,
     }
 
 
@@ -136,7 +143,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
 
         store_snapshot(
             request,
-            BulkSnapshot(action, target, codes, request.GET.urlencode()),
+            BulkSnapshot(action, target, codes, request.GET.urlencode(), secrets.token_urlsafe(16)),
         )
         return redirect(request.event.orga_urls.submission_bulk_confirm)
 
@@ -175,22 +182,32 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 'target': self.snapshot.target,
                 'heading': confirmation_heading(count, delete=delete),
                 'back_url': submissions_list_url(self.request.event, self.snapshot.query),
+                'snapshot_token': self.snapshot.token,
             }
         )
         return context
 
     def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
-        # Consume before any state change so a second submit cannot send another email.
-        raw = request.session.pop(SESSION_KEY, None)
-        request.session.modified = True
-        request.session.save()
+        # A confirmation applies only the snapshot it previewed. A later preview in
+        # another tab keeps its own snapshot when this token does not match.
+        raw = request.session.get(SESSION_KEY)
         snapshot = load_snapshot(raw, request)
+        posted_token = request.POST.get('snapshot') or ''
         if snapshot is None:
             messages.error(
                 request,
                 _('This bulk change has already been applied or is no longer available.'),
             )
             return redirect(request.event.orga_urls.submissions)
+        if posted_token != snapshot.token:
+            messages.error(
+                request,
+                _('This confirmation does not match the bulk change that is waiting. Nothing was changed.'),
+            )
+            return redirect(request.event.orga_urls.submissions)
+        request.session.pop(SESSION_KEY, None)
+        request.session.modified = True
+        request.session.save()
 
         form = self.get_form()
         if not form.is_valid():
@@ -200,11 +217,13 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         pending = bool(form.cleaned_data.get('pending'))
         delete = snapshot.action == ACTION_DELETE
         changed = 0
+        unavailable = 0
         groups: dict[str, list[str]] = {}
         stale = False
         for code in snapshot.codes:
             result = apply_one(request, code, snapshot.target, pending=pending)
             if result is None:
+                unavailable += 1
                 continue
             if result.changed:
                 changed += 1
@@ -220,8 +239,10 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         sentences = skip_sentences(groups)
         if sentences:
             messages.warning(request, ' '.join(sentences))
+        if unavailable:
+            messages.warning(request, unavailable_message(unavailable))
         if stale:
             messages.warning(request, stale_mail_warning())
-        if not changed and not sentences:
+        if not changed and not sentences and not unavailable:
             messages.info(request, _('No sessions were changed.'))
         return redirect(request.event.orga_urls.submissions)

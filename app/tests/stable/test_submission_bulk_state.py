@@ -80,8 +80,15 @@ def _start(client, event, *, action='change', target='withdrawn', codes=(), sele
     return client.post(url, data)
 
 
-def _apply(client, event, *, pending=False):
-    data = {'pending': 'on'} if pending else {}
+def _snapshot_token(client, event) -> str:
+    page = _text(client.get(event.orga_urls.submission_bulk_confirm))
+    return re.search(r'name="snapshot" value="([^"]+)"', page).group(1)
+
+
+def _apply(client, event, *, pending=False, token=None):
+    data = {'snapshot': _snapshot_token(client, event) if token is None else token}
+    if pending:
+        data['pending'] = 'on'
     response = client.post(event.orga_urls.submission_bulk_confirm, data)
     assert response.status_code == 302
     page = client.get(response.url)
@@ -348,6 +355,50 @@ def test_other_event_other_track_and_draft_codes_are_ignored(orga_client, team, 
     assert _reload(event, blocked).state == SubmissionStates.SUBMITTED
     assert _reload(event, draft).state == SubmissionStates.DRAFT
     assert _reload(other_event, foreign).state == SubmissionStates.SUBMITTED
+
+
+@pytest.mark.django_db
+def test_stale_confirmation_does_not_apply_a_later_snapshot(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        first = _make(event, submission_type, 'Withdraw this one')
+        second = _make(event, submission_type, 'Do not delete this one')
+
+    assert _start(orga_client, event, target='withdrawn', codes=[first.code]).status_code == 302
+    stale_token = _snapshot_token(orga_client, event)
+    assert _start(orga_client, event, action='delete', codes=[second.code]).status_code == 302
+
+    response = orga_client.post(event.orga_urls.submission_bulk_confirm, {'snapshot': stale_token})
+    assert response.status_code == 302
+    page = _text(orga_client.get(response.url))
+
+    assert 'does not match the bulk change that is waiting' in page
+    assert _reload(event, first).state == SubmissionStates.SUBMITTED
+    assert _reload(event, second).state == SubmissionStates.SUBMITTED
+    waiting = _text(orga_client.get(event.orga_urls.submission_bulk_confirm))
+    assert 'Delete 1 session' in waiting
+    assert 'Do not delete this one' in waiting
+
+
+@pytest.mark.django_db
+def test_session_lost_after_preview_is_reported_without_its_title(orga_client, team, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        allowed = Track.objects.create(event=event, name='Databases', color='#112233')
+        hidden = Track.objects.create(event=event, name='Cloud', color='#332211')
+        submission = _make(event, submission_type, 'Moved out of reach', track=hidden)
+
+    assert _start(orga_client, event, target='withdrawn', codes=[submission.code]).status_code == 302
+    token = _snapshot_token(orga_client, event)
+    team.limit_tracks.add(allowed)
+
+    redirect, page = _apply(orga_client, event, token=token)
+    text = _text(page)
+
+    assert '1 session is no longer available and was not changed.' in text
+    assert 'Moved out of reach' not in text
+    assert _reload(event, submission).state == SubmissionStates.SUBMITTED
+    assert '?' not in redirect.url
 
 
 @pytest.mark.django_db

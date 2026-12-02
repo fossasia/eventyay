@@ -24,8 +24,9 @@
     {% endblocktranslate %}
   </p>
 
-  <form method="post">
+    <form method="post">
     {% csrf_token %}
+    <input type="hidden" name="snapshot" value="{{ snapshot_token }}">
     <table class="table table-sm">
       <thead>
         <tr>
