@@ -219,7 +219,43 @@ def test_zero_decimal_refund_preview(organizer_client, paid_order):
     url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
     preview = organizer_client.post(url, {'start-mode': 'full', 'start-action': 'do_nothing'})
     assert preview.status_code == 200
+    assert 'pretixcontrol/order/refund_choose.html' in [t.name for t in preview.templates]
+    assert b'value="10"' in preview.content
     assert b'value="10.00"' not in preview.content
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_zero_decimal_refund_accepts_trailing_zeros_and_rejects_fractions(organizer_client, paid_order):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+
+    bad = organizer_client.post(
+        url,
+        {
+            'start-mode': 'full',
+            'start-action': 'do_nothing',
+            'perform': 'on',
+            'refund-manual': '10.5',
+        },
+    )
+    assert bad.status_code == 200
+    assert not paid_order.refunds.exists()
+
+    ok = organizer_client.post(
+        url,
+        {
+            'start-mode': 'full',
+            'start-action': 'do_nothing',
+            'perform': 'on',
+            'refund-manual': '10.00',
+        },
+    )
+    assert ok.status_code == 302
+    refund = paid_order.refunds.get()
+    assert refund.amount == Decimal('10')
 
 
 @pytest.mark.django_db
