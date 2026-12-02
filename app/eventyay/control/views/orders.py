@@ -5,7 +5,7 @@ import mimetypes
 import os
 import re
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import TypedDict
 from urllib.parse import quote, urlencode
@@ -1153,6 +1153,24 @@ class OrderPaymentConfirm(OrderView):
         )
 
 
+def _clean_refund_amount(amount_field: DecimalField, raw_value: str) -> Decimal:
+    """Validate a typed refund amount, normalizing redundant trailing zeros on zero-decimal currencies."""
+    value = formats.sanitize_separators(raw_value or '0')
+    if amount_field.decimal_places == 0:
+        try:
+            parsed = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError, TypeError):
+            parsed = None
+        if parsed is not None and parsed.is_finite():
+            try:
+                quantized = parsed.quantize(Decimal('1'))
+            except InvalidOperation:
+                quantized = None
+            if quantized is not None and parsed == quantized:
+                value = str(quantized)
+    return amount_field.clean(value)
+
+
 class OrderRefundView(OrderView):
     permission = 'can_change_orders'
 
@@ -1212,10 +1230,9 @@ class OrderRefundView(OrderView):
             amount_field = DecimalField(
                 min_value=0, max_digits=10, decimal_places=self.start_form.fields['partial_amount'].decimal_places,
             )
-            manual_value = self.request.POST.get('refund-manual', '0') or '0'
-            manual_value = formats.sanitize_separators(manual_value)
+            manual_value = Decimal('0.00')
             try:
-                manual_value = amount_field.clean(manual_value)
+                manual_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-manual', '0'))
             except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
@@ -1238,10 +1255,9 @@ class OrderRefundView(OrderView):
                         )
                     )
 
-            giftcard_value = self.request.POST.get('refund-new-giftcard', '0') or '0'
-            giftcard_value = formats.sanitize_separators(giftcard_value)
+            giftcard_value = Decimal('0.00')
             try:
-                giftcard_value = amount_field.clean(giftcard_value)
+                giftcard_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-new-giftcard', '0'))
             except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
@@ -1261,10 +1277,9 @@ class OrderRefundView(OrderView):
                         )
                     )
 
-            offsetting_value = self.request.POST.get('refund-offsetting', '0') or '0'
-            offsetting_value = formats.sanitize_separators(offsetting_value)
+            offsetting_value = Decimal('0.00')
             try:
-                offsetting_value = amount_field.clean(offsetting_value)
+                offsetting_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-offsetting', '0'))
             except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
@@ -1303,10 +1318,8 @@ class OrderRefundView(OrderView):
             for identifier, prov in self.request.event.get_payment_providers().items():
                 if not self.order.event.allows_refund(identifier):
                     continue
-                prof_value = self.request.POST.get(f'newrefund-{identifier}', '0') or '0'
-                prof_value = formats.sanitize_separators(prof_value)
                 try:
-                    prof_value = amount_field.clean(prof_value)
+                    prof_value = _clean_refund_amount(amount_field, self.request.POST.get(f'newrefund-{identifier}', '0'))
                 except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
@@ -1326,10 +1339,8 @@ class OrderRefundView(OrderView):
                         refunds.append(refund)
 
             for p in payments:
-                value = self.request.POST.get('refund-{}'.format(p.pk), '0') or '0'
-                value = formats.sanitize_separators(value)
                 try:
-                    value = amount_field.clean(value)
+                    value = _clean_refund_amount(amount_field, self.request.POST.get(f'refund-{p.pk}', '0'))
                 except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
