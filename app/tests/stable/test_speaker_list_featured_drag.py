@@ -18,7 +18,7 @@ def orga_client(client: Client, user: User, team) -> Client:
     return client
 
 
-def _speaker(event, email: str, fullname: str, *, featured: bool, position: int) -> SpeakerProfile:
+def _speaker(event, email: str, fullname: str, *, featured: bool, position: int | None = None) -> SpeakerProfile:
     user = User.objects.create_user(email=email, password='x', fullname=fullname)
     return SpeakerProfile.objects.create(
         event=event,
@@ -102,6 +102,34 @@ def test_featured_filter_drag_reorders_only_featured_speakers(orga_client, event
         assert (ada.position, cy.position, bea.position) == (1, 2, 0)
         assert bea.is_featured is False
         assert _public_names(event) == ['Ada', 'Cy', 'Bea']
+
+
+@pytest.mark.django_db
+def test_featured_filter_drag_saves_order_when_positions_are_missing(orga_client, event):
+    with scope(event=event):
+        ada = _speaker(event, 'ada@example.org', 'Ada', featured=True)
+        bea = _speaker(event, 'bea@example.org', 'Bea', featured=False, position=0)
+        cy = _speaker(event, 'cy@example.org', 'Cy', featured=True)
+        assert ada.position is None
+        assert cy.position is None
+        assert _public_names(event) == ['Ada', 'Cy', 'Bea']
+
+    saved = orga_client.post(
+        f'{event.orga_urls.speakers}?readiness=featured',
+        {'order': f'{cy.pk},{ada.pk}'},
+    )
+    assert saved.status_code == 204
+
+    with scope(event=event):
+        ada.refresh_from_db()
+        bea.refresh_from_db()
+        cy.refresh_from_db()
+        assert cy.position is not None
+        assert ada.position is not None
+        assert cy.position < ada.position
+        assert bea.position == 0
+        assert bea.is_featured is False
+        assert _public_names(event) == ['Cy', 'Ada', 'Bea']
 
 
 @pytest.mark.django_db

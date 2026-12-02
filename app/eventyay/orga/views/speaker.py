@@ -328,10 +328,11 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         return True
 
     def _save_featured_speaker_order(self, order: str) -> bool:
-        """Reorder featured speakers by trading the positions they already hold.
+        """Reorder featured speakers without moving anyone else.
 
-        Speakers who are not in the posted order, including every non-featured
-        speaker, keep their positions.
+        Speakers who already have distinct positions trade those values. Speakers
+        who still have no position, or who share one, receive distinct positions
+        in the posted order. Other speakers keep the positions they have.
         """
         try:
             requested_ids = [int(pk) for pk in order.split(',') if pk]
@@ -350,10 +351,13 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             if not requested:
                 return False
 
-            position_slots = sorted(
-                (profile.position for profile in requested),
-                key=lambda position: (position is None, position if position is not None else 0),
+            occupied = set(
+                SpeakerProfile.objects.filter(event=self.request.event)
+                .exclude(pk__in=[profile.pk for profile in requested])
+                .exclude(position__isnull=True)
+                .values_list('position', flat=True)
             )
+            position_slots = self._featured_position_slots(requested, occupied)
             updates = []
             for profile, position in zip(requested, position_slots, strict=True):
                 if profile.position != position:
@@ -367,6 +371,22 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 clear_schedule_caches(self.request.event)
 
         return True
+
+    @staticmethod
+    def _featured_position_slots(requested, occupied) -> list[int]:
+        owned = [profile.position for profile in requested if profile.position is not None]
+        unique_owned = sorted(set(owned))
+        if len(owned) == len(requested) and len(unique_owned) == len(requested):
+            return unique_owned
+
+        slots = list(unique_owned)
+        blocked = set(occupied)
+        cursor = max([*blocked, *unique_owned], default=-1) + 1
+        while len(slots) < len(requested):
+            if cursor not in blocked:
+                slots.append(cursor)
+            cursor += 1
+        return sorted(slots)
 
 
 class SpeakerViewMixin(PermissionRequired):
