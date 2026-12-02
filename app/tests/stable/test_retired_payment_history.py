@@ -1,4 +1,6 @@
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
@@ -6,6 +8,8 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Order, OrderPayment, OrderRefund
+from eventyay.config.settings import DEFAULT_EXCLUDED_PLUGINS, BaseSettings
+from eventyay.config.urls import plugin_webhook_compat_paths
 
 
 @pytest.mark.django_db
@@ -43,3 +47,20 @@ def test_cancel_unavailable_payment_preserves_history(organizer_client, event, s
         payment.refresh_from_db()
         assert payment.state == state
         assert order.all_logentries().filter(action_type='eventyay.event.order.payment.canceled.failed').exists()
+
+
+def test_retired_plugins_excluded_by_default_but_opt_in_allowed(monkeypatch):
+    assert DEFAULT_EXCLUDED_PLUGINS == ('eventyay_paypal', 'eventyay_bitpay')
+    assert BaseSettings().plugins_exclude == DEFAULT_EXCLUDED_PLUGINS
+    monkeypatch.setenv('EVY_PLUGINS_EXCLUDE', '[]')
+    assert BaseSettings().plugins_exclude == ()
+
+
+def test_paypal_webhook_compat_paths_available_when_plugin_installed():
+    fake_views = SimpleNamespace(webhook=lambda request: None)
+    with patch('eventyay.config.urls.importlib.import_module', return_value=fake_views):
+        paths = plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+    assert [p.name for p in paths] == [
+        'paypal-payment-webhook-compat',
+        'paypal-payment-webhook-tickets-compat',
+    ]
