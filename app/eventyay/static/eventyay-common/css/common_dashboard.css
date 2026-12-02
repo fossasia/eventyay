@@ -326,7 +326,8 @@ body:has(.td-dashboard) #page-content {
 .td-attention-layout {
   display: flex;
   gap: var(--td-card-gap,12px);
-  align-items: stretch
+  align-items: stretch;
+  container-type: inline-size
 }
 .td-upcoming-card {
   background: linear-gradient(180deg,#f8fafc 0,#fff 48%);
@@ -340,7 +341,12 @@ body:has(.td-dashboard) #page-content {
   gap: 8px;
   height: 100%;
   min-height: var(--td-action-min-height);
-  min-width: 200px
+  min-width: 200px;
+  box-sizing: border-box
+}
+.td-attention-layout:not(:has(.td-action-card)) .td-upcoming-card {
+  flex: 1 1 auto;
+  min-width: 0
 }
 .td-upcoming-list,
 .td-upcoming-list ul {
@@ -396,11 +402,11 @@ body:has(.td-dashboard) #page-content {
   font-weight: 600
 }
 .td-action-grid {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0,1fr);
+  grid-auto-columns: minmax(0,calc((100cqi - 220px - 4 * var(--td-card-gap,12px)) / 4));
   gap: var(--td-card-gap,12px);
   align-items: stretch
 }
