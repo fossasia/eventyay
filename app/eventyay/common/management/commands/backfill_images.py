@@ -21,6 +21,7 @@ from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import FileField, Model
+from django.db.models.constants import LOOKUP_SEP
 from django.utils import timezone
 from django_scopes import scopes_disabled
 
@@ -100,6 +101,26 @@ def _stored_field(model, field_name):
     """Identify a field by the model that declares it, so proxies and subclasses match their parent."""
     field = model._meta.get_field(field_name)
     return field.model, field.name
+
+
+def _parent_link_path(model, ancestor):
+    """Return the lookup path from ``model`` to the row ``ancestor`` keeps its own columns on.
+
+    Under multi-table inheritance the child's primary key doubles as the parent link only
+    when Django promoted that link, so a child declaring its own key needs the link followed
+    explicitly. ``_meta.get_ancestor_link()`` hands back one hop at a time, so a chain of
+    parents has to be walked. Returns None when ``ancestor`` isn't above ``model``.
+    """
+    parts = []
+    current = model
+    # Every hop moves one level up a finite inheritance chain, so the walk terminates.
+    while current is not ancestor:
+        link = current._meta.get_ancestor_link(ancestor)
+        if link is None:
+            return None
+        parts.append(link.name)
+        current = link.related_model
+    return LOOKUP_SEP.join(parts) if parts else None
 
 
 def _plugin_target_problem(target):
@@ -238,12 +259,28 @@ class Command(BaseCommand):
                     declaring_model = model._meta.get_field(field_name).model
                     if declaring_model._meta.db_table != model._meta.db_table:
                         # A field inherited from a multi-table parent is stored on the parent's row,
-                        # which locking the child row alone doesn't cover.
-                        list(
-                            declaring_model._default_manager.select_for_update(of=('self',))
-                            .filter(pk=pk)
-                            .values_list('pk', flat=True)
-                        )
+                        # which locking the child row alone doesn't cover. The child's own primary key
+                        # is the parent's only when Django promoted the parent link, so a child that
+                        # declares its own key has to be followed through the link instead.
+                        link_path = _parent_link_path(model, declaring_model)
+                        if link_path is None:
+                            logger.warning(
+                                'Not locking the %s row for %s pk=%s: no parent link to follow',
+                                declaring_model.__name__,
+                                model.__name__,
+                                pk,
+                            )
+                        else:
+                            parent_pk = model._default_manager.filter(pk=pk).values_list(link_path, flat=True).first()
+                            if parent_pk is None:
+                                # The child row is gone, so there is nothing left to compress.
+                                stats['skipped'] += 1
+                                return
+                            list(
+                                declaring_model._default_manager.select_for_update(of=('self',))
+                                .filter(pk=parent_pk)
+                                .values_list('pk', flat=True)
+                            )
                     # Lock only this row: a model's default ordering can join nullable relations
                     # (Product orders by category__position), which FOR UPDATE can't lock.
                     instance = model._default_manager.select_for_update(of=('self',)).filter(pk=pk).first()

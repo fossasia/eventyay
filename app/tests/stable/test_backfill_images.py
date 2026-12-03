@@ -279,3 +279,36 @@ def test_an_inherited_field_locks_the_parent_row(without_core_room_target, extra
     # The picture is stored on the Room row, so that row must be locked too, not only the child's.
     room_table = connection.ops.quote_name(Room._meta.db_table)
     assert any(f'FOR UPDATE OF {room_table}' in query['sql'] for query in queries.captured_queries)
+
+
+@isolate_apps('eventyay.base')
+def test_an_inherited_field_locks_the_parent_row_when_the_keys_differ(
+    without_core_room_target, extra_receiver, room_with_picture
+):
+    # A child that declares its own primary key keeps the parent link as a separate field,
+    # so its key says nothing about which parent row holds the picture.
+    class CodedStageRoom(Room):
+        code = models.CharField(max_length=20, primary_key=True)
+
+        class Meta:
+            app_label = 'base'
+
+    with connection.schema_editor() as editor:
+        editor.create_model(CodedStageRoom)
+    stage = CodedStageRoom(code='stage-a', room_ptr=room_with_picture)
+    stage.save_base(raw=True)
+    assert stage.pk != room_with_picture.pk
+
+    def child_receiver(sender, **kwargs):
+        return {'plugin_coded_stage_picture': (CodedStageRoom, 'picture', False)}
+
+    extra_receiver(child_receiver)
+    with CaptureQueriesContext(connection) as queries:
+        output = dry_run('--model', 'plugin_coded_stage_picture')
+
+    assert f'WOULD compress CodedStageRoom pk={stage.pk}' in output
+    room_table = connection.ops.quote_name(Room._meta.db_table)
+    parent_locks = [q['sql'] for q in queries.captured_queries if f'FOR UPDATE OF {room_table}' in q['sql']]
+    assert parent_locks, 'the parent row holding the picture was never locked'
+    # The parent is reached through the inheritance link, so the lock names Room's own key.
+    assert any(str(room_with_picture.pk) in sql for sql in parent_locks)
