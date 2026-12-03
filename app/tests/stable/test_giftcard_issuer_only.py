@@ -238,12 +238,17 @@ def test_zero_decimal_refund_accepts_trailing_zeros_and_rejects_fractions(organi
     event.save(update_fields=['currency'])
     url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
 
+    revision = organizer_client.post(
+        url, {'start-mode': 'full', 'start-action': 'do_nothing'}
+    ).context['refund_revision']
+
     bad = organizer_client.post(
         url,
         {
             'start-mode': 'full',
             'start-action': 'do_nothing',
             'perform': 'on',
+            'refund_revision': revision,
             'refund-manual': '10.5',
         },
     )
@@ -256,6 +261,7 @@ def test_zero_decimal_refund_accepts_trailing_zeros_and_rejects_fractions(organi
             'start-mode': 'full',
             'start-action': 'do_nothing',
             'perform': 'on',
+            'refund_revision': revision,
             'refund-manual': '10.00',
         },
     )
@@ -287,22 +293,20 @@ def test_refund_to_gift_card_with_non_giftcard_payment_preserves_metadata(paid_o
 @override_settings(SITE_URL='https://testserver')
 def test_failed_gift_card_refund_leaves_no_orphaned_card(organizer_client, paid_order):
     event = paid_order.event
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    data = {'start-mode': 'partial', 'start-partial_amount': '5.00', 'start-action': 'do_nothing'}
+    revision = organizer_client.post(url, data).context['refund_revision']
     with patch.object(GiftCardPayment, 'execute_refund', side_effect=PaymentException('Boom')):
         response = organizer_client.post(
-            f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund',
-            {
-                'start-mode': 'partial',
-                'start-partial_amount': '5.00',
-                'start-action': 'do_nothing',
-                'perform': 'on',
-                'refund-new-giftcard': '5.00',
-            },
+            url, {**data, 'perform': 'on', 'refund_revision': revision, 'refund-new-giftcard': '5.00'}
         )
     assert response.status_code in (200, 302)
     assert not event.organizer.issued_gift_cards.exists()
     refund = paid_order.refunds.get()
     assert refund.state == refund.REFUND_STATE_FAILED
     assert refund.info_data == {}
+    failure = paid_order.all_logentries().get(action_type='eventyay.event.order.refund.failed')
+    assert 'Boom' not in failure.data
 
 
 @pytest.mark.django_db
@@ -563,3 +567,25 @@ def test_event_copy_payment_settings_copies_refund_settings(event, organizer):
     )
     assert clone.settings.refund_original_method is False
     assert clone.settings.refund_methods == ['giftcard']
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_without_revision_is_rejected(organizer_client, paid_order):
+    event = paid_order.event
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    response = organizer_client.post(
+        url, {'start-mode': 'full', 'start-action': 'do_nothing', 'perform': 'on', 'refund-manual': '10'}
+    )
+    assert response.status_code == 302
+    assert not paid_order.refunds.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('original_allowed', 'expected'), [(True, 'option'), (False, 'force')])
+def test_gift_card_forced_when_original_method_is_not_allowed(paid_order, original_allowed, expected):
+    event = paid_order.event
+    event.settings.cancel_allow_user_paid_refund_as_giftcard = 'option'
+    event.settings.refund_original_method = original_allowed
+    event.settings.refund_methods = ['giftcard']
+    assert paid_order.cancellation_gift_card_mode == expected

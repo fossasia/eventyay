@@ -1216,7 +1216,7 @@ class OrderRefundView(OrderView):
 
         revision = self._refund_revision()
         if 'perform' in self.request.POST:
-            if 'refund_revision' in self.request.POST and self.request.POST.get('refund_revision') != revision:
+            if self.request.POST.get('refund_revision') != revision:
                 messages.error(
                     self.request,
                     _('The refund history changed. Review the current balance before continuing.'),
@@ -1425,7 +1425,7 @@ class OrderRefundView(OrderView):
                             r.save()
                             self.order.log_action(
                                 'eventyay.event.order.refund.failed',
-                                {'local_id': r.local_id, 'provider': r.provider, 'error': str(e)},
+                                {'local_id': r.local_id, 'provider': r.provider, 'error_code': 'payment_exception'},
                                 user=self.request.user,
                             )
                             messages.error(
