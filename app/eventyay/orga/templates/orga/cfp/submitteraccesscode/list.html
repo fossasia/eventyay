@@ -68,9 +68,9 @@
                         <td data-label="{% translate 'Session types' %}">
                             {% with types=code.submission_types.all %}
                                 {% if types %}
-                                    <div class="access-code-values">
+                                    <div class="access-code-values access-code-values--comma">
                                         {% for stype in types %}
-                                            <span class="access-code-value">{{ stype }}</span>
+                                            <span class="access-code-value">{{ stype }}{% if not forloop.last %},{% endif %}</span>
                                         {% endfor %}
                                     </div>
                                 {% else %}
@@ -81,26 +81,28 @@
                         <td class="numeric" data-label="{% translate 'Uses' %}">
                             {{ code.redeemed|default:0 }} / {{ code.maximum_uses|default:"∞" }}
                         </td>
-                        <td class="text-right" data-label="{% translate 'Settings' %}">
-                            <div data-destination="{{ code.urls.cfp_url.full }}"
-                                 role="button"
-                                 title="{% translate "Copy access code link" %}"
-                                 class="btn btn-sm btn-info copyable-text">
-                                <i class="fa fa-copy"></i>
-                            </div>
-                            <a href="{{ code.urls.send }}"
-                               title="{% translate "Send access code as email" %}"
-                               class="btn btn-sm btn-info">
-                                <i class="fa fa-envelope"></i>
-                            </a>
-                            <a href="{{ code.urls.edit }}" class="btn btn-sm btn-info">
-                                <i class="fa fa-edit"></i>
-                            </a>
-                            {% if not code.submissions.exists %}
-                                <a href="{{ code.urls.delete }}" class="btn btn-sm btn-danger">
-                                    <i class="fa fa-trash"></i>
+                        <td class="text-right access-code-actions" data-label="{% translate 'Settings' %}">
+                            <div class="access-code-actions-row">
+                                <div data-destination="{{ code.urls.cfp_url.full }}"
+                                     role="button"
+                                     title="{% translate "Copy access code link" %}"
+                                     class="btn btn-sm btn-info copyable-text">
+                                    <i class="fa fa-copy"></i>
+                                </div>
+                                <a href="{{ code.urls.send }}"
+                                   title="{% translate "Send access code as email" %}"
+                                   class="btn btn-sm btn-info">
+                                    <i class="fa fa-envelope"></i>
                                 </a>
-                            {% endif %}
+                                <a href="{{ code.urls.edit }}" class="btn btn-sm btn-info">
+                                    <i class="fa fa-edit"></i>
+                                </a>
+                                {% if not code.submissions.exists %}
+                                    <a href="{{ code.urls.delete }}" class="btn btn-sm btn-danger">
+                                        <i class="fa fa-trash"></i>
+                                    </a>
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                 {% endfor %}

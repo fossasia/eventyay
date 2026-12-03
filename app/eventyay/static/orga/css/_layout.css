@@ -1157,6 +1157,10 @@ table .color-square {
   row-gap: 0.35rem;
 }
 
+#access-codes .access-code-values--comma {
+  column-gap: 0.35rem;
+}
+
 #access-codes .access-code-value {
   display: inline-flex;
   align-items: center;
@@ -1167,6 +1171,26 @@ table .color-square {
 
 #access-codes .color-square {
   margin-top: 0;
+  flex: 0 0 auto;
+}
+
+#access-codes td.access-code-actions {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+#access-codes .access-code-actions-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+#access-codes .access-code-actions-row .btn {
+  margin: 0;
   flex: 0 0 auto;
 }
 
