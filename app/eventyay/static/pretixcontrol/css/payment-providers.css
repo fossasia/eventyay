@@ -283,4 +283,19 @@
         white-space: normal;
         overflow-wrap: anywhere;
     }
+
+    .provider-help-details {
+        position: static;
+    }
+
+    .provider-help-panel {
+        left: auto;
+        inset-inline-start: 0;
+        width: min(260px, 100%);
+        box-sizing: border-box;
+    }
+
+    .provider-help-panel-arrow {
+        display: none;
+    }
 }
