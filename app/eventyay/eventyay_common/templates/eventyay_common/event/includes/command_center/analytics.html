@@ -7,9 +7,11 @@
         {% trans 'Analytics overview' %}
       </h2>
       <div class="cc-analytics-filters" role="group" aria-label="{% trans 'Time range filters' %}">
-        <a href="?time_range=7d{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '7d' %}active{% endif %}">{% trans 'Last 7 days' %}</a>
-        <a href="?time_range=30d{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '30d' %}active{% endif %}">{% trans 'Last 30 days' %}</a>
-        <a href="?time_range=all{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if not analytics_overview.time_range or analytics_overview.time_range == 'all' %}active{% endif %}">{% trans 'All time' %}</a>
+        <a href="?time_range=7d{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '7d' %}active{% endif %}">{% trans '7D' %}</a>
+        <a href="?time_range=30d{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '30d' %}active{% endif %}">{% trans '30D' %}</a>
+        <a href="?time_range=3m{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '3m' %}active{% endif %}">{% trans '3M' %}</a>
+        <a href="?time_range=1y{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if analytics_overview.time_range == '1y' %}active{% endif %}">{% trans '1Y' %}</a>
+        <a href="?time_range=all{% if request.GET.subevent %}&subevent={{ request.GET.subevent }}{% endif %}" class="cc-filter-pill {% if not analytics_overview.time_range or analytics_overview.time_range == 'all' %}active{% endif %}">{% trans 'All' %}</a>
       </div>
     </div>
     {% if analytics_overview.stats_url %}
@@ -23,13 +25,31 @@
   <div class="cc-analytics-grid">
     {% if can_view_orders %}
       <div class="cc-analytics-card">
-        <div class="cc-analytics-title">{% trans 'Orders (Paid)' %}</div>
+        <div class="cc-analytics-card-header">
+          <div class="cc-analytics-title">{% trans 'Orders over time' %}</div>
+          {% if analytics_overview.orders_url %}
+            <a href="{{ analytics_overview.orders_url }}" class="cc-analytics-link">{% trans 'Orders' %} &rarr;</a>
+          {% endif %}
+        </div>
         <div class="cc-analytics-val">{{ analytics_overview.order_count }}</div>
+        {% if analytics_overview.orders_trend %}
+          <svg class="cc-trend-chart" viewBox="0 0 120 36" preserveAspectRatio="none" role="img" aria-label="{% trans 'Orders trend' %}">
+            {% for bar in analytics_overview.orders_trend %}
+              <rect class="cc-trend-bar cc-trend-bar-orders" x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" rx="1.5">
+                <title>{{ bar.label }}: {{ bar.value }}</title>
+              </rect>
+            {% endfor %}
+          </svg>
+        {% endif %}
         <div class="text-muted cc-analytics-subtext">
           {% if analytics_overview.time_range == '7d' %}
             {% trans 'Last 7 days orders' %}
           {% elif analytics_overview.time_range == '30d' %}
             {% trans 'Last 30 days orders' %}
+          {% elif analytics_overview.time_range == '3m' %}
+            {% trans 'Last 3 months orders' %}
+          {% elif analytics_overview.time_range == '1y' %}
+            {% trans 'Last 12 months orders' %}
           {% else %}
             {% blocktrans with recent=analytics_overview.recent_7d_orders %}{{ recent }} in last 7 days{% endblocktrans %}
           {% endif %}
@@ -37,13 +57,31 @@
       </div>
 
       <div class="cc-analytics-card">
-        <div class="cc-analytics-title">{% trans 'Total Gross Revenue' %}</div>
+        <div class="cc-analytics-card-header">
+          <div class="cc-analytics-title">{% trans 'Revenue over time' %}</div>
+          {% if analytics_overview.revenue_url %}
+            <a href="{{ analytics_overview.revenue_url }}" class="cc-analytics-link">{% trans 'Overview' %} &rarr;</a>
+          {% endif %}
+        </div>
         <div class="cc-analytics-val">{{ analytics_overview.currency }} {{ analytics_overview.revenue_total|floatformat:2 }}</div>
+        {% if analytics_overview.revenue_trend %}
+          <svg class="cc-trend-chart" viewBox="0 0 120 36" preserveAspectRatio="none" role="img" aria-label="{% trans 'Revenue trend' %}">
+            {% for bar in analytics_overview.revenue_trend %}
+              <rect class="cc-trend-bar cc-trend-bar-revenue" x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" rx="1.5">
+                <title>{{ bar.label }}: {{ analytics_overview.currency }} {{ bar.value|floatformat:2 }}</title>
+              </rect>
+            {% endfor %}
+          </svg>
+        {% endif %}
         <div class="text-muted cc-analytics-subtext">
           {% if analytics_overview.time_range == '7d' %}
             {% trans 'Last 7 days sales' %}
           {% elif analytics_overview.time_range == '30d' %}
             {% trans 'Last 30 days sales' %}
+          {% elif analytics_overview.time_range == '3m' %}
+            {% trans 'Last 3 months sales' %}
+          {% elif analytics_overview.time_range == '1y' %}
+            {% trans 'Last 12 months sales' %}
           {% else %}
             {% blocktrans with curr=analytics_overview.currency recent=analytics_overview.recent_7d_revenue|floatformat:2 %}{{ curr }} {{ recent }} in last 7 days{% endblocktrans %}
           {% endif %}
@@ -53,7 +91,20 @@
 
     {% if has_talk_access and analytics_overview.proposal_stats %}
       <div class="cc-analytics-card">
-        <div class="cc-analytics-title">{% trans 'Submissions Breakdown' %}</div>
+        <div class="cc-analytics-card-header">
+          <div class="cc-analytics-title">{% trans 'Session proposal status' %}</div>
+          {% if analytics_overview.talks_url %}
+            <a href="{{ analytics_overview.talks_url }}" class="cc-analytics-link">{% trans 'Proposals' %} &rarr;</a>
+          {% endif %}
+        </div>
+        {% if analytics_overview.proposal_stats.submitted %}
+          <svg class="cc-stacked-bar" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="{% trans 'Proposal status breakdown' %}">
+            <rect class="cc-seg-confirmed" x="0" y="0" width="{{ analytics_overview.proposal_breakdown.confirmed_pct }}" height="8" />
+            <rect class="cc-seg-accepted" x="{{ analytics_overview.proposal_breakdown.accepted_x }}" y="0" width="{{ analytics_overview.proposal_breakdown.accepted_pct }}" height="8" />
+            <rect class="cc-seg-pending" x="{{ analytics_overview.proposal_breakdown.pending_x }}" y="0" width="{{ analytics_overview.proposal_breakdown.pending_pct }}" height="8" />
+            <rect class="cc-seg-rejected" x="{{ analytics_overview.proposal_breakdown.rejected_x }}" y="0" width="{{ analytics_overview.proposal_breakdown.rejected_pct }}" height="8" />
+          </svg>
+        {% endif %}
         <div class="cc-analytics-stat-row">
           <div class="cc-analytics-stat-item">
             <div class="cc-analytics-stat-val is-confirmed">{{ analytics_overview.proposal_stats.confirmed|default:0 }}</div>
@@ -68,6 +119,35 @@
             <div class="cc-analytics-stat-lbl">{% trans 'Total' %}</div>
           </div>
         </div>
+      </div>
+    {% endif %}
+
+    {% if can_view_orders %}
+      <div class="cc-analytics-card">
+        <div class="cc-analytics-card-header">
+          <div class="cc-analytics-title">{% trans 'Tickets / product mix' %}</div>
+          {% if analytics_overview.products_url %}
+            <a href="{{ analytics_overview.products_url }}" class="cc-analytics-link">{% trans 'Products' %} &rarr;</a>
+          {% endif %}
+        </div>
+        {% if analytics_overview.product_mix %}
+          <ul class="cc-mix-list">
+            {% for prod in analytics_overview.product_mix %}
+              <li class="cc-mix-item">
+                <div class="cc-mix-row">
+                  <span class="cc-mix-name">{{ prod.name }}</span>
+                  <span class="cc-mix-count">{{ prod.count }}</span>
+                </div>
+                <svg class="cc-mix-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+                  <rect class="cc-mix-track" x="0" y="0" width="100" height="6" rx="3" />
+                  <rect class="cc-mix-fill" x="0" y="0" width="{{ prod.pct }}" height="6" rx="3" />
+                </svg>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <div class="cc-component-empty">{% trans 'No ticket sales in this range.' %}</div>
+        {% endif %}
       </div>
     {% endif %}
   </div>

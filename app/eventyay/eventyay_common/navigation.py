@@ -3,13 +3,14 @@ from collections.abc import Sequence
 from typing import List, Optional, TypedDict
 
 from django.http import HttpRequest
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Event
 from eventyay.control.navigation import global_nav_label_key, merge_in
 from eventyay.control.signals import nav_event_common, nav_global, nav_organizer
+from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
 
 
 logger = logging.getLogger(__name__)
@@ -292,12 +293,101 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
         )
     except NoReverseMatch:
         pass
-    has_settings_perm = request.user.has_event_permission(
-        event.organizer,
-        event,
-        'can_change_event_settings',
-        request=request,
-    )
+    access = get_cached_event_dashboard_access(request, request.user, event.organizer, event)
+    has_settings_perm = access['can_change_event_settings']
+
+    if access['has_ticket_access']:
+        try:
+            nav.append(
+                {
+                    'label': _('Tickets'),
+                    'url': reverse(
+                        'control:event.index',
+                        kwargs={
+                            'event': event.slug,
+                            'organizer': event.organizer.slug,
+                        },
+                    ),
+                    'active': False,
+                    'icon': 'ticket',
+                }
+            )
+        except NoReverseMatch:
+            pass
+
+    if access['has_talk_access']:
+        try:
+            nav.append(
+                {
+                    'label': _('Talks & Speakers'),
+                    'url': reverse(
+                        'orga:event.dashboard',
+                        kwargs={
+                            'event': event.slug,
+                            'organizer': event.organizer.slug,
+                        },
+                    ),
+                    'active': False,
+                    'icon': 'bullhorn',
+                }
+            )
+        except NoReverseMatch:
+            pass
+        try:
+            nav.append(
+                {
+                    'label': _('Schedule'),
+                    'url': reverse(
+                        'orga:schedule.main',
+                        kwargs={
+                            'event': event.slug,
+                            'organizer': event.organizer.slug,
+                        },
+                    ),
+                    'active': False,
+                    'icon': 'calendar',
+                }
+            )
+        except NoReverseMatch:
+            pass
+
+    if access['has_video_access']:
+        try:
+            nav.append(
+                {
+                    'label': _('Video'),
+                    'url': reverse(
+                        'eventyay_common:event.create_access_to_video',
+                        kwargs={
+                            'event': event.slug,
+                            'organizer': event.organizer.slug,
+                        },
+                    ),
+                    'active': (url.url_name == 'event.create_access_to_video'),
+                    'icon': 'video-camera',
+                }
+            )
+        except NoReverseMatch:
+            pass
+
+    if access['can_view_orders']:
+        try:
+            nav.append(
+                {
+                    'label': _('Reports'),
+                    'url': reverse(
+                        'control:event.orders.export',
+                        kwargs={
+                            'event': event.slug,
+                            'organizer': event.organizer.slug,
+                        },
+                    ),
+                    'active': False,
+                    'icon': 'bar-chart',
+                }
+            )
+        except NoReverseMatch:
+            pass
 
     settings_children = []
     if has_settings_perm:
@@ -380,14 +470,63 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
             }
         )
 
+    can_change_teams = request.user.has_organizer_permission(
+        event.organizer,
+        'can_change_teams',
+        request=request,
+    )
+    can_change_org_settings = request.user.has_organizer_permission(
+        event.organizer,
+        'can_change_organizer_settings',
+        request=request,
+    )
+    if can_change_teams and can_change_org_settings:
+        try:
+            nav.append(
+                {
+                    'label': _('Users & roles'),
+                    'url': reverse(
+                        'eventyay_common:organizer.teams',
+                        kwargs={'organizer': event.organizer.slug},
+                    )
+                    + '?section=permissions',
+                    'active': False,
+                    'icon': 'group',
+                }
+            )
+        except NoReverseMatch:
+            pass
+
+    if can_change_org_settings:
+        try:
+            nav.append(
+                {
+                    'label': _('Billing'),
+                    'url': reverse(
+                        'eventyay_common:organizer.billing',
+                        kwargs={'organizer': event.organizer.slug},
+                    ),
+                    'active': False,
+                    'icon': 'credit-card',
+                }
+            )
+        except NoReverseMatch:
+            pass
+
     plugin_responses = nav_event_common.send(event, request=request)
     plugin_nav_items = []
     for receiver, response in plugin_responses:
         if response:
-            plugin_nav_items.extend(response)
+            for item in response:
+                normalized_item = (
+                    dict(item, label=_('Exhibitors & Sponsors'))
+                    if str(item.get('label', '')).lower() == 'exhibition'
+                    else item
+                )
+                plugin_nav_items.append(normalized_item)
 
     # Sort navigation items, prioritizing non-parent items and alphabetically
-    sorted_plugin_items = sorted(plugin_nav_items, key=lambda r: (1 if r.get('parent') else 0, r['label']))
+    sorted_plugin_items = sorted(plugin_nav_items, key=lambda r: (1 if r.get('parent') else 0, str(r['label'])))
 
     # Merge plugin items into default navigation
     merge_in(nav, sorted_plugin_items)

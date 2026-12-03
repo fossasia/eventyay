@@ -1,6 +1,7 @@
 """Tests for Unified Event Command Center (Issue #5092)."""
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 from django.test import override_settings
@@ -8,16 +9,22 @@ from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
+import eventyay.eventyay_common.views.dashboards as dashboards_mod
 from eventyay.base.models import (
+    CheckinList,
     Order,
     OrderPosition,
     Product,
+    Quota,
     RequiredAction,
+    Room,
+    StreamSchedule,
     Submission,
     SubmissionStates,
     Team,
     User,
 )
+from eventyay.plugins.badges.models import BadgeLayout
 
 
 @pytest.fixture
@@ -641,13 +648,250 @@ def test_command_center_milestones_extended_coverage(organizer_client, event, co
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_command_center_analytics_filters_and_trends(organizer_client, event, command_center_url):
-    """Analytics overview supports suggested time range filters."""
-    response = organizer_client.get(command_center_url + '?time_range=7d')
+def test_command_center_analytics_filters_and_trends(organizer_client, event, team, command_center_url):
+    """Analytics overview supports 7d/30d/3m/1y/all filters, compact trend charts, and dashboard links."""
+    with scopes_disabled():
+        team.can_change_submissions = True
+        team.save()
+        product = Product.objects.create(
+            event=event,
+            name='Standard Pass',
+            default_price=Decimal('40.00'),
+            admission=True,
+        )
+        paid_order = Order.objects.create(
+            code='TREND1',
+            event=event,
+            email='trend@example.com',
+            status=Order.STATUS_PAID,
+            datetime=now() - timedelta(days=2),
+            expires=now() + timedelta(days=1),
+            total=Decimal('40.00'),
+        )
+        OrderPosition.objects.create(
+            order=paid_order,
+            product=product,
+            price=Decimal('40.00'),
+            canceled=False,
+        )
+        st = event.submission_types.create(name='Talk', default_duration=30)
+        Submission.objects.create(
+            event=event, submission_type=st, title='Trend Talk', state=SubmissionStates.CONFIRMED
+        )
+
+    for time_range, expected_subtext in (('7d', 'Last 7 days'), ('3m', 'Last 3 months'), ('1y', 'Last 12 months')):
+        response = organizer_client.get(f'{command_center_url}?time_range={time_range}')
+        assert response.status_code == 200
+        overview = response.context['analytics_overview']
+        assert overview['time_range'] == time_range
+        assert len(overview['orders_trend']) >= 1
+        assert len(overview['revenue_trend']) >= 1
+        assert overview['product_mix'][0]['name'] == 'Standard Pass'
+        assert overview['orders_url'] is not None
+        assert overview['revenue_url'] is not None
+        assert overview['products_url'] is not None
+        assert overview['talks_url'] is not None
+        content = response.content.decode()
+        assert 'cc-analytics-filters' in content
+        assert 'cc-trend-chart' in content
+        assert 'cc-stacked-bar' in content
+        assert 'cc-mix-list' in content
+        assert expected_subtext in content
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_command_center_excludes_detailed_legacy_widgets(organizer_client, event, command_center_url):
+    """Central command center does not render detailed ticket quota or check-in legacy tiles."""
+    with scopes_disabled():
+        product = Product.objects.create(
+            event=event,
+            name='Standard Ticket',
+            default_price=Decimal('25.00'),
+            admission=True,
+        )
+        quota = Quota.objects.create(event=event, name='Standard Ticket', size=100)
+        quota.products.add(product)
+        CheckinList.objects.create(event=event, name='Default')
+
+    response = organizer_client.get(command_center_url)
     assert response.status_code == 200
-    assert response.context['analytics_overview']['time_range'] == '7d'
     content = response.content.decode()
-    assert 'cc-analytics-filters' in content
-    assert 'Last 7 days' in content
-    assert 'active' in content
+    assert 'quota-' not in content
+    assert 'checkin-' not in content
+    assert 'attendees-ordered' not in content
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_command_center_badges_and_video_readiness(organizer_client, event, team, command_center_url):
+    """Tickets card reports badges readiness with eventyay.plugins.badges; Video reports rooms and streams."""
+    with scopes_disabled():
+        team.can_video_manage_content = True
+        team.save()
+        event.plugins = 'eventyay.plugins.badges'
+        event.save()
+        event.settings.set('venueless_url', 'https://video.example.com')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'secret')
+        BadgeLayout.objects.create(event=event, name='Main Badge')
+        room = Room.objects.create(event=event, name='Main Stage')
+        StreamSchedule.objects.create(
+            room=room,
+            title='Opening Keynote',
+            url='https://video.example.com/stream',
+            start_time=now(),
+            end_time=now() + timedelta(hours=1),
+        )
+
+    response = organizer_client.get(command_center_url)
+    assert response.status_code == 200
+    cards = {c['id']: c for c in response.context['component_cards']}
+    tickets_metrics = {m['label']: m['value'] for m in cards['tickets']['metrics']}
+    assert tickets_metrics['Badges readiness'] == 'Ready'
+    video_metrics = {m['label']: m['value'] for m in cards['video']['metrics']}
+    assert video_metrics['Rooms'] == 1
+    assert video_metrics['Scheduled streams'] == 1
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_command_center_social_alert_and_metrics_with_mocked_plugin(
+    organizer_client, event, command_center_url, monkeypatch
+):
+    """Social Media failure alerts and card metrics work when socialmedia plugin is active."""
+    with scopes_disabled():
+        event.plugins = 'socialmedia'
+        event.save()
+
+    fake_model = MagicMock()
+    fake_model.objects.filter.return_value.count.return_value = 2
+    fake_model.objects.filter.return_value.aggregate.return_value = {
+        'scheduled': 4,
+        'published': 3,
+        'failed': 2,
+    }
+
+    orig_is_installed = dashboards_mod.apps.is_installed
+    orig_get_model = dashboards_mod.apps.get_model
+    monkeypatch.setattr(
+        dashboards_mod.apps,
+        'is_installed',
+        lambda name: True if name == 'socialmedia' else orig_is_installed(name),
+    )
+    monkeypatch.setattr(
+        dashboards_mod.apps,
+        'get_model',
+        lambda app_label, model_name=None, **kwargs: (
+            fake_model
+            if (app_label, model_name) == ('socialmedia', 'SocialMediaPost')
+            else orig_get_model(app_label, model_name, **kwargs)
+        ),
+    )
+
+    response = organizer_client.get(command_center_url)
+    assert response.status_code == 200
+    actions = {a['id']: a for a in response.context['action_required']}
+    assert 'failed-social-posts' in actions
+    assert actions['failed-social-posts']['count'] == 2
+
+    cards = {c['id']: c for c in response.context['component_cards']}
+    sm_card = cards['socialmedia']
+    assert str(sm_card['status']) == 'Attention needed'
+    sm_metrics = {m['label']: m['value'] for m in sm_card['metrics']}
+    assert sm_metrics == {'Scheduled posts': 4, 'Published posts': 3, 'Failed posts': 2}
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_command_center_teamshifts_and_exhibition_cards_queries(
+    organizer_client, event, command_center_url, monkeypatch
+):
+    """TeamShifts and Exhibitors & Sponsors cards query real plugin fields and reverse real URLs."""
+    with scopes_disabled():
+        event.plugins = 'teamshifts,exhibition'
+        event.save()
+
+    fake_app_model = MagicMock()
+    fake_app_model.objects.filter.return_value.count.return_value = 5
+
+    fake_shift_qs = MagicMock()
+    fake_shift_qs.count.return_value = 2
+    t0 = now()
+    fake_shift_qs.values_list.return_value = [(t0, t0 + timedelta(hours=3)), (t0, t0 + timedelta(hours=5))]
+    fake_shift_qs.filter.return_value.distinct.return_value.count.return_value = 1
+
+    fake_shift_model = MagicMock()
+    fake_shift_model.objects.filter.return_value = fake_shift_qs
+
+    fake_role_assign_model = MagicMock()
+    fake_role_assign_model.objects.filter.return_value.aggregate.return_value = {'total': 4}
+
+    fake_assign_model = MagicMock()
+    fake_assign_model.objects.filter.return_value.count.return_value = 3
+
+    fake_exhibitor_model = MagicMock()
+    fake_exhibitor_model.objects.filter.return_value.aggregate.return_value = {
+        'exhibitors': 12,
+        'sponsors': 6,
+        'booths': 9,
+    }
+
+    model_map = {
+        ('teamshifts', 'TeamMemberApplication'): fake_app_model,
+        ('teamshifts', 'Shift'): fake_shift_model,
+        ('teamshifts', 'ShiftRoleAssignment'): fake_role_assign_model,
+        ('teamshifts', 'ShiftAssignment'): fake_assign_model,
+        ('exhibition', 'ExhibitorInfo'): fake_exhibitor_model,
+    }
+
+    orig_is_installed = dashboards_mod.apps.is_installed
+    orig_get_model = dashboards_mod.apps.get_model
+    orig_reverse = dashboards_mod.reverse
+    monkeypatch.setattr(
+        dashboards_mod.apps,
+        'is_installed',
+        lambda name: True if name in ('teamshifts', 'exhibition') else orig_is_installed(name),
+    )
+    monkeypatch.setattr(
+        dashboards_mod.apps,
+        'get_model',
+        lambda app_label, model_name=None, **kwargs: (
+            model_map[(app_label, model_name)]
+            if (app_label, model_name) in model_map
+            else orig_get_model(app_label, model_name, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        dashboards_mod,
+        'reverse',
+        lambda viewname, *args, **kwargs: (
+            f'/mock/{viewname}/'
+            if viewname.startswith(('plugins:teamshifts:', 'plugins:exhibition:'))
+            else orig_reverse(viewname, *args, **kwargs)
+        ),
+    )
+
+    response = organizer_client.get(command_center_url)
+    assert response.status_code == 200
+    cards = {c['id']: c for c in response.context['component_cards']}
+
+    fake_app_model.objects.filter.assert_called_with(event=event, status='accepted')
+    ts_card = cards['teamshifts']
+    assert ts_card['url'] == '/mock/plugins:teamshifts:dashboard/'
+    assert {m['label']: m['value'] for m in ts_card['metrics']} == {
+        'Team members': 5,
+        'Active shifts': 2,
+        'Hours scheduled': 8,
+        'Coverage': '75%',
+    }
+
+    ex_card = cards['exhibition']
+    assert ex_card['url'] == '/mock/plugins:exhibition:dashboard/'
+    assert {m['label']: m['value'] for m in ex_card['metrics']} == {
+        'Exhibitors': 12,
+        'Sponsors': 6,
+        'Booths': 9,
+    }
 

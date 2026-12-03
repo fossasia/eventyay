@@ -7,7 +7,8 @@ from bs4 import BeautifulSoup
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+from django.db import DatabaseError
 from django.db.models import (
     Count,
     Exists,
@@ -20,7 +21,7 @@ from django.db.models import (
     Subquery,
     Sum,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, TruncDate, TruncMonth
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
@@ -45,9 +46,11 @@ from eventyay.base.models import (
     Quota,
     RequiredAction,
     SpeakerProfile,
+    StreamSchedule,
     SubEvent,
     Submission,
     SubmissionStates,
+    Team,
     TeamInvite,
     User,
     Voucher,
@@ -60,7 +63,6 @@ from eventyay.control.signals import (
     event_dashboard_widgets,
     user_dashboard_widgets,
 )
-from eventyay.plugins.statistics.views import get_statistics_context
 from eventyay.helpers.daterange import daterange
 from eventyay.helpers.plugin_enable import is_video_enabled
 from eventyay.multidomain.urlreverse import eventreverse
@@ -300,9 +302,11 @@ class EventIndexView(TemplateView):
 
     def _collect_dashboard_widgets(self, subevent: Optional[SubEvent]) -> List[Dict[str, Any]]:
         """
-        Collect and filter dashboard widgets based on permissions.
+        Collect and filter dashboard widgets for the central command center.
 
-        Talk-only users see the event live-status widget but not ticket metrics.
+        Detailed ticket quota, check-in, and order widgets remain in the
+        specialised Tickets dashboard; the central command center retains only
+        the ``shop_state`` status widget (and its permission-dialog behavior).
         """
         request = self.request
         widget_permissions = get_event_dashboard_widget_permissions(request)
@@ -313,9 +317,11 @@ class EventIndexView(TemplateView):
             lazy=True,
             request=request,
         ):
-            widgets.extend(
-                filter_event_dashboard_widgets_for_request(request, result, widget_permissions)
-            )
+            filtered = filter_event_dashboard_widgets_for_request(request, result, widget_permissions)
+            if is_meetup_event(request.event):
+                widgets.extend(filtered)
+            else:
+                widgets.extend(w for w in filtered if w.get('key') == SHOP_STATE_WIDGET_KEY)
         return self.rearrange(widgets)
 
     def _filter_log_entries(self, qs: QuerySet, permissions: Dict[str, bool]) -> QuerySet:
@@ -539,6 +545,37 @@ class EventIndexView(TemplateView):
             },
         ]
 
+    def _has_social_media_access(self, event: Event, permissions: Dict[str, Any]) -> bool:
+        """Return True when the requesting user can access social media features for this event."""
+        if permissions.get('can_change_event_settings', False):
+            return True
+        if hasattr(Team, 'can_manage_social_media'):
+            return self.request.user.has_event_permission(
+                event.organizer, event, 'can_manage_social_media', request=self.request
+            )
+        return False
+
+    def _has_teamshifts_access(self, event: Event) -> bool:
+        """Return True when the requesting user can access TeamShifts for this event."""
+        if (
+            self.request.user.has_event_permission(
+                event.organizer, event, 'can_change_event_settings', request=self.request
+            )
+            or self.request.user.has_organizer_permission(event.organizer, 'can_change_teams', request=self.request)
+            or self.request.user.has_organizer_permission(
+                event.organizer, 'can_change_organizer_settings', request=self.request
+            )
+        ):
+            return True
+        if hasattr(Team, 'teamshifts_role'):
+            return (
+                Team.objects.filter(organizer=event.organizer, members=self.request.user)
+                .filter(Q(all_events=True) | Q(limit_events=event))
+                .exclude(teamshifts_role='')
+                .exists()
+            )
+        return False
+
     def _get_action_required(
         self,
         event: Event,
@@ -557,7 +594,7 @@ class EventIndexView(TemplateView):
                         display_html = escape(req_action.action_type)
                     else:
                         display_html = raw_display
-                except Exception:
+                except (AttributeError, KeyError, LookupError, TypeError, ValueError, NoReverseMatch):
                     display_html = escape(req_action.action_type)
 
                 desc_text = strip_tags(str(display_html)).strip() or str(display_html)
@@ -753,20 +790,26 @@ class EventIndexView(TemplateView):
 
         # Check failed social media posts
         plugins = event.get_plugins()
-        if 'socialmedia' in plugins and apps.is_installed('socialmedia'):
+        if (
+            'socialmedia' in plugins
+            and self._has_social_media_access(event, permissions)
+            and apps.is_installed('socialmedia')
+        ):
             try:
                 SocialMediaPost = apps.get_model('socialmedia', 'SocialMediaPost')
                 if SocialMediaPost:
                     failed_posts = SocialMediaPost.objects.filter(event=event, status='failed').count()
                     if failed_posts > 0:
                         social_url = None
-                        try:
-                            social_url = reverse(
-                                'plugins:socialmedia:index',
-                                kwargs={'event': event.slug, 'organizer': event.organizer.slug},
-                            )
-                        except NoReverseMatch:
-                            social_url = None
+                        for route_name in ('plugins:socialmedia:log', 'plugins:socialmedia:index'):
+                            try:
+                                social_url = reverse(
+                                    route_name,
+                                    kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+                                )
+                                break
+                            except NoReverseMatch:
+                                continue
                         actions.append({
                             'id': 'failed-social-posts',
                             'icon': 'share-alt',
@@ -781,7 +824,7 @@ class EventIndexView(TemplateView):
                             'btn_text': _('Open publishing log'),
                             'url': social_url,
                         })
-            except Exception as e:
+            except (LookupError, ImproperlyConfigured, DatabaseError) as e:
                 logger.warning('Failed to query social media failures: %s', e)
 
         return actions
@@ -964,7 +1007,7 @@ class EventIndexView(TemplateView):
         event_status_url = None
         if permissions.get('can_change_event_settings'):
             try:
-                event_status_url = reverse('eventyay_common:event.update', kwargs={'event': event.slug, 'organizer': event.organizer.slug})
+                event_status_url = reverse('eventyay_common:event.live', kwargs={'event': event.slug, 'organizer': event.organizer.slug})
             except NoReverseMatch:
                 pass
 
@@ -1049,7 +1092,8 @@ class EventIndexView(TemplateView):
             ]
             checkin_lists_count = event.checkin_lists.count() if hasattr(event, 'checkin_lists') else 0
             ticket_metrics.append({'label': _('Check-in readiness'), 'value': _('Ready') if checkin_lists_count > 0 else _('Pending')})
-            if 'badges' in plugins and hasattr(event, 'badge_layouts'):
+            has_badges = any(p in plugins for p in ('eventyay.plugins.badges', 'badges', 'pretix.plugins.badges'))
+            if has_badges and hasattr(event, 'badge_layouts'):
                 badge_count = event.badge_layouts.count()
                 ticket_metrics.append({'label': _('Badges readiness'), 'value': _('Ready') if badge_count > 0 else _('Pending')})
 
@@ -1104,7 +1148,12 @@ class EventIndexView(TemplateView):
                 video_url = reverse('eventyay_common:event.create_access_to_video', kwargs={'event': event.slug, 'organizer': event.organizer.slug})
             except NoReverseMatch:
                 video_url = None
-            rooms_count = event.rooms.count() if hasattr(event, 'rooms') else 0
+            rooms_count = event.rooms.filter(deleted=False).count() if hasattr(event, 'rooms') else 0
+            streams_count = (
+                StreamSchedule.objects.filter(room__event=event, room__deleted=False).count()
+                if video_active
+                else 0
+            )
             cards.append({
                 'id': 'video',
                 'name': _('Video'),
@@ -1112,8 +1161,9 @@ class EventIndexView(TemplateView):
                 'status': _('Configured') if video_active else _('Not configured'),
                 'status_class': 'live' if video_active else 'off',
                 'metrics': [
-                    {'label': _('Rooms / Streams'), 'value': rooms_count},
-                    {'label': _('Status'), 'value': _('Configured') if video_active else _('Inactive')},
+                    {'label': _('Rooms'), 'value': rooms_count},
+                    {'label': _('Scheduled streams'), 'value': streams_count},
+                    {'label': _('Status'), 'value': _('Configured')},
                 ] if video_active else [],
                 'empty_state': _('No video rooms configured yet.') if not video_active else None,
                 'btn_text': _('Open video dashboard'),
@@ -1123,7 +1173,7 @@ class EventIndexView(TemplateView):
 
         # 4. Social Media Card
         has_social = 'socialmedia' in plugins
-        can_access_social = permissions.get('can_change_event_settings', False)
+        can_access_social = self._has_social_media_access(event, permissions)
         social_url = None
         if has_social and can_access_social:
             try:
@@ -1135,28 +1185,38 @@ class EventIndexView(TemplateView):
                 social_url = None
 
         social_metrics = []
-        if has_social and apps.is_installed('socialmedia'):
+        social_status = _('Active') if has_social else _('Not configured')
+        social_status_class = 'live' if has_social else 'off'
+        if has_social and can_access_social and apps.is_installed('socialmedia'):
             try:
                 SocialMediaPost = apps.get_model('socialmedia', 'SocialMediaPost')
                 if SocialMediaPost:
-                    pqs = SocialMediaPost.objects.filter(event=event)
-                    scheduled_c = pqs.filter(status='scheduled').count()
-                    published_c = pqs.filter(status='published').count()
-                    failed_c = pqs.filter(status='failed').count()
-                    social_metrics = [
-                        {'label': _('Scheduled posts'), 'value': scheduled_c},
-                        {'label': _('Published posts'), 'value': published_c},
-                        {'label': _('Failed posts'), 'value': failed_c},
-                    ]
-            except Exception:
-                pass
+                    post_counts = SocialMediaPost.objects.filter(event=event).aggregate(
+                        scheduled=Count('id', filter=Q(status='scheduled')),
+                        published=Count('id', filter=Q(status='published')),
+                        failed=Count('id', filter=Q(status='failed')),
+                    )
+                    scheduled_c = post_counts['scheduled'] or 0
+                    published_c = post_counts['published'] or 0
+                    failed_c = post_counts['failed'] or 0
+                    if scheduled_c or published_c or failed_c:
+                        social_metrics = [
+                            {'label': _('Scheduled posts'), 'value': scheduled_c},
+                            {'label': _('Published posts'), 'value': published_c},
+                            {'label': _('Failed posts'), 'value': failed_c},
+                        ]
+                    if failed_c > 0:
+                        social_status = _('Attention needed')
+                        social_status_class = 'warning'
+            except (LookupError, DatabaseError) as e:
+                logger.warning('Failed to query social media metrics: %s', e)
 
         cards.append({
             'id': 'socialmedia',
             'name': _('Social Media'),
             'icon': 'share-alt',
-            'status': _('Active') if has_social else _('Not configured'),
-            'status_class': 'live' if has_social else 'off',
+            'status': social_status,
+            'status_class': social_status_class,
             'metrics': social_metrics,
             'empty_state': _('No social posts scheduled yet.') if (has_social and not social_metrics) else (_('Plugin not enabled') if not has_social else None),
             'btn_text': _('Open social dashboard') if social_url else None,
@@ -1166,35 +1226,61 @@ class EventIndexView(TemplateView):
 
         # 5. TeamShifts Card
         has_teamshifts = 'teamshifts' in plugins
-        can_access_teamshifts = (
-            self.request.user.has_organizer_permission(event.organizer, 'can_change_teams', request=self.request)
-            or self.request.user.has_organizer_permission(
-                event.organizer, 'can_change_organizer_settings', request=self.request
-            )
-        )
+        can_access_teamshifts = self._has_teamshifts_access(event)
         teamshifts_url = None
         if has_teamshifts and can_access_teamshifts:
             try:
                 teamshifts_url = reverse(
-                    'plugins:teamshifts:organizer_dashboard',
-                    kwargs={'organizer': event.organizer.slug},
+                    'plugins:teamshifts:dashboard',
+                    kwargs={'organizer': event.organizer.slug, 'event': event.slug},
                 )
             except NoReverseMatch:
                 teamshifts_url = None
 
         teamshifts_metrics = []
-        if has_teamshifts and apps.is_installed('teamshifts'):
+        if has_teamshifts and can_access_teamshifts and apps.is_installed('teamshifts'):
             try:
                 TeamMemberApplication = apps.get_model('teamshifts', 'TeamMemberApplication')
                 Shift = apps.get_model('teamshifts', 'Shift')
-                members_c = TeamMemberApplication.objects.filter(call__event=event, state='accepted').count() if TeamMemberApplication else 0
-                shifts_c = Shift.objects.filter(event=event).count() if Shift else 0
-                teamshifts_metrics = [
-                    {'label': _('Team members'), 'value': members_c},
-                    {'label': _('Active shifts'), 'value': shifts_c},
-                ]
-            except Exception:
-                pass
+                ShiftRoleAssignment = apps.get_model('teamshifts', 'ShiftRoleAssignment')
+                ShiftAssignment = apps.get_model('teamshifts', 'ShiftAssignment')
+                members_c = (
+                    TeamMemberApplication.objects.filter(event=event, status='accepted').count()
+                    if TeamMemberApplication
+                    else 0
+                )
+                shifts_qs = Shift.objects.filter(event=event) if Shift else None
+                shifts_c = shifts_qs.count() if shifts_qs is not None else 0
+                if members_c > 0 or shifts_c > 0:
+                    total_seconds = 0.0
+                    if shifts_qs is not None:
+                        for start_t, end_t in shifts_qs.values_list('start_time', 'end_time'):
+                            if start_t and end_t and end_t > start_t:
+                                total_seconds += (end_t - start_t).total_seconds()
+                    hours_scheduled = round(total_seconds / 3600)
+                    coverage_display = '0%'
+                    if shifts_c > 0 and ShiftRoleAssignment and ShiftAssignment:
+                        total_cap = (
+                            ShiftRoleAssignment.objects.filter(shift__event=event).aggregate(total=Sum('capacity'))[
+                                'total'
+                            ]
+                            or 0
+                        )
+                        assigned_c = ShiftAssignment.objects.filter(shift__event=event).count()
+                        if total_cap > 0:
+                            coverage_pct = min(100, round((assigned_c / total_cap) * 100))
+                        else:
+                            filled_shifts = shifts_qs.filter(assignments__isnull=False).distinct().count()
+                            coverage_pct = round((filled_shifts / shifts_c) * 100)
+                        coverage_display = f'{coverage_pct}%'
+                    teamshifts_metrics = [
+                        {'label': _('Team members'), 'value': members_c},
+                        {'label': _('Active shifts'), 'value': shifts_c},
+                        {'label': _('Hours scheduled'), 'value': hours_scheduled},
+                        {'label': _('Coverage'), 'value': coverage_display},
+                    ]
+            except (LookupError, DatabaseError) as e:
+                logger.warning('Failed to query TeamShifts metrics: %s', e)
 
         cards.append({
             'id': 'teamshifts',
@@ -1211,33 +1297,53 @@ class EventIndexView(TemplateView):
 
         # 6. Exhibitors & Sponsors Card
         has_exhibition = 'exhibition' in plugins
-        can_access_exhibition = (
+        can_view_exhibitors = (
             permissions.get('can_change_event_settings', False)
-            or permissions.get('can_change_items', False)
+            or permissions.get('can_view_orders', False)
         )
+        can_review_exhibitors = (
+            self.request.user.has_event_permission(
+                event.organizer,
+                event,
+                ('can_change_exhibition_proposals', 'is_exhibition_reviewer'),
+                request=self.request,
+            )
+            if hasattr(Team, 'can_change_exhibition_proposals')
+            else False
+        )
+        can_access_exhibition = can_view_exhibitors or can_review_exhibitors
         exhibition_url = None
         if has_exhibition and can_access_exhibition:
+            route_name = 'plugins:exhibition:dashboard' if can_view_exhibitors else 'plugins:exhibition:request.list'
             try:
                 exhibition_url = reverse(
-                    'plugins:exhibition:index',
+                    route_name,
                     kwargs={'event': event.slug, 'organizer': event.organizer.slug},
                 )
             except NoReverseMatch:
                 exhibition_url = None
 
         exhibition_metrics = []
-        if has_exhibition and apps.is_installed('exhibition'):
+        if has_exhibition and can_access_exhibition and apps.is_installed('exhibition'):
             try:
                 ExhibitorInfo = apps.get_model('exhibition', 'ExhibitorInfo')
-                SponsorGroup = apps.get_model('exhibition', 'SponsorGroup')
-                exhibitors_c = ExhibitorInfo.objects.filter(event=event).count() if ExhibitorInfo else 0
-                sponsors_c = SponsorGroup.objects.filter(event=event).count() if SponsorGroup else 0
-                exhibition_metrics = [
-                    {'label': _('Exhibitors'), 'value': exhibitors_c},
-                    {'label': _('Sponsors'), 'value': sponsors_c},
-                ]
-            except Exception:
-                pass
+                if ExhibitorInfo:
+                    ex_counts = ExhibitorInfo.objects.filter(event=event, active=True).aggregate(
+                        exhibitors=Count('id', filter=Q(is_exhibitor=True)),
+                        sponsors=Count('id', filter=Q(is_sponsor=True)),
+                        booths=Count('id', filter=Q(booth_number__isnull=False) & ~Q(booth_number='')),
+                    )
+                    exhibitors_c = ex_counts['exhibitors'] or 0
+                    sponsors_c = ex_counts['sponsors'] or 0
+                    booths_c = ex_counts['booths'] or 0
+                    if exhibitors_c or sponsors_c or booths_c:
+                        exhibition_metrics = [
+                            {'label': _('Exhibitors'), 'value': exhibitors_c},
+                            {'label': _('Sponsors'), 'value': sponsors_c},
+                            {'label': _('Booths'), 'value': booths_c},
+                        ]
+            except (LookupError, DatabaseError) as e:
+                logger.warning('Failed to query exhibition metrics: %s', e)
 
         cards.append({
             'id': 'exhibition',
@@ -1285,11 +1391,12 @@ class EventIndexView(TemplateView):
                 'title': _('Event starts'),
                 'date': event.date_from,
             })
-        if event.date_to and event.date_to != event.date_from:
-            milestones.append({
-                'title': _('Event ends'),
-                'date': event.date_to,
-            })
+        if event.date_to:
+            if event.date_to != event.date_from:
+                milestones.append({
+                    'title': _('Event ends'),
+                    'date': event.date_to,
+                })
             milestones.append({
                 'title': _('Event wrap-up & reports'),
                 'date': event.date_to + timedelta(days=14),
@@ -1357,39 +1464,119 @@ class EventIndexView(TemplateView):
         shared_order_metrics: Optional[Dict[str, Any]] = None,
         shared_submission_metrics: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Aggregate cross-event analytics metrics."""
+        """Aggregate cross-event analytics metrics, compact trend series, and links."""
         can_view_orders = permissions.get('can_view_orders', False)
         has_talk = permissions.get('has_talk_access', False)
+        has_ticket_access = permissions.get('has_ticket_access', False)
 
-        time_range = (
+        raw_time_range = (
             getattr(self, 'request', None).GET.get('time_range', 'all')
             if getattr(self, 'request', None)
             else 'all'
         )
+        range_days = {'7d': 7, '30d': 30, '3m': 90, '1y': 365}
+        time_range = raw_time_range if (raw_time_range in range_days or raw_time_range == 'all') else 'all'
+        cutoff = now() - timedelta(days=range_days[time_range]) if time_range in range_days else None
 
-        if can_view_orders and shared_order_metrics is not None and time_range == 'all':
-            order_count = shared_order_metrics['paid_orders_count']
-            revenue_total = shared_order_metrics['revenue_sum']
-        elif can_view_orders:
-            orders_qs = event.orders.filter(status=Order.STATUS_PAID)
+        orders_trend: List[Dict[str, Any]] = []
+        revenue_trend: List[Dict[str, Any]] = []
+        product_mix: List[Dict[str, Any]] = []
+
+        if can_view_orders:
             pos_qs = OrderPosition.objects.filter(
                 order__event=event, order__status=Order.STATUS_PAID, canceled=False
             )
             if subevent:
-                orders_qs = orders_qs.filter(all_positions__subevent=subevent).distinct()
                 pos_qs = pos_qs.filter(subevent=subevent)
-
-            if time_range == '7d':
-                cutoff = now() - timedelta(days=7)
-                orders_qs = orders_qs.filter(datetime__gte=cutoff)
-                pos_qs = pos_qs.filter(order__datetime__gte=cutoff)
-            elif time_range == '30d':
-                cutoff = now() - timedelta(days=30)
-                orders_qs = orders_qs.filter(datetime__gte=cutoff)
+            if cutoff is not None:
                 pos_qs = pos_qs.filter(order__datetime__gte=cutoff)
 
-            order_count = orders_qs.count()
-            revenue_total = pos_qs.aggregate(sum=Sum('price'))['sum'] or Decimal('0.00')
+            if shared_order_metrics is not None and time_range == 'all':
+                order_count = shared_order_metrics['paid_orders_count']
+                revenue_total = shared_order_metrics['revenue_sum']
+            else:
+                orders_qs = event.orders.filter(status=Order.STATUS_PAID)
+                if subevent:
+                    orders_qs = orders_qs.filter(all_positions__subevent=subevent).distinct()
+                if cutoff is not None:
+                    orders_qs = orders_qs.filter(datetime__gte=cutoff)
+                order_count = orders_qs.count()
+                revenue_total = pos_qs.aggregate(sum=Sum('price'))['sum'] or Decimal('0.00')
+
+            tz = ZoneInfo(event.timezone)
+            use_daily = time_range in ('7d', '30d')
+            trunc_fn = (
+                TruncDate('order__datetime', tzinfo=tz)
+                if use_daily
+                else TruncMonth('order__datetime', tzinfo=tz)
+            )
+            raw_buckets = list(
+                pos_qs.annotate(bucket=trunc_fn)
+                .values('bucket')
+                .annotate(
+                    orders=Count('order_id', distinct=True),
+                    revenue=Sum('price'),
+                )
+                .order_by('bucket')
+            )[-10:]
+
+            max_orders = max((b['orders'] or 0 for b in raw_buckets), default=0)
+            max_revenue = max((b['revenue'] or Decimal('0.00') for b in raw_buckets), default=Decimal('0.00'))
+            date_fmt = '%b %d' if use_daily else '%b %Y'
+            slot_w = 120 / max(len(raw_buckets), 1)
+            bar_w = max(4, min(14, round(slot_w * 0.65)))
+            for idx, b in enumerate(raw_buckets):
+                bucket_dt = b['bucket']
+                label = f'{bucket_dt:{date_fmt}}' if bucket_dt else ''
+                o_val = b['orders'] or 0
+                r_val = b['revenue'] or Decimal('0.00')
+                o_h = max(4, round((o_val / max_orders) * 32)) if max_orders > 0 and o_val > 0 else 2
+                r_h = (
+                    max(4, round((float(r_val) / float(max_revenue)) * 32))
+                    if max_revenue > 0 and r_val > 0
+                    else 2
+                )
+                bar_x = round(idx * slot_w + (slot_w - bar_w) / 2)
+                orders_trend.append({
+                    'label': label,
+                    'value': o_val,
+                    'x': bar_x,
+                    'y': 36 - o_h,
+                    'width': bar_w,
+                    'height': o_h,
+                })
+                revenue_trend.append({
+                    'label': label,
+                    'value': r_val,
+                    'x': bar_x,
+                    'y': 36 - r_h,
+                    'width': bar_w,
+                    'height': r_h,
+                })
+
+            mix_qs = OrderPosition.objects.filter(
+                order__event=event,
+                order__status__in=(Order.STATUS_PAID, Order.STATUS_PENDING),
+                canceled=False,
+                product__admission=True,
+            )
+            if subevent:
+                mix_qs = mix_qs.filter(subevent=subevent)
+            if cutoff is not None:
+                mix_qs = mix_qs.filter(order__datetime__gte=cutoff)
+            raw_mix = list(
+                mix_qs.values('product__name')
+                .annotate(count=Count('id'))
+                .order_by('-count')[:4]
+            )
+            total_mix = sum(item['count'] for item in raw_mix)
+            for item in raw_mix:
+                cnt = item['count']
+                product_mix.append({
+                    'name': str(item['product__name'] or _('Ticket')),
+                    'count': cnt,
+                    'pct': round((cnt / total_mix) * 100) if total_mix > 0 else 0,
+                })
         else:
             order_count = 0
             revenue_total = Decimal('0.00')
@@ -1412,27 +1599,80 @@ class EventIndexView(TemplateView):
             recent_7d_revenue = t_pos.aggregate(sum=Sum('price'))['sum'] or Decimal('0.00')
 
         proposal_stats = {}
+        proposal_breakdown = {}
         if has_talk:
             if shared_submission_metrics is None:
                 shared_submission_metrics = self._get_shared_submission_metrics(event, has_talk)
+            submitted = shared_submission_metrics['total']
+            accepted = shared_submission_metrics['accepted']
+            confirmed = shared_submission_metrics['confirmed']
+            rejected = shared_submission_metrics['rejected']
+            pending = max(0, submitted - accepted - confirmed - rejected)
             proposal_stats = {
-                'submitted': shared_submission_metrics['total'],
-                'accepted': shared_submission_metrics['accepted'],
-                'confirmed': shared_submission_metrics['confirmed'],
-                'rejected': shared_submission_metrics['rejected'],
+                'submitted': submitted,
+                'accepted': accepted,
+                'confirmed': confirmed,
+                'rejected': rejected,
+            }
+            confirmed_pct = round((confirmed / submitted) * 100) if submitted else 0
+            accepted_pct = round((accepted / submitted) * 100) if submitted else 0
+            pending_pct = round((pending / submitted) * 100) if submitted else 0
+            rejected_pct = max(0, 100 - confirmed_pct - accepted_pct - pending_pct) if submitted else 0
+            proposal_breakdown = {
+                'pending': pending,
+                'confirmed_pct': confirmed_pct,
+                'accepted_pct': accepted_pct,
+                'pending_pct': pending_pct,
+                'rejected_pct': rejected_pct,
+                'accepted_x': confirmed_pct,
+                'pending_x': confirmed_pct + accepted_pct,
+                'rejected_x': confirmed_pct + accepted_pct + pending_pct,
             }
 
         stats_url = None
+        orders_url = None
+        revenue_url = None
+        products_url = None
+        talks_url = None
         if can_view_orders:
             try:
-                stats_url = reverse(
+                orders_url = reverse(
                     'control:event.orders',
                     kwargs={'event': event.slug, 'organizer': event.organizer.slug},
                 )
                 if subevent:
-                    stats_url += f'?subevent={subevent.id}'
+                    orders_url += f'?subevent={subevent.id}'
+                stats_url = orders_url
             except NoReverseMatch:
                 stats_url = None
+                orders_url = None
+            try:
+                revenue_url = reverse(
+                    'control:event.orders.overview',
+                    kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+                )
+                if subevent:
+                    revenue_url += f'?subevent={subevent.id}'
+            except NoReverseMatch:
+                revenue_url = orders_url
+
+        if has_ticket_access:
+            try:
+                products_url = reverse(
+                    'control:event.products',
+                    kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+                )
+            except NoReverseMatch:
+                products_url = None
+
+        if has_talk:
+            try:
+                talks_url = reverse(
+                    'orga:submissions.list',
+                    kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+                )
+            except NoReverseMatch:
+                talks_url = None
 
         return {
             'order_count': order_count,
@@ -1440,8 +1680,16 @@ class EventIndexView(TemplateView):
             'recent_7d_orders': recent_7d_orders,
             'recent_7d_revenue': recent_7d_revenue,
             'currency': event.currency,
+            'orders_trend': orders_trend,
+            'revenue_trend': revenue_trend,
+            'product_mix': product_mix,
             'proposal_stats': proposal_stats,
+            'proposal_breakdown': proposal_breakdown,
             'stats_url': stats_url,
+            'orders_url': orders_url,
+            'revenue_url': revenue_url,
+            'products_url': products_url,
+            'talks_url': talks_url,
             'time_range': time_range,
         }
 
@@ -1577,12 +1825,9 @@ class EventIndexView(TemplateView):
             }
         )
 
-        if is_meetup_event(request.event):
-            if can_view_orders:
-                tz = ZoneInfo(request.event.timezone)
-                context.update(get_meetup_analytics_context(request.event, tz=tz))
-        elif can_view_orders:
-            context.update(get_statistics_context(request, subevent=subevent))
+        if is_meetup_event(request.event) and can_view_orders:
+            tz = ZoneInfo(request.event.timezone)
+            context.update(get_meetup_analytics_context(request.event, tz=tz))
 
         # Process actions
         for action in context['actions']:

@@ -4241,6 +4241,10 @@ a.cc-kpi-val.cc-kpi-link:hover,
   background: #e8f0fe;
   color: #1a73e8;
 }
+.cc-component-pill-warning {
+  background: #fef7e0;
+  color: #b06000;
+}
 .cc-component-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -4545,3 +4549,82 @@ a.cc-kpi-val.cc-kpi-link:hover,
 .cc-empty-msg {
   margin-top: 6px;
 }
+.cc-analytics-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cc-analytics-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1a73e8;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.cc-analytics-link:hover {
+  text-decoration: underline;
+}
+.cc-trend-chart {
+  width: 100%;
+  height: 36px;
+  display: block;
+  margin-top: 2px;
+}
+.cc-trend-bar-orders {
+  fill: #1a73e8;
+  opacity: 0.85;
+}
+.cc-trend-bar-revenue {
+  fill: #137333;
+  opacity: 0.85;
+}
+.cc-stacked-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  display: block;
+  margin: 4px 0;
+}
+.cc-seg-confirmed { fill: #1e8e3e; }
+.cc-seg-accepted { fill: #1a73e8; }
+.cc-seg-pending { fill: #f9ab00; }
+.cc-seg-rejected { fill: #d93025; }
+.cc-mix-list {
+  list-style: none;
+  padding: 0;
+  margin: 2px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cc-mix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cc-mix-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.cc-mix-name {
+  color: #3c4043;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-mix-count {
+  font-weight: 700;
+  color: #202124;
+  flex-shrink: 0;
+}
+.cc-mix-bar {
+  width: 100%;
+  height: 6px;
+  display: block;
+}
+.cc-mix-track { fill: #f1f3f4; }
+.cc-mix-fill { fill: #1a73e8; }

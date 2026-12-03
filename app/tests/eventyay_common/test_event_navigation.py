@@ -172,3 +172,50 @@ def test_event_navigation_no_permissions(rf, event, organizer):
     top_level_labels = [str(item['label']) for item in nav]
     assert 'Event settings' not in top_level_labels
     assert 'Event status' not in top_level_labels
+
+
+@pytest.mark.django_db
+def test_event_navigation_central_command_center_entries(rf, event, user, team, monkeypatch):
+    """Central sidebar exposes module links consistent with dashboard cards and permissions."""
+    team.can_change_submissions = True
+    team.can_video_manage_content = True
+    team.save()
+
+    def mock_nav_send(sender, request=None, **kwargs):
+        return [
+            (
+                None,
+                [
+                    {
+                        'label': 'Exhibition',
+                        'url': '/exhibitors/',
+                        'icon': 'building-o',
+                        'active': False,
+                    }
+                ],
+            )
+        ]
+
+    monkeypatch.setattr('eventyay.eventyay_common.navigation.nav_event_common.send', mock_nav_send)
+
+    request = _create_request(rf, user, event, 'event.index')
+    with scope(event=event):
+        nav = get_event_navigation(request, event)
+
+    labels = [str(item['label']) for item in nav]
+    assert labels[0] == 'Dashboard'
+    assert nav[0]['active'] is True
+    for expected in (
+        'Tickets',
+        'Talks & Speakers',
+        'Schedule',
+        'Video',
+        'Reports',
+        'Event settings',
+        'Event status',
+        'Users & roles',
+        'Billing',
+        'Exhibitors & Sponsors',
+    ):
+        assert expected in labels
+    assert 'Exhibition' not in labels
