@@ -3,6 +3,7 @@ import json
 import re
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -269,19 +270,21 @@ class TestShowAcceptedPubliclyToggle:
         })
         assert not event.get_feature_flag("show_accepted_publicly")
 
-        # Toggle on
-        response = orga_client.post(url, follow=True)
-        assert response.status_code == 200
+        # Toggle on. Avoid follow=True: the schedule editor needs a Vite
+        # manifest that CI does not build for the stable suite.
+        response = orga_client.post(url, follow=False)
+        assert response.status_code == 302
         event.refresh_from_db()
         assert event.get_feature_flag("show_accepted_publicly") is True
 
         # Toggle off
-        response = orga_client.post(url, follow=True)
-        assert response.status_code == 200
+        response = orga_client.post(url, follow=False)
+        assert response.status_code == 302
         event.refresh_from_db()
         assert event.get_feature_flag("show_accepted_publicly") is False
 
     @pytest.mark.django_db
+    @override_settings(VITE_DEV_MODE=True)
     def test_schedule_editor_renders_toggle_action(self, orga_client, event):
         url = reverse("orga:schedule.main", kwargs={
             "organizer": event.organizer.slug,
@@ -725,8 +728,9 @@ class TestShowAcceptedPubliclyVisibility:
             "organizer": event.organizer.slug,
             "event": event.slug,
         })
-        response = orga_client.post(url, follow=True)
-        assert response.status_code == 200
+        # Avoid follow=True: the redirect target renders the schedule editor.
+        response = orga_client.post(url, follow=False)
+        assert response.status_code == 302
         event.refresh_from_db()
         assert event.get_feature_flag("show_accepted_publicly") is True
         assert isinstance(event.feature_flags, dict)
