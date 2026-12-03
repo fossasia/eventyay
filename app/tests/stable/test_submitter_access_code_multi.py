@@ -355,6 +355,39 @@ def test_api_update_empty_tracks_clears_restriction(talk_event):
 
 
 @pytest.mark.django_db
+def test_api_null_legacy_fields_do_not_clear_restrictions(talk_event):
+    from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
+
+    with scope(event=talk_event):
+        track_a = Track.objects.create(event=talk_event, name='Kept A', color='#111111')
+        track_b = Track.objects.create(event=talk_event, name='Kept B', color='#222222')
+        type_a = talk_event.submission_types.first()
+        type_b = SubmissionType.objects.create(event=talk_event, name='Workshop', default_duration=60)
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='NULLLEGACY01', maximum_uses=1)
+        code.tracks.set([track_a, track_b])
+        code.submission_types.set([type_a, type_b])
+        request = _serializer_request(talk_event)
+        payload = SubmitterAccessCodeSerializer(code, context={'request': request}).data
+        assert payload['track'] is None
+        assert payload['submission_type'] is None
+        serializer = SubmitterAccessCodeSerializer(
+            code,
+            data={
+                'code': code.code,
+                'maximum_uses': 5,
+                'track': None,
+                'submission_type': None,
+            },
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        updated = serializer.save()
+        assert set(updated.tracks.values_list('pk', flat=True)) == {track_a.pk, track_b.pk}
+        assert set(updated.submission_types.values_list('pk', flat=True)) == {type_a.pk, type_b.pk}
+        assert updated.maximum_uses == 5
+
+
+@pytest.mark.django_db
 def test_api_sparse_fields_track_uses_instance(talk_event):
     from eventyay.api.serializers.access_code import SubmitterAccessCodeSerializer
 

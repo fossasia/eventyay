@@ -127,19 +127,17 @@ class SubmitterAccessCodeSerializer(FlexFieldsSerializerMixin, PretalxSerializer
 
         if "tracks" not in data and "track" in data:
             track = _as_scalar(data.pop("track"))
-            _assign_list(
-                data, "tracks", [] if track in (None, "") else [track]
-            )
+            # GET returns track: null when more than one track is allowed.
+            # Sending that null back must not clear the list. Only tracks: [] does.
+            if track not in (None, ""):
+                _assign_list(data, "tracks", [track])
         else:
             data.pop("track", None)
 
         if "submission_types" not in data and "submission_type" in data:
             submission_type = _as_scalar(data.pop("submission_type"))
-            _assign_list(
-                data,
-                "submission_types",
-                [] if submission_type in (None, "") else [submission_type],
-            )
+            if submission_type not in (None, ""):
+                _assign_list(data, "submission_types", [submission_type])
         else:
             data.pop("submission_type", None)
 
