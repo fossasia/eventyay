@@ -21,7 +21,7 @@
   "main": "dist/schedule-editor.common.js",
   "dependencies": {
     "buntpapier": "^2.0.0-alpha.34",
-    "i18next": "^27.2.6",
+    "i18next": "^27.2.10",
     "lodash": "^4.18.1",
     "markdown-it": "^15.0.3",
     "moment": "^2.31.0",
@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/lodash": "^4.17.27",
+    "@types/lodash": "^4.17.28",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^26.6.11",
     "@typescript-eslint/eslint-plugin": "^8.73.0",
@@ -40,7 +40,7 @@
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/tsconfig": "^0.9.1",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.12.1",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
     "globals": "^17.14.0",
@@ -54,7 +54,7 @@
     "typescript": "^6.0.3",
     "vite": "^8.4.0",
     "vite-bundle-visualizer": "^1.2.1",
-    "vite-plugin-checker": "^1.0.0",
+    "vite-plugin-checker": "^1.1.0",
     "vue-tsc": "^3.3.14"
   },
   "bugs": {

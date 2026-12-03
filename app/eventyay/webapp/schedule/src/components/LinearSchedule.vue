@@ -1,8 +1,8 @@
 <template lang="pug">
 .c-linear-schedule(v-scrollbar.y="", :class="'density-' + density")
-	.bucket(v-for="({date, sessions}, index) of sessionBuckets")
-		.bucket-label(:ref="getBucketName(date)", :data-date="date.toISOString()")
-			.day(v-if="showDayHeaders && (index === 0 || date.clone().startOf('day').diff(sessionBuckets[index - 1].date.clone().startOf('day'), 'days') > 0)")  {{ date.clone().tz(timezone).format('dddd, D MMMM') }}
+	.bucket(v-for="({date, sessions, isPending}, index) of sessionBuckets")
+		.bucket-label(:ref="isPending ? 'pending' : getBucketName(date)", :data-date="isPending ? null : date.toISOString()")
+			.day(v-if="showDayHeaders && (isPending || index === 0 || date.clone().startOf('day').diff(sessionBuckets[index - 1].date.clone().startOf('day'), 'days') > 0)") {{ isPending ? pendingHeaderLabel : date.clone().tz(timezone).format('dddd, D MMMM') }}
 			template(v-for="session of sessions")
 				component(
 					:is="SessionComponent",
@@ -104,10 +104,15 @@ export default {
 		showsMultiDay () {
 			return !this.includeDateSortKey
 		},
+		pendingHeaderLabel () {
+			const m = (typeof window !== 'undefined' && window.PRETALX_MESSAGES) || {}
+			return m.schedule_pending_secondary || this.$t('To be announced')
+		},
 		/** First session bucket per calendar day (for toolbar day jump without scanning all buckets). */
 		bucketFirstByDay () {
 			const map = Object.create(null)
 			for (const b of this.sessionBuckets) {
+				if (!b.date) continue
 				const k = b.date.format('YYYY-MM-DD')
 				if (map[k] === undefined) map[k] = b
 			}
@@ -179,7 +184,8 @@ export default {
 			if (pendingSessions.length) {
 				const sortedPending = this.sortBucketSessions(pendingSessions)
 				groupedBuckets.push({
-					date: moment(),
+					date: null,
+					isPending: true,
 					sessions: sortedPending,
 				})
 			}
@@ -316,11 +322,14 @@ export default {
 		},
 		scrollToNow({ smooth = false } = {}) {
 			if (!this.includeDateSortKey || !this.sessionBuckets?.length) return
-			const nowIndex = this.sessionBuckets.findIndex(bucket => this.now < bucket.date)
+			// Pending accepted sessions have no start time and must not become the scroll target.
+			const datedBuckets = this.sessionBuckets.filter(bucket => bucket.date)
+			if (!datedBuckets.length) return
+			const nowIndex = datedBuckets.findIndex(bucket => this.now < bucket.date)
 			const nowBucket = nowIndex < 0
-				? this.sessionBuckets[this.sessionBuckets.length - 1]
-				: this.sessionBuckets[Math.max(0, nowIndex - 1)]
-			if (!nowBucket) return
+				? datedBuckets[datedBuckets.length - 1]
+				: datedBuckets[Math.max(0, nowIndex - 1)]
+			if (!nowBucket?.date) return
 			const el = this.$refs[this.getBucketName(nowBucket.date)]?.[0]
 			if (!el) return
 			const clearance = this.getStickyClearance()
