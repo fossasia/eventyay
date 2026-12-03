@@ -3,6 +3,7 @@ from bs4 import BeautifulSoup
 from django_scopes import scope
 
 from eventyay.base.models import Team
+from eventyay.base.templatetags.rich_text import rich_text_email
 from eventyay.common.mail import mail_send_task
 
 
@@ -61,6 +62,8 @@ def test_outbox_saves_formatted_body_and_existing_chip(client, outbox_mail, mail
     saved = BeautifulSoup(editor_field(client.get(outbox_mail.urls.edit, secure=True)).text, 'html.parser')
     assert saved.strong.text == 'Welcome'
     assert saved.select_one('[data-variable="name"]').text == 'Alice'
+    assert 'Alice' in outbox_mail.text
+    assert '<span' not in outbox_mail.text
 
 
 def test_outbox_saves_legacy_text_with_line_breaks(client, outbox_mail):
@@ -89,24 +92,40 @@ def test_outbox_leaves_unedited_legacy_body_in_its_original_format(client, outbo
     assert outbox_mail.text == legacy_body
 
 
-@pytest.mark.parametrize(('tag', 'structure', 'leading_newline'), [
-    ('table', '<table><tr><td>09:00</td></tr></table>', ''),
-    ('pre', '<pre>  09:00\n  10:00</pre>', '\n'),
+@pytest.mark.parametrize(('tag', 'structure', 'leading_newline', 'plain_fragment'), [
+    ('table', '<table><tr><th>Time</th></tr><tr><td>09:00</td></tr></table>', '', '| 09:00 |'),
+    ('pre', '<pre>  09:00\n  10:00</pre>', '\n', '  09:00\n  10:00'),
 ])
-def test_outbox_preserves_unsupported_email_structure(client, outbox_mail, tag, structure, leading_newline):
+def test_outbox_preserves_unsupported_email_structure(
+    client, outbox_mail, tag, structure, leading_newline, plain_fragment
+):
     body = f'{leading_newline}<p>Hello, Alice!</p>\n{structure}'
     with scope(event=outbox_mail.event):
         outbox_mail.text = body
         outbox_mail.save(update_fields=['text'])
 
+    assert plain_fragment in outbox_mail.make_text()
     editor = editor_field(client.get(outbox_mail.urls.edit, secure=True))
     assert not editor.has_attr('data-tiptap-profile')
     assert editor.text == body
     updated_body = body.replace('Hello, Alice!', 'Welcome, Alice!')
     save_outbox_mail(client, outbox_mail, updated_body)
 
-    assert outbox_mail.text == updated_body
+    assert outbox_mail.body_source == updated_body
+    assert '<' not in outbox_mail.text
     assert BeautifulSoup(outbox_mail.make_html(), 'html.parser').find(tag)
+    assert BeautifulSoup(rich_text_email(outbox_mail.body_source), 'html.parser').find(tag)
+    assert plain_fragment in outbox_mail.make_text()
+
+
+def test_outbox_uses_legacy_body_when_an_older_version_replaces_it(client, outbox_mail):
+    save_outbox_mail(client, outbox_mail, '<p><strong>Welcome</strong></p>')
+    with scope(event=outbox_mail.event):
+        outbox_mail.text = 'Edited by an older version.'
+        outbox_mail.save(update_fields=['text'])
+
+    assert outbox_mail.body_source == 'Edited by an older version.'
+    assert 'Edited by an older version.' in outbox_mail.make_html()
 
 
 def test_outbox_save_and_send_delivers_both_email_parts(client, outbox_mail, mailoutbox, mocker):
@@ -129,6 +148,7 @@ def test_outbox_save_and_send_delivers_both_email_parts(client, outbox_mail, mai
 def test_outbox_converts_inline_html_from_source_mode_to_plain_text(client, outbox_mail):
     save_outbox_mail(client, outbox_mail, '<strong>Welcome</strong>')
 
-    assert outbox_mail.text == '<p><strong>Welcome</strong></p>'
+    assert outbox_mail.body_source == '<p><strong>Welcome</strong></p>'
+    assert '<strong>' not in outbox_mail.text
     assert '<strong>' not in outbox_mail.make_text()
     assert 'Welcome' in outbox_mail.make_text()

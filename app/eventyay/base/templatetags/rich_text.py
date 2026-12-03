@@ -305,14 +305,14 @@ def email_body_to_editor_html(source: str) -> str:
     return markdown_compile_email(source, preserve_line_breaks=True)
 
 
-def email_html_to_plain_text(html_body: str) -> str:
+def email_html_to_plain_text(html_body: str, *, preserve_legacy_structure: bool = False) -> str:
     """Render the text/plain part for an editor (Tiptap) HTML email body.
 
     Produces Markdown, like legacy plain-text bodies. Images (QR codes) are
     dropped because their data URIs are useless in plain text.
     """
     return html_to_markdown(
-        sanitize_email_html(html_body),
+        sanitize_email_html(html_body, preserve_legacy_structure=preserve_legacy_structure),
         strip=['img'],
         bullets='*',
         escape_underscores=False,
@@ -497,7 +497,7 @@ def rich_text_email(text: str):
     """
     if not text:
         return ''
-    return mark_safe(_link_remote_images(compile_email_body(text)))
+    return mark_safe(_link_remote_images(compile_email_body(text, preserve_legacy_structure=True)))
 
 
 @register.filter

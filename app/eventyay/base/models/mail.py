@@ -400,6 +400,8 @@ class QueuedMail(PretalxModel):
     )
     subject = models.CharField(max_length=200, verbose_name=pgettext_lazy('email subject', 'Subject'))
     text = models.TextField(verbose_name=_('Text'))
+    # The rich source and its legacy text stay paired across mixed-version writes.
+    outbox_body = models.JSONField(null=True, blank=True, editable=False)
     sent = models.DateTimeField(null=True, blank=True, verbose_name=_('Sent at'))
     is_draft = models.BooleanField(
         default=False,
@@ -443,6 +445,13 @@ class QueuedMail(PretalxModel):
         sent = self.sent.isoformat() if self.sent else None
         return f'OutboxMail(to={self.to}, subject={self.subject}, sent={sent})'
 
+    @property
+    def body_source(self) -> str:
+        # Older versions and integrations can still edit text directly.
+        if self.outbox_body and self.outbox_body['text'] == self.text:
+            return self.outbox_body['source']
+        return self.text
+
     def make_html(self):
         rich_text = import_module('eventyay.base.templatetags.rich_text')
 
@@ -455,7 +464,7 @@ class QueuedMail(PretalxModel):
             )
             if sig and sig.strip().startswith('-- '):
                 sig = sig.strip()[3:].strip()
-        body_md = rich_text.compile_email_body(self.text, preserve_legacy_structure=True)
+        body_md = rich_text.compile_email_body(self.body_source, preserve_legacy_structure=True)
         testmode_banner = None
         if event:
             if event.private_testmode_talks_enabled:
@@ -494,8 +503,8 @@ class QueuedMail(PretalxModel):
                 or event.mail_settings.get('signature', '')
             ) or None
         text = self.text
-        if rich_text.is_tiptap_email_html(text):
-            text = rich_text.email_html_to_plain_text(text)
+        if self.body_source == text and rich_text.is_tiptap_email_html(text):
+            text = rich_text.email_html_to_plain_text(text, preserve_legacy_structure=True)
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:

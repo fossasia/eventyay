@@ -16,7 +16,12 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
 from eventyay.base.models.submission import Submission, SubmissionStates
-from eventyay.base.templatetags.rich_text import email_body_to_editor_html, is_tiptap_email_html
+from eventyay.base.templatetags.rich_text import (
+    compile_email_body,
+    email_body_to_editor_html,
+    email_html_to_plain_text,
+    is_tiptap_email_html,
+)
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
 from eventyay.common.forms.mixins import I18nHelpText, ReadOnlyFlag, ScheduledAtValidationMixin
@@ -130,8 +135,6 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
             warnings = ', '.join('{' + warning + '}' for warning in warnings)
             raise forms.ValidationError(str(_('Unknown placeholder!')) + ' ' + warnings)
 
-        from eventyay.base.templatetags.rich_text import compile_email_body
-
         for locale in self.event.locales:
             with language(locale):
                 message = text.localize(locale)
@@ -205,7 +208,10 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        original_body = self.initial.get('text', '')
+        self.stored_text = self.instance.text
+        self.original_body = self.instance.body_source
+        original_body = self.original_body
+        self.initial['text'] = original_body
         editor_body = email_body_to_editor_html(original_body)
         if self.supports_editor_body(original_body) and self.supports_editor_body(editor_body):
             self.initial['text'] = editor_body
@@ -240,7 +246,7 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         submitted = (self['text'].data or '').replace('\r\n', '\n')
         initial = self.initial.get('text', '').replace('\r\n', '\n')
         if submitted == initial:
-            return self.instance.text
+            return self.original_body
         body = self.cleaned_data['text']
         if isinstance(self.fields['text'], EmailBodyField) and not is_tiptap_email_html(body):
             return email_body_to_editor_html(body)
@@ -256,6 +262,20 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         return cleaned_data
 
     def save(self, *args, **kwargs):
+        if self.errors:
+            return super().save(*args, **kwargs)
+        body = self.cleaned_data['text']
+        if body == self.original_body:
+            self.instance.text = self.stored_text
+        elif isinstance(self.fields['text'], EmailBodyField) or BeautifulSoup(body, 'html.parser').find():
+            legacy_text = email_html_to_plain_text(
+                compile_email_body(body, preserve_legacy_structure=True),
+                preserve_legacy_structure=True,
+            )
+            self.instance.text = legacy_text
+            self.instance.outbox_body = {'source': body, 'text': legacy_text}
+        else:
+            self.instance.outbox_body = None
         obj = super().save(*args, **kwargs)
         if self.has_changed() and 'to' in self.changed_data:
             addresses = list({address.strip().lower() for address in (obj.to or '').split(',') if address.strip()})
