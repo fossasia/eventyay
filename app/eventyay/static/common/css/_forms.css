@@ -83,6 +83,7 @@ small.word-counter {
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
+small.word-counter.word-counter--under,
 small.word-counter.word-counter--near {
   color: var(--color-warning-text-dark);
 }

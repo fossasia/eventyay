@@ -48,9 +48,16 @@ function countWords(value, isHtml) {
 function render(field, counter) {
   const count = countWords(field.value, 'tiptapProfile' in field.dataset)
   const max = Number(field.dataset.wordCounterMax) || 0
+  const min = Number(field.dataset.wordCounterMin) || 0
   counter.textContent = field.dataset.wordCounterText.replace('{count}', count)
   counter.classList.toggle('word-counter--over', max > 0 && count > max)
-  counter.classList.toggle('word-counter--near', max > 0 && count <= max && count >= max * NEAR_LIMIT_RATIO)
+  // An untouched field is left alone: the help text states the range, and the
+  // empty value is rejected by the field being required, not by the minimum.
+  counter.classList.toggle('word-counter--under', min > 0 && count > 0 && count < min)
+  counter.classList.toggle(
+    'word-counter--near',
+    max > 0 && count <= max && count >= max * NEAR_LIMIT_RATIO && !(min > 0 && count < min),
+  )
 }
 
 function bindEditor(field, update) {

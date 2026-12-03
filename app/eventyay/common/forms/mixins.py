@@ -95,11 +95,14 @@ def add_word_counter_attrs(widget, min_length, max_length):
     """
     if not min_length and not max_length:
         return
-    if max_length:
+    if max_length and min_length:
+        text = _('{count} / {max_length} words (minimum {min_length})')
+    elif max_length:
         text = _('{count} / {max_length} words')
-        widget.attrs['data-word-counter-max'] = max_length
     else:
         text = _('Word count: {count} (minimum {min_length})')
+    if max_length:
+        widget.attrs['data-word-counter-max'] = max_length
     if min_length:
         widget.attrs['data-word-counter-min'] = min_length
     widget.attrs['data-word-counter-text'] = str(text).format(

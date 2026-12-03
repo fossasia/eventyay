@@ -15,10 +15,14 @@ from eventyay.submission.forms.submission import InfoForm
 WORD_COUNTER_JS = Path(eventyay.__file__).parent / 'static' / 'common' / 'js' / 'wordCounter.js'
 
 
-def set_word_limit(event, field, max_length):
+def set_word_limit(event, field, max_length, min_length=None):
     with scope(event=event):
         event.cfp.settings['count_length_in'] = 'words'
-        event.cfp.fields[field] = {'visibility': 'required', 'min_length': None, 'max_length': max_length}
+        event.cfp.fields[field] = {
+            'visibility': 'required',
+            'min_length': min_length,
+            'max_length': max_length,
+        }
         event.cfp.save()
 
 
@@ -128,3 +132,56 @@ def test_custom_question_exposes_word_limit(event, variant):
     attrs = form.fields[f'question_{question.pk}'].widget.attrs
     assert attrs['data-word-counter-max'] == 50
     assert attrs['data-word-counter-text'] == '{count} / 50 words'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('field_name', ('avatar_source', 'avatar_license'))
+def test_photo_credit_fields_expose_word_limit(event, user, field_name):
+    """SpeakerProfileForm applies these limits itself, outside RequestRequire."""
+    set_word_limit(event, field_name, 8)
+    with scope(event=event):
+        form = SpeakerProfileForm(event=event, user=user)
+    attrs = form.fields[field_name].widget.attrs
+    assert attrs['data-word-counter-max'] == 8
+    assert attrs['data-word-counter-text'] == '{count} / 8 words'
+    assert 'maxlength' not in attrs
+
+
+@pytest.mark.django_db
+def test_photo_credit_counter_is_absent_when_counting_characters(event, user):
+    with scope(event=event):
+        event.cfp.settings['count_length_in'] = 'chars'
+        event.cfp.fields['avatar_source'] = {'visibility': 'required', 'min_length': None, 'max_length': 60}
+        event.cfp.save()
+        form = SpeakerProfileForm(event=event, user=user)
+    attrs = form.fields['avatar_source'].widget.attrs
+    assert 'data-word-counter-text' not in attrs
+    assert attrs['maxlength'] == 60
+
+
+@pytest.mark.django_db
+def test_additional_speaker_has_no_counter(event, user):
+    """It shares the loop with the photo credits but takes no length limit."""
+    set_word_limit(event, 'avatar_source', 8)
+    with scope(event=event):
+        form = SpeakerProfileForm(event=event, user=user)
+    field = form.fields.get('additional_speaker')
+    assert field is None or 'data-word-counter-text' not in field.widget.attrs
+
+
+@pytest.mark.django_db
+def test_counter_text_names_the_minimum_as_well_as_the_maximum(event):
+    set_word_limit(event, 'abstract', 500, min_length=100)
+    with scope(event=event):
+        form = InfoForm(event=event)
+    attrs = form.fields['abstract'].widget.attrs
+    assert attrs['data-word-counter-min'] == 100
+    assert attrs['data-word-counter-max'] == 500
+    assert attrs['data-word-counter-text'] == '{count} / 500 words (minimum 100)'
+
+
+def test_browser_counter_reads_both_bounds():
+    """data-word-counter-min is only worth writing if the counter reacts to it."""
+    source = WORD_COUNTER_JS.read_text(encoding='utf-8')
+    assert 'wordCounterMin' in source
+    assert 'word-counter--under' in source
