@@ -9,6 +9,7 @@ import pytest
 from bs4 import BeautifulSoup
 from django_scopes import scope, scopes_disabled
 
+from eventyay.api.serializers.mail import MailTemplateSerializer
 from eventyay.base.models import MailTemplate, Team
 from eventyay.base.models.mail import MailTemplateRoles
 
@@ -293,3 +294,48 @@ def test_a_long_name_may_wrap_in_the_list(mail_client, event, custom_template):
 
     assert badge is not None, 'the name is not rendered in a badge any more'
     assert 'badge-wrap' in badge.get('class')
+
+
+@pytest.mark.django_db
+def test_the_serializer_stores_the_trimmed_name(event, custom_template):
+    """The API path must not store padding that the UI would only hide.
+
+    The name used to be stripped while rendering the Templates list, so a
+    padded value stayed in the column and a later read handed it back.
+    """
+    with scope(event=event):
+        serializer = MailTemplateSerializer(
+            custom_template,
+            data={'internal_name': '  Visa letter  '},
+            partial=True,
+            context={'event': event},
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+
+        custom_template.refresh_from_db()
+        assert custom_template.internal_name == 'Visa letter'
+
+
+@pytest.mark.django_db
+def test_the_serializer_drops_a_name_on_a_role_template(event):
+    """The API accepts a name for a default template; it must not keep one.
+
+    The orga form removes the input and the list shows the role label, so a
+    name stored this way would be invisible and impossible to clear.
+    """
+    with scope(event=event):
+        role_template = event.mail_templates.filter(role__isnull=False).first()
+        assert role_template is not None
+
+        serializer = MailTemplateSerializer(
+            role_template,
+            data={'internal_name': 'set behind the form'},
+            partial=True,
+            context={'event': event},
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+
+        role_template.refresh_from_db()
+        assert role_template.internal_name == ''
