@@ -3,11 +3,14 @@
 from types import SimpleNamespace
 
 import pytest
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import QueryDict
+from django.test import RequestFactory
 from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import SubmitterAccessCode, Track
+from eventyay.base.models import Submission, SubmissionStates, SubmitterAccessCode, Track
 from eventyay.base.models.type import SubmissionType
+from eventyay.cfp.flow import InfoStep
 from eventyay.orga.forms.cfp import SubmitterAccessCodeForm
 from eventyay.submission.forms import InfoForm
 
@@ -456,3 +459,101 @@ def test_proposal_questions_ignore_session_types_the_code_does_not_allow(talk_ev
             blocked_question.submission_types.add(default_type)
         form = InfoForm(event=talk_event, access_code=code)
         assert f'question_{blocked_question.pk}' not in form.fields
+
+
+def _draft_request(event, access_code):
+    request = RequestFactory().post(
+        '/unused/',
+        data={
+            'action': 'draft',
+            'title': 'Draft from the wizard',
+            'content_locale': event.locale,
+            'slot_count': '1',
+        },
+    )
+    request.event = event
+    request.access_code = access_code
+    request.resolver_match = SimpleNamespace(kwargs={'tmpid': 'draft-tmp', 'step': 'info'})
+    SessionMiddleware(lambda req: None).process_request(request)
+    request.session.save()
+    return request
+
+
+@pytest.mark.django_db
+def test_draft_save_does_not_inject_a_disallowed_default_type(talk_event):
+    """A multi-restriction code must not be filled with cfp.default_type on draft save."""
+    with scope(event=talk_event):
+        default_type = talk_event.cfp.default_type
+        type_a = SubmissionType.objects.create(event=talk_event, name='Workshop', default_duration=60)
+        type_b = SubmissionType.objects.create(event=talk_event, name='Poster', default_duration=15)
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='DRAFTTYPE01', maximum_uses=2)
+        code.submission_types.set([type_a, type_b])
+
+        step = InfoStep(event=talk_event)
+        step.request = _draft_request(talk_event, code)
+        form = step.get_form()
+
+        chosen = str(form.data.get('submission_type'))
+        assert chosen in {str(type_a.pk), str(type_b.pk)}
+        assert chosen != str(default_type.pk)
+        assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
+def test_draft_save_without_track_is_allowed(talk_event):
+    with scope(event=talk_event):
+        track_a = Track.objects.create(event=talk_event, name='Track A', color='#111111')
+        track_b = Track.objects.create(event=talk_event, name='Track B', color='#222222')
+        stype = talk_event.submission_types.first()
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='DRAFTTRACK1', maximum_uses=2)
+        code.tracks.set([track_a, track_b])
+        code.submission_types.set([stype])
+
+        form = InfoForm(
+            event=talk_event,
+            access_code=code,
+            data={
+                'title': 'Draft without a track',
+                'submission_type': stype.pk,
+                'content_locale': talk_event.locale,
+                'slot_count': 1,
+            },
+            not_strict=True,
+            draft_save=True,
+        )
+
+        assert 'track' in form.fields
+        assert form.is_valid(), form.errors
+        assert 'track' not in form.errors
+
+
+@pytest.mark.django_db
+def test_edit_keeps_saved_session_type_the_code_no_longer_allows(talk_event):
+    with scope(event=talk_event):
+        saved_type = talk_event.cfp.default_type
+        allowed = SubmissionType.objects.create(event=talk_event, name='Workshop', default_duration=60)
+        code = SubmitterAccessCode.objects.create(event=talk_event, code='KEEPTYPE01', maximum_uses=2)
+        code.submission_types.set([allowed])
+        submission = Submission.objects.create(
+            event=talk_event,
+            title='Already submitted',
+            submission_type=saved_type,
+            content_locale=talk_event.locale,
+            state=SubmissionStates.SUBMITTED,
+            access_code=code,
+        )
+
+        form = InfoForm(
+            event=talk_event,
+            instance=submission,
+            access_code=code,
+            data={
+                'title': 'Already submitted',
+                'submission_type': saved_type.pk,
+                'content_locale': talk_event.locale,
+                'slot_count': 1,
+            },
+        )
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data['submission_type'] == saved_type
