@@ -70,13 +70,13 @@
         </div>
 
         {% if is_paid_order %}
-            {% if request.event.cancellation_gift_card_mode == 'force' %}
+            {% if order.cancellation_gift_card_mode == 'force' %}
                 <p>
                     <strong>
                         {% trans 'Refunds for canceled tickets will be issued as a gift card for future purchases.' %}
                     </strong>
                 </p>
-            {% elif request.event.cancellation_gift_card_mode == 'option' %}
+            {% elif order.cancellation_gift_card_mode == 'option' %}
                 <div class="radio">
                     <label>
                         <input type="radio" name="giftcard" value="true" checked id="id_giftcard">

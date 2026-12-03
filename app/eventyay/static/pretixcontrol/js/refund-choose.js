@@ -165,6 +165,7 @@ function initRefundChooser() {
             return;
         }
         const radio = card.querySelector('.refund-method-radio');
+        const fullCheckbox = card.querySelector('[data-refund-full-checkbox]');
         if (radio) {
             radio.addEventListener('change', () => {
                 if (radio.checked) {
@@ -179,6 +180,12 @@ function initRefundChooser() {
 
         card.addEventListener('click', (event) => {
             if (splitToggle?.checked) {
+                return;
+            }
+            if (event.target.closest('label')?.querySelector('[data-refund-full-checkbox]') && event.target !== fullCheckbox) {
+                // Forwarding the label click would untick the box that selectSingleCard() just ticked.
+                event.preventDefault();
+                selectSingleCard(card);
                 return;
             }
             const interactive = event.target.closest('input, select, textarea, button, a, label');
@@ -203,7 +210,6 @@ function initRefundChooser() {
             });
         }
 
-        const fullCheckbox = card.querySelector('[data-refund-full-checkbox]');
         if (fullCheckbox) {
             fullCheckbox.addEventListener('change', () => {
                 const activeNow = cards.filter((c) => getCardAmount(c) > 0).length;

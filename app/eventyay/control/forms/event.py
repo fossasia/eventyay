@@ -1058,7 +1058,11 @@ class OrderFormDefaultFieldSettingsForm(forms.Form):
 
 
 class CancelSettingsForm(SettingsForm):
-    refund_original_method = forms.BooleanField(label=_('Enable refunds through the original payment method'), required=False)
+    refund_original_method = forms.BooleanField(
+        label=_('Enable refunds through the original payment method'),
+        help_text=_('Applies to every payment provider, including those not listed below.'),
+        required=False,
+    )
     refund_specific_methods = forms.BooleanField(label=_('Enable refunds through specific payment methods'), required=False)
     refund_methods = forms.MultipleChoiceField(
         label=_('Permitted methods'), required=False, widget=forms.CheckboxSelectMultiple,

@@ -776,6 +776,19 @@ class Order(LockModel, LoggedModel):
 
         return len(positions) == self.count_positions
 
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        """
+        The event's gift card mode, forced to gift card if no payment of this order can be refunded the original way.
+        """
+        mode = self.event.cancellation_gift_card_mode
+        if mode != 'option':
+            return mode
+        providers = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).values_list('provider', flat=True)
+        if providers and not any(self.event.allows_refund(provider, original=True) for provider in providers):
+            return 'force'
+        return mode
+
     def propose_auto_refunds(self, amount: Decimal, payments: list = None):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
