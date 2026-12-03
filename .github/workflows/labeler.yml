@@ -17,13 +17,12 @@ permissions:
   issues: write
   actions: read
 
-concurrency:
-  group: labeler-${{ github.event.workflow_run.head_repository.full_name || 'manual' }}-${{ github.event.workflow_run.head_branch || inputs.pr-number }}
-  cancel-in-progress: false
-
 jobs:
   label:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion != 'skipped' &&
+       github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -44,43 +43,34 @@ jobs:
       - uses: actions/github-script@v9
         with:
           script: |
-            const { existsSync, readFileSync } = await import('node:fs');
+            const { resolveWorkflowRunPr } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/workflow-run-pr.mjs`
+            );
+            const { runPrLabeler } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-labeler-lib.mjs`
+            );
 
             let prNumber;
             if (context.eventName === 'workflow_dispatch') {
               prNumber = Number(context.payload.inputs['pr-number']);
+              if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+                core.setFailed('pr-number must be a positive integer.');
+                return;
+              }
             } else {
-              const raw = existsSync('.pr/NR') ? readFileSync('.pr/NR', 'utf8').trim() : '';
-              prNumber = Number(raw || context.payload.workflow_run?.pull_requests?.[0]?.number);
-            }
-
-            if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
-              core.info('Could not determine a valid pull request number; skipping.');
-              return;
-            }
-
-            if (context.eventName === 'workflow_run') {
-              const run = context.payload.workflow_run;
-              const { data: pr } = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: prNumber,
-              });
-              const shaMatches = Boolean(run.head_sha && pr.head?.sha === run.head_sha);
-              const branchMatches = Boolean(run.head_branch && pr.head?.ref === run.head_branch);
-              if (!shaMatches && !branchMatches) {
-                core.warning(`PR #${prNumber} does not match workflow_run head; skipping.`);
+              const resolved = await resolveWorkflowRunPr({ github, context, core });
+              if (resolved.status === 'skipped') return;
+              if (resolved.status !== 'resolved') {
+                core.setFailed('Could not resolve pull request for workflow_run.');
                 return;
               }
-              if (!['dev', 'main'].includes(pr.base?.ref)) {
-                core.info(`PR #${prNumber} targets ${pr.base?.ref}, skipping.`);
+              if (!['dev', 'main'].includes(resolved.pr.base?.ref)) {
+                core.info(`PR #${resolved.pr.number} targets ${resolved.pr.base?.ref}, skipping.`);
                 return;
               }
+              prNumber = resolved.pr.number;
             }
 
-            const { runPrLabeler } = await import(
-              `${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-labeler-lib.mjs`
-            );
             await runPrLabeler({
               github,
               context,

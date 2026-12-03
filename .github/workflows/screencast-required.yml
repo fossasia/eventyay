@@ -36,6 +36,7 @@ on:
         default: false
 
 permissions:
+  contents: read
   pull-requests: write # enough to comment on, label and close PRs
   issues: write
   actions: read
@@ -48,15 +49,20 @@ env:
 jobs:
   # Real-time sync: requests screencast when missing, or immediately removes label when video is added.
   sync:
-    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.user.type != 'Bot')
+    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled') || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     steps:
-      - name: Download PR event artifact
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download PR number artifact
         if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          name: pr-event
+          name: pr-number
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           path: .pr
@@ -64,7 +70,9 @@ jobs:
       - uses: actions/github-script@v9
         with:
           script: |
-            const { existsSync, readFileSync } = await import('node:fs');
+            const { resolveWorkflowRunPr } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/workflow-run-pr.mjs`
+            );
             const { owner, repo } = context.repo;
             const LABEL = process.env.LABEL;
             const hours = process.env.CLOSE_AFTER_HOURS;
@@ -87,56 +95,27 @@ jobs:
             };
 
             const isPrEvent = context.eventName === 'workflow_run';
-            let issueNumber;
-            let prAction = null;
-            let labelName = null;
-
+            let currentPr;
             if (isPrEvent) {
-              if (!existsSync('.pr/event.json')) {
-                core.info('Missing pr-event artifact; skipping.');
+              const resolved = await resolveWorkflowRunPr({ github, context, core });
+              if (resolved.status === 'skipped') return;
+              if (resolved.status !== 'resolved') {
+                core.setFailed('Could not resolve pull request for workflow_run.');
                 return;
               }
-              let eventPayload;
-              try {
-                eventPayload = JSON.parse(readFileSync('.pr/event.json', 'utf8'));
-              } catch (err) {
-                core.warning(`Invalid pr-event artifact: ${err.message}`);
-                return;
-              }
-              issueNumber = Number(eventPayload?.pr_number);
-              prAction = eventPayload?.action;
-              labelName = eventPayload?.label_name ?? null;
-              if (
-                !Number.isSafeInteger(issueNumber) ||
-                issueNumber < 1 ||
-                !['opened', 'reopened', 'ready_for_review', 'labeled', 'edited', 'synchronize'].includes(prAction)
-              ) {
-                core.warning('Invalid PR event payload in artifact; skipping.');
+              currentPr = resolved.pr;
+              if (currentPr.user?.type === 'Bot') {
+                core.info(`#${currentPr.number}: bot PR, skipping`);
                 return;
               }
             } else {
-              issueNumber = context.payload.issue.number;
+              const { data } = await github.rest.pulls.get({
+                owner, repo, pull_number: context.payload.issue.number,
+              });
+              currentPr = data;
             }
 
-            // Fetch live PR details to avoid cached or stale data
-            const { data: currentPr } = await github.rest.pulls.get({
-              owner, repo, pull_number: issueNumber,
-            });
-
-            if (isPrEvent) {
-              const run = context.payload.workflow_run;
-              const shaMatches = Boolean(run.head_sha && currentPr.head?.sha === run.head_sha);
-              const branchMatches = Boolean(run.head_branch && currentPr.head?.ref === run.head_branch);
-              if (!shaMatches && !branchMatches) {
-                core.warning(`PR #${issueNumber} does not match workflow_run head; skipping.`);
-                return;
-              }
-              if (currentPr.user?.type === 'Bot') {
-                core.info(`#${issueNumber}: bot PR, skipping`);
-                return;
-              }
-            }
-
+            const issueNumber = currentPr.number;
             if (currentPr.state === 'closed') {
               core.info(`#${issueNumber}: PR is closed, skipping`);
               return;
@@ -177,62 +156,24 @@ jobs:
               return;
             }
 
-            // 2. If PR does NOT have needs-screencast label, check if we need to request one:
-            if (!hasScreencastLabel && isPrEvent) {
-              const action = prAction;
+            if (!isPrEvent) return;
 
-              // Case A: Maintainer manually added the needs-screencast label
-              if (action === 'labeled') {
-                if (labelName !== LABEL) return;
-                if (videoPresent) {
-                  // Video already present, undo the label immediately
-                  await github.rest.issues.removeLabel({
-                    owner, repo, issue_number: issueNumber, name: LABEL,
-                  });
-                  return;
-                }
-                const alreadyRequested = comments.some(c =>
-                  c.body && c.body.includes('please add a **short screencast video**')
-                );
-                if (!alreadyRequested) {
-                  await github.rest.issues.createComment({
-                    owner, repo, issue_number: issueNumber,
-                    body: [
-                      `Hi @${author}, thanks for your contribution!`,
-                      ``,
-                      `Before we can review this PR, please add a **short screencast video** showing the change working (before/after where relevant).`,
-                      ``,
-                      `If no video is added within **${hours} hours**, this PR will be closed automatically. You are welcome to reopen it or submit a new PR once you have the screencast.`,
-                    ].join('\n'),
-                  });
-                  core.info(`#${issueNumber}: screencast request comment posted after label added`);
-                }
-                return;
-              }
+            const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
+              owner, repo, issue_number: issueNumber, per_page: 100,
+            });
 
-              // Case B: PR opened, reopened, or marked ready for review
-              if (['opened', 'reopened', 'ready_for_review'].includes(action)) {
-                if (currentPr.draft) {
-                  core.info(`#${issueNumber}: draft PR, screencast will be requested when marked ready for review`);
-                  return;
-                }
-                if (labelsOnPr.includes('pr-limit-reached')) {
-                  core.info(`#${issueNumber}: pr-limit-reached, skipping screencast request`);
-                  return;
-                }
-                if (videoPresent) {
-                  core.info(`#${issueNumber}: description or comments already contain a video, no screencast request needed`);
-                  return;
-                }
-                const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
-                  owner, repo, issue_number: issueNumber, per_page: 100,
-                });
-                const hadScreencastLabel = events.some(e => e.event === 'labeled' && e.label?.name === LABEL);
-                if (hadScreencastLabel) {
-                  core.info(`#${issueNumber}: screencast was already requested on this PR before, leaving it to reviewers`);
-                  return;
-                }
-
+            // 2. If a maintainer manually added needs-screencast and no request was posted for this cycle:
+            if (hasScreencastLabel) {
+              const labelled = events.filter(e => e.event === 'labeled' && e.label?.name === LABEL);
+              const requestedAt = labelled.length
+                ? new Date(labelled[labelled.length - 1].created_at).getTime()
+                : 0;
+              const alreadyRequested = comments.some(c =>
+                c.body &&
+                c.body.includes('please add a **short screencast video**') &&
+                new Date(c.created_at).getTime() >= requestedAt - 60000
+              );
+              if (!alreadyRequested) {
                 await github.rest.issues.createComment({
                   owner, repo, issue_number: issueNumber,
                   body: [
@@ -243,13 +184,45 @@ jobs:
                     `If no video is added within **${hours} hours**, this PR will be closed automatically. You are welcome to reopen it or submit a new PR once you have the screencast.`,
                   ].join('\n'),
                 });
-                await github.rest.issues.addLabels({
-                  owner, repo, issue_number: issueNumber,
-                  labels: [LABEL],
-                });
-                core.info(`#${issueNumber}: screencast requested and label added`);
+                core.info(`#${issueNumber}: screencast request comment posted after label added`);
               }
+              return;
             }
+
+            // 3. PR does NOT have needs-screencast label: request screencast if not yet requested.
+            if (currentPr.draft) {
+              core.info(`#${issueNumber}: draft PR, screencast will be requested when marked ready for review`);
+              return;
+            }
+            if (labelsOnPr.includes('pr-limit-reached')) {
+              core.info(`#${issueNumber}: pr-limit-reached, skipping screencast request`);
+              return;
+            }
+            if (videoPresent) {
+              core.info(`#${issueNumber}: description or comments already contain a video, no screencast request needed`);
+              return;
+            }
+            const hadScreencastLabel = events.some(e => e.event === 'labeled' && e.label?.name === LABEL);
+            if (hadScreencastLabel) {
+              core.info(`#${issueNumber}: screencast was already requested on this PR before, leaving it to reviewers`);
+              return;
+            }
+
+            await github.rest.issues.createComment({
+              owner, repo, issue_number: issueNumber,
+              body: [
+                `Hi @${author}, thanks for your contribution!`,
+                ``,
+                `Before we can review this PR, please add a **short screencast video** showing the change working (before/after where relevant).`,
+                ``,
+                `If no video is added within **${hours} hours**, this PR will be closed automatically. You are welcome to reopen it or submit a new PR once you have the screencast.`,
+              ].join('\n'),
+            });
+            await github.rest.issues.addLabels({
+              owner, repo, issue_number: issueNumber,
+              labels: [LABEL],
+            });
+            core.info(`#${issueNumber}: screencast requested and label added`);
 
   # Hourly check: remind, release or close.
   enforce:
