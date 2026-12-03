@@ -1,8 +1,6 @@
-import logging
 import secrets
+import sys
 from typing import NamedTuple
-
-logger = logging.getLogger(__name__)
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
@@ -109,6 +107,15 @@ def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
     return BulkSnapshot(action, target, tuple(codes), query, token)
 
 
+def _store_messages(request: HttpRequest) -> None:
+    """Write queued messages before an unexpected error leaves the view."""
+    storage = getattr(request, '_messages', None)
+    if storage is None:
+        return
+    storage.update(HttpResponse())
+    request.session.save()
+
+
 def store_snapshot(request: HttpRequest, snapshot: BulkSnapshot) -> None:
     request.session[SESSION_KEY] = {
         'event_id': request.event.pk,
@@ -173,6 +180,12 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 _('This bulk change has already been applied or is no longer available.'),
             )
             return redirect(request.event.orga_urls.submissions)
+        # Confirm applies this snapshot. Drop codes the preview did not list so a
+        # session that was inaccessible here cannot be changed if access returns later.
+        previewed = tuple(row.submission.code for row in self.rows)
+        if previewed != self.snapshot.codes:
+            self.snapshot = self.snapshot._replace(codes=previewed)
+            store_snapshot(request, self.snapshot)
         return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -220,12 +233,11 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
 
         pending = bool(form.cleaned_data.get('pending'))
         delete = snapshot.action == ACTION_DELETE
-        changed = 0
+        changed_titles: list[str] = []
         unavailable = 0
         groups: dict[str, list[str]] = {}
         stale = False
         done = 0
-        unexpected: Exception | None = None
         try:
             for code in snapshot.codes:
                 result = apply_one(request, code, snapshot.target, pending=pending)
@@ -234,39 +246,36 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                     unavailable += 1
                     continue
                 if result.changed:
-                    changed += 1
+                    changed_titles.append(result.title)
                     stale = stale or result.stale_mail
                 else:
                     groups.setdefault(result.reason, []).append(result.title)
-        except Exception as exc:
-            unexpected = exc
         finally:
-            # Sessions already committed stay saved. Report them before an unexpected
-            # error leaves the view, and leave that error visible.
-            unprocessed = len(snapshot.codes) - done
-            if changed:
+            # Each session commits on its own. Say what finished, then let an
+            # unexpected error propagate with its traceback.
+            remaining = snapshot.codes[done:]
+            if changed_titles:
                 messages.success(
                     request,
-                    changed_message(changed, snapshot.target, pending=pending, delete=delete),
+                    changed_message(
+                        len(changed_titles),
+                        snapshot.target,
+                        pending=pending,
+                        delete=delete,
+                        titles=changed_titles,
+                    ),
                 )
             sentences = skip_sentences(groups)
             if sentences:
                 messages.warning(request, ' '.join(sentences))
             if unavailable:
                 messages.warning(request, unavailable_message(unavailable))
-            if unprocessed:
-                messages.warning(request, unprocessed_message(unprocessed))
+            if remaining:
+                messages.warning(request, unprocessed_message(request, remaining))
             if stale:
                 messages.warning(request, stale_mail_warning())
-            if not changed and not sentences and not unavailable and not unprocessed:
+            if not changed_titles and not sentences and not unavailable and not remaining:
                 messages.info(request, _('No sessions were changed.'))
-        if unexpected is not None:
-            logger.exception(
-                'Bulk submission confirmation stopped early after %s of %s sessions',
-                done,
-                len(snapshot.codes),
-            )
-            if done:
-                return redirect(request.event.orga_urls.submissions)
-            raise unexpected
+            if sys.exc_info()[0] is not None:
+                _store_messages(request)
         return redirect(request.event.orga_urls.submissions)

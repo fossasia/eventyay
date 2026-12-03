@@ -446,14 +446,45 @@ def test_unexpected_error_reports_saved_sessions_then_stays_visible(orga_client,
         return apply_one(request, code, target, pending=pending)
 
     with patch('eventyay.orga.views.submission_bulk.apply_one', side_effect=flaky):
-        response = orga_client.post(event.orga_urls.submission_bulk_confirm, {'snapshot': token}, follow=True)
+        with pytest.raises(RuntimeError, match='bulk stopped'):
+            orga_client.post(event.orga_urls.submission_bulk_confirm, {'snapshot': token})
+    orga_client.exc_info = None
 
-    assert response.status_code == 200
     assert _reload(event, saved).state == SubmissionStates.WITHDRAWN
     assert _reload(event, left).state == SubmissionStates.SUBMITTED
-    text = _text(response)
+    text = _text(orga_client.get(event.orga_urls.submissions))
     assert '1 session was changed to withdrawn.' in text
+    assert '"Saved before the failure"' in text
     assert '1 session was not processed.' in text
+    assert '"Left unchanged"' in text
+
+
+@pytest.mark.django_db
+def test_confirm_does_not_apply_a_session_the_preview_hid(orga_client, team, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        allowed = Track.objects.create(event=event, name='Databases', color='#112233')
+        hidden_track = Track.objects.create(event=event, name='Cloud', color='#332211')
+        shown = _make(event, submission_type, 'Shown on the confirmation', track=allowed)
+        hidden = _make(event, submission_type, 'Hidden from the confirmation', track=hidden_track)
+
+    assert _start(orga_client, event, target='withdrawn', codes=[shown.code, hidden.code]).status_code == 302
+    team.limit_tracks.add(allowed)
+    preview = _text(orga_client.get(event.orga_urls.submission_bulk_confirm))
+    assert 'Shown on the confirmation' in preview
+    assert 'Hidden from the confirmation' not in preview
+    assert 'Change status of 1 session' in preview
+    token = _snapshot_token(orga_client, event)
+    team.limit_tracks.clear()
+
+    redirect, page = _apply(orga_client, event, token=token)
+    text = _text(page)
+    assert '1 session was changed to withdrawn.' in text
+    assert '"Shown on the confirmation"' in text
+    assert '"Hidden from the confirmation"' not in text
+    assert _reload(event, shown).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, hidden).state == SubmissionStates.SUBMITTED
+    assert '?' not in redirect.url
 
 
 @pytest.mark.django_db

@@ -251,24 +251,35 @@ def apply_one(request: HttpRequest, code: str, target: str, *, pending: bool) ->
             return ApplyResult(True, submission.title, '', stale)
 
 
-def changed_message(count: int, target: str, *, pending: bool, delete: bool) -> str:
+def changed_message(
+    count: int,
+    target: str,
+    *,
+    pending: bool,
+    delete: bool,
+    titles: Sequence[str] = (),
+) -> str:
     if delete and not pending:
-        return ngettext(
+        sentence = ngettext(
             '%(count)s session was deleted.',
             '%(count)s sessions were deleted.',
             count,
         ) % {'count': count}
-    if pending:
-        return ngettext(
+    elif pending:
+        sentence = ngettext(
             '%(count)s session was marked pending.',
             '%(count)s sessions were marked pending.',
             count,
         ) % {'count': count}
-    return ngettext(
-        '%(count)s session was changed to %(state)s.',
-        '%(count)s sessions were changed to %(state)s.',
-        count,
-    ) % {'count': count, 'state': SubmissionStates.display_values[target]}
+    else:
+        sentence = ngettext(
+            '%(count)s session was changed to %(state)s.',
+            '%(count)s sessions were changed to %(state)s.',
+            count,
+        ) % {'count': count, 'state': SubmissionStates.display_values[target]}
+    if not titles:
+        return sentence
+    return f'{sentence} {format_skip_names(titles)}'
 
 
 def format_skip_names(titles: Sequence[str]) -> str:
@@ -313,12 +324,23 @@ def stale_mail_warning() -> str:
     return _('There may be pending emails for this proposal that are now incorrect or outdated.')
 
 
-def unprocessed_message(count: int) -> str:
-    return ngettext(
+def unprocessed_message(request: HttpRequest, codes: Sequence[str]) -> str:
+    """Name sessions that were not reached, without titles the organiser cannot access."""
+    with scope(event=request.event):
+        found = {
+            submission.code: submission.title
+            for submission in accessible_queryset(request).filter(code__in=list(codes))
+        }
+    titles = [found[code] for code in codes if code in found]
+    count = len(codes)
+    sentence = ngettext(
         '%(count)s session was not processed.',
         '%(count)s sessions were not processed.',
         count,
     ) % {'count': count}
+    if not titles:
+        return sentence
+    return f'{sentence} {format_skip_names(titles)}'
 
 
 def unavailable_message(count: int) -> str:
