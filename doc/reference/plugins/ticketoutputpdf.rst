@@ -19,9 +19,9 @@ name                                  string                     Internal layout
 default                               boolean                    ``true`` if this is the default layout
 layout                                object                     Layout specification for libpretixprint
 background                            URL                        Background PDF file
-item_assignments                      list of objects            Products this layout is assigned to
+product_assignments                   list of objects            Products this layout is assigned to
 ├ sales_channel                       string                     Sales channel (defaults to ``web``).
-└ item                                integer                    Item ID
+└ product                             integer                    Product ID
 ===================================== ========================== =======================================================
 
 
@@ -59,7 +59,7 @@ Endpoints
             "default": true,
             "layout": {"width": 100, "height": 80},
             "background": {},
-            "item_assignments": []
+            "product_assignments": []
           }
         ]
       }
@@ -97,7 +97,7 @@ Endpoints
         "default": true,
         "layout": {},
         "background": {},
-        "item_assignments": []
+        "product_assignments": []
       }
 
    :param organizer: The ``slug`` field of the organizer to fetch
@@ -107,15 +107,15 @@ Endpoints
    :statuscode 401: Authentication failure
    :statuscode 403: The requested organizer/event does not exist **or** you have no permission to view it.
 
-.. http:get:: /api/v1/organizers/(organizer)/events/(event)/ticketlayoutitems/
+.. http:get:: /api/v1/organizers/(organizer)/events/(event)/ticketlayoutproducts/
 
-   Returns a list of all assignments of items to layouts
+   Returns a list of all assignments of products to layouts
 
    **Example request**:
 
    .. sourcecode:: http
 
-      GET /api/v1/organizers/bigevents/events/democon/ticketlayoutitems/ HTTP/1.1
+      GET /api/v1/organizers/bigevents/events/democon/ticketlayoutproducts/ HTTP/1.1
       Host: eventyay.com
       Accept: application/json, text/javascript
 
@@ -135,8 +135,8 @@ Endpoints
           {
             "id": 1,
             "layout": 2,
-            "item": 3,
-            "sales_channel": web
+            "product": 3,
+            "sales_channel": "web"
           }
         ]
       }
