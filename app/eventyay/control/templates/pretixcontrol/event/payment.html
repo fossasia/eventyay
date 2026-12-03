@@ -170,17 +170,6 @@
                 </div>
             </fieldset>
             <fieldset>
-                <legend>{% trans "Refund settings" %}</legend>
-                {% bootstrap_field form.refund_original_method layout="control" %}
-                {% bootstrap_field form.refund_specific_methods layout="control" %}
-                {% bootstrap_field form.refund_methods layout="control" %}
-                <div class="form-group refund-methods-actions">
-                    <div class="col-md-9 col-md-offset-3">
-                        <button type="button" class="btn btn-default btn-sm" id="select-all-refund-methods">{% trans "Select all" %}</button>
-                    </div>
-                </div>
-            </fieldset>
-            <fieldset>
                 <legend>{% trans "Deadlines" %}</legend>
                 {% bootstrap_form_errors form layout="control" %}
                 {% bootstrap_field form.payment_term_mode layout="control" %}

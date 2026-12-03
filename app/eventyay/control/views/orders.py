@@ -1313,7 +1313,7 @@ class OrderRefundView(OrderView):
                         )
 
             if (giftcard_value and not allow_giftcard) or ((manual_value or offsetting_value) and not allow_manual):
-                messages.error(self.request, _('This refund method is disabled in the event payment settings.'))
+                messages.error(self.request, _('This refund method is disabled in the event cancellation settings.'))
                 is_valid = False
             for identifier, prov in self.request.event.get_payment_providers().items():
                 if not self.order.event.allows_refund(identifier):
