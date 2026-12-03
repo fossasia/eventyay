@@ -1,3 +1,5 @@
+import datetime as dt
+
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
@@ -6,8 +8,14 @@ from django.urls import reverse
 from django.utils.translation import override
 from django_scopes import scopes_disabled
 
+from eventyay.base.models import Room, Submission, SubmissionType, TalkSlot
 from eventyay.base.models.cfp import default_fields
 from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
+from eventyay.common.session_video import (
+    ensure_session_video_question,
+    session_videos_enabled,
+    set_submission_video_urls,
+)
 from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm, CfPSettingsForm
 from eventyay.submission.forms.submission import InfoForm
 
@@ -19,8 +27,8 @@ def _disable_scopes():
 
 
 def test_field_step_map_and_defaults_coverage():
-    """Verify all 22 built-in fields are mapped and have defaults."""
-    assert len(FIELD_STEP_MAP) == 22
+    """Verify all 23 built-in fields are mapped and have defaults."""
+    assert len(FIELD_STEP_MAP) == 23
     fields_without_help_text = {
         'title',
         'submission_type',
@@ -860,6 +868,202 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert event.cfp.enable_gravatar is True
     assert event.cfp.fields['avatar'] == default_fields()['avatar']
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
+
+
+def test_session_videos_forms_overview_and_settings_flow(organizer_client, team, event):
+    """Verify Session videos settings button, translations, organizer/public views, and reset."""
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    question = ensure_session_video_question(event)
+    question.active = True
+    question.is_public = True
+    question.save(update_fields=['active', 'is_public'])
+
+    submission_type = event.submission_types.first() or SubmissionType.objects.create(event=event, name='Talk')
+    submission = Submission.objects.create(
+        event=event,
+        title='Demo Session',
+        submission_type=submission_type,
+        abstract='Demo abstract',
+        content_locale='en',
+        state='confirmed',
+        review_code='demorev1',
+    )
+    set_submission_video_urls(submission, ['https://youtu.be/dQw4w9WgXcQ'])
+
+    overview_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'session_videos'},
+    )
+
+    overview_before = organizer_client.get(overview_url)
+    assert overview_before.status_code == 200
+    overview_before_html = overview_before.content.decode()
+    assert settings_url in overview_before_html
+    assert 'cfp-organizer-only-label' in overview_before_html
+    assert 'Organizer only' in overview_before_html
+
+    lang_codes = [l[0] for l in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+    post_response = organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Talk Recordings',
+            f'label_{de_idx}': 'Vortragsaufzeichnungen',
+            f'help_text_{en_idx}': 'Add recording links for attendees.',
+            f'help_text_{de_idx}': 'Aufzeichnungslinks fuer Teilnehmende angeben.',
+        },
+    )
+    assert post_response.status_code == 302
+    assert post_response.url == settings_url
+
+    # Customized label appears on Forms overview
+    overview_after = organizer_client.get(overview_url)
+    assert overview_after.status_code == 200
+    assert 'Talk Recordings' in overview_after.content.decode()
+
+    # Synced to canonical TalkQuestion and public views
+    question.refresh_from_db()
+    with override('en'):
+        assert str(question.question) == 'Talk Recordings'
+        assert str(question.help_text) == 'Add recording links for attendees.'
+    with override('de'):
+        assert str(question.question) == 'Vortragsaufzeichnungen'
+        assert str(question.help_text) == 'Aufzeichnungslinks fuer Teilnehmende angeben.'
+
+    # Reflected in organizer session edit, detail, and list modal
+    edit_url = submission.orga_urls.edit
+    edit_res = organizer_client.get(edit_url)
+    assert edit_res.status_code == 200
+    edit_html = edit_res.content.decode()
+    assert 'Talk Recordings' in edit_html
+    assert 'Add recording links for attendees.' in edit_html
+
+    detail_res = organizer_client.get(submission.orga_urls.base)
+    assert detail_res.status_code == 200
+    assert 'Talk Recordings' in detail_res.content.decode()
+
+    list_res = organizer_client.get(event.orga_urls.submissions, follow=True)
+    assert list_res.status_code == 200
+    list_html = list_res.content.decode()
+    assert 'Talk Recordings' in list_html
+    assert 'Add recording links for attendees.' in list_html
+
+    # Reflected in public schedule data and public talk page when public
+    event.settings.show_schedule = True
+    event.talks_published = True
+    event.save()
+    room = Room.objects.create(event=event, name='Main Hall')
+    slot_defaults = {
+        'is_visible': True,
+        'start': event.date_from + dt.timedelta(hours=10),
+        'end': event.date_from + dt.timedelta(hours=11),
+        'room': room,
+    }
+    TalkSlot.objects.update_or_create(submission=submission, schedule=event.wip_schedule, defaults=slot_defaults)
+    event.release_schedule('v1')
+    TalkSlot.objects.update_or_create(submission=submission, schedule=event.current_schedule, defaults=slot_defaults)
+
+    with override('en'):
+        schedule_data_en = event.current_schedule.build_data(enrich=True)
+        talk_en = next(talk for talk in schedule_data_en['talks'] if talk['code'] == submission.code)
+        assert any(ans['question'] == 'Talk Recordings' for ans in talk_en['answers'])
+
+    with override('de'):
+        schedule_data_de = event.current_schedule.build_data(enrich=True)
+        talk_de = next(talk for talk in schedule_data_de['talks'] if talk['code'] == submission.code)
+        assert any(ans['question'] == 'Vortragsaufzeichnungen' for ans in talk_de['answers'])
+
+    api_res = organizer_client.get(f'{event.api_urls.submissions}{submission.code}/?expand=answers.question')
+    assert api_res.status_code == 200
+    api_answers = api_res.json()['answers']
+    assert any(
+        ans['question']['question'].get('en') == 'Talk Recordings'
+        and ans['question']['question'].get('de') == 'Vortragsaufzeichnungen'
+        and ans['question']['help_text'].get('en') == 'Add recording links for attendees.'
+        and ans['question']['help_text'].get('de') == 'Aufzeichnungslinks fuer Teilnehmende angeben.'
+        for ans in api_answers
+    )
+
+    # Remains organizer-only: never exposed on public InfoForm or CfP flow editor
+    event.cfp.refresh_from_db()
+    flow_fields = event.cfp.settings.get('flow', {}).get('steps', {}).get('info', {}).get('fields', [])
+    public_info_form = InfoForm(event=event, field_configuration=flow_fields)
+    assert 'session_videos' not in public_info_form.fields
+    assert f'question_{question.pk}' not in public_info_form.fields
+    editor_steps = CfPFlow(event).get_editor_config()
+    editor_info_keys = {
+        f['key']
+        for step in editor_steps
+        if step['identifier'] == 'info'
+        for f in step['fields']
+    }
+    assert 'session_videos' not in editor_info_keys
+    assert f'question_{question.pk}' not in editor_info_keys
+
+    # Reset to default restores texts without disabling Session videos
+    reset_res = organizer_client.post(settings_url, {'action': 'reset'})
+    assert reset_res.status_code == 302
+    assert session_videos_enabled(event) is True
+
+    question.refresh_from_db()
+    with override('en'):
+        assert str(question.question) == 'Session videos'
+    edit_after_reset = organizer_client.get(edit_url).content.decode()
+    assert 'Session videos' in edit_after_reset
+    assert 'Talk Recordings' not in edit_after_reset
+    assert 'YouTube, Vimeo, or Wikimedia Commons URL.' in edit_after_reset
+
+
+def test_session_videos_explicitly_empty_help_text_hides_help(organizer_client, team, event):
+    """Verify clearing Session videos help text omits help text block on organizer edit and list modal."""
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    question = ensure_session_video_question(event)
+    question.active = True
+    question.is_public = True
+    question.save(update_fields=['active', 'is_public'])
+
+    submission_type = event.submission_types.first() or SubmissionType.objects.create(event=event, name='Talk')
+    submission = Submission.objects.create(
+        event=event,
+        title='Empty Help Demo',
+        submission_type=submission_type,
+        abstract='Demo abstract',
+        content_locale='en',
+        state='confirmed',
+    )
+
+    settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'session_videos'},
+    )
+    en_idx = [l[0] for l in settings.LANGUAGES].index('en')
+    res = organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Custom Video Label',
+            f'help_text_{en_idx}': '',
+        },
+    )
+    assert res.status_code == 302
+
+    edit_html = organizer_client.get(submission.orga_urls.edit).content.decode()
+    assert 'Custom Video Label' in edit_html
+    assert 'YouTube, Vimeo, or Wikimedia Commons URL. Up to' not in edit_html
+
+    list_html = organizer_client.get(event.orga_urls.submissions, follow=True).content.decode()
+    assert 'Custom Video Label' in list_html
+    assert 'id="submission-video-help-text"' not in list_html
 
 
 

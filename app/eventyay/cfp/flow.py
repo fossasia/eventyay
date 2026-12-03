@@ -18,7 +18,8 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
 from django.utils.functional import Promise, cached_property
-from django.utils.translation import gettext, override
+from django.utils.text import format_lazy
+from django.utils.translation import get_language, gettext, override
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.base import TemplateResponseMixin
 from i18nfield.strings import LazyI18nString
@@ -34,6 +35,7 @@ from eventyay.cfp.signals import cfp_steps
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
+from eventyay.common.session_video import SESSION_VIDEO_URL_LIMIT
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
 from eventyay.person.forms import (
@@ -65,6 +67,7 @@ FIELD_STEP_MAP = {
     'content_locale': 'info',
     'image': 'info',
     'slides': 'info',
+    'session_videos': 'info',
     'do_not_record': 'info',
     # Speaker fields (ProfileStep)
     'fullname': 'profile',
@@ -123,6 +126,13 @@ FIELD_DEFAULTS = {
     'slides': {
         'label': _('Slides'),
         'help_text': '',
+    },
+    'session_videos': {
+        'label': _('Session videos'),
+        'help_text': format_lazy(
+            _('YouTube, Vimeo, or Wikimedia Commons URL. Up to {limit} links.'),
+            limit=SESSION_VIDEO_URL_LIMIT,
+        ),
     },
     'do_not_record': {
         'label': _('Don’t record this session.'),
@@ -222,6 +232,40 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
         fields_list.append(field_entry)
 
     return config, field_entry
+
+
+def _localize_field_value(value, locale: str) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, LazyI18nString):
+        data = value.data
+        if isinstance(data, dict) and locale in data:
+            return data[locale]
+        return value.localize(locale)
+    if isinstance(value, dict):
+        if locale in value:
+            return value[locale]
+        return LazyI18nString(value).localize(locale)
+    return str(value)
+
+
+def get_field_texts(event, field_key: str, locale: str | None = None) -> tuple[str, str]:
+    """Return the localized ``(label, help_text)`` for a built-in CfP field."""
+    active_locale = locale or get_language() or getattr(event, 'locale', 'en')
+    _config, field_data = get_flow_field_entry(event, field_key, create=False)
+    field_data = field_data or {}
+
+    label = _localize_field_value(field_data.get('label'), active_locale)
+    if not label:
+        label = get_field_default(field_key, 'label', active_locale)
+
+    help_text = None
+    if 'help_text' in field_data and field_data['help_text'] is not None:
+        help_text = _localize_field_value(field_data['help_text'], active_locale)
+    if help_text is None:
+        help_text = get_field_default(field_key, 'help_text', active_locale)
+    sanitized_help = sanitize_rich_text(str(help_text)) if help_text else ''
+    return str(label), sanitized_help
 
 
 

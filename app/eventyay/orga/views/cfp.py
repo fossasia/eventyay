@@ -38,11 +38,12 @@ from eventyay.base.models import (
     normalize_field_order,
 )
 from eventyay.base.models.cfp import default_fields
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
 from eventyay.common.sanitizers import sanitize_rich_text
-from eventyay.common.session_video import exclude_session_video_from_cfp_questions
+from eventyay.common.session_video import exclude_session_video_from_cfp_questions, sync_session_video_question_texts
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.serialize import I18nStrJSONEncoder
 from eventyay.common.views.generic import OrgaCRUDView
@@ -1076,13 +1077,16 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
         with transaction.atomic():
             if field_key == 'avatar':
                 event.cfp.settings['cfp_enable_gravatar'] = True
-            if field_key in default_fields():
+            if field_key in default_fields() and field_key != 'session_videos':
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()
                 event.cfp.fields[field_key] = copy.deepcopy(default_fields()[field_key])
             event.cfp.settings['flow'] = config
             event.cfp.save(update_fields=['settings', 'fields'])
             event.__dict__.pop('cfp_flow', None)
+            if field_key == 'session_videos':
+                sync_session_video_question_texts(event)
+                bump_schedule_cache_version_on_commit(event.pk)
 
         self.request.event.cfp.log_action(
             'eventyay.cfp.update',

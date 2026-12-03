@@ -250,8 +250,11 @@
             data-max-rows="{{ session_video_url_limit }}"
         >
             <form method="dialog" id="submission-video-form">
-                <h3 id="submission-video-dialog-title">{% translate "Session videos" %}</h3>
+                <h3 id="submission-video-dialog-title">{{ session_videos_label|default:_('Session videos') }}</h3>
                 <p class="text-muted" id="submission-video-session-title"></p>
+                {% if session_videos_help_text %}
+                    <p class="text-muted small mb-3" id="submission-video-help-text">{{ session_videos_help_text|safe }}</p>
+                {% endif %}
                 <div id="submission-video-url-list" class="submission-video-url-list"></div>
                 <button type="button" class="btn btn-sm btn-outline-primary" id="submission-video-add">
                     <i class="fa fa-plus" aria-hidden="true"></i> {% translate "Add another video" %}

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import re
 
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
+from django.utils.text import format_lazy
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
@@ -91,18 +93,62 @@ def get_session_video_question(event, *, create: bool = False):
             return questions.get(import_key=SESSION_VIDEO_IMPORT_KEY)
 
 
+def _resolve_session_video_question_i18n(event) -> tuple[LazyI18nString, LazyI18nString]:
+    """Return localized i18n strings for the canonical session video question."""
+    # Local import avoids circular import with eventyay.cfp.flow (which imports SESSION_VIDEO_URL_LIMIT).
+    from eventyay.cfp.flow import get_flow_field_entry
+
+    _config, field_entry = get_flow_field_entry(event, 'session_videos', create=False)
+    field_entry = field_entry or {}
+
+    stored_label = field_entry.get('label')
+    if isinstance(stored_label, LazyI18nString) and stored_label.data:
+        label_i18n = LazyI18nString(copy.deepcopy(stored_label.data))
+    elif isinstance(stored_label, dict) and stored_label:
+        label_i18n = LazyI18nString(copy.deepcopy(stored_label))
+    elif isinstance(stored_label, str) and stored_label:
+        label_i18n = LazyI18nString(stored_label)
+    else:
+        label_i18n = LazyI18nString.from_gettext(_('Session videos'))
+
+    stored_help = field_entry.get('help_text')
+    if isinstance(stored_help, LazyI18nString):
+        help_i18n = LazyI18nString(copy.deepcopy(stored_help.data))
+    elif isinstance(stored_help, dict):
+        help_i18n = LazyI18nString(copy.deepcopy(stored_help))
+    elif isinstance(stored_help, str):
+        help_i18n = LazyI18nString(stored_help)
+    else:
+        help_i18n = LazyI18nString.from_gettext(
+            format_lazy(
+                _('YouTube, Vimeo, or Wikimedia Commons URL. Up to {limit} links.'),
+                limit=SESSION_VIDEO_URL_LIMIT,
+            )
+        )
+    return label_i18n, help_i18n
+
+
+def sync_session_video_question_texts(event):
+    """Sync the canonical session video TalkQuestion texts with CfP field settings."""
+    question = get_session_video_question(event, create=False)
+    if not question:
+        return None
+    label_i18n, help_i18n = _resolve_session_video_question_i18n(event)
+    question.question = label_i18n
+    question.help_text = help_i18n
+    with scope(event=event):
+        question.save(update_fields=['question', 'help_text'])
+    return question
+
+
 def _create_session_video_question(event):
+    label_i18n, help_i18n = _resolve_session_video_question_i18n(event)
     return TalkQuestion.all_objects.create(
         event=event,
         variant=TalkQuestionVariant.VIDEO,
         target=TalkQuestionTarget.SUBMISSION,
-        question=LazyI18nString.from_gettext(_('Video')),
-        help_text=LazyI18nString.from_gettext(
-            _(
-                'YouTube, Vimeo, or Wikimedia Commons URLs (one per line). '
-                'Publish this field to embed the videos on the public session page.'
-            )
-        ),
+        question=label_i18n,
+        help_text=help_i18n,
         question_required=TalkQuestionRequired.OPTIONAL,
         is_public=False,
         active=True,

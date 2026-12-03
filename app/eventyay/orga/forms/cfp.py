@@ -24,10 +24,12 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.cfp import CfP, default_fields
 from eventyay.base.models.question import TalkQuestionRequired
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.common.session_video import (
     ensure_session_video_question,
     exclude_session_video_from_cfp_questions,
     get_session_video_question,
+    sync_session_video_question_texts,
 )
 from eventyay.common.forms.fields import ColorField
 from eventyay.common.forms.mixins import I18nHelpText, JsonSubfieldMixin, ReadOnlyFlag
@@ -1154,4 +1156,7 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
             self.event.cfp.settings['flow'] = config
             self.event.cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)
+            if self.field_key == 'session_videos':
+                sync_session_video_question_texts(self.event)
+                bump_schedule_cache_version_on_commit(self.event.pk)
 

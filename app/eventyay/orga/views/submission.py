@@ -54,6 +54,7 @@ from eventyay.base.services.etherpad import (
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.talkimport import import_submissions
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.cfp.flow import get_field_texts
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.session_video import (
@@ -826,6 +827,20 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
         """Return whether session video links are enabled for the current event."""
         return event_session_videos_enabled(self.request.event)
 
+    @cached_property
+    def _session_videos_texts(self):
+        return get_field_texts(self.request.event, 'session_videos', self.request.LANGUAGE_CODE)
+
+    @context
+    def session_videos_label(self):
+        """Return the configured label for the session videos field."""
+        return self._session_videos_texts[0]
+
+    @context
+    def session_videos_help_text(self):
+        """Return the configured help text for the session videos field."""
+        return self._session_videos_texts[1]
+
     @context
     @cached_property
     def session_video_urls(self):
@@ -1274,6 +1289,13 @@ class SubmissionList(EventPermissionRequired, BaseSubmissionList):
                 for track in self.request.event.tracks.all()
             }
         ctx['session_video_url_limit'] = SESSION_VIDEO_URL_LIMIT
+        session_videos_label, session_videos_help_text = get_field_texts(
+            self.request.event,
+            'session_videos',
+            self.request.LANGUAGE_CODE,
+        )
+        ctx['session_videos_label'] = session_videos_label
+        ctx['session_videos_help_text'] = session_videos_help_text
         return ctx
 
 
