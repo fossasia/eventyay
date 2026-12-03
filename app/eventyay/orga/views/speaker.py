@@ -138,6 +138,13 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
     def is_manual_order(self) -> bool:
         return self.current_sort() in ('', 'default', 'position')
 
+    @context
+    def dragsort_url(self) -> str:
+        url = str(self.request.event.orga_urls.speakers)
+        if self.request.GET.get('readiness') == 'featured':
+            return f'{url}?{urlencode({"readiness": "featured"})}'
+        return url
+
     def get_filter_form(self):
         with scope(event=self.request.event):
             any_arrived = SpeakerProfile.objects.filter(event=self.request.event, has_arrived=True).exists()
@@ -268,7 +275,12 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         order = request.POST.get('order')
         if not order:
             return HttpResponse(status=400)
-        if not self._save_speaker_order(order):
+        save_order = (
+            self._save_featured_speaker_order
+            if request.GET.get('readiness') == 'featured'
+            else self._save_speaker_order
+        )
+        if not save_order(order):
             return HttpResponse(status=400)
         return HttpResponse(status=204)
 
@@ -314,6 +326,67 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 clear_schedule_caches(self.request.event)
 
         return True
+
+    def _save_featured_speaker_order(self, order: str) -> bool:
+        """Reorder featured speakers without moving anyone else.
+
+        Speakers who already have distinct positions trade those values. Speakers
+        who still have no position, or who share one, receive distinct positions
+        in the posted order. Other speakers keep the positions they have.
+        """
+        try:
+            requested_ids = [int(pk) for pk in order.split(',') if pk]
+        except ValueError:
+            return False
+        if not requested_ids or len(requested_ids) != len(set(requested_ids)):
+            return False
+
+        with transaction.atomic(), scope(event=self.request.event):
+            featured = speaker_profiles_for_user(self.request.event, self.request.user).filter(
+                is_featured=True,
+                pk__in=requested_ids,
+            )
+            profile_by_id = {profile.pk: profile for profile in featured}
+            requested = [profile_by_id[pk] for pk in requested_ids if pk in profile_by_id]
+            if not requested:
+                return False
+
+            occupied = set(
+                SpeakerProfile.objects.filter(event=self.request.event)
+                .exclude(pk__in=[profile.pk for profile in requested])
+                .exclude(position__isnull=True)
+                .values_list('position', flat=True)
+            )
+            position_slots = self._featured_position_slots(requested, occupied)
+            updates = []
+            for profile, position in zip(requested, position_slots, strict=True):
+                if profile.position != position:
+                    profile.position = position
+                    updates.append(profile)
+
+            if updates:
+                SpeakerProfile.objects.bulk_update(updates, ['position'])
+                from eventyay.agenda.views.utils import clear_schedule_caches
+
+                clear_schedule_caches(self.request.event)
+
+        return True
+
+    @staticmethod
+    def _featured_position_slots(requested, occupied) -> list[int]:
+        owned = [profile.position for profile in requested if profile.position is not None]
+        unique_owned = sorted(set(owned))
+        if len(owned) == len(requested) and len(unique_owned) == len(requested):
+            return unique_owned
+
+        slots = list(unique_owned)
+        blocked = set(occupied)
+        cursor = max([*blocked, *unique_owned], default=-1) + 1
+        while len(slots) < len(requested):
+            if cursor not in blocked:
+                slots.append(cursor)
+            cursor += 1
+        return sorted(slots)
 
 
 class SpeakerViewMixin(PermissionRequired):
