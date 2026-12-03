@@ -1220,7 +1220,27 @@ class CfPFlow:
     def save_config(self, data):
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
+
+        preserve_session_videos = data is not None
         data = self.get_config(data, json_compat=True)
+
+        if preserve_session_videos:
+            _, session_videos_entry = get_flow_field_entry(
+                self.event,
+                'session_videos',
+            )
+            if session_videos_entry:
+                info_fields = (
+                    data.setdefault('steps', {})
+                    .setdefault('info', {})
+                    .setdefault('fields', [])
+                )
+                if not any(
+                    field.get('key') == 'session_videos'
+                    for field in info_fields
+                ):
+                    info_fields.append(session_videos_entry)
+
         self.event.cfp.settings['flow'] = data
         self.event.cfp.save()
 
