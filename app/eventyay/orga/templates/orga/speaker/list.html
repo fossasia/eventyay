@@ -122,7 +122,7 @@
                     </th>
                 </tr>
             </thead>
-            <tbody{% if is_manual_order %} dragsort-url="{{ request.event.orga_urls.speakers }}"{% endif %}>
+            <tbody{% if is_manual_order %} dragsort-url="{{ dragsort_url }}"{% endif %}>
                 {% for profile in speakers %}
                     <tr dragsort-id="{{ profile.pk }}">
                         {% if speaker_vouchers_enabled and can_update_speaker %}
