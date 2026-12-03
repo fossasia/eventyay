@@ -13,6 +13,7 @@ class MailTemplateSerializer(PretalxSerializer):
         fields = (
             "id",
             "role",
+            "name",
             "subject",
             "text",
             "reply_to",

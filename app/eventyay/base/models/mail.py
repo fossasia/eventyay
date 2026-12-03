@@ -106,6 +106,13 @@ class MailTemplate(PretalxModel):
         default=None,
         editable=False,
     )
+    name = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        verbose_name=_('Name'),
+        help_text=_('Only visible to organizers. Not sent in the email.'),
+    )
     subject = I18nCharField(
         max_length=200,
         verbose_name=pgettext_lazy('email subject', 'Subject'),

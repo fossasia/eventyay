@@ -61,7 +61,7 @@
                                         {% include "orga/includes/mail_template_role.html" with template=template %}
                                     {% else %}
                                         <span class="badge color-secondary">
-                                            {% translate "Custom Mail" %}
+                                            {% if template.name %}{{ template.name }}{% else %}{% translate "Custom Mail" %}{% endif %}
                                         </span>
                                     {% endif %}
                                 </a>
