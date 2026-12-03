@@ -274,6 +274,10 @@ class WriteMailBaseForm(ScheduledAtValidationMixin, MailTemplateForm):
         self.user = user
         self.source_template = source_template
         super().__init__(*args, **kwargs)
+        # These forms compose one outgoing mail rather than editing a stored
+        # template, and build_send_template() does not carry the name over, so
+        # offering it here would silently discard whatever was typed.
+        self.fields.pop('internal_name', None)
         if not may_skip_queue:
             self.fields.pop('skip_queue', None)
 

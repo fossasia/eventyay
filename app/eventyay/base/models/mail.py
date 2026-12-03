@@ -110,6 +110,10 @@ class MailTemplate(PretalxModel):
         max_length=200,
         blank=True,
         default='',
+        # db_default keeps a PostgreSQL column default in place, so workers
+        # still running the previous release can insert rows without this
+        # column while the migration is rolling out.
+        db_default='',
         verbose_name=_('Name'),
         help_text=_('Only visible to organizers. Not sent in the email.'),
     )

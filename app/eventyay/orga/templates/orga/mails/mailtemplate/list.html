@@ -59,13 +59,9 @@
                                 <a href="{{ template.urls.edit }}">
                                     {% if template.role %}
                                         {% include "orga/includes/mail_template_role.html" with template=template %}
-                                    {% elif template.internal_name %}
-                                        <span class="badge color-secondary">
-                                            {{ template.internal_name }}
-                                        </span>
                                     {% else %}
                                         <span class="badge color-secondary">
-                                            {% translate "Custom Mail" %}
+                                            {{ template.display_name }}
                                         </span>
                                     {% endif %}
                                 </a>

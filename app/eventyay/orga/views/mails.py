@@ -950,7 +950,7 @@ class MailTemplateView(OrgaCRUDView):
     def get_generic_title(self, instance=None):
         if instance:
             if not instance.role:
-                return _('Email template') + f': {instance.internal_name or instance.subject}'
+                return _('Email template') + f': {instance.internal_name.strip() or instance.subject}'
             else:
                 return _('Email template') + f': {instance.get_role_display()}'
         if self.action == 'create':

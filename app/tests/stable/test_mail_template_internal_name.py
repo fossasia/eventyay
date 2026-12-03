@@ -6,6 +6,7 @@ of them apart was to open each one.
 """
 
 import pytest
+from bs4 import BeautifulSoup
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import MailTemplate, Team
@@ -35,6 +36,26 @@ def custom_template(event):
             subject='Your talk at Test Event',
             text='Hi there!',
         )
+
+
+def row_cells(content, template):
+    """Return the (Template, Subject) cell text of one template's list row."""
+    soup = BeautifulSoup(content, 'lxml')
+    for row in soup.select('tbody tr'):
+        cells = row.find_all('td')
+        if not cells:
+            continue
+        link = cells[0].find('a')
+        if link and link.get('href') == template.urls.edit:
+            return cells[0].get_text(strip=True), cells[1].get_text(strip=True)
+    raise AssertionError(f'no list row for template {template.pk}')
+
+
+def page_title(content):
+    """Return the text of the page's own heading, not the whole response."""
+    soup = BeautifulSoup(content, 'lxml')
+    heading = soup.find(['h1', 'h2'])
+    return heading.get_text(strip=True) if heading else ''
 
 
 def template_payload(**kwargs):
@@ -83,11 +104,10 @@ def test_named_template_shows_its_name_in_the_list(mail_client, event, custom_te
     assert custom_template.internal_name == 'Visa letter follow-up'
 
     response = mail_client.get(event.orga_urls.mail_templates, secure=True)
-    content = response.content.decode()
-    assert 'Visa letter follow-up' in content
-    assert 'Custom Mail' not in content
+    label, subject = row_cells(response.content.decode(), custom_template)
+    assert label == 'Visa letter follow-up'
     # The subject column is untouched.
-    assert 'Your talk at Test Event' in content
+    assert subject == 'Your talk at Test Event'
 
 
 @pytest.mark.django_db
@@ -102,9 +122,9 @@ def test_clearing_the_name_restores_the_generic_label(mail_client, event, custom
     assert custom_template.internal_name == ''
 
     response = mail_client.get(event.orga_urls.mail_templates, secure=True)
-    content = response.content.decode()
-    assert 'Custom Mail' in content
-    assert 'Visa letter follow-up' not in content
+    label, subject = row_cells(response.content.decode(), custom_template)
+    assert label == 'Custom Mail'
+    assert subject == 'Your talk at Test Event'
 
 
 @pytest.mark.django_db
@@ -112,20 +132,23 @@ def test_template_without_a_name_still_shows_the_generic_label(mail_client, even
     """Templates created before this field existed keep their old label."""
     response = mail_client.get(event.orga_urls.mail_templates, secure=True)
 
-    assert 'Custom Mail' in response.content.decode()
+    label, _subject = row_cells(response.content.decode(), custom_template)
+    assert label == 'Custom Mail'
 
 
 @pytest.mark.django_db
 def test_edit_page_title_prefers_the_name(mail_client, event, custom_template):
+    # Without a name the title falls back to the subject. Assert on the
+    # heading, because the subject also renders in the form field below it.
     response = mail_client.get(custom_template.urls.edit, secure=True)
-    assert 'Your talk at Test Event' in response.content.decode()
+    assert page_title(response.content.decode()) == 'Email template: Your talk at Test Event'
 
     with scope(event=event):
         custom_template.internal_name = 'Visa letter follow-up'
         custom_template.save()
 
     response = mail_client.get(custom_template.urls.edit, secure=True)
-    assert 'Email template: Visa letter follow-up' in response.content.decode()
+    assert page_title(response.content.decode()) == 'Email template: Visa letter follow-up'
 
 
 @pytest.mark.django_db
@@ -145,7 +168,7 @@ def test_default_templates_have_no_name_field(mail_client, event):
     assert response.status_code == 200
     content = response.content.decode()
     assert 'name="internal_name"' not in content
-    assert 'Email template: Proposal accepted' in content
+    assert page_title(content) == 'Email template: Proposal accepted'
 
 
 @pytest.mark.django_db
@@ -164,3 +187,35 @@ def test_display_name_falls_back_per_template_kind(event, custom_template):
             text='Sorry.',
         )
         assert role_template.display_name == 'Proposal rejected'
+
+
+@pytest.mark.django_db
+def test_whitespace_only_name_falls_back(mail_client, event, custom_template):
+    """A name that is only whitespace is treated as no name at all."""
+    with scope(event=event):
+        custom_template.internal_name = '   '
+        custom_template.save()
+
+    response = mail_client.get(event.orga_urls.mail_templates, secure=True)
+    label, _subject = row_cells(response.content.decode(), custom_template)
+    assert label == 'Custom Mail'
+
+    response = mail_client.get(custom_template.urls.edit, secure=True)
+    assert page_title(response.content.decode()) == 'Email template: Your talk at Test Event'
+
+
+@pytest.mark.django_db
+def test_compose_form_does_not_offer_a_name(event):
+    """The compose forms inherit MailTemplateForm's field list.
+
+    They build an unsaved template through ``build_send_template()``, which
+    does not carry ``internal_name`` over, so the field must not be offered
+    there or anything typed into it would be silently dropped.
+    """
+    from eventyay.orga.forms.mails import WriteSessionMailForm
+
+    with scope(event=event):
+        form = WriteSessionMailForm(event=event)
+
+    assert 'internal_name' in WriteSessionMailForm._meta.fields
+    assert 'internal_name' not in form.fields
