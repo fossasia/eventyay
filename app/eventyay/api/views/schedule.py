@@ -94,6 +94,10 @@ class ScheduleViewSet(PretalxViewSetMixin, viewsets.ReadOnlyModelViewSet):
         'get_exporter': 'schedule.list_schedule',
     }
 
+    @property
+    def write_permission(self):
+        return 'can_change_submissions' if self.action == 'release' else None
+
     def get_unversioned_serializer_class(self):
         if self.action == 'list':
             return ScheduleListSerializer
