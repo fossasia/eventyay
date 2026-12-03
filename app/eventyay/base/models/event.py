@@ -120,6 +120,7 @@ FEATURE_FLAGS = [
 def default_feature_flags():
     return {
         'show_schedule': True,
+        'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
         'show_widget_if_not_public': False,
@@ -839,6 +840,7 @@ class Event(
         release_schedule = '{schedule}release'
         reset_schedule = '{schedule}reset'
         toggle_schedule = '{schedule}toggle'
+        toggle_show_accepted_publicly = '{schedule}toggle-accepted'
         reviews = '{base}reviews/'
         review_assignments = '{reviews}assign/'
         schedule_api = '{base}schedule/api/'
@@ -3230,6 +3232,12 @@ class Event(
         """
         if not self.current_schedule:
             return False
+        if self.get_feature_flag('show_accepted_publicly') and not self.private_testmode_talks_enabled:
+            from eventyay.base.models import SubmissionStates
+
+            with scope(event=self):
+                if self.submissions.filter(state__in=SubmissionStates.accepted_states).exists():
+                    return True
         schedule = self.current_schedule
         if schedule.scheduled_talks.exists():
             return True
@@ -3957,3 +3965,60 @@ class EventView(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['start'])]
+
+
+class EventAnonymizationRun(models.Model):
+    class Trigger(models.TextChoices):
+        MANUAL = 'manual', _('Manual')
+        AUTOMATIC = 'automatic', _('Automatic')
+
+    class Status(models.TextChoices):
+        RUNNING = 'running', _('Running')
+        FAILED = 'failed', _('Failed')
+        COMPLETED = 'completed', _('Completed')
+
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='ticketing_anonymization_run')
+    trigger = models.CharField(max_length=12, choices=Trigger.choices)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RUNNING)
+    counts = models.JSONField(default=dict)
+    last_order_id = models.PositiveBigIntegerField(default=0)
+    keep_trash = models.BooleanField(default=False)
+    snapshot_path = models.CharField(max_length=100, blank=True)
+    snapshot_key = models.CharField(max_length=44, blank=True, editable=False)
+    snapshot_expires = models.DateTimeField(null=True, db_index=True)
+    restored_at = models.DateTimeField(null=True)
+    pending_file_deletions = models.JSONField(default=list)
+    started = models.DateTimeField(auto_now_add=True)
+    finished = models.DateTimeField(null=True)
+    error = models.TextField(blank=True)
+
+    objects = ScopedManager(event='event')
+
+
+class EventAnonymizationSnapshotPart(models.Model):
+    run = models.ForeignKey(EventAnonymizationRun, on_delete=models.CASCADE)
+    # Zero identifies the event-level part. Other parts are identified by order PK.
+    order_id = models.PositiveBigIntegerField()
+
+    objects = ScopedManager(event='run__event')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('run', 'order_id'), name='base_unique_anonymization_snapshot_part'),
+        ]
+
+
+class EventDataRetention(models.Model):
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='data_retention')
+    enabled = models.BooleanField(default=False)
+    days = models.PositiveIntegerField(default=90)
+    postponed_until = models.DateTimeField(null=True)
+    postponed_days = models.PositiveIntegerField(default=0)
+    warning_for = models.DateTimeField(null=True)
+    final_warning_for = models.DateTimeField(null=True)
+    completion_sent = models.DateTimeField(null=True)
+    email_claimed_until = models.DateTimeField(null=True)
+    keep_trash = models.BooleanField(default=False)
+
+    objects = ScopedManager(event='event')
