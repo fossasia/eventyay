@@ -187,9 +187,10 @@
 
 /* Higher specificity so form-group label styles do not break the list. */
 .submission-content-view .form-group #tags-dropdown label.tag-dropdown-item {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
     align-items: center;
-    gap: 0.5rem;
+    column-gap: 0.5rem;
     width: 100%;
     box-sizing: border-box;
     margin: 0;
@@ -214,7 +215,6 @@
 
 #tags-dropdown .tag-dropdown-item .tag-checkbox {
     margin: 0;
-    flex-shrink: 0;
 }
 
 #tags-dropdown .tag-color-circle {
@@ -228,10 +228,7 @@
 }
 
 #tags-dropdown .tag-dropdown-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    flex: 1;
+    display: contents;
 }
 
 #tags-dropdown .tag-dropdown-name {
@@ -239,6 +236,7 @@
 }
 
 #tags-dropdown .tag-dropdown-description {
+    grid-column: 3;
     font-size: 0.75rem;
     line-height: 1.3;
     margin-top: 0.15rem;
