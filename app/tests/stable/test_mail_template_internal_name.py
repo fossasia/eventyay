@@ -177,6 +177,7 @@ def test_display_name_falls_back_per_template_kind(event, custom_template):
         assert custom_template.display_name == 'Custom Mail'
 
         custom_template.internal_name = '  Visa letter follow-up  '
+        custom_template.save()
         assert custom_template.display_name == 'Visa letter follow-up'
 
         role_template = MailTemplate(
@@ -195,6 +196,11 @@ def test_whitespace_only_name_falls_back(mail_client, event, custom_template):
     with scope(event=event):
         custom_template.internal_name = '   '
         custom_template.save()
+
+    # Not merely hidden: the padding never reaches the column, so a later read
+    # cannot hand the spaces back out again.
+    custom_template.refresh_from_db()
+    assert custom_template.internal_name == ''
 
     response = mail_client.get(event.orga_urls.mail_templates, secure=True)
     label, _subject = row_cells(response.content.decode(), custom_template)
@@ -219,3 +225,71 @@ def test_compose_form_does_not_offer_a_name(event):
 
     assert 'internal_name' in WriteSessionMailForm._meta.fields
     assert 'internal_name' not in form.fields
+
+
+@pytest.mark.django_db
+def test_the_form_stores_the_trimmed_name(mail_client, event, custom_template):
+    """Padding typed into the form is dropped on the way to the database.
+
+    The name used to be stripped only while rendering, so the list showed
+    ``Visa letter`` while the column, the edit input and the API all still
+    held ``  Visa letter  ``.
+    """
+    mail_client.post(
+        custom_template.urls.edit,
+        template_payload(internal_name='  Visa letter follow-up  '),
+        follow=True,
+        secure=True,
+    )
+
+    custom_template.refresh_from_db()
+    assert custom_template.internal_name == 'Visa letter follow-up'
+
+    response = mail_client.get(custom_template.urls.edit, secure=True)
+    content = response.content.decode()
+    assert 'value="Visa letter follow-up"' in content
+    assert 'value="  Visa letter follow-up  "' not in content
+
+
+@pytest.mark.django_db
+def test_a_role_template_does_not_keep_a_name(event):
+    """A default template is named after its role, so a stored name is dead data.
+
+    The form never offers the input and the list never shows the value, so a
+    name set through another path (the API) would be invisible and impossible
+    for an organiser to clear.
+    """
+    with scope(event=event):
+        template = event.mail_templates.filter(role__isnull=False).first()
+        assert template is not None
+        template.internal_name = 'set behind the form'
+        template.save()
+        template.refresh_from_db()
+
+    assert template.internal_name == ''
+    assert template.display_name == str(template.get_role_display())
+
+
+@pytest.mark.django_db
+def test_a_long_name_may_wrap_in_the_list(mail_client, event, custom_template):
+    """The Template cell must not stretch to fit a 200-character name.
+
+    ``.badge`` sets ``white-space: nowrap`` for short fixed labels such as
+    "Custom Mail". A free-text name on one line widens the column and pushes
+    the Send/edit/delete buttons off the row, so the name badge opts out.
+    """
+    long_name = 'Visa letter follow-up for speakers who need an embassy appointment'
+    with scope(event=event):
+        custom_template.internal_name = long_name
+        custom_template.save()
+
+    response = mail_client.get(event.orga_urls.mail_templates, secure=True)
+    soup = BeautifulSoup(response.content.decode(), 'lxml')
+    badge = None
+    for candidate in soup.select('tbody td span.badge'):
+        if candidate.get_text(strip=True) == long_name:
+            badge = candidate
+            break
+
+    assert badge is not None, 'the name is not rendered in a badge any more'
+    assert 'badge-wrap' in badge.get('class')

@@ -60,7 +60,7 @@
                                     {% if template.role %}
                                         {% include "orga/includes/mail_template_role.html" with template=template %}
                                     {% else %}
-                                        <span class="badge color-secondary">
+                                        <span class="badge color-secondary badge-wrap">
                                             {{ template.display_name }}
                                         </span>
                                     {% endif %}

@@ -165,6 +165,24 @@ class MailTemplate(PretalxModel):
         """Help with debugging."""
         return f'MailTemplate(event={self.event.slug}, subject={self.subject})'
 
+    def save(self, *args, **kwargs):
+        """Normalise the organiser-set name before it reaches the database.
+
+        Every writer passes through here - the orga form, the API serializer,
+        and any later caller - so the list, the edit title and a later ``GET``
+        all read back the same value. Normalising at render time instead left
+        ``'   '`` and ``'  Visa letter  '`` sitting in the column.
+        """
+        if self.role:
+            # Default templates are named after their role everywhere they are
+            # shown, and MailTemplateForm does not offer the input at all, so a
+            # stored name would be invisible and unclearable. The API accepts
+            # one, so drop it here rather than keep a value nobody can see.
+            self.internal_name = ''
+        else:
+            self.internal_name = (self.internal_name or '').strip()
+        super().save(*args, **kwargs)
+
     @property
     def display_name(self):
         """The organiser-facing label for this template.
@@ -176,7 +194,7 @@ class MailTemplate(PretalxModel):
         """
         if self.role:
             return str(self.get_role_display())
-        return (self.internal_name or '').strip() or str(_('Custom Mail'))
+        return self.internal_name or str(_('Custom Mail'))
 
     @property
     def log_parent(self):

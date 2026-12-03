@@ -9,7 +9,7 @@ from eventyay.base.models.mail import MailTemplate
 
 @extend_schema_view(
     list=extend_schema(
-        summary="List Mail Templates", parameters=[build_search_docs("role", "subject")]
+        summary="List Mail Templates", parameters=[build_search_docs("role", "subject", "internal_name")]
     ),
     retrieve=extend_schema(summary="Show Mail Template"),
     create=extend_schema(summary="Create Mail Template"),
@@ -21,7 +21,7 @@ class MailTemplateViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     serializer_class = MailTemplateSerializer
     queryset = MailTemplate.objects.none()
     endpoint = "mail-templates"
-    search_fields = ("role", "subject")
+    search_fields = ("role", "subject", "internal_name")
     permission = "can_change_submissions"
     write_permission = "can_change_submissions"
 
