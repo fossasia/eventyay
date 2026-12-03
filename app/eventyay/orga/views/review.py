@@ -43,7 +43,6 @@ from eventyay.orga.utils.speakers import (
 from eventyay.orga.views.submission import BaseSubmissionList
 from eventyay.submission.forms import SubmissionFilterForm, TalkQuestionsForm
 from eventyay.submission.permissions import can_view_reviews
-from eventyay.talk_rules.orga import enforces_hide_speaker_names
 from eventyay.talk_rules.submission import (
     can_be_reviewed,
     get_missing_reviews,
@@ -526,7 +525,7 @@ class ReviewSubmission(ReviewViewMixin, PermissionRequired, CreateOrUpdateView):
     def has_anonymised_review(self):
         return (
             self.request.event.review_phases.filter(can_see_speaker_names=False).exists()
-            or enforces_hide_speaker_names(self.request.user, self.request.event)
+            or self.request.event.teams.filter(force_hide_speaker_names=True).exists()
         )
 
     @context

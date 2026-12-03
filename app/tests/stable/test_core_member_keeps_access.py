@@ -81,14 +81,6 @@ def test_unrelated_team_does_not_restore_hidden_speakers(organizer, event, restr
     assert enforces_hide_speaker_emails(reviewer, event) is True
     assert not reviewer.has_perm('base.orga_list_speakerprofile', event)
 
-    request = RequestFactory().get('/')
-    request.user = reviewer
-    request.event = event
-    view = ReviewSubmission()
-    view.request = request
-    with scope(event=event):
-        assert view.has_anonymised_review is True
-
 
 @pytest.mark.django_db
 def test_split_hide_flags_still_hide_emails(organizer, event):
@@ -134,8 +126,25 @@ def test_event_limited_team_still_hides_speakers(organizer, event):
 
 
 @pytest.mark.django_db
-def test_review_anonymisation_follows_the_viewer(owner, event, core_team, restricted_team):
+def test_anonymisation_editor_stays_available_for_core_organizer(owner, event, core_team, restricted_team):
+    """Editor tab is event-wide; speaker visibility for review content stays viewer-specific."""
     owner.teams.add(restricted_team)
+    request = RequestFactory().get('/')
+    request.user = owner
+    request.event = event
+    view = ReviewSubmission()
+    view.request = request
+
+    assert enforces_hide_speaker_names(owner, event) is False
+    assert owner.has_perm('base.orga_list_speakerprofile', event)
+
+    with scope(event=event):
+        # Keep the editor so organizers can redact content for restricted reviewers.
+        assert view.has_anonymised_review is True
+
+
+@pytest.mark.django_db
+def test_anonymisation_editor_from_review_phase(owner, event, core_team):
     request = RequestFactory().get('/')
     request.user = owner
     request.event = event
@@ -150,6 +159,5 @@ def test_review_anonymisation_follows_the_viewer(owner, event, core_team, restri
             is_active=False,
             can_see_speaker_names=False,
         )
-        # cached_property is already filled by the assertion above.
         del view.has_anonymised_review
         assert view.has_anonymised_review is True
