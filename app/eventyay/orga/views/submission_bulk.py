@@ -1,4 +1,5 @@
 import secrets
+import sys
 from typing import NamedTuple
 
 from django.contrib import messages
@@ -106,10 +107,10 @@ def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
     return BulkSnapshot(action, target, tuple(codes), query, token)
 
 
-def _store_messages(request: HttpRequest) -> None:
+def store_queued_messages(request: HttpRequest) -> None:
     """Persist queued messages when confirm aborts before MessageMiddleware runs."""
-    storage = getattr(request, '_messages', None)
-    if storage is None:
+    storage = messages.get_messages(request)
+    if not hasattr(storage, 'update'):
         return
     storage.update(HttpResponse())
     request.session.save()
@@ -238,7 +239,6 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         groups: dict[str, list[str]] = {}
         stale = False
         done = 0
-        abort: Exception | None = None
         try:
             for code in snapshot.codes:
                 result = apply_one(request, code, snapshot.target, pending=pending)
@@ -251,8 +251,6 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                     stale = stale or result.stale_mail
                 else:
                     groups.setdefault(result.reason, []).append(result.title)
-        except Exception as exc:
-            abort = exc
         finally:
             # Each session commits on its own. Say what finished before any
             # unexpected error propagates.
@@ -279,8 +277,6 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 messages.warning(request, stale_mail_warning())
             if not changed_titles and not sentences and not unavailable and not remaining:
                 messages.info(request, _('No sessions were changed.'))
-            if abort is not None:
-                _store_messages(request)
-        if abort is not None:
-            raise abort
+            if sys.exc_info()[0] is not None:
+                store_queued_messages(request)
         return redirect(request.event.orga_urls.submissions)

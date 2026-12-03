@@ -19,6 +19,7 @@ from eventyay.base.models import Submission, SubmissionStates, User
 from eventyay.base.models.auth import display_name_sort_key
 from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.common.exceptions import SubmissionError
+from eventyay.common.text.phrases import phrases
 from eventyay.submission.forms import SubmissionFilterForm
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import get_reviewer_tracks, limit_for_reviewers
@@ -38,6 +39,13 @@ SKIP_NAME_LIMIT = 20
 
 ACTION_CHANGE = 'change'
 ACTION_DELETE = 'delete'
+
+
+def orga_submission_state_label(state: str) -> str:
+    """Match orga list badges and filters (e.g. rejected → not accepted)."""
+    if state == SubmissionStates.REJECTED:
+        return str(phrases.submission.not_accepted)
+    return str(SubmissionStates.display_values[state])
 
 
 class TransitionDecision(NamedTuple):
@@ -131,7 +139,7 @@ def suggested_states(current: str, target: str) -> tuple[str, ...]:
 
 
 def format_suggestions(states: Sequence[str]) -> str:
-    labels = [f'"{SubmissionStates.display_values[state]}"' for state in states]
+    labels = [f'"{orga_submission_state_label(state)}"' for state in states]
     if not labels:
         return ''
     if len(labels) == 1:
@@ -142,15 +150,15 @@ def format_suggestions(states: Sequence[str]) -> str:
 
 
 def already_messages(submission: Submission) -> tuple[str, str]:
-    state = SubmissionStates.display_values[submission.state]
+    state = orga_submission_state_label(submission.state)
     detail = _('this session is already {state}').format(state=state)
     confirmation = _('Will be skipped: this session is already {state}.').format(state=state)
     return detail, confirmation
 
 
 def illegal_messages(submission: Submission, target: str) -> tuple[str, str]:
-    current = SubmissionStates.display_values[submission.state]
-    wanted = SubmissionStates.display_values[target]
+    current = orga_submission_state_label(submission.state)
+    wanted = orga_submission_state_label(target)
     suggestion = format_suggestions(suggested_states(submission.state, target))
     if suggestion:
         detail = _('{current} sessions cannot be {target}, use {suggestion} instead').format(
@@ -276,7 +284,7 @@ def changed_message(
             '%(count)s session was changed to %(state)s.',
             '%(count)s sessions were changed to %(state)s.',
             count,
-        ) % {'count': count, 'state': SubmissionStates.display_values[target]}
+        ) % {'count': count, 'state': orga_submission_state_label(target)}
     if not titles:
         return sentence
     return f'{sentence} {format_skip_names(titles)}'

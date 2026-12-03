@@ -85,7 +85,7 @@ from eventyay.orga.forms.submission import (
     SubmissionForm,
     SubmissionStateChangeForm,
 )
-from eventyay.orga.submission_bulk import BULK_STATUS_STATES
+from eventyay.orga.submission_bulk import BULK_STATUS_STATES, orga_submission_state_label
 from eventyay.orga.templatetags.staff_session import has_event_perm
 from eventyay.orga.utils.speakers import (
     get_submission_answers,
@@ -1268,7 +1268,7 @@ class SubmissionList(EventPermissionRequired, BaseSubmissionList):
     def bulk_status_choices(self):
         if not self.can_bulk_change:
             return ()
-        return tuple((state, SubmissionStates.display_values[state]) for state in BULK_STATUS_STATES)
+        return tuple((state, orga_submission_state_label(state)) for state in BULK_STATUS_STATES)
 
     def get_queryset(self):
         qs = super().get_queryset()
