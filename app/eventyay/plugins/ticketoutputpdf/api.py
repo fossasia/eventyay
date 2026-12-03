@@ -33,7 +33,7 @@ class TicketLayoutViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return self.request.event.ticket_layouts.all()
+        return self.request.event.ticket_layouts.prefetch_related('product_assignments')
 
 
 class TicketLayoutProductViewSet(viewsets.ReadOnlyModelViewSet):

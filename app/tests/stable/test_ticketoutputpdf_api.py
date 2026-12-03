@@ -1,6 +1,10 @@
 import pytest
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django_scopes import scope
 
+from eventyay.api.schema import EventyaySchemaGenerator
 from eventyay.base.models import Event, Product, TeamAPIToken
 from eventyay.plugins.ticketoutputpdf.models import TicketLayoutProduct
 
@@ -91,3 +95,32 @@ def test_ticket_layout_products_list_excludes_other_events(client, layout_env, o
 
     assert response.status_code == 200
     assert [r['id'] for r in response.data['results']] == [layout_env['assignment'].pk]
+
+
+@pytest.mark.django_db
+def test_ticket_layout_list_prefetches_product_assignments(client, layout_env):
+    with scope(event=layout_env['event']):
+        for i in range(3):
+            layout = layout_env['event'].ticket_layouts.create(name=f'Extra {i}', layout='[]')
+            TicketLayoutProduct.objects.create(layout=layout, product=layout_env['product'], sales_channel=f'c{i}')
+
+    url = api_url(layout_env['event'], 'ticketlayouts/')
+    client.get(url, HTTP_AUTHORIZATION=layout_env['auth'])  # warm up auth and settings caches
+    with CaptureQueriesContext(connection) as captured:
+        response = client.get(url, HTTP_AUTHORIZATION=layout_env['auth'])
+
+    assert response.status_code == 200
+    assert len(response.data['results']) == 4
+    assignment_table = 'FROM "ticketoutputpdf_ticketlayoutproduct"'
+    assignment_queries = [q for q in captured.captured_queries if assignment_table in q['sql']]
+    assert len(assignment_queries) == 1
+
+
+def test_openapi_schema_documents_ticket_layout_endpoints():
+    with override_settings(DEBUG=False):
+        schema = EventyaySchemaGenerator().get_schema(request=None, public=True)
+
+    paths = schema['paths']
+    assert any(path.endswith('/ticketlayouts/') for path in paths)
+    assert any(path.endswith('/ticketlayoutproducts/') for path in paths)
+    assert 'product_assignments' in schema['components']['schemas']['TicketLayout']['properties']

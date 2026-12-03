@@ -26,8 +26,8 @@ def test_openapi_schema_is_valid(openapi_schema):
         'description': 'API for managing eventyay organizers and events.',
     }
     assert openapi_schema['paths']
-    assert not any('/ticketlayouts/' in path for path in openapi_schema['paths'])
-    assert not any('/ticketlayoutproducts/' in path for path in openapi_schema['paths'])
+    assert any('/ticketlayouts/' in path for path in openapi_schema['paths'])
+    assert any('/ticketlayoutproducts/' in path for path in openapi_schema['paths'])
 
 
 def test_openapi_organizer_operations(openapi_schema):
