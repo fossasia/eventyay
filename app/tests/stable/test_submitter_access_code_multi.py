@@ -549,6 +549,7 @@ def test_edit_keeps_saved_session_type_the_code_no_longer_allows(talk_event):
             access_code=code,
             data={
                 'title': 'Already submitted',
+                'abstract': 'The saved proposal already has an abstract.',
                 'submission_type': saved_type.pk,
                 'content_locale': talk_event.locale,
                 'slot_count': 1,
