@@ -53,6 +53,10 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         if self.event:
             kwargs['locales'] = self.event.locales
         super().__init__(*args, **kwargs)
+        if self.instance and self.instance.role:
+            # Default templates are named after their role, so an organiser-set
+            # name would never be shown and must not be editable.
+            self.fields.pop('internal_name', None)
         self.fields['subject'].required = True
         text_field = self.fields['text']
         placeholder_names = sorted(self.valid_placeholders.keys())
@@ -144,7 +148,7 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
 
     class Meta:
         model = MailTemplate
-        fields = ['subject', 'text', 'reply_to', 'bcc']
+        fields = ['internal_name', 'subject', 'text', 'reply_to', 'bcc']
 
 
 class DraftRemindersForm(MailTemplateForm):

@@ -106,6 +106,13 @@ class MailTemplate(PretalxModel):
         default=None,
         editable=False,
     )
+    internal_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        verbose_name=_('Name'),
+        help_text=_('Only visible to organizers. Not sent in the email.'),
+    )
     subject = I18nCharField(
         max_length=200,
         verbose_name=pgettext_lazy('email subject', 'Subject'),
@@ -152,6 +159,19 @@ class MailTemplate(PretalxModel):
     def __str__(self):
         """Help with debugging."""
         return f'MailTemplate(event={self.event.slug}, subject={self.subject})'
+
+    @property
+    def display_name(self):
+        """The organiser-facing label for this template.
+
+        Templates with a role are named after their role. Custom templates use
+        the organiser-supplied name, falling back to a generic label when the
+        optional name is empty, as it is for every template created before the
+        name field existed.
+        """
+        if self.role:
+            return str(self.get_role_display())
+        return (self.internal_name or '').strip() or str(_('Custom Mail'))
 
     @property
     def log_parent(self):
