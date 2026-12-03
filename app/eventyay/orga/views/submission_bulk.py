@@ -1,5 +1,4 @@
 import secrets
-import sys
 from typing import NamedTuple
 
 from django.contrib import messages
@@ -108,7 +107,7 @@ def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
 
 
 def _store_messages(request: HttpRequest) -> None:
-    """Write queued messages before an unexpected error leaves the view."""
+    """Persist queued messages when confirm aborts before MessageMiddleware runs."""
     storage = getattr(request, '_messages', None)
     if storage is None:
         return
@@ -222,14 +221,15 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 _('This confirmation does not match the bulk change that is waiting. Nothing was changed.'),
             )
             return redirect(request.event.orga_urls.submissions)
-        request.session.pop(SESSION_KEY, None)
-        request.session.modified = True
-        request.session.save()
 
         form = self.get_form()
         if not form.is_valid():
             messages.error(request, _('This bulk change could not be applied.'))
             return redirect(request.event.orga_urls.submissions)
+
+        request.session.pop(SESSION_KEY, None)
+        request.session.modified = True
+        request.session.save()
 
         pending = bool(form.cleaned_data.get('pending'))
         delete = snapshot.action == ACTION_DELETE
@@ -238,6 +238,7 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         groups: dict[str, list[str]] = {}
         stale = False
         done = 0
+        abort: Exception | None = None
         try:
             for code in snapshot.codes:
                 result = apply_one(request, code, snapshot.target, pending=pending)
@@ -250,9 +251,11 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                     stale = stale or result.stale_mail
                 else:
                     groups.setdefault(result.reason, []).append(result.title)
+        except Exception as exc:
+            abort = exc
         finally:
-            # Each session commits on its own. Say what finished, then let an
-            # unexpected error propagate with its traceback.
+            # Each session commits on its own. Say what finished before any
+            # unexpected error propagates.
             remaining = snapshot.codes[done:]
             if changed_titles:
                 messages.success(
@@ -276,6 +279,8 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 messages.warning(request, stale_mail_warning())
             if not changed_titles and not sentences and not unavailable and not remaining:
                 messages.info(request, _('No sessions were changed.'))
-            if sys.exc_info()[0] is not None:
+            if abort is not None:
                 _store_messages(request)
+        if abort is not None:
+            raise abort
         return redirect(request.event.orga_urls.submissions)
