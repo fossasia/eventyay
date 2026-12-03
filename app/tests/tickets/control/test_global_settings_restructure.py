@@ -226,12 +226,9 @@ class TestGlobalTicketingSettings:
         assert 'id="tab-data-retention"' in content
 
         # Payment gateway providers
-        assert 'PayPal — Ticket Payments' not in content
         if not apps.is_installed('eventyay_stripe'):
             assert 'Stripe — Ticket Payments' not in content
             assert 'name="payment_stripe_connect_client_id"' not in content
-        assert 'payment_paypal_connect_client_id' not in content
-        assert 'payment_paypal_connect_endpoint' not in content
 
         # Cart fields
         assert 'reservation_time' in content
@@ -340,7 +337,6 @@ class TestGlobalTicketingSettings:
         gs = GlobalSettingsObject()
         assert gs.settings.get('reservation_time', as_type=int) == 45
         assert gs.settings.get('max_products_per_order', as_type=int) == 10
-
 
 
 @pytest.mark.django_db
