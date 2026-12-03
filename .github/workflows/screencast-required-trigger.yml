@@ -1,0 +1,34 @@
+name: Screencast required trigger
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, labeled, edited, synchronize]
+
+permissions: {}
+
+jobs:
+  trigger:
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name || '' }}
+        run: |
+          mkdir -p .pr
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(".pr/event.json", JSON.stringify({
+              pr_number: Number(process.env.PR_NUMBER),
+              action: process.env.PR_ACTION,
+              label_name: process.env.LABEL_NAME || null,
+            }));
+          '
+
+      - name: Upload PR event artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-event
+          path: .pr/event.json
+          retention-days: 1

@@ -1,6 +1,6 @@
 # .github/workflows/new-contributor-guard.yml
 #
-# Runs when a pull request is opened or reopened.
+# Runs when a pull request is opened or reopened (via New contributor guard trigger).
 #
 # A NEW CONTRIBUTOR is someone who is not an owner/member/collaborator of the repo
 # and has fewer than GRADUATE_AFTER_MERGED merged PRs anywhere in the organisation.
@@ -32,11 +32,18 @@
 name: New contributor guard
 
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["New contributor guard trigger"]
+    types: [completed]
 
 permissions:
   pull-requests: write # enough to comment on, label and close PRs
+  issues: write
+  actions: read
+
+concurrency:
+  group: new-contributor-guard-${{ github.event.workflow_run.head_repository.full_name || 'run' }}-${{ github.event.workflow_run.head_branch || github.event.workflow_run.id }}
+  cancel-in-progress: false
 
 env:
   ORG: ${{ github.repository_owner }} # the organisation to count PRs in (e.g. fossasia)
@@ -49,22 +56,63 @@ env:
 
 jobs:
   guard:
-    if: github.event.pull_request.user.type != 'Bot'
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
+      - name: Download PR event artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: pr-event
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: .pr
+
       - uses: actions/github-script@v9
         with:
           script: |
-            const pr = context.payload.pull_request;
-            const author = pr.user.login;
+            const { existsSync, readFileSync } = await import('node:fs');
+            if (!existsSync('.pr/event.json')) {
+              core.info('Missing pr-event artifact; skipping.');
+              return;
+            }
+
+            let eventPayload;
+            try {
+              eventPayload = JSON.parse(readFileSync('.pr/event.json', 'utf8'));
+            } catch (err) {
+              core.warning(`Invalid pr-event artifact: ${err.message}`);
+              return;
+            }
+
+            const n = Number(eventPayload?.pr_number);
+            const action = eventPayload?.action;
+            if (!Number.isSafeInteger(n) || n < 1 || !['opened', 'reopened', 'ready_for_review'].includes(action)) {
+              core.warning('Invalid PR event payload in artifact; skipping.');
+              return;
+            }
+
             const { owner, repo } = context.repo;
-            const n = pr.number;
+            const run = context.payload.workflow_run;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+
+            const shaMatches = Boolean(run.head_sha && pr.head?.sha === run.head_sha);
+            const branchMatches = Boolean(run.head_branch && pr.head?.ref === run.head_branch);
+            if (!shaMatches && !branchMatches) {
+              core.warning(`PR #${n} does not match workflow_run head; skipping.`);
+              return;
+            }
+            if (pr.user?.type === 'Bot' || pr.state !== 'open') {
+              core.info(`#${n}: skipping (bot=${pr.user?.type === 'Bot'}, state=${pr.state}).`);
+              return;
+            }
+
+            const author = pr.user.login;
             const ORG = process.env.ORG;
             const MAX_OPEN = Number(process.env.MAX_OPEN_PRS);
             const GRADUATE = Number(process.env.GRADUATE_AFTER_MERGED);
             const { NEW_LABEL, LIMIT_LABEL, SCREENCAST_LABEL } = process.env;
             const labelsOnPr = (pr.labels ?? []).map(l => l.name);
-            const action = context.payload.action; // opened, reopened or ready_for_review
 
             const removeLabelIfPresent = async name => {
               if (labelsOnPr.includes(name)) {

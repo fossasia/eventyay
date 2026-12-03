@@ -1,11 +1,11 @@
 name: PR Process Reminder
 
-# pull_request_target is required so fork PRs get a write-capable GITHUB_TOKEN.
-# Do not checkout the PR head ref or run untrusted code from the fork.
+# Uses workflow_run triggered by "PR Process Reminder trigger" so fork PRs get a
+# write-capable GITHUB_TOKEN without running pull_request_target.
 on:
-  pull_request_target:
-    types: [opened, ready_for_review, synchronize, reopened, edited, review_requested]
-    branches: [dev, main]
+  workflow_run:
+    workflows: ["PR Process Reminder trigger"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -13,40 +13,81 @@ on:
         required: true
         type: number
 
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: pr-process-reminder-${{ github.event.workflow_run.head_repository.full_name || 'manual' }}-${{ github.event.workflow_run.head_branch || github.event.inputs.pr_number }}
+  cancel-in-progress: true
+
 jobs:
   post-reminder:
     runs-on: ubuntu-latest
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.state == 'open' &&
-       (github.event.pull_request.base.ref == 'dev' || github.event.pull_request.base.ref == 'main'))
-    concurrency:
-      group: pr-process-reminder-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download PR number artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: pr-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: .pr
 
       - uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
+            const { existsSync, readFileSync } = await import('node:fs');
+
+            let prNumber;
             if (context.eventName === 'workflow_dispatch') {
-              const prNumber = Number(context.payload.inputs.pr_number);
-              const { data } = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: prNumber,
-              });
-              context.payload.pull_request = {
-                number: prNumber,
-                state: data.state,
-                base: { ref: data.base.ref },
-              };
+              prNumber = Number(context.payload.inputs.pr_number);
+            } else {
+              const raw = existsSync('.pr/NR') ? readFileSync('.pr/NR', 'utf8').trim() : '';
+              prNumber = Number(raw || context.payload.workflow_run?.pull_requests?.[0]?.number);
             }
+
+            if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+              core.info('Could not determine a valid pull request number; skipping.');
+              return;
+            }
+
+            const { data } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+
+            if (context.eventName === 'workflow_run') {
+              const run = context.payload.workflow_run;
+              const shaMatches = Boolean(run.head_sha && data.head?.sha === run.head_sha);
+              const branchMatches = Boolean(run.head_branch && data.head?.ref === run.head_branch);
+              if (!shaMatches && !branchMatches) {
+                core.warning(`PR #${prNumber} does not match workflow_run head; skipping.`);
+                return;
+              }
+            }
+
+            if (data.state !== 'open' || data.merged_at || !['dev', 'main'].includes(data.base.ref)) {
+              core.info('Skipping reminder: only open, unmerged PRs targeting dev or main are eligible.');
+              return;
+            }
+
+            context.payload.pull_request = {
+              number: prNumber,
+              state: data.state,
+              base: { ref: data.base.ref },
+            };
 
             const { runPrProcessReminder } = await import(
               `${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-process-reminder-lib.mjs`

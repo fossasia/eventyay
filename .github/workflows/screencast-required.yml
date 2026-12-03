@@ -3,7 +3,8 @@
 # Enforces the "screencast required" rule on pull requests for all contributors.
 #
 # How it works:
-#   1. When any PR is opened, reopened, marked ready for review, or manually labeled:
+#   1. When any PR is opened, reopened, marked ready for review, or manually labeled
+#      (via Screencast required trigger):
 #      - If the PR already contains a video in its description or comments, no label is added.
 #      - If no video is present, the bot posts a screencast request and adds "needs-screencast".
 #      - Draft PRs are skipped until they are marked "Ready for review".
@@ -20,8 +21,9 @@
 name: Screencast required
 
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review, labeled, edited, synchronize]
+  workflow_run:
+    workflows: ["Screencast required trigger"]
+    types: [completed]
   issue_comment:
     types: [created, edited]
   schedule:
@@ -36,6 +38,7 @@ on:
 permissions:
   pull-requests: write # enough to comment on, label and close PRs
   issues: write
+  actions: read
 
 env:
   LABEL: needs-screencast
@@ -45,12 +48,23 @@ env:
 jobs:
   # Real-time sync: requests screencast when missing, or immediately removes label when video is added.
   sync:
-    if: (github.event_name == 'pull_request_target' && github.event.pull_request.user.type != 'Bot') || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.user.type != 'Bot')
+    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     steps:
+      - name: Download PR event artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: pr-event
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: .pr
+
       - uses: actions/github-script@v9
         with:
           script: |
+            const { existsSync, readFileSync } = await import('node:fs');
             const { owner, repo } = context.repo;
             const LABEL = process.env.LABEL;
             const hours = process.env.CLOSE_AFTER_HOURS;
@@ -72,13 +86,56 @@ jobs:
               return false;
             };
 
-            const isPrEvent = context.eventName === 'pull_request_target';
-            const issueNumber = isPrEvent ? context.payload.pull_request.number : context.payload.issue.number;
+            const isPrEvent = context.eventName === 'workflow_run';
+            let issueNumber;
+            let prAction = null;
+            let labelName = null;
+
+            if (isPrEvent) {
+              if (!existsSync('.pr/event.json')) {
+                core.info('Missing pr-event artifact; skipping.');
+                return;
+              }
+              let eventPayload;
+              try {
+                eventPayload = JSON.parse(readFileSync('.pr/event.json', 'utf8'));
+              } catch (err) {
+                core.warning(`Invalid pr-event artifact: ${err.message}`);
+                return;
+              }
+              issueNumber = Number(eventPayload?.pr_number);
+              prAction = eventPayload?.action;
+              labelName = eventPayload?.label_name ?? null;
+              if (
+                !Number.isSafeInteger(issueNumber) ||
+                issueNumber < 1 ||
+                !['opened', 'reopened', 'ready_for_review', 'labeled', 'edited', 'synchronize'].includes(prAction)
+              ) {
+                core.warning('Invalid PR event payload in artifact; skipping.');
+                return;
+              }
+            } else {
+              issueNumber = context.payload.issue.number;
+            }
 
             // Fetch live PR details to avoid cached or stale data
             const { data: currentPr } = await github.rest.pulls.get({
               owner, repo, pull_number: issueNumber,
             });
+
+            if (isPrEvent) {
+              const run = context.payload.workflow_run;
+              const shaMatches = Boolean(run.head_sha && currentPr.head?.sha === run.head_sha);
+              const branchMatches = Boolean(run.head_branch && currentPr.head?.ref === run.head_branch);
+              if (!shaMatches && !branchMatches) {
+                core.warning(`PR #${issueNumber} does not match workflow_run head; skipping.`);
+                return;
+              }
+              if (currentPr.user?.type === 'Bot') {
+                core.info(`#${issueNumber}: bot PR, skipping`);
+                return;
+              }
+            }
 
             if (currentPr.state === 'closed') {
               core.info(`#${issueNumber}: PR is closed, skipping`);
@@ -122,11 +179,11 @@ jobs:
 
             // 2. If PR does NOT have needs-screencast label, check if we need to request one:
             if (!hasScreencastLabel && isPrEvent) {
-              const action = context.payload.action;
+              const action = prAction;
 
               // Case A: Maintainer manually added the needs-screencast label
               if (action === 'labeled') {
-                if (context.payload.label?.name !== LABEL) return;
+                if (labelName !== LABEL) return;
                 if (videoPresent) {
                   // Video already present, undo the label immediately
                   await github.rest.issues.removeLabel({
@@ -196,7 +253,7 @@ jobs:
 
   # Hourly check: remind, release or close.
   enforce:
-    if: github.event_name != 'pull_request_target' && github.event_name != 'issue_comment'
+    if: github.event_name != 'workflow_run' && github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v9

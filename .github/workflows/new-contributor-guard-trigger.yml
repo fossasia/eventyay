@@ -1,0 +1,32 @@
+name: New contributor guard trigger
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  trigger:
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+        run: |
+          mkdir -p .pr
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(".pr/event.json", JSON.stringify({
+              pr_number: Number(process.env.PR_NUMBER),
+              action: process.env.PR_ACTION,
+            }));
+          '
+
+      - name: Upload PR event artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-event
+          path: .pr/event.json
+          retention-days: 1
