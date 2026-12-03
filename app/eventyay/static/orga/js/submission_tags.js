@@ -352,14 +352,19 @@ const initSubmissionTags = () => {
             return response.json()
         })
         .then((data) => {
-            // A refresh started before tag creation must not replace its result.
-            if (startedCreatingTag) return
             const fetched = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : []
-            if (fetched.length || allTags.length === 0) {
-                allTags = fetched.map((tag) => ({ ...tag, id: Number(tag.id) }))
-                allTags.sort((a, b) => a.tag.localeCompare(b.tag))
-                filterAndRender()
+            if (!fetched.length && allTags.length !== 0) return
+            const fetchedTags = fetched.map((tag) => ({ ...tag, id: Number(tag.id) }))
+            // A tag created after this request started may be missing from its
+            // response, so keep any local tag that response doesn't account for.
+            if (startedCreatingTag) {
+                const fetchedIds = new Set(fetchedTags.map((tag) => tag.id))
+                allTags = fetchedTags.concat(allTags.filter((tag) => !fetchedIds.has(tag.id)))
+            } else {
+                allTags = fetchedTags
             }
+            allTags.sort((a, b) => a.tag.localeCompare(b.tag))
+            filterAndRender()
         })
         .catch((error) => {
             console.error('Error fetching tags:', error)
