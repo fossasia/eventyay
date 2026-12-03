@@ -1,6 +1,7 @@
 import re
 from datetime import timedelta
 from html import unescape
+from unittest.mock import patch
 
 import pytest
 from django.test import Client
@@ -18,6 +19,8 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.common.exceptions import SubmissionError
+from eventyay.orga.submission_bulk import apply_one
 
 
 @pytest.fixture
@@ -399,6 +402,58 @@ def test_session_lost_after_preview_is_reported_without_its_title(orga_client, t
     assert 'Moved out of reach' not in text
     assert _reload(event, submission).state == SubmissionStates.SUBMITTED
     assert '?' not in redirect.url
+
+
+@pytest.mark.django_db
+def test_submission_error_skips_one_session_and_continues(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        blocked = _make(event, submission_type, 'Stop on this one')
+        moving = _make(event, submission_type, 'Still withdraw this one')
+
+    assert _start(orga_client, event, target='withdrawn', codes=[blocked.code, moving.code]).status_code == 302
+    real_withdraw = Submission.withdraw
+
+    def withdraw(self, *args, **kwargs):
+        if self.pk == blocked.pk:
+            raise SubmissionError('cannot withdraw now')
+        return real_withdraw(self, *args, **kwargs)
+
+    with patch.object(Submission, 'withdraw', withdraw):
+        redirect, page = _apply(orga_client, event)
+    text = _text(page)
+
+    assert '1 session was changed to withdrawn.' in text
+    assert '1 session could not be changed: "Stop on this one" (cannot withdraw now).' in text
+    assert _reload(event, blocked).state == SubmissionStates.SUBMITTED
+    assert _reload(event, moving).state == SubmissionStates.WITHDRAWN
+    assert '?' not in redirect.url
+
+
+@pytest.mark.django_db
+def test_unexpected_error_reports_saved_sessions_then_stays_visible(orga_client, event) -> None:
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        saved = _make(event, submission_type, 'Saved before the failure')
+        left = _make(event, submission_type, 'Left unchanged')
+
+    assert _start(orga_client, event, target='withdrawn', codes=[saved.code, left.code]).status_code == 302
+    token = _snapshot_token(orga_client, event)
+
+    def flaky(request, code, target, *, pending):
+        if code == left.code:
+            raise RuntimeError('bulk stopped')
+        return apply_one(request, code, target, pending=pending)
+
+    with patch('eventyay.orga.views.submission_bulk.apply_one', side_effect=flaky):
+        response = orga_client.post(event.orga_urls.submission_bulk_confirm, {'snapshot': token}, follow=True)
+
+    assert response.status_code == 200
+    assert _reload(event, saved).state == SubmissionStates.WITHDRAWN
+    assert _reload(event, left).state == SubmissionStates.SUBMITTED
+    text = _text(response)
+    assert '1 session was changed to withdrawn.' in text
+    assert '1 session was not processed.' in text
 
 
 @pytest.mark.django_db

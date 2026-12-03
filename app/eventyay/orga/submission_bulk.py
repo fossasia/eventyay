@@ -18,6 +18,7 @@ from django_scopes import scope
 from eventyay.base.models import Submission, SubmissionStates, User
 from eventyay.base.models.auth import display_name_sort_key
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.common.exceptions import SubmissionError
 from eventyay.submission.forms import SubmissionFilterForm
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import get_reviewer_tracks, limit_for_reviewers
@@ -242,7 +243,10 @@ def apply_one(request: HttpRequest, code: str, target: str, *, pending: bool) ->
                     submission.update_talk_slots()
                 return ApplyResult(True, submission.title, '', False)
             method = getattr(submission, SubmissionStates.method_names[target])
-            method(person=request.user, orga=True, force=False)
+            try:
+                method(person=request.user, orga=True, force=False)
+            except SubmissionError as exc:
+                return ApplyResult(False, submission.title, str(exc), False)
             stale = stale_state_mail(event, submission, previous)
             return ApplyResult(True, submission.title, '', stale)
 
@@ -307,6 +311,14 @@ def confirmation_heading(count: int, *, delete: bool) -> str:
 
 def stale_mail_warning() -> str:
     return _('There may be pending emails for this proposal that are now incorrect or outdated.')
+
+
+def unprocessed_message(count: int) -> str:
+    return ngettext(
+        '%(count)s session was not processed.',
+        '%(count)s sessions were not processed.',
+        count,
+    ) % {'count': count}
 
 
 def unavailable_message(count: int) -> str:

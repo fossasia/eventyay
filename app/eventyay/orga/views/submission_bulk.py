@@ -1,5 +1,8 @@
+import logging
 import secrets
 from typing import NamedTuple
+
+logger = logging.getLogger(__name__)
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
@@ -24,6 +27,7 @@ from eventyay.orga.submission_bulk import (
     skip_sentences,
     stale_mail_warning,
     unavailable_message,
+    unprocessed_message,
 )
 
 
@@ -220,29 +224,49 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         unavailable = 0
         groups: dict[str, list[str]] = {}
         stale = False
-        for code in snapshot.codes:
-            result = apply_one(request, code, snapshot.target, pending=pending)
-            if result is None:
-                unavailable += 1
-                continue
-            if result.changed:
-                changed += 1
-                stale = stale or result.stale_mail
-            else:
-                groups.setdefault(result.reason, []).append(result.title)
-
-        if changed:
-            messages.success(
-                request,
-                changed_message(changed, snapshot.target, pending=pending, delete=delete),
+        done = 0
+        unexpected: Exception | None = None
+        try:
+            for code in snapshot.codes:
+                result = apply_one(request, code, snapshot.target, pending=pending)
+                done += 1
+                if result is None:
+                    unavailable += 1
+                    continue
+                if result.changed:
+                    changed += 1
+                    stale = stale or result.stale_mail
+                else:
+                    groups.setdefault(result.reason, []).append(result.title)
+        except Exception as exc:
+            unexpected = exc
+        finally:
+            # Sessions already committed stay saved. Report them before an unexpected
+            # error leaves the view, and leave that error visible.
+            unprocessed = len(snapshot.codes) - done
+            if changed:
+                messages.success(
+                    request,
+                    changed_message(changed, snapshot.target, pending=pending, delete=delete),
+                )
+            sentences = skip_sentences(groups)
+            if sentences:
+                messages.warning(request, ' '.join(sentences))
+            if unavailable:
+                messages.warning(request, unavailable_message(unavailable))
+            if unprocessed:
+                messages.warning(request, unprocessed_message(unprocessed))
+            if stale:
+                messages.warning(request, stale_mail_warning())
+            if not changed and not sentences and not unavailable and not unprocessed:
+                messages.info(request, _('No sessions were changed.'))
+        if unexpected is not None:
+            logger.exception(
+                'Bulk submission confirmation stopped early after %s of %s sessions',
+                done,
+                len(snapshot.codes),
             )
-        sentences = skip_sentences(groups)
-        if sentences:
-            messages.warning(request, ' '.join(sentences))
-        if unavailable:
-            messages.warning(request, unavailable_message(unavailable))
-        if stale:
-            messages.warning(request, stale_mail_warning())
-        if not changed and not sentences and not unavailable:
-            messages.info(request, _('No sessions were changed.'))
+            if done:
+                return redirect(request.event.orga_urls.submissions)
+            raise unexpected
         return redirect(request.event.orga_urls.submissions)
