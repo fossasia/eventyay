@@ -335,10 +335,14 @@ def test_organizer_refund_policy_and_repeated_submission(organizer_client, paid_
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 def test_refund_settings_page(organizer_client, event):
-    response = organizer_client.get(f'/control/event/{event.organizer.slug}/{event.slug}/settings/payment')
+    base = f'/control/event/{event.organizer.slug}/{event.slug}/settings'
+    response = organizer_client.get(f'{base}/cancel')
     assert response.status_code == 200
-    assert b'Refund settings' in response.content
+    assert b'name="refund_methods"' in response.content
     assert list(response.context['form']['refund_methods'].value()) == ['stripe', 'giftcard', 'manual']
+    response = organizer_client.get(f'{base}/payment')
+    assert response.status_code == 200
+    assert b'name="refund_methods"' not in response.content
 
 
 @pytest.mark.django_db

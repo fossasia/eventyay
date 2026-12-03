@@ -1468,7 +1468,7 @@ DEFAULT_SETTINGS = {
         'serializer_class': serializers.DecimalField,
         'serializer_kwargs': dict(max_digits=10, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)]),
         'form_kwargs': dict(
-            label=_('Keep a percentual cancellation fee'),
+            label=_('Keep a percentage cancellation fee'),
             validators=[MinValueValidator(0), MaxValueValidator(100)],
         ),
     },

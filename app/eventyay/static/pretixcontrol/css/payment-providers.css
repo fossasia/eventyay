@@ -253,11 +253,6 @@
     color: #6b7280;
 }
 
-/* ── Refund settings actions ──────────────────────── */
-.refund-methods-actions {
-    margin-top: -6px;
-}
-
 /* ── Responsive ───────────────────────────────────── */
 @media (max-width: 900px) {
     .payment-providers-grid {
