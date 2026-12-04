@@ -30,7 +30,7 @@
                                     </div>
                                 {% elif 'stripe' in provider.identifier %}
                                     <div class="provider-logo bg-stripe">
-                                        <i class="fa fa-cc-stripe icon-lg"></i>
+                                        <img src="{% static 'pretixcontrol/img/stripe-logo.svg' %}" alt="">
                                     </div>
                                 {% elif provider.identifier == 'bitpay' %}
                                     <div class="provider-logo bg-bitpay">
