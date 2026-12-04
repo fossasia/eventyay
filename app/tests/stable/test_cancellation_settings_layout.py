@@ -1,3 +1,5 @@
+from datetime import time
+
 from bs4 import BeautifulSoup
 from django.urls import reverse
 
@@ -45,4 +47,4 @@ def test_cancellation_settings_renders_all_tabs_and_saves_deadlines(organizer_cl
         deadline = event.settings.get(field, as_type=RelativeDateWrapper).data
         assert deadline.days_before == index
         assert deadline.base_date_name == 'date_from'
-        assert deadline.time.strftime('%H:%M') == '12:30'
+        assert deadline.time == time(12, 30)
