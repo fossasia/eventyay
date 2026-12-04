@@ -29,6 +29,7 @@
 						:title="$t('Filter only records on current page')",
 						@click="setSearchScope('page')"
 					) {{ $t('Current page') }}
+			organiser-module-nav
 	.auditlog-list
 		.header
 			button.timestamp.sortable(
@@ -149,11 +150,12 @@ import api from 'lib/api'
 import moment from 'moment'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt },
+	components: { Avatar, Prompt, OrganiserModuleNav },
 	data() {
 		return {
 			moment,

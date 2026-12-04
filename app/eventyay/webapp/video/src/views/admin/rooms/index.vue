@@ -9,6 +9,7 @@
 				@select="createRoomWithProvider"
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
+			organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
@@ -36,11 +37,12 @@ import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
 import { mapGetters } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import RoomListItem from './RoomListItem'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
