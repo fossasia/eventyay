@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from bs4 import BeautifulSoup
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
@@ -801,6 +802,12 @@ def test_speakers_list_shows_voucher_column_when_batch_selected(
     assert 'speaker-voucher-cell' in response.text
     assert 'Not sent' in response.text
     assert 'speaker-voucher-badge--default' in response.text
+    doc = BeautifulSoup(response.content, 'html.parser')
+    actions = doc.select_one('#event-nav + .talk-list-page-actions')
+    assert actions is not None
+    assert actions.find('a', href=str(event.orga_urls.new_speaker)) is not None
+    assert doc.select_one('#speaker-list-toolbar[hidden] #clear-speaker-selection') is not None
+    assert doc.select_one('#speaker-list-toolbar[hidden] #speaker-bulk-send-btn') is not None
     assert 'data-action="send"' not in response.text
     assert 'speaker-checkbox' in response.text
     assert 'data-voucher-state=' in response.text
