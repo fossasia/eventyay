@@ -481,9 +481,11 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
         },
         follow=True,
     )
-    assert b'alert-danger' in resp.content
+    assert 'form' in resp.context
+    assert 'partial_amount' in resp.context['form'].errors
     assert b'The refund amount needs to be positive and less than 10.00.' in resp.content
-    assert b'name="start-partial_amount"' in resp.content
+    with scope(event=env[0], organizer=env[0].organizer):
+        assert list(env[2].refunds.values_list('amount', flat=True)) == [Decimal('4.00')]
 
 
 @pytest.mark.django_db
@@ -705,7 +707,7 @@ def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, en
     provider_cls = type(p.payment_provider)
 
     def mock_execute_refund(self, refund):
-        raise RuntimeError('internal gateway secret traceback')
+        raise TimeoutError('internal gateway secret traceback')
 
     monkeypatch.setattr(provider_cls, 'execute_refund', mock_execute_refund)
 

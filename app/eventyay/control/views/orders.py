@@ -1621,7 +1621,7 @@ class OrderRefundView(OrderView):
                                     'was: {}'
                                 ).format(str(e)),
                             )
-                        except Exception:
+                        except (DatabaseError, ValidationError, OSError):
                             any_failed = True
                             if is_new_giftcard:
                                 r.info = prev_info
