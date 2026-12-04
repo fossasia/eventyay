@@ -316,7 +316,7 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
                 context_dict = build_email_preview_context(
                     self.request.event, ['event', 'order', 'position_or_address']
                 )
-                context_dict.update(form.link_list_example())
+                context_dict.update(form.link_list_sample())
 
                 mail(
                     email=test_email,
