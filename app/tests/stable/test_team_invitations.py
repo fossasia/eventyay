@@ -10,8 +10,10 @@ from django_scopes import scope, scopes_disabled
 from rest_framework.test import APIClient
 
 from eventyay.base.models import Event, Organizer, Team, TeamInvite, User
+from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.teams import (
     TeamInviteError,
+    accept_team_invite,
     get_team_invitation_url,
     invite_to_team,
     process_team_invites,
@@ -287,6 +289,20 @@ def test_invite_new_user_sends_invitation_link(
 
 
 # Accepting and declining
+
+
+@pytest.mark.django_db
+def test_core_team_invite_requires_currently_active_account(invitation_organizer, user, invitee):
+    team = create_core_team(invitation_organizer, user)
+    invite = TeamInvite.objects.create(team=team, email=invitee.email, user=invitee)
+    User.objects.filter(pk=invitee.pk).update(is_active=False)
+
+    with pytest.raises(TeamInviteError, match='active account'):
+        accept_team_invite(invite, invitee)
+
+    invite.refresh_from_db()
+    assert invite.state == TeamInvite.State.PENDING
+    assert list(team.members.values_list('pk', flat=True)) == [user.pk]
 
 
 @pytest.mark.django_db
