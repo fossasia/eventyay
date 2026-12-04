@@ -39,9 +39,7 @@ updates:
       - dependency-name: "setuptools-rust"
       # Git plugins are not on PyPI; pins are updated by update-plugin-pins.yml.
       - dependency-name: "exhibition"
-      - dependency-name: "eventyay-paypal"
       - dependency-name: "eventyay-stripe"
-      - dependency-name: "eventyay-bitpay"
       - dependency-name: "eventyay-socialmedia"
       - dependency-name: "eventyay-teamshifts"
       - dependency-name: "eventyay-interpretation"
@@ -77,3 +75,9 @@ updates:
       time: "06:00"
       timezone: "Asia/Singapore"
     open-pull-requests-limit: 15
+    groups:
+      # Keep Stylelint and its configs/plugins compatible across major upgrades.
+      stylelint:
+        patterns:
+          - "stylelint"
+          - "stylelint-*"
