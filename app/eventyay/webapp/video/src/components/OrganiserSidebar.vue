@@ -430,19 +430,19 @@ export default {
 		box-shadow: none
 
 		&.sidebar-collapsed:not(:hover)
-			width: 45px !important
+			width: 45px
 
 			.startpage-sidebar-context
 				.context-indicator
-					display: none !important
+					display: none
 				.context-icon-badge
-					margin-right: 0 !important
+					margin-right: 0
 
 			.sidebar-text,
 			.arrow-btn,
 			.notifications,
 			.nav-sub-list
-				display: none !important
+				display: none
 
 		&.sidebar-collapsed:hover
 			width: 250px
@@ -725,7 +725,7 @@ export default {
 							font-size: 14px
 							margin-left: 1.6em
 							margin-right: 6px
-							flex: none !important
+							flex: none
 
 						> span:last-child
 							flex: auto
