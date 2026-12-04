@@ -83,7 +83,7 @@ class DekodiNREIExporter(BaseExporter):
                     {
                         'PTID': '4',
                         'PTN': 'Vorkasse',
-                        'PTNo4': p.info_data.get('reference') or p.payment_provider._code(invoice.order),
+                        'PTNo4': p.info_data.get('reference') or invoice.order.full_code,
                         'PTNo7': round(float(p.amount), 2),
                         'PTNo8': str(self.event.currency),
                         'PTNo10': p.info_data.get('payer') or '',

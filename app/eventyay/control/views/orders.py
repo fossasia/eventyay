@@ -2886,19 +2886,6 @@ class OrderGo(EventPermissionRequiredMixin, View):
             )
 
 
-def get_banktransfer_import_context(request):
-    if (
-        'eventyay.plugins.banktransfer' in request.event.get_plugins()
-        and request.user.has_event_permission(
-            request.organizer, request.event, 'can_manage_bank_transfers', request=request
-        )
-    ):
-        from eventyay.plugins.banktransfer.views import get_event_banktransfer_context
-
-        return get_event_banktransfer_context(request)
-    return {}
-
-
 # The order of the exporters inside their group on the export page. Exporters that are not listed
 # here, e.g. from plugins, follow in alphabetical order.
 EXPORTER_ORDER = (
@@ -2987,36 +2974,20 @@ class ExportMixin:
         ctx = super().get_context_data(**kwargs)
         ctx['exporters'] = self.exporters
         ctx['exporter_groups'], ctx['advanced_exporters'] = group_exporters(self.exporters)
-        ctx.update(get_banktransfer_import_context(self.request))
-        # The bank transfer refunds export is a link to another page, so it is hidden when one export is shown.
-        ctx['show_banktransfer_refunds'] = (
-            ctx.get('banktransfer_active', False)
-            and 'identifier' not in self.request.GET
-            and 'exporter' not in self.request.POST
-        )
-
         can_view_orders = 'can_view_orders' in self.request.eventpermset
         can_change_orders = 'can_change_orders' in self.request.eventpermset
-        has_banktransfer = (
-            'can_manage_bank_transfers' in self.request.eventpermset
-            and 'eventyay.plugins.banktransfer' in self.request.event.get_plugins()
-        )
 
         default_tab = 'export'
-        if not can_view_orders:
-            if can_change_orders or has_banktransfer:
-                default_tab = 'import'
+        if not can_view_orders and can_change_orders:
+            default_tab = 'import'
 
         active_tab = self.request.GET.get('tab', default_tab)
         if active_tab == 'export' and not can_view_orders:
             active_tab = default_tab
-        elif active_tab == 'import' and not (can_change_orders or has_banktransfer):
+        elif active_tab == 'import' and not can_change_orders:
             active_tab = default_tab
-        elif active_tab == 'banktransfer':
-            active_tab = 'import'
 
         ctx['active_tab'] = active_tab
-        ctx['has_banktransfer'] = has_banktransfer
         ctx['can_change_orders'] = can_change_orders
         return ctx
 
@@ -3095,7 +3066,7 @@ class InvoiceDownloadsView(EventPermissionRequiredMixin, TemplateView):
 
 
 class ExportView(EventPermissionRequiredMixin, ExportMixin, TemplateView):
-    permission = ('can_view_orders', 'can_change_orders', 'can_manage_bank_transfers')
+    permission = ('can_view_orders', 'can_change_orders')
     template_name = 'pretixcontrol/orders/import_export.html'
 
 

@@ -597,7 +597,7 @@ DEFAULT_SETTINGS = {
             ),
             help_text=_(
                 'The number of days after placing an order the user has to pay to preserve their reservation. If '
-                'you use slow payment methods like bank transfer, we recommend 14 days. If you only use real-time '
+                'you use slow payment methods like manual payments, we recommend 14 days. If you only use real-time '
                 'payment methods, we recommend still setting two or three days to allow people to retry failed '
                 'payments.'
             ),

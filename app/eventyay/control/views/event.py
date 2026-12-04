@@ -85,7 +85,6 @@ from eventyay.base.templatetags.rich_text import (
     markdown_compile_email,
 )
 from eventyay.base.views.tasks import AsyncAction
-from eventyay.consts import BANK_TRANSFER_PLUGIN_MODULES
 from eventyay.control.forms.event import (
     AnonymizationExportForm,
     CancelSettingsForm,
@@ -377,20 +376,14 @@ class EventPlugins(
     def get_object(self, queryset=None) -> Event:
         return self.request.event
 
-    @cached_property
-    def hidden_from_organizer(self):
-        hidden_from_organizer = GlobalPluginConfig.get_hidden_from_organizer_modules()
-        if settings.DISABLE_NEW_BANK_TRANSFER_PAYMENTS:
-            hidden_from_organizer = hidden_from_organizer.union(BANK_TRANSFER_PLUGIN_MODULES)
-        return hidden_from_organizer
-
     def get_context_data(self, *args, **kwargs) -> dict:
         context = super().get_context_data(*args, **kwargs)
+        hidden_from_organizer = GlobalPluginConfig.get_hidden_from_organizer_modules()
         plugins = [
             p for p in get_all_plugins(self.object)
             if not p.name.startswith('.')
             and getattr(p, 'visible', True)
-            and p.module not in self.hidden_from_organizer
+            and p.module not in hidden_from_organizer
         ]
         order = [
             'FEATURE',
@@ -429,12 +422,13 @@ class EventPlugins(
     def post(self, request, *args, **kwargs):
         self.object = self.get_object()
 
+        hidden_from_organizer = GlobalPluginConfig.get_hidden_from_organizer_modules()
         plugins_available = {
             p.module: p
             for p in get_all_plugins(self.object)
             if not p.name.startswith('.')
             and getattr(p, 'visible', True)
-            and p.module not in self.hidden_from_organizer
+            and p.module not in hidden_from_organizer
         }
 
         with transaction.atomic():
@@ -443,8 +437,6 @@ class EventPlugins(
             for key, value in request.POST.items():
                 if key.startswith('plugin:'):
                     module = key.split(':')[1]
-                    if settings.DISABLE_NEW_BANK_TRANSFER_PAYMENTS and module in BANK_TRANSFER_PLUGIN_MODULES:
-                        continue
                     if value == 'enable' and module in plugins_available:
                         if getattr(plugins_available[module], 'restricted', False):
                             if not allow_restricted:
@@ -506,7 +498,7 @@ class PaymentProviderSettings(
 
     @cached_property
     def provider(self):
-        provider = self.request.event.get_payment_providers(for_new_payment=True).get(self.kwargs['provider'])
+        provider = self.request.event.get_payment_providers().get(self.kwargs['provider'])
         return provider
 
     @cached_property
@@ -632,7 +624,7 @@ class PaymentSettings(EventSettingsViewMixin, EventSettingsFormView):
         context['providers'] = sorted(
             [
                 p
-                for p in self.request.event.get_payment_providers(for_new_payment=True).values()
+                for p in self.request.event.get_payment_providers().values()
                 if not (p.is_implicit(self.request) if callable(p.is_implicit) else p.is_implicit)
                 and (p.settings_form_fields or p.settings_content_render(self.request))
             ],
@@ -1982,7 +1974,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
                 payment_enabled = any(
                     bool(form.cleaned_data.get(k))
                     for k in (
-                        'payment_banktransfer__enabled',
                         'payment_manualpayment__enabled',
                         'payment_stripe__enabled',
                         'payment_paypal__enabled',
@@ -1997,7 +1988,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
         else:
             plugins_active = self.request.event.get_plugins()
             payment_plugins = {
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.stripe',
                 'eventyay.plugins.paypal',
                 'eventyay.plugins.manualpayment',
@@ -2092,28 +2082,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
 
         else:
             self.request.event.settings.ticket_download = False
-
-        if form.cleaned_data.get('payment_banktransfer__enabled', None):
-            if 'eventyay.plugins.banktransfer' not in plugins_active:
-                self.request.event.log_action(
-                    'eventyay.event.plugins.enabled',
-                    user=self.request.user,
-                    data={'plugin': 'eventyay.plugins.banktransfer'},
-                )
-                plugins_active.append('eventyay.plugins.banktransfer')
-            self.request.event.settings.payment_banktransfer__enabled = True
-            for f in (
-                'bank_details',
-                'bank_details_type',
-                'bank_details_sepa_name',
-                'bank_details_sepa_iban',
-                'bank_details_sepa_bic',
-                'bank_details_sepa_bank',
-            ):
-                self.request.event.settings.set(
-                    'payment_banktransfer_%s' % f,
-                    form.cleaned_data.get('payment_banktransfer_%s' % f),
-                )
 
         if form.cleaned_data.get('payment_stripe__enabled', None):
             if 'eventyay.plugins.stripe' not in plugins_active:

@@ -89,7 +89,6 @@ from eventyay.helpers.countries import CachedCountries
 from eventyay.helpers.timezone import format_timezone_name
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.orga.forms.widgets import HeaderSelect
-from eventyay.plugins.banktransfer.payment import BankTransfer
 
 
 # Shared constants for require_registered_account_for_tickets field
@@ -1831,14 +1830,6 @@ class QuickSetupForm(I18nForm):
         ),
         required=False,
     )
-    payment_banktransfer__enabled = forms.BooleanField(
-        label=_('Payment by bank transfer'),
-        help_text=_(
-            'Your customers will be instructed to wire the money to your account. You can then import your '
-            'bank statements to process the payments within eventyay, or mark them as paid manually.'
-        ),
-        required=False,
-    )
     payment_manualpayment__enabled = forms.BooleanField(
         label=_('Manual payment'),
         help_text=_(
@@ -1851,13 +1842,6 @@ class QuickSetupForm(I18nForm):
         help_text=REQUIRE_REGISTERED_ACCOUNT_HELP_TEXT,
         required=False,
     )
-    btf = BankTransfer.form_fields()
-    payment_banktransfer_bank_details_type = btf['bank_details_type']
-    payment_banktransfer_bank_details_sepa_name = btf['bank_details_sepa_name']
-    payment_banktransfer_bank_details_sepa_iban = btf['bank_details_sepa_iban']
-    payment_banktransfer_bank_details_sepa_bic = btf['bank_details_sepa_bic']
-    payment_banktransfer_bank_details_sepa_bank = btf['bank_details_sepa_bank']
-    payment_banktransfer_bank_details = btf['bank_details']
 
     def __init__(self, *args, **kwargs):
         from eventyay.base.plugins import get_all_plugins
@@ -1879,18 +1863,6 @@ class QuickSetupForm(I18nForm):
         if 'eventyay.plugins.paypal' not in plugins_available:
             del self.fields['payment_paypal__enabled']
             
-        if settings.DISABLE_NEW_BANK_TRANSFER_PAYMENTS or 'eventyay.plugins.banktransfer' not in plugins_available:
-            del self.fields['payment_banktransfer__enabled']
-            del self.fields['payment_banktransfer_bank_details_type']
-            del self.fields['payment_banktransfer_bank_details_sepa_name']
-            del self.fields['payment_banktransfer_bank_details_sepa_iban']
-            del self.fields['payment_banktransfer_bank_details_sepa_bic']
-            del self.fields['payment_banktransfer_bank_details_sepa_bank']
-            del self.fields['payment_banktransfer_bank_details']
-        else:
-            self.fields['payment_banktransfer_bank_details'].required = False
-            self.fields['payment_banktransfer_bank_details_type'].required = False
-
         if 'eventyay.plugins.manualpayment' not in plugins_available:
             del self.fields['payment_manualpayment__enabled']
 
@@ -1901,13 +1873,6 @@ class QuickSetupForm(I18nForm):
     def clean(self):
         cleaned_data = super().clean()
         is_draft = getattr(self, 'data', None) and self.data.get('action') == 'draft'
-        if cleaned_data.get('payment_banktransfer__enabled') and not is_draft:
-            if not cleaned_data.get('payment_banktransfer_bank_details_type'):
-                self.add_error('payment_banktransfer_bank_details_type', _('This field is required.'))
-            else:
-                provider = BankTransfer(self.obj)
-                cleaned_data = provider.settings_form_clean(cleaned_data)
-
         tax_name = cleaned_data.get('tax_name')
         tax_rate = cleaned_data.get('tax_rate')
         if not is_draft:
