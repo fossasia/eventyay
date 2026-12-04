@@ -4,7 +4,7 @@ import mimetypes
 import os
 import re
 from datetime import datetime, time, timedelta
-from decimal import Decimal, DecimalException
+from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import TypedDict
 from urllib.parse import quote, urlencode
@@ -28,7 +28,7 @@ from django.db.models import (
     Subquery,
     Sum,
 )
-from django.forms import formset_factory
+from django.forms import DecimalField, formset_factory
 from django.http import (
     FileResponse,
     Http404,
@@ -1152,6 +1152,24 @@ class OrderPaymentConfirm(OrderView):
         )
 
 
+def _clean_refund_amount(amount_field: DecimalField, raw_value: str) -> Decimal:
+    """Validate a typed refund amount, normalizing redundant trailing zeros on zero-decimal currencies."""
+    value = formats.sanitize_separators(raw_value or '0')
+    if amount_field.decimal_places == 0:
+        try:
+            parsed = Decimal(str(value).strip())
+        except (InvalidOperation, ValueError, TypeError):
+            parsed = None
+        if parsed is not None and parsed.is_finite():
+            try:
+                quantized = parsed.quantize(Decimal('1'))
+            except InvalidOperation:
+                quantized = None
+            if quantized is not None and parsed == quantized:
+                value = str(quantized)
+    return amount_field.clean(value)
+
+
 class OrderRefundView(OrderView):
     permission = 'can_change_orders'
 
@@ -1191,13 +1209,15 @@ class OrderRefundView(OrderView):
         if 'perform' in self.request.POST:
             refund_selected = Decimal('0.00')
             refunds = []
+            completed_giftcard = None
 
             is_valid = True
-            manual_value = self.request.POST.get('refund-manual', '0') or '0'
-            manual_value = formats.sanitize_separators(manual_value)
+            amount_field = DecimalField(
+                min_value=0, max_digits=10, decimal_places=self.start_form.fields['partial_amount'].decimal_places,
+            )
             try:
-                manual_value = Decimal(manual_value)
-            except (DecimalException, TypeError):
+                manual_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-manual', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
@@ -1219,22 +1239,14 @@ class OrderRefundView(OrderView):
                         )
                     )
 
-            giftcard_value = self.request.POST.get('refund-new-giftcard', '0') or '0'
-            giftcard_value = formats.sanitize_separators(giftcard_value)
             try:
-                giftcard_value = Decimal(giftcard_value)
-            except (DecimalException, TypeError):
+                giftcard_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-new-giftcard', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
                 if giftcard_value:
                     refund_selected += giftcard_value
-                    giftcard = self.request.organizer.issued_gift_cards.create(
-                        expires=self.request.organizer.default_gift_card_expiry,
-                        currency=self.request.event.currency,
-                        testmode=self.order.testmode,
-                    )
-                    giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
                     refunds.append(
                         OrderRefund(
                             order=self.order,
@@ -1245,15 +1257,12 @@ class OrderRefundView(OrderView):
                             amount=giftcard_value,
                             provider='giftcard',
                             comment=comment,
-                            info=json.dumps({'gift_card': giftcard.pk}),
                         )
                     )
 
-            offsetting_value = self.request.POST.get('refund-offsetting', '0') or '0'
-            offsetting_value = formats.sanitize_separators(offsetting_value)
             try:
-                offsetting_value = Decimal(offsetting_value)
-            except (DecimalException, TypeError):
+                offsetting_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-offsetting', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
@@ -1286,11 +1295,9 @@ class OrderRefundView(OrderView):
                         )
 
             for identifier, prov in self.request.event.get_payment_providers().items():
-                prof_value = self.request.POST.get(f'newrefund-{identifier}', '0') or '0'
-                prof_value = formats.sanitize_separators(prof_value)
                 try:
-                    prof_value = Decimal(prof_value)
-                except (DecimalException, TypeError):
+                    prof_value = _clean_refund_amount(amount_field, self.request.POST.get(f'newrefund-{identifier}', '0'))
+                except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
                     continue
@@ -1309,11 +1316,9 @@ class OrderRefundView(OrderView):
                         refunds.append(refund)
 
             for p in payments:
-                value = self.request.POST.get('refund-{}'.format(p.pk), '0') or '0'
-                value = formats.sanitize_separators(value)
                 try:
-                    value = Decimal(value)
-                except (DecimalException, TypeError):
+                    value = _clean_refund_amount(amount_field, self.request.POST.get(f'refund-{p.pk}', '0'))
+                except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
                 else:
@@ -1361,9 +1366,32 @@ class OrderRefundView(OrderView):
                         user=self.request.user,
                     )
                     if r.provider != 'manual':
+                        is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
+                        prev_info = r.info
+                        giftcard = None
                         try:
-                            r.payment_provider.execute_refund(r)
+                            if is_new_giftcard:
+                                with transaction.atomic():
+                                    card_id = r.info_data.get('gift_card')
+                                    if not card_id:
+                                        giftcard = self.request.organizer.issued_gift_cards.create(
+                                            expires=self.request.organizer.default_gift_card_expiry,
+                                            currency=self.request.event.currency,
+                                            testmode=self.order.testmode,
+                                        )
+                                        giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
+                                        info = dict(r.info_data)
+                                        info['gift_card'] = giftcard.pk
+                                        r.info_data = info
+                                        r.save(update_fields=['info'])
+                                    else:
+                                        giftcard = self.request.organizer.issued_gift_cards.get(pk=card_id)
+                                    r.payment_provider.execute_refund(r)
+                            else:
+                                r.payment_provider.execute_refund(r)
                         except PaymentException as e:
+                            if is_new_giftcard:
+                                r.info = prev_info
                             r.state = OrderRefund.REFUND_STATE_FAILED
                             r.save()
                             messages.error(
@@ -1377,6 +1405,8 @@ class OrderRefundView(OrderView):
                         else:
                             any_success = True
                             if r.state == OrderRefund.REFUND_STATE_DONE:
+                                if is_new_giftcard and giftcard:
+                                    completed_giftcard = giftcard
                                 messages.success(
                                     self.request,
                                     _('A refund of {} has been processed.').format(
@@ -1409,7 +1439,7 @@ class OrderRefundView(OrderView):
                             )
                             self.order.save(update_fields=['status', 'expires'])
 
-                    if giftcard_value and self.order.email:
+                    if completed_giftcard and self.order.email:
                         messages.success(
                             self.request,
                             _('A new gift card was created. You can now send the user their gift card code.'),
@@ -1438,7 +1468,7 @@ class OrderRefundView(OrderView):
                                                 giftcard_value,
                                                 self.request.event.currency,
                                             ),
-                                            giftcard=giftcard.secret,
+                                            giftcard=completed_giftcard.secret,
                                         ),
                                     }
                                 )
