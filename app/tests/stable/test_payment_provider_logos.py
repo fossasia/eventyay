@@ -1,4 +1,5 @@
 import pytest
+from django.contrib.staticfiles import finders
 from django.test import override_settings
 from django.urls import reverse
 
@@ -21,3 +22,4 @@ def test_stripe_provider_card_shows_stripe_wordmark(event, authenticated_client)
     page = response.content.decode()
     assert 'pretixcontrol/img/stripe-logo.svg' in page
     assert 'fa-cc-stripe' not in page
+    assert finders.find('pretixcontrol/img/stripe-logo.svg')
