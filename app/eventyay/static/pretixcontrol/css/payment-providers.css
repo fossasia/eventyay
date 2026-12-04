@@ -49,6 +49,7 @@
 
 .provider-logo i        { font-size: 26px; }
 .provider-logo i.icon-lg { font-size: 32px; }
+.provider-logo img      { width: 40px; }
 
 /* Per-provider colours */
 .bg-bitpay        { background-color: #fef3c7; color: #b45309; }
