@@ -466,9 +466,10 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
                 ctx['last_payment'] = lp
 
                 pp = lp.payment_provider
-                ctx['last_payment_info'] = pp.payment_pending_render(self.request, ctx['last_payment'])
+                if pp:
+                    ctx['last_payment_info'] = pp.payment_pending_render(self.request, lp)
 
-                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and (not pp or not pp.abort_pending_allowed):
                     ctx['can_pay'] = False
 
             ctx['can_pay'] = ctx['can_pay'] and self.order._can_be_paid() is True
@@ -564,6 +565,7 @@ class OrderPaymentStart(OrderProtectedActionMixin, EventViewMixin, OrderDetailMi
         if (
             self.order.status not in (Order.STATUS_PENDING, Order.STATUS_EXPIRED)
             or self.payment.state != OrderPayment.PAYMENT_STATE_CREATED
+            or not self.payment.payment_provider
             or not self.payment.payment_provider.is_enabled
             or self.order._can_be_paid() is not True
         ):
@@ -640,7 +642,8 @@ class OrderPaymentConfirm(OrderProtectedActionMixin, EventViewMixin, OrderDetail
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -714,7 +717,8 @@ class OrderPaymentComplete(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -770,7 +774,7 @@ class OrderPayChangeMethod(OrderProtectedActionMixin, EventViewMixin, OrderDetai
 
         if self.open_payment:
             pp = self.open_payment.payment_provider
-            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and (not pp or not pp.abort_pending_allowed):
                 messages.error(request, _('A payment is currently pending for this order.'))
                 return redirect(self.get_order_url())
 

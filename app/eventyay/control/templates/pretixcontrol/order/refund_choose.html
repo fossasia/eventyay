@@ -61,7 +61,7 @@
                             <div class="refund-option-card{% if p.propose_refund %} is-selected{% endif %}"
                                     data-refund-option="payment-{{ p.pk }}"
                                     data-max-amount="{{ p.available_amount|floatformat:start_form.fields.partial_amount.decimal_places }}"
-                                    data-option-label="{{ p.payment_provider.verbose_name }} ({{ p.full_id }})">
+                                    data-option-label="{{ p.payment_provider.verbose_name|default:p.provider }} ({{ p.full_id }})">
                                 <div class="refund-option-main">
                                     <div class="refund-radio-wrap">
                                         <input type="radio" name="refund_method_choice"
@@ -73,7 +73,7 @@
                                     <div class="refund-option-body">
                                         <div class="refund-option-header">
                                             <label class="refund-option-title" for="refund-choice-payment-{{ p.pk }}">
-                                                {{ p.payment_provider.verbose_name }}
+                                                {{ p.payment_provider.verbose_name|default:p.provider }}
                                             </label>
                                             <span class="refund-selected-badge">{% trans "Selected" %}</span>
                                         </div>
@@ -116,7 +116,7 @@
                                 <div class="refund-option-main">
                                     <div class="refund-option-body">
                                         <div class="refund-option-header">
-                                            <span class="refund-option-title">{{ p.payment_provider.verbose_name }}</span>
+                                            <span class="refund-option-title">{{ p.payment_provider.verbose_name|default:p.provider }}</span>
                                         </div>
                                         <div class="refund-option-meta">
                                             {{ p.full_id }} · {{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }} ·

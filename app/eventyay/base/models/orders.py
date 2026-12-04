@@ -1746,6 +1746,13 @@ class OrderPayment(models.Model):
         """
         return self.order.event.get_payment_providers(cached=True).get(self.provider)
 
+    def cancel(self):
+        from eventyay.base.payment import PaymentException
+
+        if self.payment_provider is None:
+            raise PaymentException(_('The payment provider is unavailable. Check the transaction with the provider.'))
+        self.payment_provider.cancel_payment(self)
+
     @transaction.atomic()
     def _mark_paid(self, force, count_waitinglist, user, auth, ignore_date=False, overpaid=False):
         from eventyay.base.signals import order_paid
