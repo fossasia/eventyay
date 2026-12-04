@@ -1167,62 +1167,66 @@ class Submission(GenerateCode, PretalxModel):
                 profile.biography = biography
                 profile.save(update_fields=['biography'])
 
-        self.speakers.add(speaker)
-        self.log_action('eventyay.submission.speakers.add', person=user, orga=True)
-        context['user'] = speaker
-        template = self.event.get_mail_template(
-            MailTemplateRoles.EXISTING_SPEAKER_INVITE if not user_created else MailTemplateRoles.NEW_SPEAKER_INVITE
-        )
-        invitation, created = SpeakerInvitation.objects.get_or_create(
-            submission=self,
-            email=speaker.email.lower(),
-            defaults={'name': name or '', 'user': speaker, 'invited_by': user},
-        )
-        if not invitation.user:
-            invitation.user = speaker
-            invitation.save(update_fields=['user', 'updated'])
-        if not created and (not invitation.is_pending or invitation.is_delivered):
-            return speaker, invitation
+        with scope(event=self.event), transaction.atomic():
+            locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+            locked.speakers.add(speaker)
+            locked.log_action('eventyay.submission.speakers.add', person=user, orga=True)
+            context['user'] = speaker
+            template = self.event.get_mail_template(
+                MailTemplateRoles.EXISTING_SPEAKER_INVITE if not user_created else MailTemplateRoles.NEW_SPEAKER_INVITE
+            )
+            invitation, created = SpeakerInvitation.objects.select_for_update().get_or_create(
+                submission=locked,
+                email=speaker.email.lower(),
+                defaults={'name': name or '', 'user': speaker, 'invited_by': user},
+            )
+            if not invitation.user:
+                invitation.user = speaker
+                invitation.save(update_fields=['user', 'updated'])
+            if not created and (not invitation.is_pending or invitation.is_delivered):
+                return speaker, invitation
 
-        mail = template.to_mail(
-            user=speaker,
-            event=self.event,
-            context=context,
-            context_kwargs={'user': speaker, 'submission': self, 'event': self.event},
-            locale=locale or self.event.locale,
-        )
+            mail = template.to_mail(
+                user=speaker,
+                event=self.event,
+                context=context,
+                context_kwargs={'user': speaker, 'submission': locked, 'event': self.event},
+                locale=locale or self.event.locale,
+            )
         invitation.deliver(mail=mail, send_immediately=send_immediately, requestor=user)
         return speaker, invitation
 
     def remove_speaker(self, speaker, orga=True, user=None):
-        if self.speakers.filter(code=speaker.code).exists():
-            from .mail import QueuedMail
+        with scope(event=self.event), transaction.atomic():
+            locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+            if locked.speakers.filter(code=speaker.code).exists():
+                from .mail import QueuedMail
 
-            self.speakers.remove(speaker)
-            invitations = self.speaker_invitations.filter(
-                Q(user=speaker) | Q(email__iexact=speaker.email)
-            )
-            QueuedMail.objects.filter(
-                pk__in=invitations.values('mail'), sent__isnull=True
-            ).delete()
-            invitations.delete()
-            from eventyay.agenda.views.utils import (
-                clear_featured_speakers_without_active_submissions,
-                clear_schedule_caches,
-            )
+                locked.speakers.remove(speaker)
+                invitations = locked.speaker_invitations.filter(
+                    Q(user=speaker) | Q(email__iexact=speaker.email)
+                )
+                QueuedMail.objects.filter(
+                    pk__in=invitations.values('mail'), sent__isnull=True
+                ).delete()
+                invitations.delete()
+                from eventyay.agenda.views.utils import (
+                    clear_featured_speakers_without_active_submissions,
+                    clear_schedule_caches,
+                )
 
-            clear_featured_speakers_without_active_submissions(self.event, [speaker])
-            clear_schedule_caches(self.event, speaker=speaker)
-            self.log_action(
-                'eventyay.submission.speakers.remove',
-                person=user or speaker,
-                orga=orga,
-                data={
-                    'code': speaker.code,
-                    'email': speaker.email,
-                    'name': speaker.fullname,
-                },
-            )
+                clear_featured_speakers_without_active_submissions(locked.event, [speaker])
+                clear_schedule_caches(locked.event, speaker=speaker)
+                locked.log_action(
+                    'eventyay.submission.speakers.remove',
+                    person=user or speaker,
+                    orga=orga,
+                    data={
+                        'code': speaker.code,
+                        'email': speaker.email,
+                        'name': speaker.fullname,
+                    },
+                )
 
     def send_invite(self, to, _from=None):
         """Invites one speaker by email and sends the invitation right away.

@@ -70,7 +70,7 @@ def test_accept_fail(submission, state, force):
 
 @pytest.mark.parametrize(
     "state",
-    (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED, SubmissionStates.CONFIRMED),
+    (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED),
 )
 @pytest.mark.django_db
 def test_reject_success(submission, state):

@@ -672,8 +672,10 @@ def create_speaker_without_email(submission, *, name, biography, locale, actor):
     if biography:
         profile.biography = biography
     profile.save()
-    submission.speakers.add(speaker)
-    submission.log_action('eventyay.submission.speakers.add', person=actor, orga=True)
+    with scope(event=submission.event), transaction.atomic():
+        locked = Submission.all_objects.select_for_update().get(pk=submission.pk)
+        locked.speakers.add(speaker)
+        locked.log_action('eventyay.submission.speakers.add', person=actor, orga=True)
     return speaker
 
 

@@ -17,6 +17,7 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.cfp.views.user import SubmissionsWithdrawView
+from eventyay.common.exceptions import SendMailException
 from eventyay.common.text.phrases import phrases
 
 
@@ -266,19 +267,21 @@ def test_non_speaker_post_cannot_withdraw_confirmed_session(
 
 @pytest.mark.django_db
 def test_withdraw_post_rechecks_speaker_membership_under_row_lock(
-    event, confirmed_submission_factory
+    event, user, confirmed_submission_factory, monkeypatch
 ):
     submission = confirmed_submission_factory()
-    outsider = User.objects.create_user(
-        email='concurrent@example.com',
-        password='testpass123',
-        fullname='Concurrent User',
-        locale='en',
-    )
     djmail.outbox = []
 
+    original_select_for_update = Submission.all_objects.select_for_update
+
+    def remove_speaker_before_lock(*args, **kwargs):
+        submission.speakers.remove(user)
+        return original_select_for_update(*args, **kwargs)
+
+    monkeypatch.setattr(Submission.all_objects, 'select_for_update', remove_speaker_before_lock)
+
     request = RequestFactory().post(submission.urls.withdraw)
-    request.user = outsider
+    request.user = user
     request.event = event
     request.session = SessionStore()
     request._messages = FallbackStorage(request)
@@ -295,3 +298,28 @@ def test_withdraw_post_rechecks_speaker_membership_under_row_lock(
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.CONFIRMED
     assert djmail.outbox == []
+
+
+@pytest.mark.django_db
+def test_withdraw_persists_queued_mails_when_delivery_fails(
+    client, event, user, confirmed_submission_factory, monkeypatch
+):
+    submission = confirmed_submission_factory()
+    djmail.outbox = []
+
+    def fail_send(*args, **kwargs):
+        raise SendMailException('mail backend unavailable')
+
+    monkeypatch.setattr(QueuedMail, 'send', fail_send)
+
+    client.force_login(user)
+    response = client.post(submission.urls.withdraw, data={'reason': 'Sick'})
+    assert response.status_code == 302
+    assert response.url == event.urls.user_submissions
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.WITHDRAWN
+        unsent = QueuedMail.objects.filter(event=event, submissions=submission, sent__isnull=True)
+        assert unsent.filter(to=event.email).exists()
+        assert unsent.filter(to_users=user).exists()

@@ -2,6 +2,7 @@ import logging
 import re
 import textwrap
 import urllib
+from contextlib import suppress
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -39,6 +40,7 @@ from eventyay.base.models import (
 )
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
+from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
@@ -211,7 +213,7 @@ def escape_markdown_text(text: str) -> str:
     return re.sub(r'^(\s*\d+)\.\s', r'\1\\. ', escaped, flags=re.MULTILINE)
 
 
-def send_confirmed_withdrawal_orga_mail(
+def build_confirmed_withdrawal_orga_mail(
     submission,
     user,
     *,
@@ -219,32 +221,35 @@ def send_confirmed_withdrawal_orga_mail(
     schedule_slots,
     is_in_published_schedule: bool,
     reason: str,
-) -> None:
-    """Notify event organizers when a speaker withdraws from a confirmed session."""
-    if not hasattr(submission.event, 'send_orga_mail'):
-        return
+):
+    """Create and persist the organizer notification QueuedMail inside the withdrawal transaction."""
     event = submission.event
+    if not (event.email or '').strip():
+        return None
     with override(event.locale):
         speaker_name = user.get_display_name()
         if remaining_speakers:
             remaining_names = ', '.join(s.get_display_name() for s in remaining_speakers)
-            lines = [
-                _(
-                    'Speaker {user} withdrew from the confirmed session “{title}”.\n'
-                    'The session stays confirmed with the remaining speakers: {remaining_speakers}.'
-                ),
-            ]
+            intro = _(
+                'Speaker {user} withdrew from the confirmed session “{title}”.\n'
+                'The session stays confirmed with the remaining speakers: {remaining_speakers}.'
+            ).format(
+                user=speaker_name,
+                title=submission.title,
+                remaining_speakers=remaining_names,
+            )
         else:
-            remaining_names = ''
-            lines = [
-                _('The confirmed session “{title}” was withdrawn by {user}.'),
-            ]
+            intro = _('The confirmed session “{title}” was withdrawn by {user}.').format(
+                title=submission.title,
+                user=speaker_name,
+            )
+        lines = [intro]
         slot_text = '; '.join(format_slot_for_mail(slot, event) for slot in schedule_slots if slot.start)
         if slot_text:
-            lines.append(_('Schedule slot: {slot}'))
+            lines.append(_('Schedule slot: {slot}').format(slot=slot_text))
         safe_reason = escape_markdown_text(reason) if reason else ''
         if safe_reason:
-            lines.append(_('Reason: {reason}'))
+            lines.append(_('Reason: {reason}').format(reason=safe_reason))
         if is_in_published_schedule:
             lines.append(
                 _(
@@ -252,26 +257,27 @@ def send_confirmed_withdrawal_orga_mail(
                     'Release a new schedule version to bring the public schedule up to date.'
                 )
             )
-        lines.append(_('You can find details at {url}.'))
-        greeting = _('Hi,\n\nthis is your content system at {event_dashboard}.')
-        closing = _('Best regards,\neventyay')
-        template = '\n\n'.join([str(greeting), *(str(line) for line in lines), str(closing)])
-        event.send_orga_mail(
-            template,
-            title=submission.title,
-            user=speaker_name,
-            remaining_speakers=remaining_names,
-            slot=slot_text,
-            reason=safe_reason,
-            event_dashboard=event.orga_urls.base.full(),
-            url=submission.orga_urls.base.full(),
+        lines.append(_('You can find details at {url}.').format(url=submission.orga_urls.base.full()))
+        greeting = _('Hi,\n\nthis is your content system at {event_dashboard}.').format(
+            event_dashboard=event.orga_urls.base.full()
         )
+        closing = _('Best regards,\neventyay')
+        text = '\n\n'.join([str(greeting), *(str(line) for line in lines), str(closing)])
+        mail = QueuedMail.objects.create(
+            event=event,
+            subject=_('News from your content system'),
+            text=text,
+            to=event.email,
+            locale=event.locale,
+        )
+        mail.submissions.add(submission)
+        return mail
 
 
-def send_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speakers) -> None:
-    """Send confirmation email to the speaker who withdrew from a confirmed session."""
+def build_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speakers):
+    """Create and persist the speaker confirmation QueuedMail inside the withdrawal transaction."""
     if not (user.email or '').strip():
-        return
+        return None
     event = submission.event
     locale = submission.get_email_locale(user.locale)
     with override(locale):
@@ -309,7 +315,7 @@ def send_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speake
         )
         mail.to_users.add(user)
         mail.submissions.add(submission)
-        mail.send(requestor=user, orga=False)
+        return mail
 
 
 class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, DetailView):
@@ -333,8 +339,16 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         reason = (request.POST.get('reason') or '').strip()
+        mails_to_send = []
         with scope(event=self.request.event), transaction.atomic():
+            # Lock the event first (matching Schedule.freeze) so a concurrent schedule release
+            # cannot publish this session while it is being withdrawn.
+            type(self.request.event).objects.select_for_update(no_key=True).get(pk=self.request.event.pk)
             locked_obj = Submission.all_objects.select_for_update().get(pk=obj.pk)
+            with suppress(AttributeError):
+                del locked_obj.event.current_schedule
+            with suppress(AttributeError):
+                del locked_obj.event.wip_schedule
             request.user.permission_cache.pop(('base.withdraw_submission', locked_obj), None)
             is_speaker = locked_obj.speakers.filter(pk=request.user.pk).exists()
             if not is_speaker or not self.request.user.has_perm('base.withdraw_submission', locked_obj):
@@ -378,6 +392,22 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                 locked_obj.withdraw(person=request.user)
                 removed_self_only = False
 
+            if was_confirmed:
+                orga_mail = build_confirmed_withdrawal_orga_mail(
+                    locked_obj,
+                    request.user,
+                    remaining_speakers=remaining_speakers,
+                    schedule_slots=schedule_slots,
+                    is_in_published_schedule=bool(published_slots),
+                    reason=reason,
+                )
+                speaker_mail = build_confirmed_withdrawal_speaker_mail(
+                    locked_obj,
+                    request.user,
+                    remaining_speakers=remaining_speakers,
+                )
+                mails_to_send = [mail for mail in (orga_mail, speaker_mail) if mail is not None]
+
         if was_accepted and hasattr(locked_obj.event, 'send_orga_mail'):
             with override(locked_obj.event.locale):
                 template = _(
@@ -402,20 +432,16 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                     event_dashboard=request.event.orga_urls.base.full(),
                     url=locked_obj.orga_urls.edit.full(),
                 )
-        elif was_confirmed:
-            send_confirmed_withdrawal_orga_mail(
-                locked_obj,
-                request.user,
-                remaining_speakers=remaining_speakers,
-                schedule_slots=schedule_slots,
-                is_in_published_schedule=bool(published_slots),
-                reason=reason,
-            )
-            send_confirmed_withdrawal_speaker_mail(
-                locked_obj,
-                request.user,
-                remaining_speakers=remaining_speakers,
-            )
+        else:
+            for mail in mails_to_send:
+                try:
+                    mail.send(requestor=request.user, orga=False)
+                except SendMailException:
+                    logger.exception(
+                        'Failed to send confirmed-session withdrawal mail %s for submission %s',
+                        mail.pk,
+                        locked_obj.code,
+                    )
 
         if removed_self_only:
             messages.success(self.request, _('You have been removed from this session.'))
