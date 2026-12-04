@@ -23,6 +23,8 @@ from redis.backoff import ExponentialBackoff
 from rich import print
 
 from eventyay import __version__
+from eventyay.config.sentry import SENTRY_DATA_COLLECTION as SENTRY_DATA_COLLECTION
+from eventyay.config.sentry import initialize_sentry
 from eventyay.consts import DEFAULT_PLUGINS, SizeKey
 
 
@@ -72,6 +74,7 @@ IS_TESTING = active_environment == RunningEnvironment.TESTING
 IS_PRODUCTION = active_environment == RunningEnvironment.PRODUCTION
 
 DEFAULT_AUTH_BACKENDS = ('eventyay.base.auth.NativeAuthBackend',)
+DEFAULT_EXCLUDED_PLUGINS = ('eventyay_paypal', 'eventyay_bitpay')
 
 
 class BaseSettings(_BaseSettings):
@@ -132,7 +135,7 @@ class BaseSettings(_BaseSettings):
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
-    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=tuple)]
+    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
@@ -1216,6 +1219,9 @@ COMPRESS_PRECOMPILERS = (
 # We have one Vue 2 app to be built by Django-Compressor, so we need to enable compression.
 COMPRESS_ENABLED = True
 COMPRESS_OFFLINE = conf.compress_offline_required
+COMPRESS_OFFLINE_CONTEXT = {
+    'basetpl': 'pretixcontrol/base.html',
+}
 COMPRESS_CSS_FILTERS = (
     # CssAbsoluteFilter is incredibly slow, especially when dealing with our _flags.scss
     # However, we don't need it if we consequently use the static() function in Sass
@@ -1552,21 +1558,11 @@ EVENTYAY_ENVIRONMENT = os.getenv('EVENTYAY_ENVIRONMENT', 'unknown')
 SENTRY_DSN = conf.sentry_dsn
 SENTRY_ENABLED = bool(SENTRY_DSN)
 if SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-
-    from django.core.exceptions import PermissionDenied
-    from django.http import Http404
-
-    sentry_sdk.init(
+    initialize_sentry(
         dsn=SENTRY_DSN,
-        integrations=[CeleryIntegration(), DjangoIntegration()],
-        send_default_pii=False,
         debug=DEBUG,
         release=EVENTYAY_COMMIT if EVENTYAY_COMMIT != 'unknown' else None,
         environment=active_environment.value,
-        ignore_errors=[Http404, PermissionDenied],
     )
 
 # Multifactor authentication configuration

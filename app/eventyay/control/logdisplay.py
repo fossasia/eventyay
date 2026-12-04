@@ -586,6 +586,13 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'An email with a link to the order detail page has been resent to the user.'
         ),
         'eventyay.event.order.anonymized': _('The order ticketing data has been anonymized.'),
+        'eventyay.event.ticketing_data.anonymization.requested': _(
+            'Anonymization of the ticketing data of this event has been requested.'
+        ),
+        'eventyay.event.ticketing_data.retention.changed': _('The ticketing data retention policy was changed.'),
+        'eventyay.event.ticketing_data.retention.postponed': _('Ticketing anonymization was postponed.'),
+        'eventyay.event.ticketing_data.anonymized': _('The event ticketing data has been anonymized.'),
+        'eventyay.event.ticketing_data.restored': _('The original event ticketing data has been restored.'),
         'eventyay.event.order.payment.confirmed': _('Payment {local_id} has been confirmed.'),
         'eventyay.event.order.payment.canceled': _('Payment {local_id} has been canceled.'),
         'eventyay.event.order.payment.canceled.failed': _('Canceling payment {local_id} has failed.'),
@@ -593,6 +600,7 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
         'eventyay.event.order.payment.failed': _('Payment {local_id} has failed.'),
         'eventyay.event.order.quotaexceeded': _('The order could not be marked as paid: {message}'),
         'eventyay.event.order.overpaid': _('The order has been overpaid.'),
+        'eventyay.event.order.refund.note': _('Internal refund note: {note}'),
         'eventyay.event.order.refund.created': _('Refund {local_id} has been created.'),
         'eventyay.event.order.refund.created.externally': _(
             'Refund {local_id} has been created by an external entity.'

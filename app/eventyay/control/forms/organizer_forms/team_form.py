@@ -128,6 +128,11 @@ class TeamForm(forms.ModelForm):
                 if f in self.fields:
                     del self.fields[f]
 
+        if self.instance.is_core_team:
+            for name, field in self.fields.items():
+                if name != 'name':
+                    field.disabled = True
+
     def _exhibition_applies_to_team(self, data):
         """Whether any event this team covers actually has the exhibition plugin enabled."""
         if not getattr(self, 'exhibition_plugin_enabled', False):
@@ -237,7 +242,6 @@ class TeamForm(forms.ModelForm):
             'can_change_items',
             'can_view_orders',
             'can_change_orders',
-            'can_manage_bank_transfers',
             'can_checkin_orders',
             'can_view_vouchers',
             'can_change_vouchers',
@@ -360,7 +364,6 @@ class TeamForm(forms.ModelForm):
             'can_change_items',
             'can_view_orders',
             'can_change_orders',
-            'can_manage_bank_transfers',
             'can_checkin_orders',
             'can_view_vouchers',
             'can_change_vouchers',
@@ -397,8 +400,6 @@ class TeamForm(forms.ModelForm):
             data['can_view_orders'] = True
         if data.get('can_change_vouchers'):
             data['can_view_vouchers'] = True
-        if data.get('can_manage_bank_transfers'):
-            data['can_view_orders'] = True
         if self.instance.pk and not data['can_change_teams']:
             if (
                 not self.instance.organizer.teams.exclude(pk=self.instance.pk)
