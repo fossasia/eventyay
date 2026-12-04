@@ -204,7 +204,7 @@ def format_slot_for_mail(slot, event) -> str:
         else:
             time_str = start_str
         if slot.room:
-            return f'{time_str}, {slot.room.name}'
+            return f'{time_str}, {escape_markdown_text(str(slot.room.name))}'
         return time_str
 
 
@@ -228,23 +228,31 @@ def build_confirmed_withdrawal_orga_mail(
     """Create and persist the organizer notification QueuedMail inside the withdrawal transaction."""
     event = submission.event
     if not (event.email or '').strip():
+        logger.warning(
+            'Skipping organizer withdrawal email for submission %s: event %s has no organizer email configured.',
+            submission.code,
+            event.slug,
+        )
         return None
     with override(event.locale):
-        speaker_name = user.get_display_name()
+        safe_title = escape_markdown_text(str(submission.title))
+        safe_speaker_name = escape_markdown_text(user.get_display_name())
         if remaining_speakers:
-            remaining_names = ', '.join(s.get_display_name() for s in remaining_speakers)
+            remaining_names = ', '.join(
+                escape_markdown_text(s.get_display_name()) for s in remaining_speakers
+            )
             intro = _(
                 'Speaker {user} withdrew from the confirmed session “{title}”.\n'
                 'The session stays confirmed with the remaining speakers: {remaining_speakers}.'
             ).format(
-                user=speaker_name,
-                title=submission.title,
+                user=safe_speaker_name,
+                title=safe_title,
                 remaining_speakers=remaining_names,
             )
         else:
             intro = _('The confirmed session “{title}” was withdrawn by {user}.').format(
-                title=submission.title,
-                user=speaker_name,
+                title=safe_title,
+                user=safe_speaker_name,
             )
         lines = [intro]
         slot_text = '; '.join(format_slot_for_mail(slot, event) for slot in schedule_slots if slot.start)
@@ -285,17 +293,22 @@ def build_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speak
     locale = submission.get_email_locale(user.locale)
     with override(locale):
         subject = _('Withdrawal confirmed: {title}').format(title=submission.title)
+        safe_name = escape_markdown_text(user.get_display_name())
+        safe_title = escape_markdown_text(str(submission.title))
+        safe_event = escape_markdown_text(str(event.name))
         if remaining_speakers:
-            remaining_names = ', '.join(s.get_display_name() for s in remaining_speakers)
+            remaining_names = ', '.join(
+                escape_markdown_text(s.get_display_name()) for s in remaining_speakers
+            )
             text = _(
                 'Hi {name},\n\n'
                 'This is a confirmation that you have withdrawn from the session “{title}” at {event}.\n'
                 'The session stays confirmed in the program with {remaining_speakers}.\n\n'
                 'The {event} organisers'
             ).format(
-                name=user.get_display_name(),
-                title=submission.title,
-                event=event.name,
+                name=safe_name,
+                title=safe_title,
+                event=safe_event,
                 remaining_speakers=remaining_names,
             )
         else:
@@ -304,9 +317,9 @@ def build_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speak
                 'This is a confirmation that you have withdrawn your session “{title}” from {event}.\n\n'
                 'The {event} organisers'
             ).format(
-                name=user.get_display_name(),
-                title=submission.title,
-                event=event.name,
+                name=safe_name,
+                title=safe_title,
+                event=safe_event,
             )
         if len(subject) > 200:
             subject = subject[:198] + '…'

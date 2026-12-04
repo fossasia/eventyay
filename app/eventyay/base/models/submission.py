@@ -517,15 +517,35 @@ class Submission(GenerateCode, PretalxModel):
         If yes, set it and save the object. if no, raise a
         SubmissionError with a helpful message.
         """
-        valid_next_states = SubmissionStates.valid_next_states.get(self.state, [])
+        with scope(event=self.event), transaction.atomic():
+            if self.pk:
+                locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+                self.state = locked.state
+                self.pending_state = locked.pending_state
 
-        if self.state == new_state:
-            with transaction.atomic():
+            valid_next_states = SubmissionStates.valid_next_states.get(self.state, [])
+
+            if self.state == new_state:
                 self.pending_state = None
                 self.save(update_fields=['state', 'pending_state'])
                 self.update_talk_slots()
-            return
-        if force or new_state in valid_next_states:
+                return
+            if not (force or new_state in valid_next_states):
+                source_states = (src for src, dsts in SubmissionStates.valid_next_states.items() if new_state in dsts)
+
+                # build an error message mentioning all states, which are valid source states for the desired new state.
+                trans_or = pgettext_lazy(
+                    'used in talk confirm/accept/reject/...-errors, like "... must be accepted OR foo OR bar ..."',
+                    ' or ',
+                )
+                state_names = dict(SubmissionStates.get_choices())
+                source_states = trans_or.join(str(state_names[state]) for state in source_states)
+                raise SubmissionError(
+                    _('Proposal must be {src_states} not {state} to be {new_state}.').format(
+                        src_states=source_states, state=self.state, new_state=new_state
+                    )
+                )
+
             old_state = self.state
             self.state = new_state
             self.pending_state = None
@@ -536,30 +556,15 @@ class Submission(GenerateCode, PretalxModel):
             if new_state in SubmissionStates.terminal_states:
                 self.is_featured = False
                 update_fields.append('is_featured')
-            with transaction.atomic():
-                self.save(update_fields=update_fields)
-                self.update_talk_slots()
-            submission_state_change.send_robust(
-                self.event,
-                submission=self,
-                old_state=old_state if old_state != SubmissionStates.DRAFT else None,
-                user=person,
-            )
-        else:
-            source_states = (src for src, dsts in SubmissionStates.valid_next_states.items() if new_state in dsts)
+            self.save(update_fields=update_fields)
+            self.update_talk_slots()
 
-            # build an error message mentioning all states, which are valid source states for the desired new state.
-            trans_or = pgettext_lazy(
-                'used in talk confirm/accept/reject/...-errors, like "... must be accepted OR foo OR bar ..."',
-                ' or ',
-            )
-            state_names = dict(SubmissionStates.get_choices())
-            source_states = trans_or.join(str(state_names[state]) for state in source_states)
-            raise SubmissionError(
-                _('Proposal must be {src_states} not {state} to be {new_state}.').format(
-                    src_states=source_states, state=self.state, new_state=new_state
-                )
-            )
+        submission_state_change.send_robust(
+            self.event,
+            submission=self,
+            old_state=old_state if old_state != SubmissionStates.DRAFT else None,
+            user=person,
+        )
 
     def update_talk_slots(self):
         """Makes sure the correct amount of.
@@ -1216,7 +1221,8 @@ class Submission(GenerateCode, PretalxModel):
                 )
 
                 clear_featured_speakers_without_active_submissions(locked.event, [speaker])
-                clear_schedule_caches(locked.event, submission=locked, speaker=speaker)
+                clear_schedule_caches(locked.event, speaker=speaker)
+                clear_schedule_caches(locked.event, submission=locked)
                 locked.log_action(
                     'eventyay.submission.speakers.remove',
                     person=user or speaker,

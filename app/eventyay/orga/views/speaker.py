@@ -468,7 +468,7 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
         return (
             submissions_for_user(self.request.event, self.request.user)
             .exclude(state__in=(SubmissionStates.DELETED, SubmissionStates.DRAFT))
-            .only('pk', 'title', 'code')
+            .only('pk', 'title', 'code', 'state')
             .order_by('title')
         )
 
@@ -538,6 +538,23 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
                 if len(existing_sessions) != len(requested_ids):
                     form.add_error(None, forms.ValidationError(_('The selected session does not exist.')))
                     return self.form_invalid(form)
+                initial_states = {s.pk: s.state for s in existing_sessions}
+                locked_sessions = list(
+                    Submission.all_objects.select_for_update()
+                    .filter(pk__in=initial_states)
+                    .order_by('pk')
+                )
+                for locked_session in locked_sessions:
+                    if locked_session.state in (SubmissionStates.DELETED, SubmissionStates.DRAFT) or (
+                        locked_session.state == SubmissionStates.WITHDRAWN
+                        and initial_states[locked_session.pk] != SubmissionStates.WITHDRAWN
+                    ):
+                        form.add_error(
+                            None,
+                            forms.ValidationError(_('The selected session is no longer available to link.')),
+                        )
+                        return self.form_invalid(form)
+                existing_sessions = locked_sessions
 
             try:
                 # Nested atomic creates a savepoint so IntegrityError does not abort
@@ -559,8 +576,8 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
                 self.session_questions_form.save()
                 session.speakers.add(user)
             if existing_sessions:
-                for existing_session in existing_sessions:
-                    existing_session.speakers.add(user)
+                for locked_session in existing_sessions:
+                    locked_session.speakers.add(user)
                 if session is None:
                     session = existing_sessions[0]
             is_preexisting = getattr(form, '_user_was_preexisting', False)

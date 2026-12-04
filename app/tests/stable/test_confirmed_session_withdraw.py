@@ -324,3 +324,27 @@ def test_withdraw_persists_queued_mails_when_delivery_fails(
         unsent = QueuedMail.objects.filter(event=event, submissions=submission, sent__isnull=True)
         assert unsent.filter(to=event.email).exists()
         assert unsent.filter(to_users=user).exists()
+
+
+@pytest.mark.django_db
+def test_withdraw_emails_escape_html_and_markdown_in_title_and_speaker_name(
+    client, event, user, confirmed_submission_factory
+):
+    submission = confirmed_submission_factory()
+    with scope(event=event):
+        submission.title = 'Talk [click](https://evil.example) <img src="https://evil.example/a.png">'
+        submission.save(update_fields=['title'])
+        user.fullname = 'Speaker <img src="https://evil.example/b.png">'
+        user.save(update_fields=['fullname'])
+    djmail.outbox = []
+
+    client.force_login(user)
+    response = client.post(submission.urls.withdraw)
+    assert response.status_code == 302
+
+    orga_mail = next(m for m in djmail.outbox if event.email in m.to)
+    speaker_mail = next(m for m in djmail.outbox if user.email in m.to)
+    assert '<img ' not in orga_mail.alternatives[0][0]
+    assert '>click</a>' not in orga_mail.alternatives[0][0]
+    assert '<img ' not in speaker_mail.alternatives[0][0]
+    assert '>click</a>' not in speaker_mail.alternatives[0][0]
