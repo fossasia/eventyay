@@ -142,7 +142,6 @@ jobs:
               events,
               pr,
               run: context.payload.workflow_run,
-              newContributorLabel: NEW_LABEL,
             });
 
             // 3. Open PR limit: count their OTHER open PRs across the organisation.
