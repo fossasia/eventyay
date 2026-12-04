@@ -543,7 +543,7 @@ class QueuedMail(PretalxModel):
             # unsent invitation). Lock the row and abort if deleted or already sent.
             row = QueuedMail.objects.select_for_update().filter(pk=self.pk).values_list('pk', 'sent').first()
             if row is None:
-                return
+                raise SendMailException(_('This mail was removed before it could be sent.'), already_logged=True)
             _pk, sent = row
             if sent is not None:
                 self.sent = sent

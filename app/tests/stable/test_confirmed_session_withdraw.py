@@ -437,7 +437,8 @@ def test_add_speaker_rejects_concurrent_withdrawal_and_deleted_mail_does_not_sen
         submission.remove_speaker(late_user)
         assert not QueuedMail.objects.filter(pk=stale_mail.pk).exists()
         djmail.outbox = []
-        stale_mail.send()
+        with pytest.raises(SendMailException):
+            stale_mail.send()
         assert djmail.outbox == []
         assert not QueuedMail.objects.filter(pk=stale_mail.pk).exists()
 
