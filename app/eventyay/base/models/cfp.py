@@ -344,9 +344,11 @@ class CfP(PretalxModel):
 
         Both CfP submit paths (the wizard and submitting a draft) take this
         lock before any other row lock, so they cannot deadlock each other.
+        ``no_key=True`` keeps inserts that reference the user (log entries,
+        speaker roles) from waiting on it.
         """
         if self.max_proposals_per_speaker and getattr(user, 'pk', None):
-            get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+            get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first()
 
 
 @receiver(post_save, sender=CfP)
