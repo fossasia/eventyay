@@ -75,55 +75,40 @@
 					.type(:title="entry.type") {{ entry.type }}
 					.data(:title="formatData(entry.data)") {{ formatData(entry.data) }}
 	.pagination-bar(v-if="entries !== null && !error")
-		.record-info
-			span(v-if="searchScope === 'page' && search.trim()") {{ $t('Showing') }} {{ displayedEntries.length }} {{ $t('matches on this page (of') }} {{ totalRecords }} {{ $t('total)') }}
-			span(v-else-if="totalRecords > 0") {{ $t('Showing') }} {{ recordRangeStart }}–{{ recordRangeEnd }} {{ $t('of') }} {{ totalRecords }} {{ $t('records') }}
-			span(v-else) {{ $t('0 records') }}
-		.pagination-controls
-			.page-size-selector
-				span.label {{ $t('Per page:') }}
-				.select-wrapper
-					select.select-page-size(
-						v-model.number="pageSize",
-						@change="onPageSizeChange",
-						:aria-label="$t('Records per page')"
+		nav.pagination-container
+			ul.pagination
+				li(v-if="totalPages > 1 && currentPage > 1")
+					button.page-link(
+						type="button",
+						:disabled="loading",
+						@click="goToPage(currentPage - 1)",
+						:aria-label="$t('Previous page')"
 					)
-						option(:value="20") 20
-						option(:value="50") 50
-						option(:value="100") 100
-						option(:value="200") 200
-					svg.select-arrow(viewBox="0 0 12 12", width="10", height="10", aria-hidden="true")
-						path(d="M2.5 4.5L6 8L9.5 4.5", fill="none", stroke="currentColor", stroke-width="1.5", stroke-linecap="round", stroke-linejoin="round")
-			.nav-buttons
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage <= 1 || loading",
-					@click="goToPage(1)",
-					:title="$t('First page')",
-					:aria-label="$t('First page')"
-				) «
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage <= 1 || loading",
-					@click="goToPage(currentPage - 1)",
-					:title="$t('Previous page')",
-					:aria-label="$t('Previous page')"
-				) ‹
-				span.page-indicator {{ $t('Page') }} {{ currentPage }} {{ $t('of') }} {{ totalPages }}
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage >= totalPages || loading",
-					@click="goToPage(currentPage + 1)",
-					:title="$t('Next page')",
-					:aria-label="$t('Next page')"
-				) ›
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage >= totalPages || loading",
-					@click="goToPage(totalPages)",
-					:title="$t('Last page')",
-					:aria-label="$t('Last page')"
-				) »
+						span «
+				li.page-current
+					span.page-link
+						template(v-if="searchScope === 'page' && search.trim()") {{ displayedEntries.length }} {{ $t('matches on this page') }} ({{ totalRecords }} {{ $t('total') }})
+						template(v-else-if="totalRecords > 0") {{ $t('Page') }} {{ currentPage }} {{ $t('of') }} {{ totalPages }} ({{ totalRecords }} {{ $t('elements') }})
+						template(v-else) 0 {{ $t('elements') }}
+				li(v-if="totalPages > 1 && currentPage < totalPages")
+					button.page-link(
+						type="button",
+						:disabled="loading",
+						@click="goToPage(currentPage + 1)",
+						:aria-label="$t('Next page')"
+					)
+						span »
+			.clearfix.page-size-links
+				small {{ $t('Show per page:') }}
+				template(v-for="(size, index) in [25, 50, 100]", :key="size")
+					span.page-size-sep(v-if="index > 0") |
+					button.page-size-link(
+						type="button",
+						:class="{active: pageSize === size}",
+						@click="pageSize = size; onPageSizeChange()"
+					)
+						strong(v-if="pageSize === size") {{ size }}
+						template(v-else) {{ size }}
 	teleport(to="body")
 		transition(name="prompt")
 			prompt.details-prompt(v-if="detailsPrompt != null", @close="detailsPrompt = null")
@@ -329,10 +314,12 @@ export default {
 @import 'flex-table'
 
 .c-auditlog
-	flex: auto
+	flex: 1 1 0
 	display: flex
 	flex-direction: column
 	min-height: 0
+	max-height: 100%
+	overflow: hidden
 	background-color: $clr-white
 
 	.ui-page-header
@@ -348,91 +335,49 @@ export default {
 			align-items: center
 			margin-left: auto
 			flex-wrap: nowrap
+			gap: 8px
 
 			.search-bar
-				display: flex
-				align-items: center
-				width: 380px
+				width: 420px
 				max-width: 100%
-				height: 34px
-				border: 1px solid #cbd5e1
-				border-radius: 6px
-				background-color: #ffffff
-				box-sizing: border-box
-				padding: 2px 2px 2px 8px
-				transition: border-color 0.15s ease, box-shadow 0.15s ease
-
-				&:focus-within
-					border-color: $clr-primary
-					box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.15)
-
-				.search-icon
-					font-size: 18px
-					color: #94a3b8
-					margin-right: 4px
-					flex: none
-					line-height: 1
-					pointer-events: none
-					width: 18px
-					height: 18px
-					display: inline-flex
-					align-items: center
-					justify-content: center
-
-				.search-spinner
-					margin-right: 4px
-					flex: none
-					width: 18px
-					height: 18px
-
-				.search-input
-					flex: 1 1 auto
-					min-width: 0
-					height: 100%
-					border: none
-					outline: none
-					background: transparent
-					padding: 0 4px
-					font-size: 12.5px
-					color: #1e293b
-
-					&::placeholder
-						color: #94a3b8
+				gap: 6px
 
 				.scope-toggle
 					display: inline-flex
 					align-items: center
 					background-color: #f1f5f9
 					padding: 2px
-					border-radius: 4px
+					border-radius: 3px
 					flex: none
-					height: 26px
+					height: 28px
 					box-sizing: border-box
+					margin-left: 2px
 
 					.btn-scope
 						border: none
 						background: transparent
 						padding: 2px 8px
-						font-size: 11.5px
+						font-size: 12px
 						font-weight: 500
-						color: #64748b
+						color: #666666
 						cursor: pointer
-						border-radius: 3px
-						transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease
+						border-radius: 2px
+						transition: background-color 0.15s ease, color 0.15s ease
 						white-space: nowrap
 						line-height: 18px
 						display: inline-flex
 						align-items: center
 						justify-content: center
+						height: 100%
 
 						&:hover:not(.active)
-							color: #0f172a
-							background-color: rgba(255, 255, 255, 0.6)
+							color: #333333
+							background-color: rgba(0, 0, 0, 0.04)
 
 						&.active
 							background: #ffffff
-							color: $clr-primary
-							font-weight: 500
+							color: var(--color-primary, #2185d0)
+							font-weight: 600
 							box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
 
 	@media (max-width: 560px)
@@ -447,6 +392,7 @@ export default {
 				flex: 1 1 100%
 				min-width: 0
 				margin-left: 0
+				flex-wrap: wrap
 
 				.search-bar
 					width: 100%
@@ -455,8 +401,9 @@ export default {
 		flex-table()
 		position: relative
 		min-height: 0
-		flex: 1
-		overflow-x: auto
+		flex: 1 1 0
+		// Keep page chrome fixed; only the tbody scrolls
+		overflow-x: hidden
 		overflow-y: hidden
 		font-size: 12.5px
 
@@ -476,20 +423,44 @@ export default {
 			font-weight: 700
 			font-size: 14px
 			color: #333333
+			flex: none
 
+		// height: 0 + flex-grow forces a definite viewport so RecycleScroller can scroll
+		.tbody.vue-recycle-scroller,
 		.tbody
 			flex: 1 1 0
 			min-height: 0
-			height: 100%
+			height: 0
 			width: 100%
-			overflow-y: auto
+			overflow-x: hidden !important
+			overflow-y: auto !important
+			scrollbar-width: thin
+			scrollbar-color: #c1c1c1 transparent
+
+			// Vertical scrollbar only — no horizontal bar under the list
+			&::-webkit-scrollbar
+				width: 8px
+				height: 0
+			&::-webkit-scrollbar:horizontal
+				display: none
+				height: 0
+			&::-webkit-scrollbar-track
+				background: transparent
+			&::-webkit-scrollbar-thumb
+				background: #c1c1c1
+				border-radius: 4px
+				&:hover
+					background: #a8a8a8
+
 			.vue-recycle-scroller__item-wrapper
 				width: 100%
 			.vue-recycle-scroller__item-view
 				width: 100%
 			.logentry.table-row
 				width: 100%
+				max-width: 100%
 				box-sizing: border-box
+				min-width: 0
 
 		.logentry
 			cursor: pointer
@@ -584,128 +555,138 @@ export default {
 					themed-button-secondary()
 
 	.pagination-bar
-		display: flex
-		align-items: center
-		justify-content: space-between
-		padding: 16px 44px 24px 44px
-		border-top: none
-		background-color: transparent
-		font-size: 14px
-		color: #555555
+		// Match Tickets Bootstrap `.pagination` / `.pagination-container`
 		flex: none
-		flex-wrap: wrap
-		gap: 12px
+		display: flex
+		justify-content: center
+		padding: 12px 44px 16px 44px
+		background-color: transparent
+		border-top: none
 		+below('m')
-			padding: 14px 15px 20px 15px
+			padding: 12px 15px 16px 15px
 
-		.record-info
-			font-weight: normal
-			color: #555555
-
-		.pagination-controls
+		.pagination-container
 			display: flex
+			flex-direction: column
 			align-items: center
-			gap: 16px
-			flex-wrap: wrap
+			text-align: center
+			gap: 6px
+			margin: 0 0 4px 0
+			width: auto
 
-			.page-size-selector
-				display: flex
-				align-items: center
-				gap: 8px
+		.pagination
+			display: inline-flex
+			align-items: stretch
+			list-style: none
+			margin: 0
+			padding: 0
+			border-radius: 4px
+			font-size: 0
 
-				.label
-					color: #555555
-					font-size: 14px
-					font-weight: normal
-
-				.select-wrapper
-					position: relative
-					display: inline-flex
-					align-items: center
-
-					.select-page-size
-						appearance: none
-						-webkit-appearance: none
-						-moz-appearance: none
-						height: 32px
-						line-height: 32px
-						padding: 0 24px 0 10px
-						border: 1px solid #ddd
-						border-radius: 4px
-						background-color: #ffffff
-						font-size: 14px
-						font-weight: normal
-						color: #333333
-						cursor: pointer
-						outline: none
-						transition: border-color 0.15s ease
-
-						&:hover
-							border-color: #adadad
-
-						&:focus
-							border-color: var(--color-primary, #2185d0)
-
-					.select-arrow
-						position: absolute
-						right: 8px
-						pointer-events: none
-						color: #64748b
-
-			.nav-buttons
+			> li
 				display: inline-flex
-				align-items: center
-				gap: 0
+				vertical-align: middle
 
-				.btn-nav
-					min-width: 34px
-					height: 34px
+				> .page-link,
+				> button.page-link,
+				> span.page-link
 					display: inline-flex
 					align-items: center
 					justify-content: center
-					border: 1px solid #ddd
-					border-radius: 0
-					margin-left: -1px
-					background: #ffffff
+					box-sizing: border-box
+					height: 32px
+					min-height: 32px
+					max-height: 32px
+					padding: 0 12px
+					margin: 0 0 0 -1px
+					border: 1px solid #dddddd
+					background-color: #ffffff
 					color: #337ab7
 					font-size: 14px
 					font-weight: normal
+					font-family: inherit
+					line-height: 20px
+					text-decoration: none
 					cursor: pointer
-					transition: all 0.15s ease
-					box-sizing: border-box
-
-					&:first-child
-						border-radius: 4px 0 0 4px
-						margin-left: 0
-
-					&:last-child
-						border-radius: 0 4px 4px 0
+					appearance: none
+					border-radius: 0
+					outline: none
 
 					&:hover:not(:disabled)
-						background: #eeeeee
-						border-color: #ddd
+						background-color: #eeeeee
 						color: #23527c
+						z-index: 2
 
 					&:disabled
 						color: #777777
 						cursor: not-allowed
-						background: #ffffff
-						border-color: #ddd
-						opacity: 0.6
+						background-color: #ffffff
 
-				.page-indicator
-					height: 34px
-					display: inline-flex
-					align-items: center
-					border: 1px solid #ddd
-					background-color: #f5f5f5
-					margin-left: -1px
-					font-size: 14px
-					font-weight: normal
+				&:first-child > .page-link,
+				&:first-child > button.page-link,
+				&:first-child > span.page-link
+					margin-left: 0
+					border-top-left-radius: 4px
+					border-bottom-left-radius: 4px
+
+				&:last-child > .page-link,
+				&:last-child > button.page-link,
+				&:last-child > span.page-link
+					border-top-right-radius: 4px
+					border-bottom-right-radius: 4px
+
+				&.page-current > .page-link,
+				&.page-current > span.page-link
+					background-color: #ffffff
+					color: #777777
+					cursor: default
+					z-index: 1
+
+		.page-size-links
+			display: flex
+			align-items: center
+			justify-content: center
+			flex-wrap: wrap
+			gap: 4px
+			font-size: 12px
+			color: #555555
+			line-height: 1.5
+			clear: both
+
+			small
+				margin-right: 4px
+				font-size: 12px
+				color: #555555
+
+			.page-size-sep
+				color: #999999
+				margin: 0 2px
+
+			.page-size-link
+				appearance: none
+				border: none
+				background: transparent
+				padding: 0
+				color: #337ab7
+				font-size: 12px
+				cursor: pointer
+				text-decoration: none
+				line-height: inherit
+
+				&:hover
+					color: #23527c
+					text-decoration: underline
+
+				&.active,
+				&:has(strong)
 					color: #333333
-					padding: 0 12px
-					white-space: nowrap
-					box-sizing: border-box
+					cursor: default
+					text-decoration: none
+					pointer-events: none
+
+				strong
+					font-weight: 700
+					color: #333333
 
 .details-prompt
 	.prompt-wrapper

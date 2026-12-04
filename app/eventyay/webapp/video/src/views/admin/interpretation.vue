@@ -50,13 +50,12 @@ const iframeUrl = computed(() => {
 		if (queryStr) {
 			url += url.includes('?') ? `&${queryStr}` : `?${queryStr}`
 		}
-		if (route.hash) {
-			url += route.hash
-		}
+		// Do not forward URL hashes into the plugin iframe. Fragment ids like
+		// #rooms / #room-N cause the embedded document to jump down the page.
+		// Room deep-links already use the ?room= query param.
 	}
 	return url
-})
-</script>
+})</script>
 
 <style scoped>
 .c-admin-interpretation {
@@ -64,16 +63,19 @@ const iframeUrl = computed(() => {
 	flex-direction: column;
 	width: 100%;
 	height: 100%;
+	background-color: #ffffff;
 }
 .c-admin-interpretation :deep(.ui-page-header) {
 	padding: 12px 44px 0 44px;
 	margin-bottom: 0;
 	min-height: 44px;
+	background-color: #ffffff;
 }
 .interpretation-iframe {
 	width: 100%;
 	height: 100%;
 	flex: 1;
 	border: none;
+	background-color: #ffffff;
 }
 </style>

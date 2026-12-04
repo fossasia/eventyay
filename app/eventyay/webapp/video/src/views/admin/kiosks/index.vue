@@ -70,12 +70,6 @@ export default {
 			margin-left: auto
 			.btn-create
 				themed-button-primary()
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.kiosks-list
 		flex-table()
 		.kiosk

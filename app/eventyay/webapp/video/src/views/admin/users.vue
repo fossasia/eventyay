@@ -220,12 +220,11 @@ export default {
 	min-height: 0
 	background-color: $clr-white
 	.ui-page-header
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
+		.actions
+			display: flex
+			align-items: center
+			gap: 8px
+			margin-left: auto
 	.users-list
 		flex-table()
 		font-size: 12px

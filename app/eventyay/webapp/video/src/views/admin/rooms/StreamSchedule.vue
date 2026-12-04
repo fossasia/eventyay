@@ -10,7 +10,7 @@
 				:title="$t('Interpretation channels')"
 				:entries="pluginLanguageStreamEntries"
 				:roomId="roomId"
-				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 				:fallbackEntries="pluginLanguageStreamEntries"
 				:interpreter="currentInterpreter"
 				:autoPopulateWhep="currentInterpreter === 'voxbento'"
@@ -62,7 +62,7 @@
 					.form-error(v-if="saveError")
 						| {{ saveError }}
 					.form-actions
-						bunt-button.btn-save(type="submit", :loading="saving") {{ editingSchedule ? $t('Save') : $t('Create') }}
+						bunt-button.btn-save(type="submit", :loading="saving", :success-after-loading="false") {{ editingSchedule ? $t('Save') : $t('Create') }}
 						bunt-button.btn-cancel(@click="closeForm") {{ $t('Cancel') }}
 </template>
 <script>

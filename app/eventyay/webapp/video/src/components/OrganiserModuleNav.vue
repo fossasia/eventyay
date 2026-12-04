@@ -49,36 +49,31 @@ export default {
 		display: inline-flex
 		align-items: center
 		gap: 6px
-		border: 1px solid var(--color-primary, #2185d0)
+		border: 1px solid var(--color-primary-hover, #1a69a4)
 		background-color: #ffffff
+		background-image: none
 		color: var(--color-primary, #2185d0)
-		font-size: 15px
+		font-size: 16px
 		font-weight: normal
-		border-radius: 0 !important
-		padding: 7px 10px
+		border-radius: 0
+		padding: 7px 7px
 		box-shadow: none
 		text-decoration: none
 		line-height: 20px
-		transition: all 0.15s ease
+		transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
 		white-space: nowrap
 
 		i, .fa
 			font-size: 14px
 			color: inherit
 
-		&:hover, &:focus
+		&:hover, &:focus, &:active, &.active
 			background-color: var(--color-primary, #2185d0)
+			background-image: none
 			border-color: var(--color-primary-hover, #1a69a4)
 			color: #ffffff
+			box-shadow: none
 			text-decoration: none
-
-			i, .fa
-				color: #ffffff
-
-		&.active
-			background-color: var(--color-primary, #2185d0)
-			border-color: var(--color-primary-hover, #1a69a4)
-			color: #ffffff
 
 			i, .fa
 				color: #ffffff
