@@ -1,7 +1,11 @@
 import datetime as dt
 
 import pytest
+from django.contrib.messages import get_messages
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.backends.db import SessionStore
 from django.core import mail as djmail
+from django.test import RequestFactory
 from django.utils.timezone import now
 from django_scopes import scope
 
@@ -12,6 +16,8 @@ from eventyay.base.models import (
     SubmissionType,
     User,
 )
+from eventyay.cfp.views.user import SubmissionsWithdrawView
+from eventyay.common.text.phrases import phrases
 
 
 @pytest.fixture
@@ -71,8 +77,24 @@ def test_confirmed_session_page_shows_withdraw_section(client, event, user, conf
 
 
 @pytest.mark.django_db
-def test_withdraw_confirmation_page_single_and_multi_speaker(
-    client, event, user, confirmed_submission_factory
+def test_withdraw_confirmation_page_single_speaker(
+    client, user, confirmed_submission_factory
+):
+    submission = confirmed_submission_factory(scheduled=True, publish_schedule=True)
+
+    client.force_login(user)
+    response = client.get(submission.urls.withdraw)
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert submission.title in content
+    assert 'Test Room' in content
+    assert 'Do you really want to withdraw this session? It will be removed from the program.' in content
+    assert 'name="reason"' in content
+
+
+@pytest.mark.django_db
+def test_withdraw_confirmation_page_multi_speaker(
+    client, user, confirmed_submission_factory
 ):
     second_speaker = User.objects.create_user(
         email='cospeaker@example.com',
@@ -97,16 +119,19 @@ def test_withdraw_confirmation_page_single_and_multi_speaker(
 
 
 @pytest.mark.django_db
-def test_single_speaker_withdraw_confirmed_session_published_schedule(
+def test_single_speaker_withdraw_confirmed_session_published_schedule_and_past_deadline(
     client, event, user, confirmed_submission_factory
 ):
     submission = confirmed_submission_factory(scheduled=True, publish_schedule=True)
+    with scope(event=event):
+        event.cfp.deadline = now() - dt.timedelta(days=1)
+        event.cfp.save(update_fields=['deadline'])
     djmail.outbox = []
 
     client.force_login(user)
     response = client.post(
         submission.urls.withdraw,
-        data={'reason': 'Travel issue'},
+        data={'reason': 'Travel issue with [Fake link](https://evil.example)'},
     )
     assert response.status_code == 302
     assert response.url == event.urls.user_submissions
@@ -123,7 +148,8 @@ def test_single_speaker_withdraw_confirmed_session_published_schedule(
     assert submission.title in orga_mail.body
     assert user.get_display_name() in orga_mail.body
     assert 'Test Room' in orga_mail.body
-    assert 'Travel issue' in orga_mail.body
+    assert r'Travel issue with \[Fake link\]\(https://evil.example\)' in orga_mail.body
+    assert '>Fake link</a>' not in orga_mail.alternatives[0][0]
     assert submission.orga_urls.base.full() in orga_mail.body
     assert (
         'This session is in the published schedule. '
@@ -178,3 +204,94 @@ def test_multi_speaker_withdraw_confirmed_session_removes_only_current_speaker(
 
     assert 'withdrawn' in speaker_mail.body.lower()
     assert second_speaker.get_display_name() in speaker_mail.body
+
+
+@pytest.mark.django_db
+def test_multi_speaker_withdraw_published_schedule_includes_schedule_notice(
+    client, event, user, confirmed_submission_factory
+):
+    second_speaker = User.objects.create_user(
+        email='cospeaker2@example.com',
+        password='testpass123',
+        fullname='Second Speaker',
+        locale='en',
+    )
+    submission = confirmed_submission_factory(
+        extra_speakers=[second_speaker],
+        scheduled=True,
+        publish_schedule=True,
+    )
+    djmail.outbox = []
+
+    client.force_login(user)
+    response = client.post(submission.urls.withdraw)
+    assert response.status_code == 302
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.CONFIRMED
+        assert list(submission.speakers.all()) == [second_speaker]
+
+    orga_mail = next(m for m in djmail.outbox if event.email in m.to)
+    assert second_speaker.get_display_name() in orga_mail.body
+    assert (
+        'This session is in the published schedule. '
+        'Release a new schedule version to bring the public schedule up to date.'
+        in orga_mail.body
+    )
+
+
+@pytest.mark.django_db
+def test_non_speaker_post_cannot_withdraw_confirmed_session(
+    client, event, confirmed_submission_factory
+):
+    submission = confirmed_submission_factory()
+    outsider = User.objects.create_user(
+        email='outsider@example.com',
+        password='testpass123',
+        fullname='Outsider User',
+        locale='en',
+    )
+    djmail.outbox = []
+
+    client.force_login(outsider)
+    response = client.post(submission.urls.withdraw)
+    assert response.status_code == 403
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.CONFIRMED
+    assert djmail.outbox == []
+
+
+@pytest.mark.django_db
+def test_withdraw_post_rechecks_speaker_membership_under_row_lock(
+    event, confirmed_submission_factory
+):
+    submission = confirmed_submission_factory()
+    outsider = User.objects.create_user(
+        email='concurrent@example.com',
+        password='testpass123',
+        fullname='Concurrent User',
+        locale='en',
+    )
+    djmail.outbox = []
+
+    request = RequestFactory().post(submission.urls.withdraw)
+    request.user = outsider
+    request.event = event
+    request.session = SessionStore()
+    request._messages = FallbackStorage(request)
+
+    view = SubmissionsWithdrawView()
+    view.setup(request, organizer=event.organizer.slug, event=event.slug, code=submission.code)
+    with scope(event=event):
+        response = view.post(request)
+
+    assert response.status_code == 302
+    assert response.url == event.urls.user_submissions
+    assert str(phrases.cfp.submission_not_withdrawn) in [str(m) for m in get_messages(request)]
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.CONFIRMED
+    assert djmail.outbox == []

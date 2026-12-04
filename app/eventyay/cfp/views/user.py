@@ -1,4 +1,5 @@
 import logging
+import re
 import textwrap
 import urllib
 
@@ -203,6 +204,13 @@ def format_slot_for_mail(slot, event) -> str:
         return time_str
 
 
+def escape_markdown_text(text: str) -> str:
+    """Escape Markdown syntax so user-entered text renders literally in HTML emails."""
+    escaped = re.sub(r'([\\`*_[\]()#>~|])', r'\\\1', text)
+    escaped = re.sub(r'^(\s*[-+*])\s', r'\\\1 ', escaped, flags=re.MULTILINE)
+    return re.sub(r'^(\s*\d+)\.\s', r'\1\\. ', escaped, flags=re.MULTILINE)
+
+
 def send_confirmed_withdrawal_orga_mail(
     submission,
     user,
@@ -234,7 +242,8 @@ def send_confirmed_withdrawal_orga_mail(
         slot_text = '; '.join(format_slot_for_mail(slot, event) for slot in schedule_slots if slot.start)
         if slot_text:
             lines.append(_('Schedule slot: {slot}'))
-        if reason:
+        safe_reason = escape_markdown_text(reason) if reason else ''
+        if safe_reason:
             lines.append(_('Reason: {reason}'))
         if is_in_published_schedule:
             lines.append(
@@ -253,7 +262,7 @@ def send_confirmed_withdrawal_orga_mail(
             user=speaker_name,
             remaining_speakers=remaining_names,
             slot=slot_text,
-            reason=reason,
+            reason=safe_reason,
             event_dashboard=event.orga_urls.base.full(),
             url=submission.orga_urls.base.full(),
         )

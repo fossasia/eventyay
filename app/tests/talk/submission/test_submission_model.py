@@ -69,7 +69,8 @@ def test_accept_fail(submission, state, force):
 
 
 @pytest.mark.parametrize(
-    "state", (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED)
+    "state",
+    (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED, SubmissionStates.CONFIRMED),
 )
 @pytest.mark.django_db
 def test_reject_success(submission, state):
@@ -158,7 +159,8 @@ def test_cancel_fail(submission, state):
 
 
 @pytest.mark.parametrize(
-    "state", (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED)
+    "state",
+    (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED, SubmissionStates.CONFIRMED),
 )
 @pytest.mark.django_db
 def test_withdraw_success(submission, state):
@@ -178,7 +180,6 @@ def test_withdraw_success(submission, state):
 @pytest.mark.parametrize(
     "state",
     (
-        SubmissionStates.CONFIRMED,
         SubmissionStates.REJECTED,
         SubmissionStates.CANCELED,
     ),
