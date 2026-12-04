@@ -65,6 +65,11 @@ const iframeUrl = computed(() => {
 	width: 100%;
 	height: 100%;
 }
+.c-admin-interpretation :deep(.ui-page-header) {
+	padding: 12px 44px 0 44px;
+	margin-bottom: 0;
+	min-height: 44px;
+}
 .interpretation-iframe {
 	width: 100%;
 	height: 100%;

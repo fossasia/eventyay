@@ -444,6 +444,16 @@ async function save() {
 	.tab-content
 		display: flex
 		flex-direction: column
+		h2, h3
+			font-size: 18px
+			font-weight: 600
+			color: #1e293b
+			margin: 20px 0 12px 0
+			padding-bottom: 6px
+			border-bottom: 1px solid #e7e7e7
+		.feature-checkbox, .bunt-checkbox
+			margin-left: 8px
+			margin-bottom: 10px
 	.feature-checkbox
 		margin-bottom: 6px
 		label
