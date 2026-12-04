@@ -957,7 +957,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         }
 
     def _pending_send_counts(self, settings_obj):
-        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after)."""
+        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after, codes_to_create)."""
         with scope(event=self.request.event):
             recipients = list(profiles_needing_voucher(self.request.event))
             new_needed = 0
@@ -970,16 +970,22 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 if assignment_needs_replacement(assignment):
                     new_needed += 1
             remaining = settings_obj.batch_remaining_count() if settings_obj.voucher_tag else 0
-        return len(recipients), new_needed, remaining, max(remaining - new_needed, 0)
+        codes_to_create = max(new_needed - remaining, 0)
+        # After send, unused leftovers are only possible when the batch already had enough codes.
+        remaining_after = max(remaining - new_needed, 0)
+        return len(recipients), new_needed, remaining, remaining_after, codes_to_create
 
     def _send_blocker(self, settings_obj):
         if not settings_obj.voucher_tag:
             return _('Select a voucher batch and save before sending.')
-        recipient_count, new_needed, remaining, _remaining_after = self._pending_send_counts(settings_obj)
+        recipient_count, new_needed, remaining, _remaining_after, _codes_to_create = self._pending_send_counts(
+            settings_obj
+        )
         if not recipient_count:
             return _('Every eligible speaker already has a voucher.')
-        if new_needed and remaining < new_needed:
-            return _('All codes in this batch have been used. Add more codes in Tickets → Vouchers.')
+        # A batch with no voucher at all cannot be a template for auto-created codes.
+        if new_needed and settings_obj.batch_total_count() == 0:
+            return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
         return None
 
     def _email_preview(self, settings_obj):
@@ -1024,8 +1030,8 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
             )
         with scope(event=self.request.event):
             summary = speaker_summary_counts(self.request.event, settings_obj)
-        recipient_count, vouchers_to_use, _remaining, remaining_after = self._pending_send_counts(
-            settings_obj
+        recipient_count, vouchers_to_use, _remaining, remaining_after, codes_to_create = (
+            self._pending_send_counts(settings_obj)
         )
         batch_tag = (settings_obj.voucher_tag or 'speaker').strip() or 'speaker'
         create_batch_url = (
@@ -1050,6 +1056,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 'pending_recipient_count': recipient_count,
                 'vouchers_to_use': vouchers_to_use,
                 'vouchers_remaining_after': remaining_after,
+                'vouchers_to_create': codes_to_create,
             }
         )
         return context
@@ -1139,13 +1146,13 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                 return self._redirect_after_send(request, event)
 
             available = settings_obj.batch_remaining_count()
-            if needed > available:
+            if needed > available and settings_obj.batch_total_count() == 0:
                 messages.error(
                     request,
                     _(
-                        'Not enough unused vouchers in this batch. '
-                        'Needed {needed}, but only {available} remain. Nothing was sent.'
-                    ).format(needed=needed, available=available),
+                        'This batch has no voucher yet. Create at least one code in '
+                        'Tickets → Vouchers before sending.'
+                    ),
                 )
                 return self._redirect_after_send(request, event)
 

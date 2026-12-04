@@ -29,6 +29,8 @@ const resendCountEl = document.getElementById("speaker-voucher-bulk-resend-count
 const sendLabelEl = document.getElementById("speaker-voucher-bulk-send-label")
 const resendLabelEl = document.getElementById("speaker-voucher-bulk-resend-label")
 const usedCountEl = document.getElementById("speaker-voucher-bulk-used-count")
+const createLabelEl = document.getElementById("speaker-voucher-bulk-create-label")
+const createCountEl = document.getElementById("speaker-voucher-bulk-create-count")
 const remainingCountEl = document.getElementById("speaker-voucher-bulk-remaining-count")
 const selectedCount = document.getElementById("speakers-selected-count")
 
@@ -141,15 +143,18 @@ const fillBulkDialog = (groups) => {
     const remaining = Number.parseInt(bulkDialog?.dataset.vouchersRemaining || "0", 10) || 0
     // Only new allocations consume a batch code; retries of a failed send reuse theirs.
     const vouchersUsed = groups.needsCode
+    const codesToCreate = Math.max(vouchersUsed - remaining, 0)
     const remainingAfter = Math.max(remaining - vouchersUsed, 0)
 
     if (sendCountEl) sendCountEl.textContent = String(groups.send)
     if (resendCountEl) resendCountEl.textContent = String(groups.resend)
     if (usedCountEl) usedCountEl.textContent = String(vouchersUsed)
+    if (createCountEl) createCountEl.textContent = String(codesToCreate)
     if (remainingCountEl) remainingCountEl.textContent = String(remainingAfter)
 
     setRowVisible(sendLabelEl, sendCountEl, groups.send > 0)
     setRowVisible(resendLabelEl, resendCountEl, groups.resend > 0)
+    setRowVisible(createLabelEl, createCountEl, codesToCreate > 0)
 
     if (bulkSkipped) {
         const parts = []

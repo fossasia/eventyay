@@ -340,15 +340,17 @@ def test_not_sent_assignment_is_retried_without_new_voucher(
 
 
 @pytest.mark.django_db
-def test_insufficient_vouchers_sends_nothing(
+def test_empty_batch_sends_nothing(
     event, speaker, confirmed_submission, speaker_voucher_settings
 ):
+    """No voucher in the batch means there is nothing to copy settings from."""
     with scope(event=event):
         speaker_voucher_settings.voucher_tag = 'empty-batch'
         speaker_voucher_settings.save(update_fields=['voucher_tag'])
         profile = speaker.event_profile(event)
         result = allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
         assert result['aborted_insufficient'] is True
+        assert result['created'] == 0
         assert result['sent'] == 0
         assert SpeakerVoucher.objects.filter(event=event).count() == 0
         assert not QueuedMail.objects.filter(
@@ -357,7 +359,10 @@ def test_insufficient_vouchers_sends_nothing(
 
 
 @pytest.mark.django_db
-def test_expired_vouchers_are_not_available(event, speaker, confirmed_submission):
+def test_expired_and_used_vouchers_still_seed_auto_created_codes(
+    event, speaker, confirmed_submission
+):
+    """Used/expired codes are not allocated, but they still act as the batch template."""
     with scope(event=event):
         settings_obj = SpeakerVoucherSettings.objects.create(
             event=event,
@@ -366,28 +371,139 @@ def test_expired_vouchers_are_not_available(event, speaker, confirmed_submission
         )
         Voucher.objects.create(
             event=event,
-            code='EXPIRED1',
+            code='speakersEXPIRED1',
             tag='speakers',
             max_usages=1,
             redeemed=0,
             valid_until=now() - timedelta(days=1),
             price_mode='set',
             value=Decimal('0.00'),
+            block_quota=True,
+            allow_ignore_quota=True,
+            show_hidden_products=False,
         )
         Voucher.objects.create(
             event=event,
-            code='USED1',
+            code='speakersUSED1',
             tag='speakers',
             max_usages=1,
             redeemed=1,
             price_mode='set',
             value=Decimal('0.00'),
+            block_quota=True,
+            allow_ignore_quota=True,
+            show_hidden_products=False,
         )
         assert settings_obj.batch_remaining_count() == 0
         profile = speaker.event_profile(event)
         result = allocate_and_send_vouchers(event, settings_obj, [profile])
-        assert result['aborted_insufficient'] is True
-        assert SpeakerVoucher.objects.filter(event=event).count() == 0
+        assert result['aborted_insufficient'] is False
+        assert result['created'] == 1
+        assert result['sent'] == 1
+        assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
+        assert assignment.voucher.tag == 'speakers'
+        assert assignment.voucher.price_mode == 'set'
+        assert assignment.voucher.value == Decimal('0.00')
+        assert assignment.voucher.block_quota is True
+        assert assignment.voucher.allow_ignore_quota is True
+        assert assignment.voucher.show_hidden_products is False
+        assert assignment.voucher.code.upper().startswith('SPEAKERS')
+        assert assignment.voucher.code not in {'speakersEXPIRED1', 'speakersUSED1'}
+
+
+@pytest.mark.django_db
+def test_allocate_does_not_create_codes_when_batch_has_enough(
+    event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        total_before = Voucher.objects.filter(event=event, tag='speakers').count()
+        result = allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assert result['sent'] == 1
+        assert result['created'] == 0
+        assert result['aborted_insufficient'] is False
+        assert Voucher.objects.filter(event=event, tag='speakers').count() == total_before
+
+
+@pytest.mark.django_db
+def test_allocate_creates_missing_codes_with_template_settings(
+    event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch, other_speaker
+):
+    with scope(event=event):
+        product = Product.objects.create(event=event, name='Speaker ticket', default_price=0, admission=True)
+        template = speaker_voucher_batch[0]
+        template.product = product
+        template.price_mode = 'set'
+        template.value = Decimal('0.00')
+        template.block_quota = False
+        template.allow_ignore_approval = True
+        template.show_hidden_products = False
+        template.valid_until = now() + timedelta(days=30)
+        template.save()
+        template.limit_products.set([product])
+        # Leave only one unused code for two speakers who both need a new voucher.
+        for voucher in speaker_voucher_batch[1:]:
+            voucher.redeemed = 1
+            voucher.save(update_fields=['redeemed'])
+        SpeakerProfile.objects.get_or_create(event=event, user=other_speaker)
+        confirmed_submission.speakers.add(other_speaker)
+        profiles = list(eligible_speaker_profiles(event))
+        assert len(profiles) == 2
+        assert speaker_voucher_settings.batch_remaining_count() == 1
+
+        result = allocate_and_send_vouchers(event, speaker_voucher_settings, profiles)
+        assert result['aborted_insufficient'] is False
+        assert result['created'] == 1
+        assert result['sent'] == 2
+        assert SpeakerVoucher.objects.filter(event=event).count() == 2
+        created = (
+            Voucher.objects.filter(event=event, tag='speakers')
+            .exclude(pk__in=[v.pk for v in speaker_voucher_batch])
+            .get()
+        )
+        assert created.product_id == product.pk
+        assert created.price_mode == 'set'
+        assert created.value == Decimal('0.00')
+        assert created.allow_ignore_approval is True
+        assert created.show_hidden_products is False
+        assert created.valid_until == template.valid_until
+        assert list(created.limit_products.all()) == [product]
+        log = created.logged_actions().filter(action_type='eventyay.voucher.added').first()
+        assert log is not None
+        assert log.data.get('source') == 'speaker_voucher_auto_create'
+
+
+@pytest.mark.django_db
+def test_speaker_vouchers_page_explains_auto_create_and_confirm_count(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        for voucher in speaker_voucher_batch[1:]:
+            voucher.redeemed = 1
+            voucher.save(update_fields=['redeemed'])
+        # One remaining code, but two eligible speakers would need codes if a second appears.
+        # With one speaker, remaining covers the send and no create row is shown.
+    response = orga_client.get(event.orga_urls.speaker_vouchers, follow=True)
+    assert response.status_code == 200
+    assert 'Missing codes are created automatically with the same settings as this batch.' in response.text
+    assert 'speaker-voucher-remaining-value text-danger' not in response.text
+    assert 'New codes to create' not in response.text
+
+
+@pytest.mark.django_db
+def test_speaker_vouchers_page_shows_create_count_when_short(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch, other_speaker
+):
+    with scope(event=event):
+        for voucher in speaker_voucher_batch:
+            voucher.redeemed = 1
+            voucher.save(update_fields=['redeemed'])
+        SpeakerProfile.objects.get_or_create(event=event, user=other_speaker)
+        confirmed_submission.speakers.add(other_speaker)
+    response = orga_client.get(event.orga_urls.speaker_vouchers, follow=True)
+    assert response.status_code == 200
+    assert 'New codes to create' in response.text
+    assert '2 new codes will be created' in response.text
 
 
 @pytest.mark.django_db
@@ -401,6 +517,7 @@ def test_voucher_never_reused_across_speakers(
         assert len(profiles) == 2
         result = allocate_and_send_vouchers(event, speaker_voucher_settings, profiles)
         assert result['sent'] == 2
+        assert result['created'] == 0
         codes = list(SpeakerVoucher.objects.filter(event=event).values_list('voucher__code', flat=True))
         assert len(codes) == len(set(codes))
 
@@ -576,7 +693,7 @@ def test_orga_bulk_send_aborts_when_batch_empty(
         speaker_voucher_settings.save(update_fields=['voucher_tag'])
     response = orga_client.post(event.orga_urls.speaker_vouchers_send, follow=True)
     assert response.status_code == 200
-    assert 'Not enough unused vouchers' in response.text
+    assert 'This batch has no voucher yet' in response.text
     with scope(event=event):
         assert SpeakerVoucher.objects.filter(event=event).count() == 0
 
@@ -746,13 +863,14 @@ def test_pending_send_counts_include_expired_replacements(
         )
         view = SpeakerVoucherSettingsView()
         view.request = type('R', (), {'event': event, 'user': orga_user})()
-        recipient_count, new_needed, remaining, remaining_after = view._pending_send_counts(
-            speaker_voucher_settings
+        recipient_count, new_needed, remaining, remaining_after, codes_to_create = (
+            view._pending_send_counts(speaker_voucher_settings)
         )
         assert recipient_count == 1
         assert new_needed == 1
         assert remaining == 2
         assert remaining_after == 1
+        assert codes_to_create == 0
 
 
 @pytest.mark.django_db

@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import TypedDict
 from urllib.parse import urlencode
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils.timezone import now
@@ -17,9 +18,11 @@ from eventyay.base.models.speaker_voucher import (
     SpeakerVoucherStatus,
     usable_batch_vouchers,
 )
+from eventyay.base.models.vouchers import generate_code
 from eventyay.celery_app import app
 from eventyay.common.exceptions import SendMailException
 from eventyay.core.tasks import EventTask
+from eventyay.helpers.models import modelcopy
 from eventyay.multidomain.urlreverse import build_absolute_uri
 
 
@@ -37,6 +40,7 @@ class SendResult(TypedDict):
     skipped_ineligible: int
     skipped_unusable: int
     aborted_insufficient: bool
+    created: int
     needed: int
     available: int
 
@@ -91,10 +95,7 @@ def profiles_needing_voucher(event: Event):
     """
     return (
         eligible_speaker_profiles(event)
-        .filter(
-            Q(voucher_assignment__isnull=True)
-            | Q(voucher_assignment__status=SpeakerVoucherStatus.NOT_SENT)
-        )
+        .filter(Q(voucher_assignment__isnull=True) | Q(voucher_assignment__status=SpeakerVoucherStatus.NOT_SENT))
         .exclude(user__email='')
         .filter(user__email__isnull=False)
         .select_related('voucher_assignment', 'voucher_assignment__voucher')
@@ -105,12 +106,10 @@ def speaker_summary_counts(event: Event, settings: SpeakerVoucherSettings) -> Sp
     with scope(event=event):
         eligible_ids = set(eligible_speaker_profiles(event).values_list('pk', flat=True))
         assigned = SpeakerVoucher.objects.filter(event=event, speaker_profile_id__in=eligible_ids)
-        sent = assigned.exclude(
-            status__in=(SpeakerVoucherStatus.NOT_SENT, SpeakerVoucherStatus.SENDING)
-        ).count()
-        claimed = assigned.filter(
-            Q(status=SpeakerVoucherStatus.CLAIMED) | Q(voucher__redeemed__gt=0)
-        ).distinct().count()
+        sent = assigned.exclude(status__in=(SpeakerVoucherStatus.NOT_SENT, SpeakerVoucherStatus.SENDING)).count()
+        claimed = (
+            assigned.filter(Q(status=SpeakerVoucherStatus.CLAIMED) | Q(voucher__redeemed__gt=0)).distinct().count()
+        )
         # Count speakers who still need a successful send (no assignment or not_sent).
         needing = profiles_needing_voucher(event).count()
     return {
@@ -121,6 +120,106 @@ def speaker_summary_counts(event: Event, settings: SpeakerVoucherSettings) -> Sp
         'remaining': settings.batch_remaining_count() if settings.voucher_tag else 0,
         'total': settings.batch_total_count() if settings.voucher_tag else 0,
     }
+
+
+def batch_template_voucher(event: Event, voucher_tag: str) -> Voucher | None:
+    """Return any voucher in the batch to copy settings from.
+
+    Used codes and expired codes still work as templates: only their settings matter.
+    """
+    if not voucher_tag:
+        return None
+    with scopes_disabled():
+        return Voucher.objects.filter(event=event, tag=voucher_tag).order_by('pk').first()
+
+
+def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
+    """Return ``voucher_tag`` when every code in the batch starts with it.
+
+    Matches the Tickets → Vouchers "Use tag as voucher code prefix" option.
+    """
+    if not voucher_tag:
+        return None
+    with scopes_disabled():
+        codes = list(Voucher.objects.filter(event=event, tag=voucher_tag).values_list('code', flat=True))
+    if not codes:
+        return None
+    tag_upper = voucher_tag.upper()
+    if all(code.upper().startswith(tag_upper) for code in codes):
+        return voucher_tag
+    return None
+
+
+def create_batch_vouchers_from_template(
+    event: Event,
+    template: Voucher,
+    count: int,
+    *,
+    requestor=None,
+) -> list[Voucher]:
+    """Create ``count`` unused vouchers that match ``template``.
+
+    Copies product/variation/quota limits, price effect, validity, usage and
+    quota flags, tag, and related settings (same idea as voucher bulk copy-from).
+    Must run inside ``transaction.atomic()``. Raises ``ValidationError`` when
+    ``block_quota`` is set and the quota cannot cover the new codes.
+    """
+    if count <= 0:
+        return []
+
+    with scopes_disabled():
+        limit_products = list(template.limit_products.all())
+        limit_variations = list(template.limit_variations.all())
+    quota_data = {
+        'block_quota': template.block_quota,
+        'valid_until': template.valid_until,
+        'subevent': template.subevent,
+        'allow_ignore_quota': template.allow_ignore_quota,
+    }
+    if Voucher.clean_quota_needs_checking(quota_data, None, product_changed=False, creating=True):
+        Voucher.clean_quota_check(
+            quota_data,
+            count,
+            None,
+            event,
+            template.quota,
+            template.product,
+            template.variation,
+            limit_products=limit_products,
+            limit_variations=limit_variations,
+        )
+
+    prefix = batch_code_prefix(event, template.tag)
+    created: list[Voucher] = []
+    for _ in range(count):
+        voucher = modelcopy(template)
+        voucher.pk = None
+        voucher.code = generate_code(prefix=prefix)
+        voucher.redeemed = 0
+        # Seats are unique; never attach the template seat to a new code.
+        voucher.seat = None
+        voucher.event = event
+        with scopes_disabled():
+            voucher.save()
+            if limit_products:
+                voucher.limit_products.set(limit_products)
+            if limit_variations:
+                voucher.limit_variations.set(limit_variations)
+        voucher.log_action(
+            'eventyay.voucher.added',
+            person=requestor,
+            data={
+                'code': voucher.code,
+                'bulk': True,
+                'source': 'speaker_voucher_auto_create',
+                'template_code': template.code,
+                'tag': voucher.tag,
+                'price_mode': voucher.price_mode,
+                'value': str(voucher.value) if voucher.value is not None else None,
+            },
+        )
+        created.append(voucher)
+    return created
 
 
 def _claim_next_voucher(settings: SpeakerVoucherSettings) -> Voucher | None:
@@ -138,9 +237,7 @@ def _claim_next_voucher(settings: SpeakerVoucherSettings) -> Voucher | None:
         )
 
 
-def _send_voucher_email(
-    event: Event, profile: SpeakerProfile, voucher: Voucher, requestor=None
-) -> QueuedMail | None:
+def _send_voucher_email(event: Event, profile: SpeakerProfile, voucher: Voucher, requestor=None) -> QueuedMail | None:
     user = profile.user
     if not user or not user.email:
         return None
@@ -240,8 +337,10 @@ def allocate_and_send_vouchers(
     - No email / not eligible → skip
 
     When ``allow_partial`` is False (default), all new vouchers are claimed in one
-    transaction before any email is sent. If the batch cannot cover every new
-    recipient, the transaction rolls back and nothing is sent.
+    transaction before any email is sent. If the batch has fewer unused codes than
+    needed, missing codes are created from an existing voucher in the batch. When
+    the batch is empty (no template) or quota cannot cover reserved codes, the
+    transaction rolls back and nothing is sent.
     """
     result: SendResult = {
         'sent': 0,
@@ -251,6 +350,7 @@ def allocate_and_send_vouchers(
         'skipped_ineligible': 0,
         'skipped_unusable': 0,
         'aborted_insufficient': False,
+        'created': 0,
         'needed': 0,
         'available': 0,
     }
@@ -262,9 +362,7 @@ def allocate_and_send_vouchers(
     profile_ids = [p.pk for p in profiles]
     with scope(event=event):
         _recover_stale_sending_assignments(event)
-        eligible_ids = set(
-            eligible_speaker_profiles(event).filter(pk__in=profile_ids).values_list('pk', flat=True)
-        )
+        eligible_ids = set(eligible_speaker_profiles(event).filter(pk__in=profile_ids).values_list('pk', flat=True))
         existing_map: dict[int, SpeakerVoucher] = {
             sv.speaker_profile_id: sv
             for sv in SpeakerVoucher.objects.filter(speaker_profile_id__in=profile_ids).select_related(
@@ -305,8 +403,11 @@ def allocate_and_send_vouchers(
 
     result['needed'] = len(new_recipients) + len(needs_replacement)
     result['available'] = settings.batch_remaining_count()
+    missing = max(result['needed'] - result['available'], 0)
+    template = batch_template_voucher(event, settings.voucher_tag) if missing else None
 
-    if not allow_partial and result['needed'] > result['available']:
+    if not allow_partial and missing and template is None:
+        # No voucher in the batch to copy settings from.
         result['aborted_insufficient'] = True
         return result
 
@@ -314,11 +415,30 @@ def allocate_and_send_vouchers(
     if new_recipients or needs_replacement:
         try:
             with scope(event=event), transaction.atomic():
+                if missing and template is not None:
+                    # Create the shortfall before claiming so the same transaction
+                    # either allocates every needed code or rolls back entirely.
+                    try:
+                        created = create_batch_vouchers_from_template(event, template, missing, requestor=requestor)
+                    except ValidationError as exc:
+                        logger.warning(
+                            'Could not auto-create speaker vouchers for event %s (needed %s, available %s): %s',
+                            event.slug,
+                            result['needed'],
+                            result['available'],
+                            exc,
+                        )
+                        if not allow_partial:
+                            raise _InsufficientVouchers() from None
+                    else:
+                        result['created'] = len(created)
+                        result['available'] = settings.batch_remaining_count()
+                elif missing and not allow_partial:
+                    raise _InsufficientVouchers()
+
                 for profile in new_recipients:
                     if SpeakerVoucher.objects.filter(speaker_profile=profile).exists():
-                        existing = SpeakerVoucher.objects.select_related('voucher').get(
-                            speaker_profile=profile
-                        )
+                        existing = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
                         if existing.status == SpeakerVoucherStatus.CLAIMED or existing.voucher.redeemed > 0:
                             continue
                         if existing.status == SpeakerVoucherStatus.SENDING:
@@ -347,14 +467,11 @@ def allocate_and_send_vouchers(
                     except IntegrityError:
                         # Concurrent request won the race for this speaker or voucher.
                         existing = (
-                            SpeakerVoucher.objects.filter(speaker_profile=profile)
-                            .select_related('voucher')
-                            .first()
+                            SpeakerVoucher.objects.filter(speaker_profile=profile).select_related('voucher').first()
                         )
-                        if (
-                            existing
-                            and existing.status
-                            not in (SpeakerVoucherStatus.CLAIMED, SpeakerVoucherStatus.SENDING)
+                        if existing and existing.status not in (
+                            SpeakerVoucherStatus.CLAIMED,
+                            SpeakerVoucherStatus.SENDING,
                         ):
                             if assignment_needs_replacement(existing):
                                 needs_replacement.append((profile, existing))
@@ -377,6 +494,8 @@ def allocate_and_send_vouchers(
                     newly_allocated.append((profile, assignment))
         except _InsufficientVouchers:
             result['aborted_insufficient'] = True
+            # Creation ran in the same transaction; a rollback means nothing was kept.
+            result['created'] = 0
             result['available'] = settings.batch_remaining_count()
             return result
 
@@ -386,9 +505,7 @@ def allocate_and_send_vouchers(
             continue
         locked, was_already_sent = claimed
         previous_sent_at = locked.sent_at
-        restore_status = (
-            SpeakerVoucherStatus.SENT if was_already_sent else SpeakerVoucherStatus.NOT_SENT
-        )
+        restore_status = SpeakerVoucherStatus.SENT if was_already_sent else SpeakerVoucherStatus.NOT_SENT
         mail = _send_voucher_email(event, profile, locked.voucher, requestor=requestor)
         if mail is None:
             _release_send_claim(
@@ -400,11 +517,7 @@ def allocate_and_send_vouchers(
         locked.status = SpeakerVoucherStatus.SENT
         locked.sent_at = now()
         locked.save(update_fields=['status', 'sent_at'])
-        action = (
-            'eventyay.speaker.voucher.resent'
-            if was_already_sent
-            else 'eventyay.speaker.voucher.sent'
-        )
+        action = 'eventyay.speaker.voucher.resent' if was_already_sent else 'eventyay.speaker.voucher.sent'
         locked.log_action(
             action,
             person=requestor,
@@ -452,11 +565,7 @@ def cancel_speaker_voucher(speaker_voucher: SpeakerVoucher, *, requestor=None) -
             voucher.valid_until = now() - timedelta(seconds=1)
             with scopes_disabled():
                 voucher.save(update_fields=['valid_until'])
-            speaker_user = (
-                speaker_voucher.speaker_profile.user
-                if speaker_voucher.speaker_profile
-                else None
-            )
+            speaker_user = speaker_voucher.speaker_profile.user if speaker_voucher.speaker_profile else None
             speaker_voucher.log_action(
                 'eventyay.speaker.voucher.cancelled',
                 person=requestor,
@@ -497,9 +606,7 @@ def speaker_voucher_row_state(profile: SpeakerProfile) -> str:
         assignment = None
     confirmed_count = getattr(profile, 'confirmed_submission_count', None)
     if confirmed_count is None:
-        confirmed_count = profile.user.submissions.filter(
-            event=profile.event, state=SubmissionStates.CONFIRMED
-        ).count()
+        confirmed_count = profile.user.submissions.filter(event=profile.event, state=SubmissionStates.CONFIRMED).count()
 
     if assignment is not None:
         voucher = assignment.voucher
@@ -547,9 +654,7 @@ def send_speaker_vouchers_task(event, settings_pk, profile_pks, user_pk=None):
             )
             return
 
-        profiles = list(
-            SpeakerProfile.objects.filter(pk__in=profile_pks).select_related('user')
-        )
+        profiles = list(SpeakerProfile.objects.filter(pk__in=profile_pks).select_related('user'))
         if not profiles:
             logger.info('send_speaker_vouchers_task: no profiles to process, skipping.')
             return
@@ -561,27 +666,24 @@ def send_speaker_vouchers_task(event, settings_pk, profile_pks, user_pk=None):
             except User.DoesNotExist:
                 requestor = None
 
-        result = allocate_and_send_vouchers(
-            event, settings_obj, profiles, requestor=requestor
-        )
+        result = allocate_and_send_vouchers(event, settings_obj, profiles, requestor=requestor)
 
     if result['aborted_insufficient']:
         logger.warning(
-            'send_speaker_vouchers_task: insufficient vouchers for event %s — '
-            'needed %s, available %s.',
+            'send_speaker_vouchers_task: insufficient vouchers for event %s — needed %s, available %s.',
             event.slug,
             result['needed'],
             result['available'],
         )
     else:
         logger.info(
-            'send_speaker_vouchers_task: event %s — sent=%s resent=%s skipped_claimed=%s '
-            'skipped_no_email=%s skipped_ineligible=%s.',
+            'send_speaker_vouchers_task: event %s — sent=%s resent=%s created=%s '
+            'skipped_claimed=%s skipped_no_email=%s skipped_ineligible=%s.',
             event.slug,
             result['sent'],
             result['resent'],
+            result['created'],
             result['skipped_claimed'],
             result['skipped_no_email'],
             result['skipped_ineligible'],
         )
-
