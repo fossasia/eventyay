@@ -2982,7 +2982,9 @@ class ExportMixin:
             default_tab = 'import'
 
         active_tab = self.request.GET.get('tab', default_tab)
-        if active_tab == 'export' and not can_view_orders:
+        if active_tab not in ('export', 'import'):
+            active_tab = default_tab
+        elif active_tab == 'export' and not can_view_orders:
             active_tab = default_tab
         elif active_tab == 'import' and not can_change_orders:
             active_tab = default_tab

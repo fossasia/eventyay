@@ -3045,8 +3045,8 @@ def test_giftcard_partial(event):
 
 @pytest.mark.django_db
 def test_giftcard_payment_fee(event):
-    event.settings.set('payment_banktransfer__fee_percent', Decimal('10.00'))
-    event.settings.set('payment_banktransfer__fee_reverse_calc', False)
+    event.settings.set('payment_manual__fee_percent', Decimal('10.00'))
+    event.settings.set('payment_manual__fee_reverse_calc', False)
     ticket = Item.objects.create(
         event=event,
         name='Early-bird ticket',
