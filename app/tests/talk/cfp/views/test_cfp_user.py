@@ -1008,7 +1008,7 @@ def test_submission_withdraw_if_confirmed(speaker_client, submission):
     assert response.status_code == 200
     with scope(event=submission.event):
         submission.refresh_from_db()
-        assert submission.state != SubmissionStates.WITHDRAWN
+        assert submission.state == SubmissionStates.WITHDRAWN
 
 
 @pytest.mark.django_db
