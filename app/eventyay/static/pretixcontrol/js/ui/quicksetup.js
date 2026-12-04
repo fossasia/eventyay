@@ -51,7 +51,6 @@ $(function () {
         // Step 5: Payment
         var paid_tickets = parseInt($("#review-paid-tickets").text(), 10) || 0;
         var selected_methods_count = 0;
-        if ($("#id_payment_banktransfer__enabled").is(":checked")) selected_methods_count++;
         if ($("#id_payment_manualpayment__enabled").is(":checked")) selected_methods_count++;
         if ($("#id_payment_stripe__enabled").is(":checked")) selected_methods_count++;
         if ($("#id_payment_paypal__enabled").is(":checked")) selected_methods_count++;
@@ -171,9 +170,6 @@ $(function () {
 
         // Payment methods
         var selected_methods = [];
-        if ($("#id_payment_banktransfer__enabled").is(":checked")) {
-            selected_methods.push(gettext("Bank transfer"));
-        }
         if ($("#id_payment_manualpayment__enabled").is(":checked")) {
             selected_methods.push(gettext("Manual payment"));
         }
@@ -319,18 +315,6 @@ $(function () {
             $tile.addClass("selected");
         } else {
             $tile.removeClass("selected");
-        }
-
-        // Toggle bank transfer details if applicable
-        if ($(this).attr("id") === "id_payment_banktransfer__enabled") {
-            var $box = $("#banktransfer-details-box");
-            if ($(this).is(":checked")) {
-                $box.removeClass("is-hidden").slideDown();
-            } else {
-                $box.slideUp(function () {
-                    $(this).addClass("is-hidden");
-                });
-            }
         }
 
         update_review_summary();
