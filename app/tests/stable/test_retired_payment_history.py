@@ -9,7 +9,7 @@ from django_scopes import scope
 
 from eventyay.base.models import Order, OrderPayment, OrderRefund
 from eventyay.config.settings import DEFAULT_EXCLUDED_PLUGINS, BaseSettings
-from eventyay.config.urls import plugin_webhook_compat_paths
+from eventyay.config.urls import paypal_webhook_compat_paths
 
 
 @pytest.mark.django_db
@@ -77,10 +77,12 @@ def test_retired_plugins_excluded_by_default_but_opt_in_allowed(monkeypatch):
     assert BaseSettings().plugins_exclude == ()
 
 
-def test_paypal_webhook_compat_paths_available_when_plugin_installed():
+def test_paypal_webhook_aliases_follow_plugin_exclusion():
     fake_views = SimpleNamespace(webhook=lambda request: None)
-    with patch('eventyay.config.urls.importlib.import_module', return_value=fake_views):
-        paths = plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+    with patch('eventyay.config.urls.importlib.import_module', return_value=fake_views) as import_module:
+        assert paypal_webhook_compat_paths(DEFAULT_EXCLUDED_PLUGINS) == []
+        import_module.assert_not_called()
+        paths = paypal_webhook_compat_paths(())
     assert [p.name for p in paths] == [
         'paypal-payment-webhook-compat',
         'paypal-payment-webhook-tickets-compat',
