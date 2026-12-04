@@ -9,7 +9,8 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
-			organiser-module-nav
+			.actions
+				organiser-module-nav
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
 				i.fa.fa-exclamation-triangle

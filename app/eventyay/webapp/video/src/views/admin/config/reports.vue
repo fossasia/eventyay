@@ -2,7 +2,8 @@
 .c-reports
 	.ui-page-header
 		h1 {{ $t('Online event reports') }}
-		organiser-module-nav
+		.actions
+			organiser-module-nav
 	scrollbars(y).ui-form-body
 		.report-section
 			.section-header-with-controls

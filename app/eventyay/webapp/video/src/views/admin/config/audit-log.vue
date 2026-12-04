@@ -30,6 +30,7 @@
 						:title="$t('Filter only records on current page')",
 						@click="setSearchScope('page')"
 					) {{ $t('Current page') }}
+			organiser-module-nav
 	.auditlog-list
 		.header
 			button.timestamp.sortable(

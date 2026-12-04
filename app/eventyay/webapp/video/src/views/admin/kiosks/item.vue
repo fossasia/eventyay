@@ -7,6 +7,7 @@
 			organiser-module-nav
 			.actions
 				bunt-button.btn-delete-kiosk(@click="showDeletePrompt = true") delete
+				organiser-module-nav
 		.scroll-wrapper(v-scrollbar.y="")
 			.ui-form-body
 				copyable-text(

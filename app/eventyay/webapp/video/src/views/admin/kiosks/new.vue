@@ -2,7 +2,8 @@
 .c-admin-kiosk-new
 	.ui-page-header
 		h1 {{ $t('New kiosk') }}
-		organiser-module-nav
+		.actions
+			organiser-module-nav
 	.scroll-wrapper(v-scrollbar.y="")
 		.ui-form-body
 			bunt-input(name="name", v-model="profile.display_name", :label="$t('Name')", :validation="v$.profile.display_name")

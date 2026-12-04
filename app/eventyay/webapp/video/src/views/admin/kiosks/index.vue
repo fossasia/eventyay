@@ -6,6 +6,7 @@
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
+			organiser-module-nav
 	.kiosks-list
 		.header
 			.name {{ $t('Name') }}

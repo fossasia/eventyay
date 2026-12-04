@@ -3,7 +3,8 @@
 	.ui-page-header
 		h1 {{ $t('New room') }}
 			template(v-if="chosenProvider")  : {{ $t(chosenProvider.label) }}
-		organiser-module-nav
+		.actions
+			organiser-module-nav
 	.provider-disabled-warning(v-if="type && !chosenProvider")
 		i.mdi.mdi-alert-circle-outline
 		h2 {{ $t('Room Type Disabled') }}

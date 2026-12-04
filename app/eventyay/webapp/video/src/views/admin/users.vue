@@ -5,6 +5,7 @@
 		organiser-module-nav
 		.actions
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
+			organiser-module-nav
 	.users-list
 		.header
 			.avatar

@@ -2,7 +2,8 @@
 .c-admin-chat-new
 	.ui-page-header
 		h1 {{ $t('New channel') }}
-		organiser-module-nav
+		.actions
+			organiser-module-nav
 	.error(v-if="connected && !canCreate")
 		span {{ $t('You do not have permission to create chat channels.') }}
 	edit-form(v-else-if="config", :config="config", :creating="true")

@@ -5,15 +5,18 @@
 			h1 {{ $t('User') }} {{ (user.profile && user.profile.display_name) || user.id }}
 			organiser-module-nav
 			.actions(v-if="user.id !== ownUser.id")
-				bunt-button.btn-dm(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="openDM") {{ $t('message') }}
-				bunt-button.btn-call(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="startCall") {{ $t('call') }}
-				bunt-button.btn-delete(v-if="hasPermission('world:users.manage') && !user.deleted", @click="userAction = 'delete'") {{ $t('delete') }}
-				bunt-button.btn-ban(v-if="hasPermission('world:users.manage') && !user.deleted && user.moderation_state !== 'banned'", @click="userAction = 'ban'") {{ $t('ban') }}
-				bunt-button.btn-silence(v-if="hasPermission('world:users.manage') && !user.deleted && !user.moderation_state", @click="userAction = 'silence'") {{ $t('silence') }}
+				bunt-button.btn-dm(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="openDM") {{ $t('Message') }}
+				bunt-button.btn-call(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="startCall") {{ $t('Call') }}
+				bunt-button.btn-delete(v-if="hasPermission('world:users.manage') && !user.deleted", @click="userAction = 'delete'") {{ $t('Delete') }}
+				bunt-button.btn-ban(v-if="hasPermission('world:users.manage') && !user.deleted && user.moderation_state !== 'banned'", @click="userAction = 'ban'") {{ $t('Ban') }}
+				bunt-button.btn-silence(v-if="hasPermission('world:users.manage') && !user.deleted && !user.moderation_state", @click="userAction = 'silence'") {{ $t('Silence') }}
 				bunt-button.btn-reactivate(v-if="hasPermission('world:users.manage') && user.moderation_state", @click="userAction = 'reactivate'")
-					| {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
-				bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
-				bunt-button#btn-edit(v-if="!user.deleted", @click="edit=true") {{ $t('edit') }}
+					| {{ user.moderation_state === 'banned' ? $t('Unban') : $t('Unsilence') }}
+				bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('Save') }}
+				bunt-button#btn-edit(v-if="!user.deleted", @click="edit=true") {{ $t('Edit') }}
+				organiser-module-nav
+			.actions(v-else)
+				organiser-module-nav
 		scrollbars.user-info(y)
 			.avatar-wrapper
 				avatar(:user="user", :size="128")
@@ -160,8 +163,11 @@ export default {
 		display: flex
 		flex-direction: column
 		padding: 18px 44px
+		max-width: 720px
+		box-sizing: border-box
 		+below('m')
 			padding: 15px
+			max-width: 100%
 		.avatar-wrapper
 			display: flex
 			align-items: center

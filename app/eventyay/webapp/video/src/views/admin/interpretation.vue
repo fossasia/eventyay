@@ -2,7 +2,8 @@
 .c-admin-interpretation
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
-		organiser-module-nav
+		.actions
+			organiser-module-nav
 	bunt-progress-circular(size="huge", v-if="!isReady")
 	.unauthorized-notice(v-else-if="!hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}

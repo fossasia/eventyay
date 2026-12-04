@@ -1,38 +1,23 @@
 <template lang="pug">
-.navigation-button.c-organiser-module-nav(v-if="hasModuleNav")
-	a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="showHome && homeUrl")
+.navigation-button(v-if="hasModuleNav")
+	a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
 		i.fa.fa-home
-		span {{ $t('Home') }}
-	a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="showTickets && ticketUrl")
+		| {{ $t('Home') }}
+	a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
 		i.fa.fa-ticket
-		span {{ $t('Tickets') }}
-	a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="showTalks && talkUrl")
+		| {{ $t('Tickets') }}
+	a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
 		i.fa.fa-group
-		span {{ $t('Talks') }}
-	a.header-nav.btn.btn-outline-success.active(:href="videoUrl", v-if="showVideos && videoUrl")
+		| {{ $t('Talks') }}
+	a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
 		i.fa.fa-video-camera
-		span {{ $t('Videos') }}
+		| {{ $t('Videos') }}
 </template>
 
 <script>
 export default {
 	name: 'OrganiserModuleNav',
 	computed: {
-		moduleNav() {
-			return window.eventyay?.moduleNav || {}
-		},
-		showHome() {
-			return Boolean(this.moduleNav.home)
-		},
-		showTickets() {
-			return Boolean(this.moduleNav.tickets)
-		},
-		showTalks() {
-			return Boolean(this.moduleNav.talks)
-		},
-		showVideos() {
-			return Boolean(this.moduleNav.videos)
-		},
 		homeUrl() {
 			return window.eventyay?.homeUrl || ''
 		},
@@ -43,103 +28,56 @@ export default {
 			return window.eventyay?.talkUrl || ''
 		},
 		videoUrl() {
-			return window.eventyay?.videoUrl || ''
+			return window.eventyay?.videoUrl || '/video/event/'
 		},
 		hasModuleNav() {
-			return (
-				(this.showHome && this.homeUrl)
-				|| (this.showTickets && this.ticketUrl)
-				|| (this.showTalks && this.talkUrl)
-				|| (this.showVideos && this.videoUrl)
-			)
+			return Boolean(this.homeUrl || this.ticketUrl || this.talkUrl)
 		}
 	}
 }
 </script>
 
 <style lang="stylus">
-.v-app .navigation-button.c-organiser-module-nav,
-.navigation-button.c-organiser-module-nav
+.navigation-button
 	display: inline-flex
-	flex-direction: row
-	flex-wrap: nowrap
-	align-items: stretch
-	justify-content: flex-end
+	flex-wrap: wrap
+	align-items: center
 	gap: 8px
 	margin-left: auto
-	flex: none
-	min-width: auto
-	width: auto
-	max-width: none
-	box-sizing: border-box
-	+below('s')
-		display: grid
-		grid-template-columns: repeat(2, minmax(0, 1fr))
-		grid-auto-flow: row
-		gap: 8px
-		width: 100%
-		max-width: 100%
-		min-width: 0
-		margin-left: 0
-		margin-bottom: 10px
 
 	a.header-nav.btn
 		display: inline-flex
-		flex-direction: row
 		align-items: center
-		justify-content: center
 		gap: 6px
-		flex: 0 0 auto
-		border: 1px solid var(--color-primary-hover, #1a69a4)
+		border: 1px solid var(--color-primary, #2185d0)
 		background-color: #ffffff
-		background-image: none
 		color: var(--color-primary, #2185d0)
-		font-size: 16px
+		font-size: 14px
 		font-weight: normal
-		border-radius: 0
-		padding: 7px 12px
+		border-radius: 4px
+		padding: 6px 10px
 		box-shadow: none
 		text-decoration: none
-		line-height: 20px
-		box-sizing: border-box
-		min-width: auto
-		outline: none
-		transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
+		line-height: 1.42857143
+		transition: all 0.15s ease
 		white-space: nowrap
-		+below('s')
-			width: 100%
-			flex: none
-			min-width: 0
-			max-width: none
-			padding: 10px 8px
-			font-size: 14px
-			line-height: 18px
-			gap: 5px
 
 		i, .fa
 			font-size: 14px
-			color: inherit
-			flex: none
-			+below('s')
-				font-size: 14px
 
-		span
-			flex: none
-			overflow: visible
-			text-overflow: clip
-			+below('s')
-				min-width: 0
-				overflow: hidden
-				text-overflow: ellipsis
-
-		&:hover, &:focus, &:focus-visible, &:active, &.active
+		&:hover, &:focus
 			background-color: var(--color-primary, #2185d0)
-			background-image: none
 			border-color: var(--color-primary-hover, #1a69a4)
 			color: #ffffff
-			box-shadow: none
 			text-decoration: none
-			outline: none
+
+			i, .fa
+				color: #ffffff
+
+		&.active
+			background-color: var(--color-primary, #2185d0)
+			border-color: var(--color-primary-hover, #1a69a4)
+			color: #ffffff
 
 			i, .fa
 				color: #ffffff
