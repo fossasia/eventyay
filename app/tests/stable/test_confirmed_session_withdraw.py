@@ -132,7 +132,7 @@ def test_single_speaker_withdraw_confirmed_session_published_schedule_and_past_d
     client.force_login(user)
     response = client.post(
         submission.urls.withdraw,
-        data={'reason': 'Travel issue with [Fake link](https://evil.example)'},
+        data={'reason': 'Travel issue with [Fake link](https://evil.example) and <img src="https://evil.example/x.png">'},
     )
     assert response.status_code == 302
     assert response.url == event.urls.user_submissions
@@ -151,6 +151,7 @@ def test_single_speaker_withdraw_confirmed_session_published_schedule_and_past_d
     assert 'Test Room' in orga_mail.body
     assert r'Travel issue with \[Fake link\]\(https://evil.example\)' in orga_mail.body
     assert '>Fake link</a>' not in orga_mail.alternatives[0][0]
+    assert '<img ' not in orga_mail.alternatives[0][0]
     assert submission.orga_urls.base.full() in orga_mail.body
     assert (
         'This session is in the published schedule. '

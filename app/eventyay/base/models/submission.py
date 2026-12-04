@@ -1216,7 +1216,7 @@ class Submission(GenerateCode, PretalxModel):
                 )
 
                 clear_featured_speakers_without_active_submissions(locked.event, [speaker])
-                clear_schedule_caches(locked.event, speaker=speaker)
+                clear_schedule_caches(locked.event, submission=locked, speaker=speaker)
                 locked.log_action(
                     'eventyay.submission.speakers.remove',
                     person=user or speaker,

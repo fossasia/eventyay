@@ -1,3 +1,4 @@
+import html
 import logging
 import re
 import textwrap
@@ -11,7 +12,7 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
-from django.template.defaultfilters import date as _date
+from django.template.defaultfilters import date as format_date
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.timezone import override as tzoverride
@@ -27,6 +28,7 @@ from django.views.generic import (
 )
 from django_context_decorator import context
 from django_scopes import scope
+from kombu.exceptions import KombuError
 
 from eventyay.base.models import (
     QueuedMail,
@@ -192,12 +194,12 @@ class SubmissionsListView(LoggedInEventPageMixin, ListView):
 def format_slot_for_mail(slot, event) -> str:
     """Format a scheduled TalkSlot as localized date/time and room for email text."""
     with override(event.locale), tzoverride(event.tz):
-        start_str = _date(slot.local_start, 'SHORT_DATETIME_FORMAT')
+        start_str = format_date(slot.local_start, 'SHORT_DATETIME_FORMAT')
         if slot.local_end:
             if slot.local_start.date() == slot.local_end.date():
-                end_str = _date(slot.local_end, 'TIME_FORMAT')
+                end_str = format_date(slot.local_end, 'TIME_FORMAT')
             else:
-                end_str = _date(slot.local_end, 'SHORT_DATETIME_FORMAT')
+                end_str = format_date(slot.local_end, 'SHORT_DATETIME_FORMAT')
             time_str = f'{start_str} – {end_str}'
         else:
             time_str = start_str
@@ -207,8 +209,9 @@ def format_slot_for_mail(slot, event) -> str:
 
 
 def escape_markdown_text(text: str) -> str:
-    """Escape Markdown syntax so user-entered text renders literally in HTML emails."""
-    escaped = re.sub(r'([\\`*_[\]()#>~|])', r'\\\1', text)
+    """Escape HTML and Markdown syntax so user-entered text renders literally in HTML emails."""
+    escaped = html.escape(text, quote=False)
+    escaped = re.sub(r'([\\`*_[\]()#>~|])', r'\\\1', escaped)
     escaped = re.sub(r'^(\s*[-+*])\s', r'\\\1 ', escaped, flags=re.MULTILINE)
     return re.sub(r'^(\s*\d+)\.\s', r'\1\\. ', escaped, flags=re.MULTILINE)
 
@@ -436,7 +439,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             for mail in mails_to_send:
                 try:
                     mail.send(requestor=request.user, orga=False)
-                except SendMailException:
+                except (SendMailException, KombuError, OSError):
                     logger.exception(
                         'Failed to send confirmed-session withdrawal mail %s for submission %s',
                         mail.pk,
@@ -899,6 +902,13 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
 
         with scope(event=self.request.event), transaction.atomic():
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
+            self.request.user.permission_cache.pop(('base.add_speaker_submission', locked_submission), None)
+            if (
+                locked_submission.state in SubmissionStates.terminal_states
+                or not self.request.user.has_perm('base.add_speaker_submission', locked_submission)
+            ):
+                messages.error(self.request, _('You cannot accept this invitation.'))
+                return redirect(self.request.event.urls.user)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and (
                 not locked_submission.invitation_token
