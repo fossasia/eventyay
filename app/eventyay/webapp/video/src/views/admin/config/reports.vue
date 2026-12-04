@@ -1,7 +1,7 @@
 <template lang="pug">
 .c-reports
 	.ui-page-header
-		h1 {{ $t('Online event reports') }}
+		h1 {{ $t('Reports') }}
 		.actions
 			organiser-module-nav
 	scrollbars(y).ui-form-body
@@ -730,17 +730,29 @@ export default {
 	flex: auto
 	display: flex
 	flex-direction: column
+	background-color: $clr-white
+
+	.ui-page-header
+		background-color: $clr-white
+		padding: 16px 44px 0 44px
+		margin-bottom: 8px
 
 	.ui-form-body
-		padding: 20px
+		padding: 8px 44px 24px 44px
 		max-width: 100%
 
 	.report-section
-		margin-bottom: 32px
-		padding: 16px 20px 24px 20px
-		background: $clr-white
-		border-radius: 4px
-		box-shadow: 0 1px 3px rgba(0,0,0,0.08)
+		margin-bottom: 24px
+		padding: 0
+		background: transparent
+		border-radius: 0
+		box-shadow: none
+		border-bottom: 1px solid #e7e7e7
+		padding-bottom: 20px
+		&:last-child
+			border-bottom: none
+			margin-bottom: 0
+			padding-bottom: 0
 
 		h3
 			margin: 0 0 6px 0

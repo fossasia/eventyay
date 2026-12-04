@@ -72,8 +72,9 @@ prompt.c-room-edit-prompt(:scrollable="false", @close="$emit('close')")
 								bunt-button.btn-cancel(@click="cancelDelete") {{ $t('Cancel') }}
 								bunt-button.btn-delete-room(icon="delete", :disabled="deletingRoomName !== localizedRoomName", @click="deleteRoom", :loading="deleting", :error-message="deleteError") {{ mode === 'chat' ? $t('Delete this channel') : $t('Delete this room') }}
 			.edit-actions
+				.errors(v-if="saveError") {{ saveError }}
 				bunt-button.btn-cancel(@click="$emit('close')") {{ $t('Cancel') }}
-				bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
+				bunt-button.btn-save(@click="save", :loading="saving", :success-after-loading="false") {{ $t('Save') }}
 </template>
 <script>
 import { markRaw } from 'vue'
@@ -487,11 +488,30 @@ export default {
 	.edit-actions
 		display: flex
 		justify-content: flex-end
+		align-items: center
 		gap: 8px
 		padding: 12px 16px
 		border-top: border-separator()
+		.errors
+			margin-right: auto
+			color: $clr-danger
+			font-weight: 600
+			font-size: 13px
 		.btn-cancel
 			themed-button-secondary()
 		.btn-save
 			themed-button-primary()
+			border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+			border-radius: 4px !important
+			box-shadow: none !important
+			.bunt-icon.error, .bunt-icon.success
+				display: none !important
+			&.loading .bunt-button-content
+				visibility: hidden !important
+			&.error, &.success
+				color: var(--clr-input-primary-fg) !important
+				background-color: var(--clr-input-primary-bg) !important
+				border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+				.bunt-button-content
+					visibility: visible !important
 </style>

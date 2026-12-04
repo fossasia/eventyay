@@ -157,12 +157,6 @@ export default {
 				themed-button-primary()
 			.c-video-provider-dropdown
 				margin-right: 0
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.rooms-list
 		flex-table()
 		.room
