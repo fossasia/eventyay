@@ -28,7 +28,7 @@ export default {
 	},
 	getters: {
 		showNotificationPermissionPrompt(state) {
-			return notificationsSupported && !state.permissionPromptDismissed && state.permission === 'default'
+			return notificationsSupported && state.settings.notify && !state.permissionPromptDismissed && state.permission === 'default'
 		},
 		shouldNotify(state) {
 			return state.permission === 'granted' && !!state.settings.notify
@@ -103,7 +103,9 @@ export default {
 			state.settings = Object.assign({}, state.settings, settings)
 			localStorage.notificationSettings = JSON.stringify(state.settings)
 		},
-		async createDesktopNotification({state, getters}, {title, body, tag, user, icon, onClose, onClick}) {
+		async createDesktopNotification({state, getters, dispatch}, {title, body, tag, user, icon, onClose, onClick}) {
+			// Background tabs skip polling, so refresh the common account preferences before notifying.
+			await dispatch('pollExternals')
 			if (!getters.shouldNotify || document.hasFocus()) return // don't show desktop notification when we have focus
 			if (user) {
 				if (user.profile?.avatar?.url) {

@@ -175,6 +175,11 @@ urlpatterns = [
     path('account/email', EmailAddressManagementView.as_view(), name='account.email'),
     path('account/notifications', account.NotificationSettingsView.as_view(), name='account.notifications'),
     path(
+        'account/desktop-notifications',
+        account.DesktopNotificationSettingsView.as_view(),
+        name='account.desktop-notifications',
+    ),
+    path(
         'account/notification/off/<int:id>/<str:token>',
         account.NotificationFlipOffView.as_view(),
         name='account.notification.flip-off',

@@ -1,0 +1,55 @@
+{% extends 'eventyay_common/base.html' %}
+{% load i18n %}
+{% load static %}
+{% block title %}{{ _('Notifications') }}{% endblock %}
+
+{% block custom_header %}
+  <script type='module' src="{% static 'eventyay-common/js/desktop-notifications.js' %}"></script>
+{% endblock %}
+
+{% block nav_top_header %}
+  <a href="{% url 'eventyay_common:account' %}" class='dropdown-toggle'>
+    <span class='fa-stack fa-lg'>
+      <i class='fa fa-circle fa-stack-2x'></i>
+      <i class='fa fa-user fa-stack-1x fa-inverse'></i>
+    </span>
+    <div class='context-indicator'>
+      <span class='context-name'>{{ _('Account') }}</span>
+    </div>
+  </a>
+{% endblock %}
+
+{% block content %}
+  <h1>{{ _('Notifications') }}</h1>
+  <noscript><p class='alert alert-warning'>{{ _('Please enable JavaScript to manage desktop notifications.') }}</p></noscript>
+  <form id='desktop-notifications-form' method='post'>
+    {% csrf_token %}
+    <fieldset>
+      <legend>{{ _('Desktop notifications') }}</legend>
+      <p>{{ _('Get desktop notifications for direct messages, contact requests and more while an event is running in the background.') }}</p>
+      <p class='help-block'>{{ _('These settings apply across all events in this browser. Browser permission is required to show desktop notifications.') }}</p>
+      <p id='notifications-unsupported' class='alert alert-warning' hidden>{{ _('Desktop notifications are not supported in this browser.') }}</p>
+      <p id='notifications-denied' class='alert alert-warning' hidden>{{ _('Desktop notifications are blocked for this site. Please change the setting in your browser.') }}</p>
+      <p id='notifications-permission-prompt' hidden>
+        <button id='notifications-permission' type='button' class='btn btn-default'>{{ _('Enable desktop notifications') }}</button>
+      </p>
+      <div class='checkbox'>
+        <label for='notifications-notify'>
+          <input id='notifications-notify' type='checkbox' disabled>
+          {{ _('Enable desktop notifications') }}
+        </label>
+      </div>
+      <div class='checkbox'>
+        <label for='notifications-sounds'>
+          <input id='notifications-sounds' type='checkbox' disabled>
+          {{ _('Play a sound for notifications') }}
+        </label>
+      </div>
+    </fieldset>
+    <p id='notifications-saved' class='alert alert-success' role='status' hidden>{{ _('Your notification settings have been saved.') }}</p>
+    <p id='notifications-error' class='alert alert-danger' role='alert' hidden>{{ _('Your notification settings could not be saved. Please check your browser settings and try again.') }}</p>
+    <div class='form-group submit-group'>
+      <button id='notifications-save' type='submit' class='btn btn-primary btn-save' disabled>{{ _('Save') }}</button>
+    </div>
+  </form>
+{% endblock %}
