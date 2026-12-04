@@ -135,6 +135,22 @@ def test_limit_reached_blocks_start(client, event, speaker):
 
 
 @pytest.mark.django_db
+def test_message_when_limit_is_lowered_below_existing_proposals(client, event, speaker):
+    for i in range(5):
+        create_proposal(event, speaker, title=f'Talk {i}')
+    set_limit(event, 3)
+
+    client.force_login(speaker)
+    content = start_wizard(client, event).content.decode()
+
+    assert (
+        'You have already submitted 5 proposals. The maximum for this event is 3. '
+        'To submit a new one, withdraw proposals until you have fewer than 3.'
+    ) in content
+    assert 'withdraw one of your existing proposals' not in content
+
+
+@pytest.mark.django_db
 def test_limit_checked_again_at_final_submit(client, event, speaker):
     set_limit(event, 1)
     client.force_login(speaker)

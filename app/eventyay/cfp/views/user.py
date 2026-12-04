@@ -465,7 +465,7 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
                 if self.request.event.cfp.proposal_limit_reached(self.request.user):
                     messages.error(
                         self.request,
-                        proposal_limit_message(self.request.event.cfp.max_proposals_per_speaker),
+                        proposal_limit_message(self.request.event.cfp, self.request.user),
                     )
                     return redirect(self.object.urls.user_base)
                 form.instance.make_submitted(person=self.request.user)

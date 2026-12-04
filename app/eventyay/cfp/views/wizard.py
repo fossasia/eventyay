@@ -18,7 +18,18 @@ from eventyay.common.text.phrases import phrases
 logger = logging.getLogger(__name__)
 
 
-def proposal_limit_message(limit):
+def proposal_limit_message(cfp, user):
+    limit = cfp.max_proposals_per_speaker
+    count = cfp.count_own_proposals(user)
+    if count > limit:
+        # The organizer lowered the limit after the speaker had submitted more.
+        return ngettext(
+            'You have already submitted {count} proposal. The maximum for this event is {limit}. '
+            'To submit a new one, withdraw proposals until you have fewer than {limit}.',
+            'You have already submitted {count} proposals. The maximum for this event is {limit}. '
+            'To submit a new one, withdraw proposals until you have fewer than {limit}.',
+            count,
+        ).format(count=count, limit=limit)
     return ngettext(
         'You have already submitted {count} proposal, the maximum for this event. '
         'To submit a new one, withdraw your existing proposal first.',
@@ -145,5 +156,5 @@ class SubmitWizard(EventPageMixin, View):
         return render(
             request,
             'cfp/event/submission_limit_reached.html',
-            {'message': proposal_limit_message(request.event.cfp.max_proposals_per_speaker)},
+            {'message': proposal_limit_message(request.event.cfp, request.user)},
         )
