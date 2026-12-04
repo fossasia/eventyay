@@ -726,3 +726,69 @@ def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, en
         refund = env[2].refunds.get(payment=p)
         assert refund.state == OrderRefund.REFUND_STATE_CREATED
         assert refund.amount == Decimal('14.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_paid_order_split_refund_unhandled_error_records_outcomes_and_cancels_unattempted(
+    client, env, monkeypatch
+):
+    """
+    Test that when an unhandled exception outside the narrow exception tuple exits the
+    refund execution loop mid-way across multiple refunds, already-executed refunds keep
+    their state, the raising refund stays in CREATED (uncertain), unattempted refunds are
+    canceled rather than left stranded in CREATED, and the outcome summary is logged.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        order = env[2]
+        p1 = order.payments.last()
+        p1.amount = Decimal('10.00')
+        p1.save(update_fields=['amount'])
+        gc2 = env[0].organizer.issued_gift_cards.create(
+            secret='CONCURRENCY-SRC-2',
+            currency=env[0].currency,
+        )
+        gc2.transactions.create(value=Decimal('4.00'))
+        p2 = order.payments.create(
+            amount=Decimal('4.00'),
+            provider='giftcard',
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            info_data={'gift_card': gc2.pk},
+        )
+        p1.confirm()
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'full',
+        'start-action': 'mark_pending',
+        'refund-new-giftcard': '2.00',
+        f'refund-{p1.pk}': '8.00',
+        f'refund-{p2.pk}': '4.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
+    provider_cls = type(p1.payment_provider)
+    original_execute_refund = provider_cls.execute_refund
+
+    def mock_execute_refund(self, refund):
+        if refund.payment_id == p1.pk:
+            raise KeyError('unexpected provider bug')
+        return original_execute_refund(self, refund)
+
+    monkeypatch.setattr(provider_cls, 'execute_refund', mock_execute_refund)
+
+    with pytest.raises(KeyError):
+        client.post(REFUND_URL, post_data)
+
+    with scope(event=env[0], organizer=env[0].organizer):
+        r_gc = order.refunds.get(payment__isnull=True)
+        r_p1 = order.refunds.get(payment=p1)
+        r_p2 = order.refunds.get(payment=p2)
+        assert r_gc.state == OrderRefund.REFUND_STATE_DONE
+        assert r_p1.state == OrderRefund.REFUND_STATE_CREATED
+        assert r_p2.state == OrderRefund.REFUND_STATE_CANCELED
+        assert order.all_logentries().filter(action_type='eventyay.event.order.refund.failed').exists()
+        assert order.all_logentries().filter(action_type='eventyay.event.order.refund.canceled').exists()
+        assert order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
