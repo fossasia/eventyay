@@ -1,13 +1,18 @@
 <template lang="pug">
 .c-room-manager
 	.manage-room-header
-		.manage-room-title(v-if="room") {{ room.name }}
-		.manage-room-actions
-			router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
+		.manage-room-title(v-if="room")
+			span.room-name {{ room.name }}
+			router-link.btn-room-settings(
+				v-if="hasPermission('room:update')",
+				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
+				:title="$t('Edit Settings')",
+				:aria-label="$t('Edit Settings')"
+			)
 				i.mdi.mdi-cog-outline
-				span {{ $t('Edit Settings') }}
+		.manage-room-actions
 			organiser-module-nav
-	dashboard-layout
+	dashboard-layout(:column-min-width="280")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
@@ -171,15 +176,13 @@
 					.participant-badge(v-if="occupancyCount > 0", :title="`${occupancyCount} ${occupancyCount === 1 ? $t('participant') : $t('participants')}`")
 						i.mdi.mdi-account-group-outline
 						span {{ occupancyCount }}
-				.header-minimized-icon(v-show="isServerStreamPanelMinimized", :title="$t('Management Panel')")
+				.header-minimized-icon(v-show="isServerStreamPanelMinimized")
 					i.mdi(:class="serverStreamInfo.icon")
 					span.mini-participant-count(v-if="occupancyCount > 0") {{ occupancyCount }}
-				button.btn-toggle-minimize(
-					type="button",
+				bunt-icon-button.btn-toggle-minimize(
 					:aria-label="isServerStreamPanelMinimized ? $t('Expand') : $t('Collapse')",
 					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized"
-				)
-					i.mdi(:class="isServerStreamPanelMinimized ? 'mdi-chevron-left' : 'mdi-chevron-right'")
+				) {{ isServerStreamPanelMinimized ? 'chevron-left' : 'chevron-right' }}
 			.server-stream-body(v-show="!isServerStreamPanelMinimized")
 				.server-stream-notice(v-if="isRoomDisabled")
 					i.mdi.mdi-alert-circle-outline
@@ -344,7 +347,7 @@ export default {
 			moderationReady: false,
 			copiedLink: false,
 			copiedStreamUrl: false,
-			isServerStreamPanelMinimized: false,
+			isServerStreamPanelMinimized: true,
 			isSavingConfig: false,
 			savingKey: null,
 			configSaveSuccess: false
@@ -1031,33 +1034,47 @@ export default {
 	.c-dashboard-layout
 		flex: 1 1 0px !important
 		min-height: 0 !important
+		// Match admin page gutters (mystery room / ui-page-header use 44px)
+		padding: 0 44px 24px 44px !important
+		gap: 16px !important
+		box-sizing: border-box
+		+below('m')
+			padding: 0 15px 16px 15px !important
+			gap: 10px !important
 		> .column
+			border: 1px solid #e7e7e7 !important
+			border-radius: 4px
+			overflow: hidden
+			background: #ffffff
+			&:not(:last-child)
+				border-right: 1px solid #e7e7e7 !important
+
 			&:has(.media), &.media
-				flex: 3 1 0px !important
+				flex: 1 1 0px !important
 				max-width: none !important
-				min-width: 0 !important
+				min-width: 42% !important
 
 			&:not(:has(.media)):not(.media)
 				&:has(.server-stream), &.server-stream
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
+					flex: 0 0 320px !important
+					max-width: 340px !important
+					min-width: 280px !important
 					transition: flex 0.2s ease, max-width 0.2s ease, min-width 0.2s ease
 
 					&.is-minimized, &:has(.is-minimized)
-						flex: 0 0 52px
-						max-width: 52px
-						min-width: 52px
+						flex: 0 0 52px !important
+						max-width: 52px !important
+						min-width: 52px !important
 
 				&:has(.stage-tools), &.stage-tools
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
+					flex: 0 0 300px !important
+					max-width: 320px !important
+					min-width: 260px !important
 
 				&:has(.chat), &.chat
-					flex: 0 0 360px
-					max-width: 400px
-					min-width: 300px
+					flex: 0 0 300px !important
+					max-width: 320px !important
+					min-width: 260px !important
 
 	.c-dashboard-layout-panel
 		display: flex
@@ -1108,11 +1125,16 @@ export default {
 			display: flex
 			justify-content: center
 			align-items: center
+			// Square clip so fixed stream/call overlays don't leave black corner notches
+			border-radius: 0
+			overflow: hidden
 			.c-media-source-placeholder
 				width: 100%
 				aspect-ratio: 16 / 9
 				max-height: 68vh
 				background: #000000
+				border-radius: 0
+				overflow: hidden
 
 		&.is-call-media
 			.media-stage-wrapper
@@ -1121,21 +1143,23 @@ export default {
 				flex: 1 1 0px
 				height: 100%
 				min-height: 0
+				border-radius: 0
 				.c-media-source-placeholder
 					height: 100%
 					aspect-ratio: unset
 					max-height: none
+					border-radius: 0
 
 		.stream-info-panel
 			display: flex
 			flex-direction: column
-			padding: 18px 44px 32px
+			padding: 16px
 			background: #ffffff
 			gap: 16px
 			color: #1e293b
 			box-sizing: border-box
 			+below('m')
-				padding: 16px 15px 32px
+				padding: 12px
 
 			.stream-meta-bar
 				display: flex
@@ -1538,44 +1562,49 @@ export default {
 		min-height: 44px
 		height: auto
 		box-sizing: border-box
-		padding: 16px 44px 10px 44px
+		padding: 16px 44px 12px 44px
 		gap: 8px
 		border-bottom: none
 		background-color: $clr-white
 		+below('m')
-			padding: 12px 15px 10px 15px
+			padding: 12px 15px
 		.manage-room-title
+			display: flex
+			align-items: center
+			gap: 8px
+			flex: 1 1 auto
+			min-width: 0
 			font-size: 26px
 			font-weight: 500
 			color: #1e293b
-			flex: 1 1 auto
-			min-width: 0
-			ellipsis()
+			.room-name
+				min-width: 0
+				ellipsis()
+			.btn-room-settings
+				display: inline-flex
+				align-items: center
+				justify-content: center
+				flex: none
+				width: 32px
+				height: 32px
+				border-radius: 4px
+				color: #64748b
+				text-decoration: none
+				opacity: 1
+				visibility: visible
+				&:hover, &:focus-visible
+					color: var(--color-primary, #2185d0)
+					background-color: rgba(33, 133, 208, 0.08)
+					text-decoration: none
+				.mdi
+					font-size: 22px
+					line-height: 1
 		.manage-room-actions
 			display: flex
 			align-items: center
 			gap: 8px
 			margin-left: auto
 			flex-shrink: 0
-		.btn-edit-settings
-			display: inline-flex
-			align-items: center
-			gap: 6px
-			padding: 6px 12px
-			border-radius: 4px
-			font-size: 14px
-			font-weight: normal
-			color: #333333
-			background-color: #ffffff
-			border: 1px solid #ccc
-			text-decoration: none
-			white-space: nowrap
-			&:hover
-				background-color: #e6e6e6
-				border-color: #adadad
-				color: #333333
-			.mdi
-				font-size: 16px
 
 	.no-modules
 		align-items: center
@@ -1654,25 +1683,9 @@ export default {
 					border-radius: 10px
 
 			.btn-toggle-minimize
-				background: transparent
-				border: 1px solid #e2e8f0
-				border-radius: 4px
-				width: 28px
-				height: 28px
-				display: flex
-				align-items: center
-				justify-content: center
-				cursor: pointer
+				flex-shrink: 0
+				icon-button-style(style: clear)
 				color: #64748b
-				padding: 0
-				margin: 0
-				transition: background-color 0.15s ease, color 0.15s ease
-				&:hover
-					background-color: #f1f5f9
-					color: #1e293b
-				i.mdi
-					font-size: 18px
-					line-height: 1
 
 		.header
 			display: flex
@@ -1680,10 +1693,11 @@ export default {
 			align-items: center
 			height: 56px
 			min-height: 56px
-			padding: 0 16px
+			padding: 0 8px 0 16px
 			border-bottom: 1px solid #e2e8f0
 			background: #ffffff
 			box-sizing: border-box
+			gap: 8px
 
 			.header-title-group
 				display: flex
@@ -1735,8 +1749,10 @@ export default {
 						font-size: 13px
 
 			.btn-toggle-minimize
-				icon-button-style(style: clear)
 				flex-shrink: 0
+				margin-left: 4px
+				icon-button-style(style: clear)
+				color: #64748b
 
 		.server-stream-body
 			display: flex

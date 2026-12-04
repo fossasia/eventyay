@@ -1149,6 +1149,16 @@ defineExpose({ isPlaying });
 	position: absolute
 	width: 0
 	height: 0
+	&.in-room-manager
+		// Fixed overlays must stay square to match the placeholder clip box
+		.c-livestream,
+		.c-video-call-frame,
+		iframe.iframe-media-source,
+		.iframe-error,
+		.iframe-consent-gate,
+		.player-load-error
+			&:not(.size-tiny):not(.background)
+				border-radius: 0 !important
 	&.in-background
 		z-index: 101
 	.background-room
@@ -1204,11 +1214,12 @@ defineExpose({ isPlaying });
 		left: var(--mediasource-placeholder-left, var(--sidebar-width))
 		width: var(--mediasource-placeholder-width, 100vw)
 		height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh))
-		border-radius: 4px
+		// Keep square corners so they match the placeholder (avoids black corner notches)
+		border-radius: 0
 		overflow: hidden
 		+below('m')
 			left: var(--mediasource-placeholder-left, 0px)
-			border-radius: 4px
+			border-radius: 0
 
 .c-media-source .c-video-call-frame
 	position: fixed
@@ -1218,6 +1229,8 @@ defineExpose({ isPlaying });
 		left: var(--mediasource-placeholder-left, var(--sidebar-width))
 		width: var(--mediasource-placeholder-width, 100vw)
 		height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh))
+		border-radius: 0
+		overflow: hidden
 	&.size-tiny, &.background
 		top: auto
 		left: auto

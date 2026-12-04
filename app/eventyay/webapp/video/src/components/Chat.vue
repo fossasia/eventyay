@@ -276,8 +276,12 @@ async function showUserCard(event, user, placement = 'left-start') {
 		.bunt-button
 			themed-button-primary()
 			width: 100%
-			border-radius: 22px
+			border-radius: 4px
 			height: 40px
+			min-height: 40px
+			padding: 0 16px
+			font-size: 14px
+			font-weight: 600
 	&.compact
 		flex-direction: column
 		justify-content: stretch

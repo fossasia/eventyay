@@ -18,7 +18,7 @@
 			bunt-button(@click="modifyToShowUntil({minutes: 30})", :disabled="announcement.state !== 'draft'") {{showUntilModifyOperator}}30min
 			bunt-button(@click="modifyToShowUntil({hours: 1})", :disabled="announcement.state !== 'draft'") {{showUntilModifyOperator}}1h
 			bunt-button(@click="modifyToShowUntil({hours: 24})", :disabled="announcement.state !== 'draft'") {{showUntilModifyOperator}}24h
-		bunt-button#btn-save(:loading="saving", @click="save", :disabled="announcement.state !== 'draft'") {{ !announcement.id ? $t('create') : $t('save') }}
+		bunt-button#btn-save(:loading="saving", :success-after-loading="false", @click="save", :disabled="announcement.state !== 'draft'") {{ !announcement.id ? $t('create') : $t('save') }}
 </template>
 <script>
 // TODO

@@ -3,31 +3,53 @@
 	template(v-if="user")
 		.ui-page-header
 			h1 {{ $t('User') }} {{ (user.profile && user.profile.display_name) || user.id }}
-			.actions(v-if="user.id !== ownUser.id")
-				bunt-button.btn-dm(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="openDM") {{ $t('Message') }}
-				bunt-button.btn-call(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="startCall") {{ $t('Call') }}
-				bunt-button.btn-delete(v-if="hasPermission('world:users.manage') && !user.deleted", @click="userAction = 'delete'") {{ $t('Delete') }}
-				bunt-button.btn-ban(v-if="hasPermission('world:users.manage') && !user.deleted && user.moderation_state !== 'banned'", @click="userAction = 'ban'") {{ $t('Ban') }}
-				bunt-button.btn-silence(v-if="hasPermission('world:users.manage') && !user.deleted && !user.moderation_state", @click="userAction = 'silence'") {{ $t('Silence') }}
-				bunt-button.btn-reactivate(v-if="hasPermission('world:users.manage') && user.moderation_state", @click="userAction = 'reactivate'")
-					| {{ user.moderation_state === 'banned' ? $t('Unban') : $t('Unsilence') }}
-				bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('Save') }}
-				bunt-button#btn-edit(v-if="!user.deleted", @click="edit=true") {{ $t('Edit') }}
-				organiser-module-nav
-			.actions(v-else)
+			.actions
 				organiser-module-nav
 		scrollbars.user-info(y)
-			.avatar-wrapper
-				avatar(:user="user", :size="128")
-				bunt-button#btn-change-avatar(@click="showChangeAvatar = true", v-if="edit") {{ $t('change avatar') }}
-			bunt-input.display-name(name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name", :disabled="!edit")
-			bunt-input(name="id", :label="$t('ID')", :modelValue="user.id", :disabled="true")
-			bunt-input(name="token_id", :label="$t('Login UID (JWT uid)')", :modelValue="user.token_id || '–'", :disabled="true")
-			bunt-input(name="email", :label="$t('Email')", :modelValue="user.email || '–'", :disabled="true")
-			bunt-input(name="wikimedia_username", :label="$t('Wikimedia / Wikimania username')", :modelValue="user.wikimedia_username || '–'", :disabled="true")
-			bunt-input(name="order_code", :label="$t('Order code')", :modelValue="user.order_code || '–'", :disabled="true")
-			bunt-input(name="ticket_code", :label="$t('Ticket code (position secret)')", :modelValue="user.ticket_code || '–'", :disabled="true")
-			bunt-input(name="mod_state", :label="$t('Moderation state')", :modelValue="user.moderation_state || '-'", :disabled="true")
+			.user-panel
+				.panel-toolbar
+					.avatar-wrapper
+						avatar(:user="user", :size="72")
+						.avatar-meta
+							h2.display-title {{ (user.profile && user.profile.display_name) || user.id }}
+							p.user-id {{ $t('ID') }}: {{ user.id }}
+					.panel-actions
+						template(v-if="user.id !== ownUser.id && hasPermission('world:users.manage') && !user.deleted")
+							bunt-button.btn-delete(@click="userAction = 'delete'") {{ $t('Delete') }}
+							bunt-button.btn-ban(v-if="user.moderation_state !== 'banned'", @click="userAction = 'ban'") {{ $t('Ban') }}
+							bunt-button.btn-silence(v-if="!user.moderation_state", @click="userAction = 'silence'") {{ $t('Silence') }}
+							bunt-button.btn-reactivate(v-if="user.moderation_state", @click="userAction = 'reactivate'")
+								| {{ user.moderation_state === 'banned' ? $t('Unban') : $t('Unsilence') }}
+						template(v-if="user.id !== ownUser.id && hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted")
+							bunt-button.btn-dm(@click="openDM") {{ $t('Message') }}
+							bunt-button.btn-call(@click="startCall") {{ $t('Call') }}
+						bunt-button#btn-change-avatar(v-if="edit", @click="showChangeAvatar = true") {{ $t('change avatar') }}
+						bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", :success-after-loading="false", @click="save") {{ $t('Save') }}
+						bunt-button#btn-cancel-edit(v-if="edit", @click="cancelEdit") {{ $t('Cancel') }}
+						bunt-button#btn-edit(v-if="!user.deleted && !edit", @click="edit=true") {{ $t('Edit') }}
+				.user-fields
+					bunt-input.display-name(v-if="edit", name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name")
+					.field-row(v-else)
+						.field-label {{ $t('Display name') }}
+						.field-value {{ (user.profile && user.profile.display_name) || '–' }}
+					.field-row
+						.field-label {{ $t('Login UID (JWT uid)') }}
+						.field-value {{ user.token_id || '–' }}
+					.field-row
+						.field-label {{ $t('Email') }}
+						.field-value {{ user.email || '–' }}
+					.field-row
+						.field-label {{ $t('Wikimedia / Wikimania username') }}
+						.field-value {{ user.wikimedia_username || '–' }}
+					.field-row
+						.field-label {{ $t('Order code') }}
+						.field-value {{ user.order_code || '–' }}
+					.field-row
+						.field-label {{ $t('Ticket code (position secret)') }}
+						.field-value {{ user.ticket_code || '–' }}
+					.field-row
+						.field-label {{ $t('Moderation state') }}
+						.field-value {{ user.moderation_state || '–' }}
 	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		user-action-prompt(v-if="userAction", :action="userAction", :user="user", :closeDelay="0", @close="completedUserAction")
@@ -37,7 +59,7 @@
 				change-avatar(ref="avatar", v-model="user.profile.avatar", :profile="user.profile", @blockSave="blockSave = $event")
 				.actions
 					bunt-button#btn-cancel(@click="showChangeAvatar = false") {{ $t('cancel') }}
-					bunt-button#btn-upload(:loading="savingAvatar", :disabled="blockSave", @click="uploadAvatar") {{ $t('save') }}
+					bunt-button#btn-upload(:loading="savingAvatar", :disabled="blockSave", :success-after-loading="false", @click="uploadAvatar") {{ $t('save') }}
 </template>
 <script>
 import { useVuelidate } from '@vuelidate/core'
@@ -55,10 +77,11 @@ export default {
 	props: {
 		userId: String
 	},
-	setup:() => ({v$:useVuelidate()}),
+	setup: () => ({ v$: useVuelidate() }),
 	data() {
 		return {
 			user: null,
+			originalDisplayName: null,
 			userAction: null,
 			showChangeAvatar: false,
 			savingAvatar: false,
@@ -94,85 +117,183 @@ export default {
 		},
 	},
 	async created() {
-		this.user = await api.call('user.fetch', {id: this.userId})
+		this.user = await api.call('user.fetch', { id: this.userId })
+		this.originalDisplayName = this.user?.profile?.display_name || null
 	},
 	methods: {
 		async openDM() {
-			// TODO loading indicator
-			await this.$store.dispatch('chat/openDirectMessage', {users: [this.user]})
+			await this.$store.dispatch('chat/openDirectMessage', { users: [this.user] })
 		},
 		async startCall() {
-			const channel = await this.$store.dispatch('chat/openDirectMessage', {users: [this.user]})
-			await this.$store.dispatch('chat/startCall', {channel})
+			const channel = await this.$store.dispatch('chat/openDirectMessage', { users: [this.user] })
+			await this.$store.dispatch('chat/startCall', { channel })
 		},
 		async completedUserAction() {
 			this.userAction = null
-			this.user = await api.call('user.fetch', {id: this.userId})
+			this.user = await api.call('user.fetch', { id: this.userId })
+			this.originalDisplayName = this.user?.profile?.display_name || null
+		},
+		cancelEdit() {
+			if (this.user?.profile) {
+				this.user.profile.display_name = this.originalDisplayName
+			}
+			this.edit = false
+			this.v$.$reset()
 		},
 		async uploadAvatar() {
 			this.savingAvatar = true
 			await this.$refs.avatar.update()
-			await this.$store.dispatch('adminUpdateUser', {profile: Object.assign({}, this.user.profile, {avatar: this.user.profile.avatar}), id: this.user.id})
+			await this.$store.dispatch('adminUpdateUser', { profile: Object.assign({}, this.user.profile, { avatar: this.user.profile.avatar }), id: this.user.id })
 			this.showChangeAvatar = false
 			this.savingAvatar = false
 			this.edit = false
+			this.originalDisplayName = this.user?.profile?.display_name || null
 		},
 		async save() {
 			this.v$.$touch()
 			if (this.v$.$invalid) return
 			this.saving = true
-			await this.$store.dispatch('adminUpdateUser', {profile: this.user.profile, id: this.user.id})
+			await this.$store.dispatch('adminUpdateUser', { profile: this.user.profile, id: this.user.id })
 			this.saving = false
 			this.edit = false
+			this.originalDisplayName = this.user?.profile?.display_name || null
 		}
 	}
 }
 </script>
 <style lang="stylus">
 .c-admin-user
-	background-color: $clr-white
+	background-color: #ffffff
 	display: flex
 	flex-direction: column
 	min-height: 0
 	min-width: 0
-	.bunt-icon-button
-		icon-button-style(style: clear)
+
 	.ui-page-header
-		background-color: $clr-white
-		.bunt-icon-button
-			margin-right: 8px
-		.actions
-			display: flex
-			flex: none
-			.bunt-button:not(:last-child)
-				margin-right: 16px
-			.btn-dm, .btn-call
-				button-style(style: clear)
-			.btn-reactivate
-				button-style(color: $clr-success)
-			.btn-ban, .btn-delete
-				button-style(color: $clr-danger)
-			.btn-silence
-				button-style(color: $clr-deep-orange)
-			#btn-save
-				themed-button-primary()
-			#btn-edit
-				button-style(color: $clr-danger)
+		background-color: #ffffff
+
 	.user-info
-		display: flex
-		flex-direction: column
-		padding: 18px 44px
-		max-width: 720px
-		box-sizing: border-box
-		+below('m')
-			padding: 15px
-			max-width: 100%
+		background-color: #ffffff
+		.scroll-content
+			background-color: #ffffff
+
+		.user-panel
+			display: flex
+			flex-direction: column
+			margin: 0 44px 32px 44px
+			max-width: 860px
+			box-sizing: border-box
+			background-color: #ffffff
+			border: 1px solid #e7e7e7
+			+below('m')
+				margin: 0 15px 16px 15px
+				max-width: 100%
+
+		.panel-toolbar
+			display: flex
+			align-items: flex-start
+			justify-content: space-between
+			gap: 16px
+			padding: 20px 24px
+			border-bottom: 1px solid #e7e7e7
+			background-color: #fafafa
+			flex-wrap: wrap
+			+below('m')
+				padding: 16px
+
 		.avatar-wrapper
 			display: flex
 			align-items: center
-			#btn-change-avatar
-				themed-button-secondary()
-				margin-left: 16px
+			gap: 14px
+			min-width: 0
+			.avatar-meta
+				display: flex
+				flex-direction: column
+				gap: 2px
+				min-width: 0
+				.display-title
+					margin: 0
+					font-size: 20px
+					font-weight: 500
+					color: #1e293b
+					line-height: 1.25
+				.user-id
+					margin: 0
+					font-size: 13px
+					color: #64748b
+
+		.panel-actions
+			display: flex
+			flex-wrap: wrap
+			align-items: center
+			justify-content: flex-end
+			gap: 8px
+			margin-left: auto
+
+			.bunt-button
+				border-radius: 0 !important
+				min-height: 34px
+				padding: 6px 12px
+				font-size: 14px
+
+			.btn-dm, .btn-call, #btn-cancel-edit, #btn-change-avatar
+				button-style(style: clear)
+				border: 1px solid #cccccc !important
+				color: #333333 !important
+				background-color: #ffffff !important
+				&:hover
+					background-color: #e6e6e6 !important
+
+			.btn-reactivate
+				button-style(color: $clr-success)
+
+			.btn-ban, .btn-delete
+				button-style(color: $clr-danger)
+
+			.btn-silence
+				button-style(color: $clr-deep-orange)
+
+			#btn-save
+				themed-button-primary()
+				border: 1px solid var(--color-primary-hover, #1a69a4)
+
+			#btn-edit
+				border: 1px solid var(--color-primary-hover, #1a69a4) !important
+				background-color: #ffffff !important
+				color: var(--color-primary, #2185d0) !important
+				&:hover
+					background-color: var(--color-primary, #2185d0) !important
+					color: #ffffff !important
+
+		.user-fields
+			display: flex
+			flex-direction: column
+			gap: 0
+			padding: 8px 24px 16px 24px
+			+below('m')
+				padding: 8px 16px 12px 16px
+			.display-name
+				margin: 12px 0
+			.field-row
+				display: grid
+				grid-template-columns: minmax(160px, 220px) 1fr
+				gap: 16px
+				align-items: baseline
+				padding: 12px 0
+				border-bottom: 1px solid #eeeeee
+				&:last-child
+					border-bottom: none
+				.field-label
+					font-size: 13px
+					font-weight: 600
+					color: #555555
+				.field-value
+					font-size: 14px
+					color: #333333
+					word-break: break-word
+				+below('m')
+					grid-template-columns: 1fr
+					gap: 4px
 
 	.change-avatar-prompt
 		.content
@@ -191,5 +312,4 @@ export default {
 			margin-right: 8px
 		#btn-upload
 			themed-button-primary()
-
 </style>

@@ -33,22 +33,143 @@
 		margin-left: auto
 
 .ui-form-actions
+	// Match Tickets/Talks `.submit-group` action bar
 	flex: none
 	display: flex
+	flex-direction: row
+	flex-wrap: wrap
 	align-items: center
-	padding: 8px 44px
-	min-height: 56px
+	justify-content: flex-end
+	gap: 12px
+	margin: 15px 0 0 0
+	padding: 15px
+	min-height: 0
 	box-sizing: border-box
-	border-top: 1px solid #e7e7e7
-	background-color: #f8f8f8
+	border: none
+	border-radius: 0
+	background-color: #eeeeee
+	text-align: right
 	+below('m')
-		padding: 8px 15px
+		padding: 15px
 	.btn-save
+		// Match Tickets Bootstrap `.btn.btn-primary.btn-lg.btn-save`
 		themed-button-primary()
+		display: inline-flex !important
+		align-items: center
+		justify-content: center
+		position: relative
+		order: 2
+		float: none
+		margin: 0
+		border-radius: 4px !important
+		font-size: 18px
+		font-weight: normal
+		line-height: 1.333
+		height: auto
+		min-height: 46px
+		min-width: 96px
+		padding: 10px 16px
+		// Same border as fill (Bootstrap primary) — avoid a darker outline
+		border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+		box-shadow: none !important
+		&:hover, &:focus
+			border-color: var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4)) !important
 	.errors
+		order: 1
+		margin-right: auto
+		text-align: left
 		color: $clr-danger
 		font-weight: 600
-		margin-left: 16px
+		line-height: 46px
+		&:empty
+			display: none
+
+// Kill buntpapier green-check / red-cross states on Save buttons site-wide
+.bunt-button.btn-save,
+.ui-form-actions .btn-save,
+#btn-save
+	.bunt-icon.error,
+	.bunt-icon.success,
+	.bunt-icon.mdi-check,
+	.bunt-icon.mdi-replay,
+	i.mdi-check,
+	i.mdi-replay
+		display: none !important
+		visibility: hidden !important
+		width: 0 !important
+		height: 0 !important
+		opacity: 0 !important
+	&.loading, &.bunt-button.loading
+		color: var(--clr-input-primary-fg) !important
+		background-color: var(--clr-input-primary-bg) !important
+		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+		.bunt-button-content
+			visibility: hidden !important
+		.bunt-progress-circular
+			opacity: 1
+		.bunt-progress-circular svg circle
+			stroke: var(--clr-input-primary-fg, #ffffff) !important
+	&.error, &.bunt-button.error,
+	&.success, &.bunt-button.success
+		color: var(--clr-input-primary-fg) !important
+		background-color: var(--clr-input-primary-bg) !important
+		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+		.bunt-button-content
+			visibility: visible !important
+			opacity: 1 !important
+
+// Shared compact search field for organiser list headers
+.ui-page-header
+	.search, .bunt-input.search, .search-bar
+		flex: none
+		width: 280px
+		max-width: 100%
+		margin: 0
+		padding: 0
+		background-color: #ffffff
+	.search-bar
+		// Match bunt-input.search compact outline shape used on Users/Rooms/etc.
+		display: flex
+		align-items: center
+		height: 37px
+		border: 1px solid #c0c0c0
+		border-radius: 4px
+		box-sizing: border-box
+		padding: 0 6px 0 10px
+		transition: border-color 0.15s ease, box-shadow 0.15s ease
+		&:focus-within
+			border-color: var(--color-primary, #2185d0)
+			box-shadow: 0 0 0 1px var(--color-primary, #2185d0)
+		.search-icon
+			font-size: 18px
+			color: #999999
+			margin-right: 6px
+			flex: none
+			line-height: 1
+		.search-spinner
+			margin-right: 6px
+			flex: none
+		.search-input
+			flex: 1 1 auto
+			min-width: 0
+			height: 100%
+			border: none
+			outline: none
+			background: transparent
+			padding: 0
+			font-size: 14px
+			color: #333333
+			&::placeholder
+				color: #999999
+	.bunt-input.search
+		input-style(size: compact)
+		border-radius: 4px !important
+		.bunt-input-icon-container,
+		.bunt-input-outline-container
+			min-height: 37px
+		input
+			font-size: 14px
+			height: 37px
 
 .ui-form-actions-wrapper
 	position: fixed

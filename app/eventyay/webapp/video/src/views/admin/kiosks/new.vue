@@ -9,8 +9,8 @@
 			bunt-input(name="name", v-model="profile.display_name", :label="$t('Name')", :validation="v$.profile.display_name")
 			bunt-select(v-model="profile.room_id", :label="$t('Room')", name="room", :options="rooms", option-label="name", :validation="v$.profile.room_id")
 	.ui-form-actions
-		bunt-button.btn-save(@click="save", :loading="saving", :error-message="error") {{ $t('create') }}
-		.errors {{ validationErrors.join(', ') }}
+		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
+		bunt-button.btn-save(@click="save", :loading="saving", :success-after-loading="false") {{ $t('create') }}
 </template>
 <script>
 import { useVuelidate } from '@vuelidate/core'
