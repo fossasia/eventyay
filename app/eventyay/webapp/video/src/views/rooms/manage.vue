@@ -1120,10 +1120,13 @@ export default {
 		.stream-info-panel
 			display: flex
 			flex-direction: column
-			padding: 16px 20px 32px
+			padding: 18px 44px 32px
 			background: #ffffff
 			gap: 16px
 			color: #1e293b
+			box-sizing: border-box
+			+below('m')
+				padding: 16px 15px 32px
 
 			.stream-meta-bar
 				display: flex
@@ -1522,13 +1525,15 @@ export default {
 	.media .manage-room-header
 		display: flex
 		align-items: center
-		height: 56px
 		min-height: 56px
+		height: auto
 		box-sizing: border-box
-		padding: 0 16px
+		padding: 18px 44px 14px 44px
 		gap: 8px
-		border-bottom: border-separator()
+		border-bottom: 1px solid #e7e7e7
 		background-color: $clr-white
+		+below('m')
+			padding: 14px 15px
 		.manage-room-title
 			font-size: 20px
 			font-weight: 600

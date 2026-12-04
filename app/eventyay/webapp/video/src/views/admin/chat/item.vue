@@ -138,12 +138,16 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		display: flex
 		align-items: center
-		padding: 0 16px
-		height: 56px
+		padding: 18px 44px 14px 44px
+		min-height: 56px
+		height: auto
 		flex: none
+		border-bottom: 1px solid #e7e7e7
+		+below('m')
+			padding: 14px 15px
 		.bunt-icon-button
 			margin-right: 8px
 		h1
