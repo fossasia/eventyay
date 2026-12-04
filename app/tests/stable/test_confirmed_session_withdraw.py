@@ -8,6 +8,7 @@ from django.core import mail as djmail
 from django.test import RequestFactory
 from django.utils.timezone import now
 from django_scopes import scope
+from redis.exceptions import RedisError
 
 from eventyay.base.models import (
     QueuedMail,
@@ -348,3 +349,40 @@ def test_withdraw_emails_escape_html_and_markdown_in_title_and_speaker_name(
     assert '>click</a>' not in orga_mail.alternatives[0][0]
     assert '<img ' not in speaker_mail.alternatives[0][0]
     assert '>click</a>' not in speaker_mail.alternatives[0][0]
+
+
+@pytest.mark.django_db
+def test_multi_speaker_remove_updates_slot_timestamp_and_survives_cache_error(
+    client, event, user, confirmed_submission_factory, monkeypatch
+):
+    second_speaker = User.objects.create_user(
+        email='cospeaker3@example.com',
+        password='testpass123',
+        fullname='Third Speaker',
+        locale='en',
+    )
+    submission = confirmed_submission_factory(
+        extra_speakers=[second_speaker],
+        scheduled=True,
+        publish_schedule=True,
+    )
+    with scope(event=event):
+        slot = submission.slots.get(schedule=event.current_schedule)
+        previous_updated = slot.updated - dt.timedelta(minutes=10)
+        type(slot).objects.filter(pk=slot.pk).update(updated=previous_updated)
+
+    def fail_cache(*args, **kwargs):
+        raise RedisError('redis down')
+
+    monkeypatch.setattr('eventyay.agenda.views.utils.clear_schedule_caches', fail_cache)
+
+    client.force_login(user)
+    response = client.post(submission.urls.withdraw)
+    assert response.status_code == 302
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.CONFIRMED
+        assert list(submission.speakers.all()) == [second_speaker]
+        slot.refresh_from_db()
+        assert slot.updated > previous_updated

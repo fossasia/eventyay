@@ -29,6 +29,7 @@ from django.views.generic import (
 from django_context_decorator import context
 from django_scopes import scope
 from kombu.exceptions import KombuError
+from redis.exceptions import RedisError
 
 from eventyay.base.models import (
     QueuedMail,
@@ -440,19 +441,25 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             """
                     )
                 )
-                locked_obj.event.send_orga_mail(
-                    template,
-                    title=locked_obj.title,
-                    speakers=locked_obj.display_speaker_names,
-                    user=request.user.get_display_name(),
-                    event_dashboard=request.event.orga_urls.base.full(),
-                    url=locked_obj.orga_urls.edit.full(),
-                )
+                try:
+                    locked_obj.event.send_orga_mail(
+                        template,
+                        title=locked_obj.title,
+                        speakers=locked_obj.display_speaker_names,
+                        user=request.user.get_display_name(),
+                        event_dashboard=request.event.orga_urls.base.full(),
+                        url=locked_obj.orga_urls.edit.full(),
+                    )
+                except (SendMailException, KombuError, RedisError, OSError):
+                    logger.exception(
+                        'Failed to send accepted-session withdrawal mail for submission %s',
+                        locked_obj.code,
+                    )
         else:
             for mail in mails_to_send:
                 try:
                     mail.send(requestor=request.user, orga=False)
-                except (SendMailException, KombuError, OSError):
+                except (SendMailException, KombuError, RedisError, OSError):
                     logger.exception(
                         'Failed to send confirmed-session withdrawal mail %s for submission %s',
                         mail.pk,

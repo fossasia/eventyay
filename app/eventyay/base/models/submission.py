@@ -1,6 +1,7 @@
 import copy
 import datetime as dt
 import json
+import logging
 import statistics
 from contextlib import suppress
 from itertools import repeat
@@ -21,6 +22,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy as _n
 from django.utils.translation import override, pgettext_lazy
 from django_scopes import ScopedManager, scope, scopes_disabled
+from redis.exceptions import RedisError
 from rest_framework import serializers
 
 from eventyay.base.models import Choices, User
@@ -62,6 +64,9 @@ from eventyay.talk_rules.submission import (
 from .mail import QueuedMail
 from .mixins import GenerateCode, PretalxModel
 from .speaker_invitation import SpeakerInvitation
+
+
+logger = logging.getLogger(__name__)
 
 
 def generate_invite_code(length=32):
@@ -529,7 +534,7 @@ class Submission(GenerateCode, PretalxModel):
                 self.pending_state = None
                 self.save(update_fields=['state', 'pending_state'])
                 self.update_talk_slots()
-                return
+                return self.state
             if not (force or new_state in valid_next_states):
                 source_states = (src for src, dsts in SubmissionStates.valid_next_states.items() if new_state in dsts)
 
@@ -565,6 +570,7 @@ class Submission(GenerateCode, PretalxModel):
             old_state=old_state if old_state != SubmissionStates.DRAFT else None,
             user=person,
         )
+        return old_state
 
     def update_talk_slots(self):
         """Makes sure the correct amount of.
@@ -692,8 +698,7 @@ class Submission(GenerateCode, PretalxModel):
         from_pending: bool = False,
     ):
         """Sets the submission's state to 'submitted'."""
-        previous = self.state
-        self._set_state(SubmissionStates.SUBMITTED, force, person=person)
+        previous = self._set_state(SubmissionStates.SUBMITTED, force, person=person)
         if previous == SubmissionStates.DRAFT and person:
             self.send_initial_mails(person=person)
         else:
@@ -714,8 +719,7 @@ class Submission(GenerateCode, PretalxModel):
         from_pending: bool = False,
     ):
         """Sets the submission's state to 'confirmed'."""
-        previous = self.state
-        self._set_state(SubmissionStates.CONFIRMED, force, person=person)
+        previous = self._set_state(SubmissionStates.CONFIRMED, force, person=person)
         self.log_action(
             'eventyay.submission.confirm',
             person=person,
@@ -737,8 +741,7 @@ class Submission(GenerateCode, PretalxModel):
         Creates an acceptance :class:`~pretalx.mail.models.QueuedMail`
         unless the submission was previously confirmed.
         """
-        previous = self.state
-        self._set_state(SubmissionStates.ACCEPTED, force, person=person)
+        previous = self._set_state(SubmissionStates.ACCEPTED, force, person=person)
         self.log_action(
             'eventyay.submission.accept',
             person=person,
@@ -762,8 +765,7 @@ class Submission(GenerateCode, PretalxModel):
 
         :class:`~pretalx.mail.models.QueuedMail`.
         """
-        previous = self.state
-        self._set_state(SubmissionStates.REJECTED, force, person=person)
+        previous = self._set_state(SubmissionStates.REJECTED, force, person=person)
         self.log_action(
             'eventyay.submission.reject',
             person=person,
@@ -830,8 +832,7 @@ class Submission(GenerateCode, PretalxModel):
         from_pending: bool = False,
     ):
         """Sets the submission's state to 'canceled'."""
-        previous = self.state
-        self._set_state(SubmissionStates.CANCELED, force, person=person)
+        previous = self._set_state(SubmissionStates.CANCELED, force, person=person)
         self.log_action(
             'eventyay.submission.cancel',
             person=person,
@@ -849,8 +850,7 @@ class Submission(GenerateCode, PretalxModel):
         from_pending: bool = False,
     ):
         """Sets the submission's state to 'withdrawn'."""
-        previous = self.state
-        self._set_state(SubmissionStates.WITHDRAWN, force, person=person)
+        previous = self._set_state(SubmissionStates.WITHDRAWN, force, person=person)
         self.log_action(
             'eventyay.submission.withdraw',
             person=person,
@@ -868,12 +868,11 @@ class Submission(GenerateCode, PretalxModel):
         from_pending: bool = False,
     ):
         """Sets the submission's state to 'deleted' while preserving session data."""
-        previous = self.state
         # _set_state clears pending_state (so ApplyPending cannot restore the session)
         # and update_talk_slots() drops its WIP schedule slots. Keep that and the log
         # entry in one transaction so a failure cannot leave stale slots behind.
         with transaction.atomic():
-            self._set_state(SubmissionStates.DELETED, force, person=person)
+            previous = self._set_state(SubmissionStates.DELETED, force, person=person)
             self.log_action(
                 'eventyay.submission.deleted',
                 person=person,
@@ -1208,6 +1207,10 @@ class Submission(GenerateCode, PretalxModel):
                 from .mail import QueuedMail
 
                 locked.speakers.remove(speaker)
+                changed_at = now()
+                locked.updated = changed_at
+                locked.save(update_fields=['updated'])
+                locked.slots.update(updated=changed_at)
                 invitations = locked.speaker_invitations.filter(
                     Q(user=speaker) | Q(email__iexact=speaker.email)
                 )
@@ -1221,8 +1224,15 @@ class Submission(GenerateCode, PretalxModel):
                 )
 
                 clear_featured_speakers_without_active_submissions(locked.event, [speaker])
-                clear_schedule_caches(locked.event, speaker=speaker)
-                clear_schedule_caches(locked.event, submission=locked)
+                try:
+                    clear_schedule_caches(locked.event, speaker=speaker)
+                    clear_schedule_caches(locked.event, submission=locked)
+                except (RedisError, TimeoutError, ConnectionError, OSError):
+                    logger.exception(
+                        'Failed to clear schedule caches after removing speaker %s from submission %s',
+                        speaker.code,
+                        locked.code,
+                    )
                 locked.log_action(
                     'eventyay.submission.speakers.remove',
                     person=user or speaker,
