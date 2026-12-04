@@ -152,6 +152,72 @@ test('resolveWorkflowRunPr rejects spoofed artifact PR sharing a branch name and
   }
 });
 
+test('resolveWorkflowRunPr keeps unique trusted PR association when head advances', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wf-pr-'));
+  try {
+    const file = join(dir, 'NR');
+    writeFileSync(file, '55\n');
+
+    const advancedSameRepoPr = {
+      number: 55,
+      state: 'open',
+      head: { sha: 'newer-sha', ref: 'feat', repo: { id: 1 } },
+    };
+    const sameRepoGithub = makeFakeGithub({ prs: { 55: advancedSameRepoPr } });
+    const sameRepoRes = await resolveWorkflowRunPr({
+      github: sameRepoGithub,
+      context: makeContext({
+        run: {
+          id: 505,
+          conclusion: 'success',
+          head_sha: 'initial-sha',
+          head_branch: 'feat',
+          repository: { id: 1 },
+          head_repository: { id: 1 },
+          pull_requests: [{ number: 55, base: { repo: { id: 1 } }, head: { sha: 'initial-sha', ref: 'feat' } }],
+        },
+      }),
+      core: { warning: () => {}, info: () => {} },
+      prFile: file,
+    });
+    assert.equal(sameRepoRes.status, 'resolved');
+    assert.equal(sameRepoRes.pr.number, 55);
+    assert.equal(sameRepoRes.source, 'workflow_run.pull_requests');
+
+    const advancedForkPr = {
+      number: 56,
+      state: 'open',
+      head: { sha: 'newer-fork-sha', ref: 'feat', repo: { id: 200 } },
+    };
+    writeFileSync(file, '56\n');
+    const forkGithub = makeFakeGithub({
+      prs: { 56: advancedForkPr },
+      listed: [advancedForkPr],
+    });
+    const forkRes = await resolveWorkflowRunPr({
+      github: forkGithub,
+      context: makeContext({
+        run: {
+          id: 506,
+          conclusion: 'success',
+          head_sha: 'initial-fork-sha',
+          head_branch: 'feat',
+          repository: { id: 1 },
+          head_repository: { id: 200, owner: { login: 'contributor' } },
+          pull_requests: [],
+        },
+      }),
+      core: { warning: () => {}, info: () => {} },
+      prFile: file,
+    });
+    assert.equal(forkRes.status, 'resolved');
+    assert.equal(forkRes.pr.number, 56);
+    assert.equal(forkRes.source, 'pulls.list');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('resolveWorkflowRunPr refuses ambiguous fallback when multiple PRs share the same head', async () => {
   const prMain = { number: 11, base: { ref: 'main' }, head: { sha: 'sharedsha', ref: 'fix', repo: { id: 200 } } };
   const prDev = { number: 12, base: { ref: 'dev' }, head: { sha: 'sharedsha', ref: 'fix', repo: { id: 200 } } };
@@ -228,45 +294,75 @@ test('resolveWorkflowRunPr returns unresolved when no matching PR exists', async
   assert.equal(res.pr, null);
 });
 
-test('isTrustedReadyForReview grants exemption for genuine ready_for_review even when opened failed to label', () => {
+test('isTrustedReadyForReview matches per-run transitions without misclassifying quick drafts or reopenings', () => {
   const basePr = {
     draft: false,
     created_at: '2026-12-03T10:00:00Z',
     labels: [{ name: 'new-contributor' }],
   };
-  const run = { created_at: '2026-12-03T12:01:00Z' };
 
+  // 1. Opened as draft at 12:00:00 (run at 12:00:02) and marked ready shortly after at 12:00:05:
+  //    the opened run (12:00:02) MUST NOT be exempted.
   assert.equal(
     isTrustedReadyForReview({
-      events: [{ event: 'ready_for_review', created_at: '2026-12-03T12:00:30Z' }],
-      pr: basePr,
-      run,
+      events: [{ event: 'ready_for_review', created_at: '2026-12-03T12:00:05Z' }],
+      pr: { ...basePr, created_at: '2026-12-03T12:00:00Z' },
+      run: { created_at: '2026-12-03T12:00:02Z' },
+    }),
+    false,
+  );
+  //    and the ready_for_review run (12:00:07) IS exempted.
+  assert.equal(
+    isTrustedReadyForReview({
+      events: [{ event: 'ready_for_review', created_at: '2026-12-03T12:00:05Z' }],
+      pr: { ...basePr, created_at: '2026-12-03T12:00:00Z' },
+      run: { created_at: '2026-12-03T12:00:07Z' },
     }),
     true,
   );
 
-  // Failed earlier opened run left PR without new-contributor label; genuine ready_for_review still exempts
+  // 2. First ready_for_review at 12:00:00 (run at 12:00:05) still exempts even when handler
+  //    sees a later convert_to_draft (12:01:00) and second ready_for_review (12:03:00).
+  assert.equal(
+    isTrustedReadyForReview({
+      events: [
+        { event: 'ready_for_review', created_at: '2026-12-03T12:00:00Z' },
+        { event: 'convert_to_draft', created_at: '2026-12-03T12:01:00Z' },
+        { event: 'ready_for_review', created_at: '2026-12-03T12:03:00Z' },
+      ],
+      pr: basePr,
+      run: { created_at: '2026-12-03T12:00:05Z' },
+    }),
+    true,
+  );
+
+  // 3. Failed earlier opened run left PR without new-contributor label; genuine ready_for_review still exempts.
   assert.equal(
     isTrustedReadyForReview({
       events: [{ event: 'ready_for_review', created_at: '2026-12-03T12:00:30Z' }],
       pr: { ...basePr, labels: [] },
-      run,
+      run: { created_at: '2026-12-03T12:01:00Z' },
     }),
     true,
   );
 
-  // Spoofed/missing ready_for_review on newly opened PR
-  assert.equal(isTrustedReadyForReview({ events: [], pr: basePr, run }), false);
-
-  // Reopened after an earlier ready_for_review
+  // 4. Reopened at 12:00:00 after ready_for_review at 11:59:00 is NOT exempted (and without reopen it passes).
+  assert.equal(
+    isTrustedReadyForReview({
+      events: [{ event: 'ready_for_review', created_at: '2026-12-03T11:59:00Z' }],
+      pr: basePr,
+      run: { created_at: '2026-12-03T12:00:05Z' },
+    }),
+    true,
+  );
   assert.equal(
     isTrustedReadyForReview({
       events: [
-        { event: 'ready_for_review', created_at: '2026-12-03T11:00:00Z' },
+        { event: 'ready_for_review', created_at: '2026-12-03T11:59:00Z' },
         { event: 'reopened', created_at: '2026-12-03T12:00:00Z' },
       ],
       pr: basePr,
-      run,
+      run: { created_at: '2026-12-03T12:00:05Z' },
     }),
     false,
   );

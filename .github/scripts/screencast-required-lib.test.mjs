@@ -89,6 +89,20 @@ test('relabel after an earlier request posts a new request even within 60 second
   assert.match(github.createdComments[0].body, /short screencast video/);
 });
 
+test('non-bot comment quoting request phrase does not suppress bot notice', () => {
+  const events = [
+    { event: 'labeled', label: { name: 'needs-screencast' }, created_at: '2026-12-03T12:00:00Z' },
+  ];
+  const comments = [
+    {
+      user: { login: 'reviewer', type: 'User' },
+      created_at: '2026-12-03T12:00:05Z',
+      body: '> please add a **short screencast video**\nplease check this!',
+    },
+  ];
+  assert.equal(hasRequestCommentForCurrentLabelCycle({ events, comments }), false);
+});
+
 test('existing request for the current label cycle suppresses a duplicate', async () => {
   const events = [
     { event: 'labeled', label: { name: 'needs-screencast' }, created_at: '2026-12-03T12:00:02Z' },
@@ -175,36 +189,99 @@ test('genuine opened PR without video gets screencast request and label', async 
   assert.deepEqual(github.addedLabels, [{ issue_number: 13, labels: ['needs-screencast'] }]);
 });
 
-test('enforce reconciles recently opened PRs that missed opening trigger while respecting prior bypasses', async () => {
+test('enforce reconciles recent openings and older ready_for_review drafts while skipping drafts and failed-label duplicates', async () => {
   const now = new Date('2026-12-03T15:00:00Z').getTime();
   const missedPr = {
     number: 20,
+    state: 'open',
     draft: false,
     created_at: '2026-12-03T14:00:00Z',
+    updated_at: '2026-12-03T14:00:00Z',
     body: 'opened with conflict',
     user: { login: 'alice', type: 'User' },
     labels: [],
   };
   const bypassedPr = {
     number: 21,
+    state: 'open',
     draft: false,
     created_at: '2026-12-03T14:00:00Z',
+    updated_at: '2026-12-03T14:00:00Z',
     body: 'maintainer bypassed',
     user: { login: 'bob', type: 'User' },
     labels: [],
+  };
+  const olderDraftReadyPr = {
+    number: 22,
+    state: 'open',
+    draft: false,
+    created_at: '2026-11-25T10:00:00Z',
+    updated_at: '2026-12-03T14:30:00Z',
+    body: 'week-old draft marked ready with conflict',
+    user: { login: 'carol', type: 'User' },
+    labels: [],
+  };
+  const retryLabelPr = {
+    number: 23,
+    state: 'open',
+    draft: false,
+    created_at: '2026-12-03T14:10:00Z',
+    updated_at: '2026-12-03T14:10:00Z',
+    body: 'addLabels failed earlier',
+    user: { login: 'dave', type: 'User' },
+    labels: [],
+  };
+  const labelledDraftPr = {
+    number: 24,
+    state: 'open',
+    draft: true,
+    created_at: '2026-11-20T10:00:00Z',
+    updated_at: '2026-12-03T14:00:00Z',
+    body: 'converted back to draft',
+    user: { login: 'erin', type: 'User' },
+    labels: [{ name: 'needs-screencast' }],
+  };
+
+  const prsByNum = {
+    20: missedPr,
+    21: bypassedPr,
+    22: olderDraftReadyPr,
+    23: retryLabelPr,
+    24: labelledDraftPr,
   };
 
   const github = {
     createdComments: [],
     addedLabels: [],
+    closedPrs: [],
     rest: {
-      pulls: { list: async () => [missedPr, bypassedPr], get: async () => ({ data: missedPr }) },
+      pulls: {
+        list: async () => [missedPr, bypassedPr, olderDraftReadyPr, retryLabelPr, labelledDraftPr],
+        get: async ({ pull_number }) => ({ data: prsByNum[pull_number] }),
+        update: async ({ pull_number, state }) => {
+          github.closedPrs.push({ pull_number, state });
+        },
+      },
       issues: {
-        listComments: async () => [],
-        listEventsForTimeline: async ({ issue_number }) =>
-          issue_number === 21
-            ? [{ event: 'labeled', label: { name: 'needs-screencast' }, created_at: '2026-12-03T14:01:00Z' }]
+        listComments: async ({ issue_number }) =>
+          issue_number === 23
+            ? [
+                {
+                  user: { login: 'github-actions[bot]', type: 'Bot' },
+                  created_at: '2026-12-03T14:11:00Z',
+                  body: 'Before we can review this PR, please add a **short screencast video** showing the change working.',
+                },
+              ]
             : [],
+        listEventsForTimeline: async ({ issue_number }) => {
+          if (issue_number === 21 || issue_number === 24) {
+            return [{ event: 'labeled', label: { name: 'needs-screencast' }, created_at: '2026-11-21T14:01:00Z' }];
+          }
+          if (issue_number === 22) {
+            return [{ event: 'ready_for_review', created_at: '2026-12-03T14:30:00Z' }];
+          }
+          return [];
+        },
         createComment: async ({ issue_number, body }) => {
           github.createdComments.push({ issue_number, body });
         },
@@ -223,7 +300,15 @@ test('enforce reconciles recently opened PRs that missed opening trigger while r
     now,
   });
 
-  assert.equal(github.createdComments.length, 1);
-  assert.equal(github.createdComments[0].issue_number, 20);
-  assert.deepEqual(github.addedLabels, [{ issue_number: 20, labels: ['needs-screencast'] }]);
+  // 20 and 22 get comment + label; 23 gets only the missing label (no duplicate comment); 21 bypassed; 24 draft skipped.
+  assert.deepEqual(
+    github.createdComments.map((c) => c.issue_number),
+    [20, 22],
+  );
+  assert.deepEqual(github.addedLabels, [
+    { issue_number: 20, labels: ['needs-screencast'] },
+    { issue_number: 22, labels: ['needs-screencast'] },
+    { issue_number: 23, labels: ['needs-screencast'] },
+  ]);
+  assert.equal(github.closedPrs.length, 0);
 });

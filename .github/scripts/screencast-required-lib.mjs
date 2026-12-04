@@ -6,6 +6,7 @@ const APPROVED_MARKER = '<!-- screencast-approved -->';
 const REMIND_MARKER = '<!-- screencast-reminder -->';
 const CLOSE_MARKER = '<!-- screencast-closed -->';
 const REQUEST_PHRASE = 'please add a **short screencast video**';
+const BOT_LOGIN = 'github-actions[bot]';
 const HOUR = 60 * 60 * 1000;
 
 export function hasVideoText(body) {
@@ -28,10 +29,21 @@ export function hasVideoInPrOrComments(pr, comments) {
   return { videoPresent: inDesc || inComments, inDesc, inComments };
 }
 
+function isTrustedBotRequestComment(comment) {
+  return Boolean(comment?.user?.login === BOT_LOGIN && comment?.body?.includes(REQUEST_PHRASE));
+}
+
+function latestUnlabelledTimestamp(events, label) {
+  const unlabelled = (events ?? []).filter(
+    (e) => e?.event === 'unlabeled' && e.label?.name === label && e.created_at,
+  );
+  return unlabelled.length ? new Date(unlabelled[unlabelled.length - 1].created_at).getTime() : 0;
+}
+
 /**
- * Checks whether a screencast request comment has already been posted for the
- * current label application, ensuring a previous cycle's comment before an
- * `unlabeled` event is never counted toward the new cycle.
+ * Checks whether a trusted bot screencast request comment has already been
+ * posted for the current label application, ensuring a previous cycle's
+ * comment before an `unlabeled` event or a human quote is never counted.
  */
 export function hasRequestCommentForCurrentLabelCycle({
   events,
@@ -40,13 +52,7 @@ export function hasRequestCommentForCurrentLabelCycle({
 }) {
   const labelled = (events ?? []).filter((e) => e?.event === 'labeled' && e.label?.name === label && e.created_at);
   const requestedAt = labelled.length ? new Date(labelled[labelled.length - 1].created_at).getTime() : 0;
-
-  const unlabelled = (events ?? []).filter(
-    (e) => e?.event === 'unlabeled' && e.label?.name === label && e.created_at,
-  );
-  const lastUnlabelledAt = unlabelled.length
-    ? new Date(unlabelled[unlabelled.length - 1].created_at).getTime()
-    : 0;
+  const lastUnlabelledAt = latestUnlabelledTimestamp(events, label);
 
   // Allow up to 60s before `labeled` (for workflows that comment right before labelling),
   // but never reach back across an `unlabeled` event from a previous cycle.
@@ -54,10 +60,27 @@ export function hasRequestCommentForCurrentLabelCycle({
 
   return (comments ?? []).some(
     (c) =>
-      c?.body &&
-      c.body.includes(REQUEST_PHRASE) &&
+      isTrustedBotRequestComment(c) &&
       c.created_at &&
       new Date(c.created_at).getTime() >= minRequestAt,
+  );
+}
+
+/**
+ * Checks whether a trusted bot request comment already exists after any prior
+ * `unlabeled` event (e.g. from an earlier run where `createComment` succeeded
+ * and `addLabels` failed).
+ */
+export function hasPendingBotRequestComment({
+  events,
+  comments,
+  label = 'needs-screencast',
+}) {
+  const lastUnlabelledAt = latestUnlabelledTimestamp(events, label);
+  return (comments ?? []).some(
+    (c) =>
+      isTrustedBotRequestComment(c) &&
+      (!lastUnlabelledAt || (c.created_at && new Date(c.created_at).getTime() >= lastUnlabelledAt)),
   );
 }
 
@@ -77,7 +100,7 @@ export function isEligibleForInitialScreencastRequest({
   const matchesWindow = (ts) => {
     if (!ts) return false;
     const ms = new Date(ts).getTime();
-    return ms <= runCreatedMs + 60_000 && runCreatedMs - ms <= windowMs;
+    return ms <= runCreatedMs && runCreatedMs - ms <= windowMs;
   };
 
   if (matchesWindow(pr.created_at)) return true;
@@ -205,12 +228,14 @@ export async function runScreencastSync({
     return;
   }
 
-  await github.rest.issues.createComment({
-    owner,
-    repo,
-    issue_number: issueNumber,
-    body: buildRequestBody(author, closeAfterHours),
-  });
+  if (!hasPendingBotRequestComment({ events, comments, label })) {
+    await github.rest.issues.createComment({
+      owner,
+      repo,
+      issue_number: issueNumber,
+      body: buildRequestBody(author, closeAfterHours),
+    });
+  }
   await github.rest.issues.addLabels({
     owner,
     repo,
@@ -251,6 +276,10 @@ export async function runScreencastEnforce({
     try {
       const n = item.number;
       const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+      if (pr.draft) {
+        core.info(`#${n}: draft PR, skipping enforcement`);
+        continue;
+      }
       const author = pr.user.login;
 
       const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
@@ -342,14 +371,15 @@ export async function runScreencastEnforce({
     }
   }
 
-  // Reconcile recently opened non-draft PRs that missed the pull_request trigger
-  // (e.g. PRs opened with merge conflicts where GitHub skips pull_request runs).
+  // Reconcile recently active non-draft PRs that missed their opening, reopen, or
+  // ready_for_review trigger (e.g. PRs with merge conflicts where GitHub skips pull_request runs).
   const reconcileCutoffMs = now - reconcileWindowHours * HOUR;
   const recentUnlabelled = prs.filter((pr) => {
     if (pr.draft || pr.user?.type === 'Bot') return false;
     const labels = (pr.labels ?? []).map((l) => l.name);
     if (labels.includes(label) || labels.includes('pr-limit-reached')) return false;
-    return pr.created_at && new Date(pr.created_at).getTime() >= reconcileCutoffMs;
+    const activityTs = pr.updated_at || pr.created_at;
+    return activityTs && new Date(activityTs).getTime() >= reconcileCutoffMs;
   });
 
   for (const item of recentUnlabelled) {
@@ -364,29 +394,51 @@ export async function runScreencastEnforce({
       });
       if (events.some((e) => e.event === 'labeled' && e.label?.name === label)) continue;
 
+      const createdRecently = item.created_at && new Date(item.created_at).getTime() >= reconcileCutoffMs;
+      const transitionRecently = events.some(
+        (e) =>
+          (e.event === 'reopened' || e.event === 'ready_for_review') &&
+          e.created_at &&
+          new Date(e.created_at).getTime() >= reconcileCutoffMs,
+      );
+      if (!createdRecently && !transitionRecently) continue;
+
       const comments = await github.paginate(github.rest.issues.listComments, {
         owner,
         repo,
         issue_number: n,
         per_page: 100,
       });
-      if (hasVideoInPrOrComments(item, comments).videoPresent) continue;
 
-      const author = item.user.login;
-      await act(`#${n}: reconciling missed screencast request`, async () => {
-        await github.rest.issues.createComment({
-          owner,
-          repo,
-          issue_number: n,
-          body: buildRequestBody(author, String(closeHours)),
-        });
-        await github.rest.issues.addLabels({
-          owner,
-          repo,
-          issue_number: n,
-          labels: [label],
-        });
-      });
+      const { data: freshPr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+      if (freshPr.state !== 'open' || freshPr.draft || freshPr.user?.type === 'Bot') continue;
+      const freshLabels = (freshPr.labels ?? []).map((l) => l.name);
+      if (freshLabels.includes(label) || freshLabels.includes('pr-limit-reached')) continue;
+      if (hasVideoInPrOrComments(freshPr, comments).videoPresent) continue;
+
+      const author = freshPr.user.login;
+      const alreadyRequested = hasPendingBotRequestComment({ events, comments, label });
+      await act(
+        alreadyRequested
+          ? `#${n}: retrying missing ${label} label`
+          : `#${n}: reconciling missed screencast request`,
+        async () => {
+          if (!alreadyRequested) {
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: n,
+              body: buildRequestBody(author, String(closeHours)),
+            });
+          }
+          await github.rest.issues.addLabels({
+            owner,
+            repo,
+            issue_number: n,
+            labels: [label],
+          });
+        },
+      );
     } catch (err) {
       failed.push(item.number);
       core.warning(`#${item.number}: reconciliation skipped because of an error: ${err.message}`);

@@ -42,6 +42,10 @@ permissions:
   issues: write
   actions: read
 
+concurrency:
+  group: screencast-required
+  cancel-in-progress: false
+
 env:
   LABEL: needs-screencast
   REMIND_AFTER_HOURS: "48"
