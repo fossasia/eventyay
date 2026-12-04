@@ -573,7 +573,6 @@ class OrderRefundForm(forms.Form):
         ),
     )
     mode = forms.ChoiceField(
-        required=False,
         widget=forms.RadioSelect,
         choices=(
             ('full', 'Full refund'),
@@ -681,7 +680,7 @@ class EventCancelForm(forms.Form):
         required=False,
     )
     keep_fee_percentage = forms.DecimalField(
-        label=_('Keep a percentual cancellation fee'),
+        label=_('Keep a percentage cancellation fee'),
         max_digits=10,
         decimal_places=2,
         min_value=Decimal('0.00'),

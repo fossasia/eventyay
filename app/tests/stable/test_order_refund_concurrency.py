@@ -21,6 +21,23 @@ from eventyay.base.models import (
 )
 
 
+REFUND_URL = '/control/event/dummy/dummy/orders/FOO/refund'
+
+
+def _get_refund_revision(client, start_data):
+    """Fetch the current refund revision from the preview step."""
+    preview = client.post(
+        REFUND_URL,
+        {
+            'start-partial_amount': start_data['start-partial_amount'],
+            'start-mode': start_data['start-mode'],
+            'start-action': start_data['start-action'],
+        },
+    )
+    assert preview.status_code == 200
+    return preview.context['refund_revision']
+
+
 @pytest.fixture
 def env():
     with scopes_disabled():
@@ -30,7 +47,7 @@ def env():
             name='Dummy',
             slug='dummy',
             date_from=now(),
-            plugins='eventyay.plugins.banktransfer,eventyay.plugins.stripe',
+            plugins='',
         )
         user = User.objects.create_user('dummy@dummy.dummy', 'dummy')
         t = Team.objects.create(organizer=o, can_view_orders=True, can_change_orders=True)
@@ -46,10 +63,16 @@ def env():
             total=14,
             locale='en',
         )
+        source_gc = o.issued_gift_cards.create(
+            secret='CONCURRENCY-SRC-1',
+            currency=event.currency,
+        )
+        source_gc.transactions.create(value=Decimal('14.00'))
         order.payments.create(
             amount=order.total,
-            provider='banktransfer',
+            provider='giftcard',
             state=OrderPayment.PAYMENT_STATE_PENDING,
+            info_data={'gift_card': source_gc.pk},
         )
         ticket = Item.objects.create(
             event=event,
@@ -87,8 +110,6 @@ def test_refund_paid_order_concurrent_recheck_rejects_over_refund(client, env, m
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
         env[2].payments.create(
             order=env[2],
@@ -97,6 +118,15 @@ def test_refund_paid_order_concurrent_recheck_rejects_over_refund(client, env, m
             state=OrderPayment.PAYMENT_STATE_CONFIRMED,
         )
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        f'refund-{p.pk}': '14.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
@@ -123,14 +153,8 @@ def test_refund_paid_order_concurrent_recheck_rejects_over_refund(client, env, m
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            f'refund-{p.pk}': '14.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert OrderPayment in locked_models
@@ -152,10 +176,17 @@ def test_refund_paid_order_concurrent_payment_locking_success(client, env, monke
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        f'refund-{p.pk}': '14.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     atomic_active = []
     original_enter = transaction.Atomic.__enter__
@@ -196,14 +227,8 @@ def test_refund_paid_order_concurrent_payment_locking_success(client, env, monke
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            f'refund-{p.pk}': '14.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert Order in locked_models
@@ -225,10 +250,19 @@ def test_refund_paid_order_concurrent_recheck_does_not_leave_giftcard_on_rejecti
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
+        initial_gc_pks = set(env[0].organizer.issued_gift_cards.values_list('pk', flat=True))
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'full',
+        'start-action': 'mark_pending',
+        'refund-new-giftcard': '4.00',
+        f'refund-{p.pk}': '10.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
@@ -254,19 +288,9 @@ def test_refund_paid_order_concurrent_recheck_does_not_leave_giftcard_on_rejecti
 
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
-    with scope(event=env[0], organizer=env[0].organizer):
-        assert env[0].organizer.issued_gift_cards.count() == 0
-
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'full',
-            'start-action': 'mark_pending',
-            'refund-new-giftcard': '4.00',
-            f'refund-{p.pk}': '10.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert OrderPayment in locked_models
@@ -276,7 +300,7 @@ def test_refund_paid_order_concurrent_recheck_does_not_leave_giftcard_on_rejecti
         in resp.content
     )
     with scope(event=env[0], organizer=env[0].organizer):
-        assert env[0].organizer.issued_gift_cards.count() == 0
+        assert env[0].organizer.issued_gift_cards.exclude(pk__in=initial_gc_pks).count() == 0
         assert list(env[2].refunds.values_list('amount', flat=True)) == [Decimal('10.00')]
 
 
@@ -290,10 +314,19 @@ def test_refund_paid_order_concurrent_recheck_giftcard_created_on_success(client
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
+        initial_gc_pks = set(env[0].organizer.issued_gift_cards.values_list('pk', flat=True))
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'full',
+        'start-action': 'mark_pending',
+        'refund-new-giftcard': '4.00',
+        f'refund-{p.pk}': '10.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     atomic_active = []
     original_enter = transaction.Atomic.__enter__
@@ -316,7 +349,8 @@ def test_refund_paid_order_concurrent_recheck_giftcard_created_on_success(client
     original_execute_refund = provider_cls.execute_refund
 
     def mock_execute_refund(self, refund):
-        executed_outside_atomic.append(len(atomic_active) == 0)
+        if refund.payment_id is not None:
+            executed_outside_atomic.append(len(atomic_active) == 0)
         return original_execute_refund(self, refund)
 
     monkeypatch.setattr(provider_cls, 'execute_refund', mock_execute_refund)
@@ -333,19 +367,9 @@ def test_refund_paid_order_concurrent_recheck_giftcard_created_on_success(client
 
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
-    with scope(event=env[0], organizer=env[0].organizer):
-        assert env[0].organizer.issued_gift_cards.count() == 0
-
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'full',
-            'start-action': 'mark_pending',
-            'refund-new-giftcard': '4.00',
-            f'refund-{p.pk}': '10.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert Order in locked_models
@@ -353,11 +377,12 @@ def test_refund_paid_order_concurrent_recheck_giftcard_created_on_success(client
     assert executed_outside_atomic and all(executed_outside_atomic)
     assert resp.status_code == 200
     with scope(event=env[0], organizer=env[0].organizer):
-        assert env[0].organizer.issued_gift_cards.count() == 1
-        card = env[0].organizer.issued_gift_cards.first()
+        new_cards = env[0].organizer.issued_gift_cards.exclude(pk__in=initial_gc_pks)
+        assert new_cards.count() == 1
+        card = new_cards.first()
         refund_amounts = sorted(env[2].refunds.values_list('amount', flat=True))
         assert refund_amounts == [Decimal('4.00'), Decimal('10.00')]
-        gc_refund = env[2].refunds.get(provider='giftcard')
+        gc_refund = env[2].refunds.get(provider='giftcard', payment__isnull=True)
         assert gc_refund.state == OrderRefund.REFUND_STATE_DONE
         assert gc_refund.amount == Decimal('4.00')
         assert gc_refund.info_data.get('gift_card') == card.pk
@@ -374,10 +399,18 @@ def test_refund_paid_order_external_refund_deducted_from_order_wide_balance(clie
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        'refund-manual': '14.00',
+        'manual_state': 'done',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
@@ -404,15 +437,8 @@ def test_refund_paid_order_external_refund_deducted_from_order_wide_balance(clie
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': '14.00',
-            'manual_state': 'done',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert Order in locked_models
@@ -434,8 +460,6 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
         env[2].refunds.create(
             order=env[2],
@@ -448,7 +472,7 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
     client.login(email='dummy@dummy.dummy', password='dummy')
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
+        REFUND_URL,
         {
             'start-partial_amount': '14.00',
             'start-mode': 'partial',
@@ -471,8 +495,6 @@ def test_refund_paid_order_full_mode_with_external_refund_succeeds(client, env):
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
         env[2].refunds.create(
             order=env[2],
@@ -484,15 +506,18 @@ def test_refund_paid_order_full_mode_with_external_refund_succeeds(client, env):
         )
     client.login(email='dummy@dummy.dummy', password='dummy')
 
+    post_data = {
+        'start-partial_amount': '10.00',
+        'start-mode': 'full',
+        'start-action': 'mark_pending',
+        f'refund-{p.pk}': '10.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '10.00',
-            'start-mode': 'full',
-            'start-action': 'mark_pending',
-            f'refund-{p.pk}': '10.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert resp.status_code == 200
@@ -513,10 +538,18 @@ def test_refund_paid_order_concurrent_paymentless_refund_rejects_over_refund(
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        'refund-manual': '14.00',
+        'manual_state': 'done',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
@@ -543,15 +576,8 @@ def test_refund_paid_order_concurrent_paymentless_refund_rejects_over_refund(
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': '14.00',
-            'manual_state': 'done',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert Order in locked_models
@@ -576,8 +602,6 @@ def test_refund_paid_order_concurrent_unconfirmed_payment_rejects_refund(client,
     """
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
         p.confirm()
         env[2].payments.create(
             order=env[2],
@@ -586,6 +610,15 @@ def test_refund_paid_order_concurrent_unconfirmed_payment_rejects_refund(client,
             state=OrderPayment.PAYMENT_STATE_CONFIRMED,
         )
     client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        f'refund-{p.pk}': '14.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
 
     original_select_for_update = QuerySet.select_for_update
     locked_models = []
@@ -606,14 +639,8 @@ def test_refund_paid_order_concurrent_unconfirmed_payment_rejects_refund(client,
     monkeypatch.setattr(QuerySet, 'select_for_update', mock_select_for_update)
 
     resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '14.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            f'refund-{p.pk}': '14.00',
-            'perform': 'on',
-        },
+        REFUND_URL,
+        post_data,
         follow=True,
     )
     assert OrderPayment in locked_models
