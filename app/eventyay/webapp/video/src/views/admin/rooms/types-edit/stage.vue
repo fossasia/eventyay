@@ -29,7 +29,7 @@
 			)
 				.stream-card-header
 					.header-left
-						span.drag-handle(v-if="streams.length > 1", title="Drag to reorder") :::
+						span.drag-handle(v-if="streams.length > 1", :title="$t('Drag to reorder')") :::
 						span.stream-title {{ $t('Stream') }} {{ index + 1 }}
 					button.btn-delete-stream(
 						v-if="streams.length > 1 || isScheduledMode"
@@ -72,7 +72,7 @@
 				.fields-grid.datetime-grid(v-if="isScheduledMode")
 					.field-group
 						label.field-label
-							| {{ $t('Start date & time') }} ({{ eventTimezone }})
+							| {{ $t('Start date & time') }} ({{ eventTimezoneLabel }})
 							span.required-star *
 						.input-wrapper.datetime-wrapper
 							input.datetime-input(
@@ -85,7 +85,7 @@
 
 					.field-group
 						label.field-label
-							| {{ $t('End date & time') }} ({{ eventTimezone }})
+							| {{ $t('End date & time') }} ({{ eventTimezoneLabel }})
 							span.required-star *
 						.input-wrapper.datetime-wrapper
 							input.datetime-input(
@@ -98,7 +98,7 @@
 
 					.timezone-hint
 						i.mdi.mdi-clock-outline(aria-hidden="true")
-						| {{ $t('All times shown in the event timezone') }} ({{ eventTimezone }}).
+						| {{ $t('All times shown in the event timezone') }} ({{ eventTimezoneLabel }}).
 
 				.single-stream-scheduled-hint(v-if="streams.length === 1 && isScheduledMode")
 					span {{ $t('This stage has a scheduled time window.') }}
@@ -114,6 +114,7 @@
 						span.accordion-title {{ $t('Playback settings') }}
 						i.mdi(:class="stream.showAdvanced ? 'mdi-chevron-up' : 'mdi-chevron-down'" aria-hidden="true")
 					.advanced-switches(v-if="stream.showAdvanced")
+						bunt-switch(name="autoStart", v-model="stream.config.autoStart", :label="$t('Autostart stream')")
 						bunt-switch(name="startMuted", v-model="stream.config.startMuted", :label="$t('Start muted')")
 						template(v-if="stream.stream_type === 'youtube'")
 							bunt-switch(name="enablePrivacyEnhancedMode", v-model="stream.config.enablePrivacyEnhancedMode", :label="$t('Enable No-Cookies')")
@@ -138,16 +139,118 @@
 										:placeholder="$t('Stream password')"
 									)
 
+				.stream-interpretation-settings(v-if="isScheduledMode && interpretationConfig.room_enabled && (interpretationConfig.interpreter === 'manual' || interpretationConfig.interpreter === 'voxbento')")
+					button.accordion-header.sub-accordion(
+						type="button"
+						@click="stream.showInterpretation = !stream.showInterpretation"
+						:aria-expanded="String(stream.showInterpretation)"
+					)
+						span.accordion-title
+							| {{ $t('Interpretation channels for this stream') }}
+							span.channels-badge(v-if="usableLanguageStreamCount(stream) > 0")
+								| {{ usableLanguageStreamCount(stream) }}
+						i.mdi(:class="stream.showInterpretation ? 'mdi-chevron-up' : 'mdi-chevron-down'" aria-hidden="true")
+					.stream-interpretation-body(v-if="stream.showInterpretation")
+						LanguageAudioSourceList(
+							:title="$t('Interpretation channels for this stream')"
+							:subtitle="$t('Add multi-language audio or video interpretation channels specifically for this stream.')"
+							:entries="stream.config.language_streams"
+							:roomId="roomId"
+							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+							:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
+							:fallbackEntries="pluginLanguageStreamEntries"
+							:interpreter="interpretationConfig.interpreter"
+							:autoPopulateWhep="interpretationConfig.interpreter === 'voxbento'"
+							:disabled="isLanguageStreamsDisabled"
+						)
+						p.stream-interpretation-hint
+							| {{ $t('Channels configured here apply specifically to this stream schedule. If empty, room-level channels will be used as fallback.') }}
+
 		.scheduled-actions-footer(v-if="isScheduledMode")
 			bunt-button.btn-add-another(@click="addScheduledStream")
 				i.mdi.mdi-plus(aria-hidden="true")
 				span {{ $t('Add scheduled streams') }}
 
-		.interpretation-plugin-language-streams(v-if="roomId && showPluginLanguageStreams")
-			LanguageAudioSourceList(
-				:title="$t('Interpretation source')"
-				:entries="pluginLanguageStreamEntries"
-			)
+		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'loading'")
+			.tool-section-header
+				h3 {{ $t('Caption settings') }}
+			bunt-progress-circular(size="small")
+
+		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'error'")
+			.tool-section-header
+				h3 {{ $t('Caption settings') }}
+				p.subtitle {{ $t('Live translations and transcripts are provided by the eventyay-interpretation plugin.') }}
+			.interpretation-error-banner
+				i.mdi.mdi-alert-circle-outline(aria-hidden="true")
+				span.error-text {{ interpretationPutError || $t('Could not load interpretation settings. Please try again.') }}
+				bunt-button.btn-retry(@click="fetchInterpretationConfig(true)") {{ $t('Retry') }}
+
+		.tool-section(v-if="isInterpretationFeatureAvailable")
+			.tool-section-header
+				h3 {{ $t('Caption settings') }}
+				p.subtitle {{ $t('Live translations and transcripts are provided by the eventyay-interpretation plugin.') }}
+			.fields-grid
+				bunt-switch(
+					name="room_enabled"
+					v-model="interpretationConfig.room_enabled"
+					:label="$t('Enable interpretation for this room')"
+				)
+				.field-group(v-if="interpretationConfig.room_enabled")
+					label.field-label
+						| {{ $t('Interpretation Provider') }}
+						span.required-star *
+					.custom-interpreter-select
+						select.interpreter-select(v-model="interpretationConfig.interpreter", :class="{'has-error': interpretationPutError}")
+							option(v-if="selectableInterpreters.length === 0" value="" disabled hidden) {{ $t('No providers available') }}
+							option(v-else value="" disabled hidden) {{ $t('Select a provider') }}
+							option(v-for="provider in selectableInterpreters" :key="provider.id" :value="provider.id") {{ provider.label }}
+						i.mdi.mdi-chevron-down.dropdown-arrow(aria-hidden="true")
+					.field-error(v-if="interpretationPutError") {{ interpretationPutError }}
+			.info-alert(v-if="interpretationConfig.room_enabled && interpretationConfig.interpreter === 'voxbento'")
+				i.mdi.mdi-information(aria-hidden="true")
+				span
+					| {{ $t('Note: To manage advanced settings like LLM choices, API key management, and streaming languages, visit the') }} 
+					router-link(:to="{ name: 'admin:interpretation' }") {{ $t('Interpretation settings page') }}
+					| .
+
+		.interpretation-plugin-language-streams(v-if="showPluginLanguageStreams && isInterpretationFeatureAvailable")
+			template(v-if="interpretationConfig.room_enabled && (interpretationConfig.interpreter === 'voxbento' || interpretationConfig.interpreter === 'manual')")
+				.tool-section.interpretation-channels-loading(v-if="isLanguageStreamsLoading")
+					.tool-section-header
+						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
+						p.subtitle {{ $t('Add multi-language audio or video interpretation channels for attendees.') }}
+					bunt-progress-circular(size="small")
+				.tool-section.interpretation-channels-error(v-else-if="isLanguageStreamsError")
+					.tool-section-header
+						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
+						p.subtitle {{ $t('Live translations and transcripts are provided by the eventyay-interpretation plugin.') }}
+					.interpretation-error-banner
+						i.mdi.mdi-alert-circle-outline(aria-hidden="true")
+						span.error-text {{ $t('Failed to load interpretation channels. Changes cannot be saved until reloaded successfully.') }}
+						bunt-button.btn-retry(@click="retryLanguageStreams") {{ $t('Retry') }}
+				LanguageAudioSourceList(
+					v-else-if="isLanguageStreamsReady"
+					:title="isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels')"
+					:subtitle="isScheduledMode ? $t('These channels will be used whenever a stream schedule does not define its own specific interpretation channels.') : ''"
+					:entries="pluginLanguageStreamEntries"
+					:roomId="roomId"
+					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+					:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
+					:fallbackEntries="pluginLanguageStreamEntries"
+					:interpreter="interpretationConfig.interpreter"
+					:autoPopulateWhep="interpretationConfig.interpreter === 'voxbento'"
+					:disabled="isLanguageStreamsDisabled"
+				)
+			.tool-section.skeleton-provider-layout(v-else-if="interpretationConfig.room_enabled && interpretationConfig.interpreter && interpretationConfig.interpreter !== 'voxbento' && interpretationConfig.interpreter !== 'manual' && interpretationConfig.interpreter !== 'none'")
+				.tool-section-header
+					h3 {{ $t('Interpretation channels') }}
+					p.subtitle {{ $t('Configuration layout is specific to the selected service.') }}
+				.skeleton-ui
+					.skeleton-box
+					.skeleton-box.short
+					.skeleton-box
+		.new-room-hint(v-if="creating && showPluginLanguageStreams")
+			| {{ $t('Please save the room first to configure interpretation features.') }}
 
 		.global-stream-error(v-if="globalError")
 			| {{ globalError }}
@@ -165,9 +268,13 @@
 import { defineComponent, reactive } from 'vue'
 import moment from 'moment-timezone'
 import api from 'lib/api'
+import { interpretationRouting, interpretationApiUrl, interpretationAuthHeaders, apiErrorDetail } from 'lib/interpretation-api'
 import { logOperational } from 'lib/operationalLog'
+import { apiErrorMessage, readApiErrorMessage } from 'lib/apiErrorMessage'
 import Prompt from 'components/Prompt'
 import LanguageAudioSourceList from 'components/LanguageAudioSourceList'
+import { cloneLanguageStreamEntries, serializeLanguageStreamEntry } from 'lib/interpretation-language-streams'
+import { isUsableLanguageStreamEntry } from '../../../../interpretation-streams'
 import mixin from './mixin'
 import { normalizeYoutubeVideoId, toYoutubeWatchUrl } from 'lib/validators'
 import { parseVimeoUrl } from 'lib/vimeo'
@@ -196,29 +303,285 @@ export default defineComponent({
 			globalError: null,
 			validationErrors: {},
 			deletingStreamIndex: null,
+			syncStatus: 'loading',
+			interpretationConfig: { room_enabled: false, interpreter: '', translation_model: '' },
+			availableInterpreters: [],
+			interpretationPutError: null,
+			_lastFetchRoomId: null,
+			_fetchInterpretationSeq: 0,
+			schedulesLoaded: false,
+			schedulesLoading: false,
+			_fetchSchedulesSeq: 0,
 		}
 	},
 	computed: {
+		interpretationSettingsUrl() {
+			try {
+				const resolved = this.$router.resolve({ name: 'admin:interpretation' })
+				return resolved?.href || '/event/interpretation'
+			} catch (e) {
+				return '/event/interpretation'
+			}
+		},
 		roomId() {
 			return this.config?.id ? String(this.config.id) : null
 		},
 		eventTimezone() {
 			return this.$store.state.world?.timezone || this.$store.state.userTimezone || moment.tz.guess() || 'UTC'
 		},
+		eventTimezoneLabel() {
+			return this.eventTimezone.replace(/_/g, ' ')
+		},
 		isScheduledMode() {
 			return inferPlaybackModeFromStreams(this.streams) === PLAYBACK_MODE_SCHEDULE_DRIVEN
 		},
 		showPluginLanguageStreams() {
-			return Boolean(this.config?.interpretation_use_plugin_streams)
+			if (this.config?.interpretation_use_plugin_streams !== undefined) {
+				return Boolean(this.config.interpretation_use_plugin_streams)
+			}
+			if (this.interpretationAdmin?.usePluginStreams !== undefined) {
+				return Boolean(this.interpretationAdmin.usePluginStreams)
+			}
+			const injected = typeof window !== 'undefined' ? (window.eventyay || window.venueless) : null
+			if (injected?.interpretation?.usePluginStreams !== undefined) {
+				return Boolean(injected.interpretation.usePluginStreams)
+			}
+			return false
+		},
+		isInterpretationFeatureAvailable() {
+			return !this.creating && this.syncStatus === 'ready'
 		},
 		pluginLanguageStreamEntries() {
 			return this.interpretationAdmin?.languageStreams ?? []
+		},
+		isLanguageStreamsLoading() {
+			if (!this.interpretationAdmin) return false
+			return Boolean(this.interpretationAdmin.loading || !this.interpretationAdmin.loaded)
+		},
+		isLanguageStreamsError() {
+			if (!this.interpretationAdmin) return false
+			return Boolean(this.interpretationAdmin.streamsLoadFailed && !this.interpretationAdmin.loading)
+		},
+		isLanguageStreamsReady() {
+			if (!this.interpretationAdmin) return true
+			return Boolean(this.interpretationAdmin.loaded && !this.interpretationAdmin.loading && !this.interpretationAdmin.streamsLoadFailed)
+		},
+		isLanguageStreamsDisabled() {
+			return Boolean(this.interpretationAdmin?.saving || this.isLanguageStreamsLoading)
+		},
+		selectableInterpreters() {
+			this.$store.state.userLocale
+			const list = [
+				{ id: 'manual', label: this.$t('Manual / Custom Streams') }
+			]
+			for (const p of this.availableInterpreters) {
+				if (p.id !== 'none' && p.id !== 'manual') {
+					list.push(p)
+				}
+			}
+			return list
 		},
 	},
 	created() {
 		this.initStreams()
 	},
+	watch: {
+		showPluginLanguageStreams: {
+			immediate: true,
+			handler() {
+				this.fetchInterpretationConfig()
+			}
+		},
+		roomId: {
+			immediate: true,
+			handler() {
+				this.fetchInterpretationConfig()
+			}
+		},
+		'interpretationConfig.room_enabled'(enabled) {
+			if (enabled && (!this.interpretationConfig.interpreter || this.interpretationConfig.interpreter === 'none')) {
+				this.interpretationConfig.interpreter = 'manual'
+			}
+			this.interpretationPutError = null
+		},
+		'interpretationConfig.interpreter'(val) {
+			if (this.interpretationAdmin) {
+				this.interpretationAdmin.interpreter = val
+			}
+		},
+		'$store.state.world': {
+			handler(newWorld) {
+				if (newWorld) {
+					if (this.syncStatus === 'loading' || this.syncStatus === 'error' || !this._lastFetchRoomId) {
+						this.fetchInterpretationConfig()
+					}
+					if (!this.schedulesLoaded || this.schedulesLoading) {
+						this.initStreams(true)
+					}
+				}
+			}
+		}
+	},
 	methods: {
+		usableLanguageStreamCount(stream) {
+			return (stream.config?.language_streams || []).filter(isUsableLanguageStreamEntry).length
+		},
+		retryLanguageStreams() {
+			if (this.interpretationAdmin?.reload) {
+				this.interpretationAdmin.reload()
+			}
+		},
+		async fetchInterpretationConfig(force = false) {
+			if (this.creating) {
+				this.syncStatus = 'unsupported'
+				return
+			}
+			if (!this.showPluginLanguageStreams) {
+				this._lastFetchRoomId = null
+				this.syncStatus = 'unsupported'
+				return
+			}
+			if (!this.roomId) return
+			if (!force && this._lastFetchRoomId === this.roomId && (this.syncStatus === 'ready' || this.syncStatus === 'unsupported')) return
+
+			if (force && this.interpretationAdmin?.reload) {
+				this.interpretationAdmin.reload()
+			}
+
+			const fetchingRoomId = this.roomId
+			const url = interpretationApiUrl(this.$store, fetchingRoomId, 'config/')
+			if (!url) {
+				if (this.$store.state.world) {
+					this._lastFetchRoomId = null
+					this.syncStatus = 'unsupported'
+				} else {
+					this.syncStatus = 'loading'
+					this.interpretationPutError = null
+				}
+				return
+			}
+
+			const fetchSeq = ++this._fetchInterpretationSeq
+			this.syncStatus = 'loading'
+			this.interpretationPutError = null
+
+			try {
+				const headers = await interpretationAuthHeaders()
+				headers['Cache-Control'] = 'no-store'
+				const response = await fetch(url, {
+					headers,
+					credentials: 'include',
+				})
+
+				if (fetchSeq !== this._fetchInterpretationSeq) return
+
+				if (!response.ok) {
+					this._lastFetchRoomId = null
+					if (response.status === 404) {
+						this.syncStatus = 'unsupported'
+						return
+					}
+					const errData = await response.json().catch(() => ({}))
+					if (fetchSeq !== this._fetchInterpretationSeq) return
+					const detail = apiErrorDetail(errData) || apiErrorMessage(errData, '') || response.statusText
+					if (response.status === 429) {
+						this.interpretationPutError = this.$t('Request throttled due to too many requests. Please wait a moment and click Retry.')
+					} else {
+						this.interpretationPutError = detail || this.$t('Could not load interpretation settings')
+					}
+					this.syncStatus = 'error'
+					return
+				}
+
+				// discard response if stale or the user navigated to a different room mid-flight
+				if (fetchSeq !== this._fetchInterpretationSeq || fetchingRoomId !== this.roomId) return
+
+				// discard if plugin streams were disabled while the request was in-flight
+				if (!this.showPluginLanguageStreams) return
+
+				const data = await response.json()
+				if (fetchSeq !== this._fetchInterpretationSeq || fetchingRoomId !== this.roomId) return
+
+				if (data.ui_sync_supported) {
+					let interpreter = data.interpreter === 'none' ? '' : (data.interpreter || '')
+					const roomEnabled = Boolean(data.room_enabled)
+					if (!interpreter || interpreter === 'none') {
+						interpreter = 'manual'
+					}
+					this.interpretationConfig = {
+						room_enabled: roomEnabled,
+						interpreter,
+						translation_model: data.translation_model || ''
+					}
+					this.availableInterpreters = (data.available_interpreters || []).filter(p => p.id !== 'none' && p.configured && !p.is_disconnected)
+					if (this.interpretationAdmin) {
+						this.interpretationAdmin.interpreter = interpreter
+					}
+					this._lastFetchRoomId = fetchingRoomId
+					this.syncStatus = 'ready'
+					if (this.interpretationAdmin?.streamsLoadFailed && this.interpretationAdmin?.reload) {
+						this.interpretationAdmin.reload()
+					}
+				} else {
+					this._lastFetchRoomId = null
+					this.syncStatus = 'unsupported'
+				}
+			} catch (err) {
+				if (fetchSeq !== this._fetchInterpretationSeq) return
+				console.warn('Failed to fetch interpretation config:', err)
+				this._lastFetchRoomId = null
+				this.syncStatus = 'error'
+				this.interpretationPutError = err.message || this.$t('Network error while loading interpretation settings')
+			}
+		},
+		async saveInterpretationConfig(targetRoomId) {
+			if (this.syncStatus !== 'ready') return
+
+			const roomId = targetRoomId || this.roomId
+			if (!roomId) return
+
+			this.interpretationPutError = null
+			const url = interpretationApiUrl(this.$store, roomId, 'config/')
+			if (!url) {
+				throw new Error(this.$t('Could not save caption settings: event routing could not be determined'))
+			}
+			const headers = await interpretationAuthHeaders(true)
+			
+			const payload = {
+				room_enabled: this.interpretationConfig.room_enabled,
+				interpreter: this.interpretationConfig.interpreter || (this.interpretationConfig.room_enabled ? 'manual' : 'none')
+			}
+			
+			try {
+				const res = await fetch(url, {
+					method: 'PATCH',
+					headers,
+					body: JSON.stringify(payload),
+					credentials: 'include'
+				})
+				
+				if (!res.ok) {
+					const data = await res.json().catch(() => ({}))
+					this.interpretationPutError = data.detail || `Failed to save captioning settings: ${res.statusText}`
+					throw new Error(this.interpretationPutError)
+				}
+
+				try {
+					const updatedConfig = await api.call('room.config.get', { room: roomId })
+					if (updatedConfig) {
+						this.$store.commit('updateRooms', [updatedConfig])
+					}
+				} catch (e) {
+					console.warn('Failed to update room config in store after interpretation save', e)
+				}
+			} catch (err) {
+				console.error('saveInterpretationConfig failed:', err)
+				if (!this.interpretationPutError) {
+					this.interpretationPutError = err.message || err
+				}
+				throw err
+			}
+		},
 		providerIcon(streamType) {
 			if (streamType === STREAM_TYPE_YOUTUBE) return 'mdi-youtube'
 			if (streamType === STREAM_TYPE_VIMEO) return 'mdi-vimeo'
@@ -254,6 +617,7 @@ export default defineComponent({
 			config = {},
 		} = {}) {
 			const self = this
+			const rawLanguageStreams = config.language_streams || config.languageUrls || []
 			const stream = reactive({
 				...createDefaultStream(stream_type),
 				id,
@@ -262,6 +626,7 @@ export default defineComponent({
 				start_time: start_time ? this.parseDateTime(start_time) : null,
 				end_time: end_time ? this.parseDateTime(end_time) : null,
 				config: {
+					autoStart: config.autoStart !== false,
 					enablePrivacyEnhancedMode: !!config.enablePrivacyEnhancedMode,
 					loop: !!config.loop,
 					modestBranding: !!config.modestBranding,
@@ -272,8 +637,10 @@ export default defineComponent({
 					showInfo: !!config.showInfo,
 					dnt: !!config.dnt,
 					password: config.password ? String(config.password).trim() : '',
+					language_streams: cloneLanguageStreamEntries(rawLanguageStreams),
 				},
 				showAdvanced: false,
+				showInterpretation: false,
 			})
 
 			Object.defineProperty(stream, 'plainStartTime', {
@@ -310,16 +677,36 @@ export default defineComponent({
 
 			return stream
 		},
-		async initStreams() {
+		async initStreams(force = false) {
 			if (!this.roomId) {
 				this.loadFromModuleConfig()
+				this.schedulesLoaded = true
 				return
 			}
+			if (!force && this.schedulesLoaded) return
+
+			const seq = ++this._fetchSchedulesSeq
 			this.loading = true
+			this.schedulesLoading = true
 			this.globalError = null
 			try {
 				const schedules = await this.fetchStreamSchedules()
-				if (schedules && schedules.length > 0) {
+				if (seq !== this._fetchSchedulesSeq) return
+
+				if (schedules === null) {
+					// Routing is unresolved (e.g. world still connecting)
+					if (this.$store.state.world) {
+						// World is loaded but routing still cannot resolve
+						this.loadFromModuleConfig()
+						this.schedulesLoaded = true
+						this.loading = false
+						this.schedulesLoading = false
+					}
+					// Keep loading true while waiting for world
+					return
+				}
+
+				if (schedules.length > 0) {
 					this.streams = schedules.map(s =>
 						this.createStreamItem({
 							id: s.id,
@@ -333,11 +720,17 @@ export default defineComponent({
 				} else {
 					this.loadFromModuleConfig()
 				}
+				this.schedulesLoaded = true
 			} catch (err) {
+				if (seq !== this._fetchSchedulesSeq) return
 				console.warn('Failed to load stream schedules, falling back to module config:', err)
 				this.loadFromModuleConfig()
+				this.schedulesLoaded = true
 			} finally {
-				this.loading = false
+				if (seq === this._fetchSchedulesSeq && this.schedulesLoaded) {
+					this.loading = false
+					this.schedulesLoading = false
+				}
 			}
 		},
 		loadFromModuleConfig() {
@@ -351,6 +744,7 @@ export default defineComponent({
 						stream_type: STREAM_TYPE_YOUTUBE,
 						url: ytModule.config.ytid,
 						config: {
+							autoStart: ytModule.config.autoStart !== false,
 							enablePrivacyEnhancedMode: ytModule.config.enablePrivacyEnhancedMode,
 							loop: ytModule.config.loop,
 							modestBranding: ytModule.config.modestBranding,
@@ -368,6 +762,7 @@ export default defineComponent({
 						stream_type: STREAM_TYPE_VIMEO,
 						url: vimeoModule.config.url,
 						config: {
+							autoStart: vimeoModule.config.autoStart !== false,
 							startMuted: vimeoModule.config.startMuted,
 							dnt: vimeoModule.config.dnt,
 							loop: vimeoModule.config.loop,
@@ -384,6 +779,7 @@ export default defineComponent({
 						stream_type: STREAM_TYPE_HLS,
 						url: nativeModule.config.hls_url,
 						config: {
+							autoStart: nativeModule.config.autoStart !== false,
 							startMuted: nativeModule.config.startMuted,
 						},
 					}),
@@ -393,16 +789,8 @@ export default defineComponent({
 			}
 		},
 		getApiBaseUrl(targetRoomId = this.roomId) {
-			const world = this.$store.state.world
-			let organizer = world?.organizer_slug
-			let event = world?.slug || world?.id
-			if (!organizer || organizer === 'default') {
-				const pathParts = window.location.pathname.split('/').filter(Boolean)
-				if (pathParts.length >= 2) {
-					organizer = pathParts[0]
-					event = pathParts[1]
-				}
-			}
+			const { organizer, event } = interpretationRouting(this.$store)
+			if (!organizer || !event || !targetRoomId) return null
 			return `/api/v1/organizers/${organizer}/events/${event}/rooms/${targetRoomId}/stream-schedules/`
 		},
 		getCsrfToken() {
@@ -412,6 +800,7 @@ export default defineComponent({
 		async fetchStreamSchedules() {
 			if (!this.roomId) return []
 			const url = this.getApiBaseUrl()
+			if (!url) return null
 			const authHeader = api._config.token
 				? `Bearer ${api._config.token}`
 				: api._config.clientId
@@ -513,6 +902,11 @@ export default defineComponent({
 			this.globalError = null
 			let isValid = true
 
+			if (this.schedulesLoading || (!this.creating && this.roomId && !this.schedulesLoaded)) {
+				this.globalError = this.$t('Stream schedules are still loading. Please wait.')
+				return false
+			}
+
 			this.streams.forEach((stream, index) => {
 				if (!stream.url || !stream.url.trim()) {
 					this.validationErrors[`${index}.url`] = this.$t('Stream URL is required')
@@ -540,6 +934,20 @@ export default defineComponent({
 					}
 				}
 			})
+
+			if (this.syncStatus === 'ready') {
+				const interpreter = this.interpretationConfig.interpreter
+				const validIds = this.selectableInterpreters.map(p => p.id)
+				if (this.interpretationConfig.room_enabled && (!interpreter || interpreter === 'none')) {
+					this.interpretationPutError = this.$t('An interpreter must be selected to enable interpretation for this room.')
+					isValid = false
+				} else if (this.interpretationConfig.room_enabled && interpreter && !validIds.includes(interpreter)) {
+					this.interpretationPutError = this.$t('The selected provider is no longer available. Please choose a connected provider or disable interpretation.')
+					isValid = false
+				} else {
+					this.interpretationPutError = null
+				}
+			}
 
 			// Check for schedule overlaps in scheduled mode
 			if (this.isScheduledMode && isValid) {
@@ -581,6 +989,7 @@ export default defineComponent({
 						playback_mode: PLAYBACK_MODE_ALWAYS_ON,
 						ytid,
 					}
+					if (primary.config.autoStart !== undefined) config.autoStart = primary.config.autoStart !== false
 					if (primary.config.enablePrivacyEnhancedMode) config.enablePrivacyEnhancedMode = true
 					if (primary.config.loop) config.loop = true
 					if (primary.config.modestBranding) config.modestBranding = true
@@ -599,6 +1008,7 @@ export default defineComponent({
 						playback_mode: PLAYBACK_MODE_ALWAYS_ON,
 						url: primary.url,
 					}
+					if (primary.config.autoStart !== undefined) config.autoStart = primary.config.autoStart !== false
 					if (primary.config.startMuted) config.startMuted = true
 					if (primary.config.dnt) config.dnt = true
 					if (primary.config.loop) config.loop = true
@@ -617,6 +1027,7 @@ export default defineComponent({
 						config: {
 							playback_mode: PLAYBACK_MODE_ALWAYS_ON,
 							hls_url: primary.url,
+							autoStart: primary.config.autoStart !== false,
 							startMuted: !!primary.config?.startMuted,
 						},
 					})
@@ -636,6 +1047,9 @@ export default defineComponent({
 			if (!roomId) return
 
 			const baseUrl = this.getApiBaseUrl(roomId)
+			if (!baseUrl) {
+				throw new Error(this.$t('Could not save stream schedules: event routing could not be determined'))
+			}
 			const authHeader = api._config.token
 				? `Bearer ${api._config.token}`
 				: api._config.clientId
@@ -660,11 +1074,11 @@ export default defineComponent({
 					})
 					if (!res.ok && res.status !== 404) {
 						logOperational({action: 'stream.schedule', outcome: 'failure', backend: 'stream_schedule', error_code: 'delete_failed', status: res.status})
-						const text = await res.text().catch(() => '')
-						console.warn('Failed to delete stream schedule:', scheduleId, text)
+						const errorMessage = await readApiErrorMessage(res, res.statusText || 'Bad Request')
+						console.warn('Failed to delete stream schedule:', scheduleId, errorMessage)
 						remainingDeletions.push(scheduleId)
 						this.deletedScheduleIds = remainingDeletions
-						throw new Error(`Failed to delete stream schedule: ${text || res.statusText}`)
+						throw new Error(`Failed to delete stream schedule: ${errorMessage}`)
 					}
 				} catch (err) {
 					if (!remainingDeletions.includes(scheduleId)) {
@@ -677,6 +1091,11 @@ export default defineComponent({
 			this.deletedScheduleIds = []
 
 			if (this.isScheduledMode) {
+				const failSave = async (res, verb, index) => {
+					logOperational({action: 'stream.schedule', outcome: 'failure', backend: 'stream_schedule', error_code: 'save_failed', status: res.status})
+					const errorMessage = await readApiErrorMessage(res)
+					throw new Error(`Failed to ${verb} stream schedule ${index + 1}: ${errorMessage}`)
+				}
 				for (let i = 0; i < this.streams.length; i++) {
 					const stream = this.streams[i]
 					const payload = {
@@ -686,6 +1105,7 @@ export default defineComponent({
 						start_time: stream.start_time ? stream.start_time.toISOString() : null,
 						end_time: stream.end_time ? stream.end_time.toISOString() : null,
 						config: {
+							autoStart: stream.config?.autoStart !== false,
 							enablePrivacyEnhancedMode: stream.config?.enablePrivacyEnhancedMode,
 							loop: stream.config?.loop,
 							modestBranding: stream.config?.modestBranding,
@@ -696,6 +1116,7 @@ export default defineComponent({
 							showInfo: stream.config?.showInfo,
 							dnt: stream.config?.dnt,
 							password: stream.config?.password || undefined,
+							language_streams: (stream.config?.language_streams || []).map(serializeLanguageStreamEntry),
 						},
 					}
 
@@ -706,10 +1127,10 @@ export default defineComponent({
 							body: JSON.stringify(payload),
 							credentials: 'include',
 						})
-						if (!res.ok) {
-							logOperational({action: 'stream.schedule', outcome: 'failure', backend: 'stream_schedule', error_code: 'save_failed', status: res.status})
-							const text = await res.text()
-							throw new Error(`Failed to update stream schedule ${i + 1}: ${text}`)
+						if (!res.ok) await failSave(res, 'update', i)
+						const saved = await res.json().catch(() => null)
+						if (saved?.config?.language_streams) {
+							stream.config.language_streams = cloneLanguageStreamEntries(saved.config.language_streams)
 						}
 					} else {
 						const res = await fetch(baseUrl, {
@@ -718,13 +1139,12 @@ export default defineComponent({
 							body: JSON.stringify(payload),
 							credentials: 'include',
 						})
-						if (!res.ok) {
-							logOperational({action: 'stream.schedule', outcome: 'failure', backend: 'stream_schedule', error_code: 'save_failed', status: res.status})
-							const text = await res.text()
-							throw new Error(`Failed to create stream schedule ${i + 1}: ${text}`)
+						if (!res.ok) await failSave(res, 'create', i)
+						const saved = await res.json().catch(() => null)
+						if (saved?.id) stream.id = saved.id
+						if (saved?.config?.language_streams) {
+							stream.config.language_streams = cloneLanguageStreamEntries(saved.config.language_streams)
 						}
-						const saved = await res.json()
-						stream.id = saved.id
 					}
 				}
 			} else {
@@ -1058,6 +1478,25 @@ export default defineComponent({
 				margin-top: 6px
 				max-width: 380px
 
+		.stream-interpretation-settings
+			margin-top: 12px
+			border-top: 1px solid $clr-grey-100
+			padding-top: 10px
+			.channels-badge
+				margin-left: 8px
+				padding: 2px 7px
+				font-size: 11px
+				font-weight: 600
+				border-radius: 10px
+				background: var(--clr-primary, #1e88e5)
+				color: #ffffff
+			.stream-interpretation-body
+				margin-top: 12px
+			.stream-interpretation-hint
+				margin-top: 8px
+				font-size: 12px
+				color: $clr-secondary-text-light
+
 	.scheduled-actions-footer
 		display: flex
 		margin-top: 8px
@@ -1071,10 +1510,139 @@ export default defineComponent({
 			align-items: center
 			gap: 6px
 
+	.tool-section
+		margin-top: 24px
+		padding: 16px
+		background: #ffffff
+		border: 1px solid $clr-grey-200
+		border-radius: 8px
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04)
+		.tool-section-header
+			margin-bottom: 16px
+			h3
+				font-size: 16px
+				font-weight: 600
+				color: $clr-grey-900
+				margin: 0
+			.subtitle
+				font-size: 13px
+				color: $clr-secondary-text-light
+				margin: 4px 0 0 0
+		.fields-grid
+			display: grid
+			grid-template-columns: 1fr
+			gap: 16px
+			margin-top: 16px
+
+		.field-group
+			display: flex
+			flex-direction: column
+			gap: 6px
+
+		.field-label
+			font-size: 13px
+			font-weight: 500
+			color: $clr-grey-800
+			.required-star
+				color: $clr-danger
+				margin-left: 4px
+
+		.custom-interpreter-select
+			position: relative
+			display: flex
+			align-items: center
+			width: 100%
+			max-width: 400px
+
+			.interpreter-select
+				width: 100%
+				height: 36px
+				padding: 0 32px 0 12px
+				font-size: 14px
+				color: $clr-grey-900
+				background-color: #fff
+				border: 1px solid $clr-grey-300
+				border-radius: 4px
+				appearance: none
+				-webkit-appearance: none
+				-moz-appearance: none
+				outline: none
+				transition: border-color 0.2s ease
+				cursor: pointer
+				&:hover
+					border-color: $clr-grey-400
+				&:focus
+					border-color: var(--clr-primary)
+					box-shadow: 0 0 0 2px rgba($clr-primary, 0.2)
+				&.has-error
+					border-color: $clr-danger
+
+			.dropdown-arrow
+				position: absolute
+				right: 12px
+				font-size: 18px
+				color: $clr-grey-500
+				pointer-events: none
+
+		.field-error
+			font-size: 12px
+			color: $clr-danger
+			margin-top: 4px
+
+		.info-alert
+			display: flex
+			align-items: flex-start
+			gap: 8px
+			margin-top: 16px
+			padding: 12px
+			background-color: rgba($clr-primary, 0.05)
+			border-radius: 6px
+			color: $clr-grey-800
+			font-size: 13px
+			line-height: 1.4
+			i
+				color: var(--clr-primary)
+				font-size: 18px
+				margin-top: -2px
+			a
+				color: var(--clr-primary)
+				font-weight: 500
+				text-decoration: underline
+				&:hover
+					color: darken(#bb0011, 15%)
+
+		.interpretation-error-banner
+			display: flex
+			align-items: center
+			gap: 10px
+			margin-top: 12px
+			padding: 10px 14px
+			background-color: rgba($clr-danger, 0.08)
+			border-left: 3px solid $clr-danger
+			border-radius: 4px
+			color: $clr-danger
+			font-size: 13px
+			i
+				font-size: 18px
+				flex-shrink: 0
+			.error-text
+				flex: 1
+			.btn-retry
+				themed-button-secondary()
+				padding: 4px 12px
+				font-size: 12px
+				flex-shrink: 0
+	
 	.interpretation-plugin-language-streams
 		margin-top: 24px
 		padding-top: 16px
 		border-top: 1px solid $clr-grey-300
+		
+		.new-room-hint
+			font-size: 13px
+			color: $clr-secondary-text-light
+			font-style: italic
+			padding: 12px 0
 
 	.global-stream-error
 		color: $clr-danger
@@ -1105,4 +1673,26 @@ export default defineComponent({
 				background-color: $clr-danger !important
 			.btn-cancel
 				themed-button-secondary()
+
+	.skeleton-provider-layout
+		.skeleton-ui
+			display: flex
+			flex-direction: column
+			gap: 12px
+			margin-top: 16px
+			.skeleton-box
+				height: 48px
+				background: $clr-grey-100
+				border-radius: 4px
+				animation: skeleton-pulse 1.5s infinite ease-in-out
+				&.short
+					width: 60%
+
+@keyframes skeleton-pulse
+	0%
+		opacity: 1
+	50%
+		opacity: 0.5
+	100%
+		opacity: 1
 </style>

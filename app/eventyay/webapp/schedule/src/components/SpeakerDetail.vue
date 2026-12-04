@@ -154,9 +154,9 @@ export default {
 			const speaker = this.resolvedSpeaker
 			if (!speaker) return null
 			return speaker.avatar_thumbnail_default
-				|| speaker.avatar_thumbnail_tiny
 				|| speaker.avatar
 				|| speaker.avatar_url
+				|| speaker.avatar_thumbnail_tiny
 				|| null
 		},
 		resolvedSessions() {
@@ -353,7 +353,7 @@ export default {
 			font-weight: 700
 			color: $clr-secondary-text-light
 		.field-content
-			padding: 8px 12px
+			padding: 8px 0
 			p
 				margin: 0.25em 0
 				&:first-child

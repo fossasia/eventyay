@@ -1,16 +1,21 @@
+import datetime
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
+from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 import pytest
 from bs4 import BeautifulSoup
 from django.core import mail
 from django.test import override_settings
+from django.urls import reverse
 from django.utils.timezone import now
 from django_countries.fields import Country
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import (
+    CachedFile,
     Event,
     GiftCard,
     InvoiceAddress,
@@ -406,6 +411,32 @@ def test_order_export_positions_include_name_company_and_job_title(env):
 
 
 @pytest.mark.django_db
+def test_order_export_positions_renders_subevent_dates_in_event_timezone(env):
+    event, user, order, ticket = env
+    event.has_subevents = True
+    event.timezone = 'Europe/Berlin'
+    event.settings.timezone = 'Europe/Berlin'
+    event.save()
+    subevent = event.subevents.create(
+        name='Day one',
+        date_from=datetime.datetime(2026, 5, 1, 9, 0, tzinfo=datetime.timezone.utc),
+        date_to=datetime.datetime(2026, 5, 1, 18, 0, tzinfo=datetime.timezone.utc),
+    )
+    position = order.positions.first()
+    position.subevent = subevent
+    position.save()
+
+    exporter = OrderListExporter(event)
+    rows = [row for row in exporter.iterate_positions({}) if not isinstance(row, exporter.ProgressSetTotal)]
+    headers = rows[0]
+    data = rows[1]
+
+    assert data[headers.index('Date')] == 'Day one'
+    assert data[headers.index('Start date')] == '2026-05-01 11:00:00 CEST'
+    assert data[headers.index('End date')] == '2026-05-01 20:00:00 CEST'
+
+
+@pytest.mark.django_db
 def test_order_export_orders_include_name_parts_from_position(env):
     event, user, order, ticket = env
     event.settings.set('name_scheme', 'given_family')
@@ -573,22 +604,35 @@ def test_order_transition_to_expired_success(client, env):
 
 
 @pytest.mark.django_db
-def test_order_transition_to_paid_in_time_success(client, env):
+@pytest.mark.parametrize('timezone', ['America/Los_Angeles', 'Asia/Tokyo'])
+@override_settings(DEBUG=True, SITE_NETLOC='example.com', ALLOWED_HOSTS=['example.com'])
+def test_order_transition_to_paid_in_time_success(client, env, timezone):
+    env[0].settings.timezone = timezone
+    assert env[0].timezone == 'UTC'
+    payment_date = (now() - timedelta(days=1)).date()
     with scopes_disabled():
         q = Quota.objects.create(event=env[0], size=0)
-    q.items.add(env[3])
-    client.login(email='dummy@dummy.dummy', password='dummy')
-    client.post(
-        '/control/event/dummy/dummy/orders/FOO/transition',
+    q.products.add(env[3])
+    client.force_login(env[1])
+    response = client.post(
+        reverse('control:event.order.transition', kwargs={
+            'organizer': env[0].organizer.slug, 'event': env[0].slug, 'code': env[2].code,
+        }),
         {
             'amount': str(env[2].pending_sum),
-            'payment_date': now().date().isoformat(),
+            'payment_date': payment_date.isoformat(),
             'status': 'p',
         },
+        HTTP_HOST='example.com',
     )
     with scopes_disabled():
         o = Order.objects.get(id=env[2].id)
+    assert response.status_code == 302
     assert o.status == Order.STATUS_PAID
+    with scope(event=env[0], organizer=env[0].organizer):
+        assert o.payments.get(state=OrderPayment.PAYMENT_STATE_CONFIRMED).payment_date == datetime.datetime.combine(
+            payment_date, datetime.time(), tzinfo=ZoneInfo(timezone)
+        )
 
 
 @pytest.mark.django_db
@@ -1580,6 +1624,8 @@ def test_order_extend_expired_voucher_budget_fail(client, env):
 def test_order_mark_paid_overdue_quota_blocked_by_waiting_list(client, env):
     with scopes_disabled():
         o = Order.objects.get(id=env[2].id)
+        env[0].timezone = 'Europe/Berlin'
+        env[0].save()
         o.status = Order.STATUS_EXPIRED
         o.expires = now() - timedelta(days=5)
         o.save()
@@ -1592,7 +1638,7 @@ def test_order_mark_paid_overdue_quota_blocked_by_waiting_list(client, env):
         '/control/event/dummy/dummy/orders/FOO/transition',
         {
             'status': 'p',
-            'payment_date': now().date().isoformat(),
+            'payment_date': '2016-01-26',
             'amount': str(o.pending_sum),
         },
         follow=True,
@@ -3186,3 +3232,35 @@ def test_approve_cancellation_request(client, env):
     doc = BeautifulSoup(response.content.decode(), 'lxml')
     assert doc.select('input[name=refund-new-giftcard]')[0]['value'] == '10.00'
     assert not env[2].cancellation_requests.exists()
+
+
+@pytest.mark.django_db
+@override_settings(CELERY_TASK_ALWAYS_EAGER=True, SITE_URL="https://testserver")
+def test_invoice_download_forms(client, env):
+    event, user, _, _ = env
+    client.force_login(user)
+    kwargs = {'event': event.slug, 'organizer': event.organizer.slug}
+    page = client.get(reverse('control:event.orders.invoice_downloads', kwargs=kwargs))
+    assert page.status_code == 200
+    target = reverse('control:event.orders.import_export.export_do', kwargs=kwargs)
+    forms = BeautifulSoup(page.content, 'html.parser').find_all('form', action=target)
+    assert [form.select_one('[name=exporter]')['value'] for form in forms] == ['invoices', 'invoicedata']
+    assert forms[1].find('input', attrs={'name': 'invoicedata-_format'})['value'] == 'xlsx'
+    with scope(event=event, organizer=event.organizer):
+        invoice = generate_invoice(env[2])
+    for form, member in zip(forms, [f'{invoice.number}-{env[2].code}.pdf', 'xl/workbook.xml'], strict=True):
+        data = {field['name']: field['value'] for field in form.select('input[name]')}
+        response = client.post(target, data)
+        assert response.status_code == 302
+        cached = CachedFile.objects.get(session_key=client.session.session_key, filename__endswith=(
+            '.zip' if data['exporter'] == 'invoices' else '.xlsx'
+        ))
+        assert response.url == reverse('cachedfile.download', kwargs={'id': cached.pk})
+        with cached.file.open('rb') as output, ZipFile(output) as archive:
+            assert member in archive.namelist()
+    team = event.organizer.teams.get()
+    team.can_view_orders = False
+    team.can_change_orders = False
+    team.can_change_event_settings = True
+    team.save()
+    assert client.get(page.wsgi_request.path).status_code == 403

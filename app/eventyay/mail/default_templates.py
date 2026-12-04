@@ -1,6 +1,7 @@
 from django.utils.translation import gettext_noop as _
 from i18nfield.strings import LazyI18nString
 
+
 GENERIC_SUBJECT = LazyI18nString.from_gettext(_('Your proposal: {submission_title}'))
 
 ACK_TEXT = LazyI18nString.from_gettext(
@@ -129,6 +130,23 @@ The {event_name} organisers"""
     )
 )
 
+SPEAKER_VOUCHER_SUBJECT = LazyI18nString.from_gettext(_('Your speaker ticket for {event_name}'))
+SPEAKER_VOUCHER_TEXT = LazyI18nString.from_gettext(
+    _(
+        """Hi {name},
+
+Thank you for speaking at {event_name}! Here is your ticket voucher.
+Use the code or link below when you get your ticket — it may cover a free or discounted ticket:
+
+Voucher code: {voucher_code}
+
+Get your ticket: {voucher_url}
+
+See you at the event!
+The {event_name} team"""
+    )
+)
+
 
 def get_default_template(role):
     from eventyay.base.models import MailTemplateRoles
@@ -150,6 +168,10 @@ def get_default_template(role):
         MailTemplateRoles.EXISTING_SPEAKER_INVITE: (
             SPEAKER_INVITE_SUBJECT,
             EXISTING_SPEAKER_INVITE_TEXT,
+        ),
+        MailTemplateRoles.SPEAKER_VOUCHER: (
+            SPEAKER_VOUCHER_SUBJECT,
+            SPEAKER_VOUCHER_TEXT,
         ),
     }
     return TEMPLATE_MAPPING[role]

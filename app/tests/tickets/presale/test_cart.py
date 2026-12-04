@@ -52,9 +52,14 @@ class CartTestMixin:
             slug='30c3',
             date_from=datetime.datetime(now().year + 1, 12, 26, tzinfo=datetime.timezone.utc),
             live=True,
+            tickets_published=True,
+            currency='EUR',
             plugins='eventyay.plugins.banktransfer',
             sales_channels=['web', 'bar'],
         )
+        # Presale cart/widget tests expect guest checkout and stay-on-shop after add-to-cart.
+        self.event.settings.set('require_registered_account_for_tickets', False)
+        self.event.settings.set('redirect_to_checkout_directly', False)
         self.tr19 = self.event.tax_rules.create(rate=Decimal('19.00'))
         self.category = ItemCategory.objects.create(event=self.event, name='Everything', position=0)
         self.quota_shirts = Quota.objects.create(event=self.event, name='Shirts', size=2)
@@ -65,9 +70,9 @@ class CartTestMixin:
             default_price=12,
             tax_rule=self.tr19,
         )
-        self.quota_shirts.items.add(self.shirt)
-        self.shirt_red = ItemVariation.objects.create(item=self.shirt, default_price=14, value='Red')
-        self.shirt_blue = ItemVariation.objects.create(item=self.shirt, value='Blue')
+        self.quota_shirts.products.add(self.shirt)
+        self.shirt_red = ItemVariation.objects.create(product=self.shirt, default_price=14, value='Red')
+        self.shirt_blue = ItemVariation.objects.create(product=self.shirt, value='Blue')
         self.quota_shirts.variations.add(self.shirt_red)
         self.quota_shirts.variations.add(self.shirt_blue)
         self.quota_tickets = Quota.objects.create(event=self.event, name='Tickets', size=5)
@@ -78,11 +83,11 @@ class CartTestMixin:
             default_price=23,
             tax_rule=self.tr19,
         )
-        self.quota_tickets.items.add(self.ticket)
+        self.quota_tickets.products.add(self.ticket)
 
         self.quota_all = Quota.objects.create(event=self.event, name='All', size=None)
-        self.quota_all.items.add(self.ticket)
-        self.quota_all.items.add(self.shirt)
+        self.quota_all.products.add(self.ticket)
+        self.quota_all.products.add(self.shirt)
         self.quota_all.variations.add(self.shirt_blue)
         self.quota_all.variations.add(self.shirt_red)
 
@@ -109,6 +114,8 @@ class CartTest(CartTestMixin, TestCase):
             assert not CartPosition.objects.filter(cart_id=self.session_key, event=self.event).exists()
 
     def test_after_payment_period(self):
+        self.event.timezone = 'Europe/Berlin'
+        self.event.save()
         self.event.settings.payment_term_last = (now() - datetime.timedelta(days=1)).date().isoformat()
         response = self.client.post(
             '/%s/%s/cart/add' % (self.orga.slug, self.event.slug),
@@ -1291,6 +1298,60 @@ class CartTest(CartTestMixin, TestCase):
             {
                 'variation_%d_%d' % (self.shirt.id, self.shirt_blue.id): '1',
                 'variation_%d_%d' % (self.shirt.id, self.shirt_red.id): '1',
+            },
+            follow=True,
+        )
+        self.assertRedirects(
+            response,
+            '/%s/%s/?require_cookie=true' % (self.orga.slug, self.event.slug),
+            target_status_code=200,
+        )
+        doc = BeautifulSoup(response.rendered_content, 'lxml')
+        self.assertIn('more than', doc.select('.alert-danger')[0].text)
+        with scopes_disabled():
+            self.assertEqual(
+                CartPosition.objects.filter(cart_id=self.session_key, event=self.event).count(),
+                0,
+            )
+
+    def test_max_per_item_variations_free_price_success(self):
+        # The form sends the price of every pay-what-you-want variation, also of the ones not chosen.
+        # Prices above the maximum are not quantities, so the order goes through.
+        self.shirt.free_price = True
+        self.shirt.max_per_order = 1
+        self.shirt.save()
+        response = self.client.post(
+            '/%s/%s/cart/add' % (self.orga.slug, self.event.slug),
+            {
+                'variation_%d_%d' % (self.shirt.id, self.shirt_red.id): '1',
+                'price_%d_%d' % (self.shirt.id, self.shirt_red.id): '50',
+                'price_%d_%d' % (self.shirt.id, self.shirt_blue.id): '40',
+                'item_%d' % self.ticket.id: '1',
+            },
+            follow=True,
+        )
+        self.assertRedirects(
+            response,
+            '/%s/%s/?require_cookie=true' % (self.orga.slug, self.event.slug),
+            target_status_code=200,
+        )
+        with scopes_disabled():
+            positions = CartPosition.objects.filter(cart_id=self.session_key, event=self.event)
+            self.assertEqual(positions.count(), 2)
+            self.assertEqual(positions.get(variation=self.shirt_red).price, 50)
+            self.assertTrue(positions.filter(product=self.ticket).exists())
+
+    def test_max_per_item_variations_free_price_failed(self):
+        self.shirt.free_price = True
+        self.shirt.max_per_order = 1
+        self.shirt.save()
+        response = self.client.post(
+            '/%s/%s/cart/add' % (self.orga.slug, self.event.slug),
+            {
+                'variation_%d_%d' % (self.shirt.id, self.shirt_blue.id): '1',
+                'variation_%d_%d' % (self.shirt.id, self.shirt_red.id): '1',
+                'price_%d_%d' % (self.shirt.id, self.shirt_red.id): '14',
+                'price_%d_%d' % (self.shirt.id, self.shirt_blue.id): '12',
             },
             follow=True,
         )

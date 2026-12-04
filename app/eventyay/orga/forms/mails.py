@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import escape
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from i18nfield.forms import I18nModelForm
 
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
@@ -23,7 +24,8 @@ from eventyay.common.forms.widgets import EnhancedSelectMultiple, I18nEmailEdito
 from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import SplitDateTimeField
-from eventyay.mail.context import get_available_placeholders, get_invalid_placeholders
+from eventyay.helpers.placeholders import escape_stray_braces
+from eventyay.mail.context import get_available_placeholders, get_invalid_placeholders, get_malformed_placeholders
 from eventyay.submission.forms import SubmissionFilterForm
 
 
@@ -90,44 +92,39 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
                 grouped['other'].append(placeholder)
         return grouped
 
-    def clean_subject(self):
-        text = self.cleaned_data['subject']
-        try:
-            warnings = get_invalid_placeholders(text, self.valid_placeholders)
-        except Exception:
+    def _check_placeholders(self, text):
+        """Reject mistyped and unknown placeholders; other braces are sent as plain text."""
+        malformed = get_malformed_placeholders(text, self.valid_placeholders)
+        if malformed:
             raise forms.ValidationError(
                 _(
-                    'Invalid email template! '
-                    'Please check that you don’t have stray { or } somewhere, '
-                    'and that there are no spaces inside the {} blocks.'
-                )
+                    'Invalid placeholder syntax: %(value)s. Write placeholders without spaces inside the '
+                    'braces, for example {event_name}. To show braces as text, write {{ and }}.'
+                ),
+                code='invalid_placeholder_syntax',
+                params={'value': ', '.join(malformed)},
             )
+        warnings = get_invalid_placeholders(text, self.valid_placeholders)
         if warnings:
             warnings = ', '.join('{' + warning + '}' for warning in warnings)
             raise forms.ValidationError(str(_('Unknown placeholder!')) + ' ' + warnings)
+
+    def clean_subject(self):
+        """Validate the subject's placeholders."""
+        text = self.cleaned_data['subject']
+        self._check_placeholders(text)
         return text
 
     def clean_text(self):
+        """Validate the text's placeholders and reject empty links in each locale's preview."""
         text = self.cleaned_data['text']
-        try:
-            warnings = get_invalid_placeholders(text, self.valid_placeholders)
-        except Exception:
-            raise forms.ValidationError(
-                _(
-                    'Invalid email template! '
-                    'Please check that you don’t have stray { or } somewhere, '
-                    'and that there are no spaces inside the {} blocks.'
-                )
-            )
-        if warnings:
-            warnings = ', '.join('{' + warning + '}' for warning in warnings)
-            raise forms.ValidationError(str(_('Unknown placeholder!')) + ' ' + warnings)
+        self._check_placeholders(text)
 
         from eventyay.base.templatetags.rich_text import compile_email_body
 
         for locale in self.event.locales:
             with language(locale):
-                message = text.localize(locale)
+                message = escape_stray_braces(text.localize(locale))
                 preview_text = compile_email_body(
                     message.format_map(
                         {key: escape(value.render_sample(self.event)) for key, value in self.valid_placeholders.items()}
@@ -151,23 +148,35 @@ class DraftRemindersForm(MailTemplateForm):
         kwargs = ['event', 'submission', 'user']
         return get_available_placeholders(event=self.event, kwargs=kwargs)
 
-    def save(self, *args, **kwargs):
-        template = self.instance
-        submissions = Submission.all_objects.filter(state=SubmissionStates.DRAFT, event=self.event)
-        mail_count = 0
-        for submission in submissions:
-            for user in submission.speakers.all():
-                template.to_mail(
-                    user=user,
-                    event=self.event,
-                    locale=submission.get_email_locale(user.locale),
-                    context_kwargs={'submission': submission, 'user': user},
-                    skip_queue=True,
-                    commit=False,
-                )
-                mail_count += 1
+    def get_recipients(self):
+        """Return one ``(submission, speaker)`` pair per reminder that will be sent."""
+        with scope(event=self.event):
+            submissions = Submission.all_objects.filter(
+                state=SubmissionStates.DRAFT, event=self.event
+            ).prefetch_related('speakers')
+            return [(submission, user) for submission in submissions for user in submission.speakers.all()]
 
-        return mail_count
+    def save(self, *args, recipients=None, **kwargs):
+        """Send the checked audience without storing draft authors' mail details.
+
+        Keep the successful count available if a later dispatch raises.
+        """
+        self.sent_count = 0
+        if recipients is None:
+            recipients = self.get_recipients()
+        template = self.instance
+        for submission, user in recipients:
+            template.to_mail(
+                user=user,
+                event=self.event,
+                locale=submission.get_email_locale(user.locale),
+                context_kwargs={'submission': submission, 'user': user},
+                skip_queue=True,
+                commit=False,
+            )
+            self.sent_count += 1
+
+        return self.sent_count
 
     class Meta:
         model = MailTemplate
@@ -329,15 +338,28 @@ class WriteTeamsMailForm(WriteMailBaseForm):
         return get_available_placeholders(event=self.event, kwargs=['event', 'user'])
 
     def get_recipients(self):
+        """Return the team audience, materialized once per form.
+
+        The entitlement check, the empty-audience check and ``save`` must all
+        see the same users, even if team membership changes in between.
+        """
+        if getattr(self, '_recipients', None) is None:
+            self._recipients = self.build_recipients()
+        return self._recipients
+
+    def build_recipients(self):
         recipients = self.cleaned_data.get('recipients')
         if recipients:
             teams = self.event.teams.all().filter(pk__in=recipients)
         else:
             teams = self.event.teams.all()
-        return User.objects.filter(is_active=True, teams__in=teams, email__isnull=False).exclude(email='').distinct()
+        return list(
+            User.objects.filter(is_active=True, teams__in=teams, email__isnull=False).exclude(email='').distinct()
+        )
 
     @transaction.atomic
-    def save(self):
+    def save(self, *, send=True):
+        """Create team mail, optionally deferring dispatch until usage is committed."""
         send_template = self.build_send_template()
         result = []
         users = self.get_recipients()
@@ -356,7 +378,8 @@ class WriteTeamsMailForm(WriteMailBaseForm):
                 self.attach_template_reference(mail)
                 mail.save()
                 mail.to_users.add(user)
-                mail.send(requestor=self.user)
+                if send:
+                    mail.send(requestor=self.user)
                 result.append(mail)
         return result
 
@@ -411,6 +434,14 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
             (sub.code, sub.title) for sub in self.event.submissions.all().order_by('title')
         ]
         self.fields['speakers'].queryset = self.event.submitters.all().order_by('fullname')
+        # Deleted proposals are not valid email recipients (build_recipients queries the
+        # default manager, which excludes them), so drop that option from the filter.
+        if 'state' in self.fields:
+            self.fields['state'].choices = [
+                choice
+                for choice in self.fields['state'].choices
+                if choice[0] not in (SubmissionStates.DELETED, f'pending_state__{SubmissionStates.DELETED}')
+            ]
         composer_filter_fields = {
             'state': (_('State'), _('Proposal states')),
             'submission_type': (_('Submission type'), None),
@@ -525,7 +556,8 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
         return getattr(self, 'filter_search', None)
 
     @transaction.atomic
-    def save(self):
+    def save(self, *, send=True):
+        """Create session mail, optionally deferring immediate dispatch."""
         send_template = self.build_send_template()
 
         mails_by_user = defaultdict(list)
@@ -565,7 +597,7 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
                     if submission := context.get('submission'):
                         mail.submissions.add(submission)
                 result.append(mail)
-        if self.cleaned_data.get('skip_queue') and not scheduled_at:
+        if send and self.cleaned_data.get('skip_queue') and not scheduled_at:
             for mail in result:
                 mail.send(requestor=self.user)
         return result
@@ -598,8 +630,8 @@ class QueuedMailFilterForm(forms.Form):
         self.event = event
         super().__init__(*args, **kwargs)
 
-        # Only show track filter if tracks are enabled
-        if not event.get_feature_flag('use_tracks'):
+        # Only show track filter if the event has tracks
+        if not event.tracks.exists():
             self.fields.pop('track')
         else:
             mail_filter = Q(submissions__mails__event=event)

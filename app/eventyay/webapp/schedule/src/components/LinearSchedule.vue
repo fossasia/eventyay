@@ -1,8 +1,8 @@
 <template lang="pug">
 .c-linear-schedule(v-scrollbar.y="", :class="'density-' + density")
-	.bucket(v-for="({date, sessions}, index) of sessionBuckets")
-		.bucket-label(:ref="getBucketName(date)", :data-date="date.toISOString()")
-			.day(v-if="showDayHeaders && (index === 0 || date.clone().startOf('day').diff(sessionBuckets[index - 1].date.clone().startOf('day'), 'days') > 0)")  {{ date.clone().tz(timezone).format('dddd, D MMMM') }}
+	.bucket(v-for="({date, sessions, isPending}, index) of sessionBuckets")
+		.bucket-label(:ref="isPending ? 'pending' : getBucketName(date)", :data-date="isPending ? null : date.toISOString()")
+			.day(v-if="showDayHeaders && (isPending || index === 0 || date.clone().startOf('day').diff(sessionBuckets[index - 1].date.clone().startOf('day'), 'days') > 0)") {{ isPending ? pendingHeaderLabel : date.clone().tz(timezone).format('dddd, D MMMM') }}
 			template(v-for="session of sessions")
 				component(
 					:is="SessionComponent",
@@ -24,7 +24,7 @@
 </template>
 <script>
 import moment from 'moment-timezone'
-import { getLocalizedString, normalizePopularityCount } from '../utils'
+import { getLocalizedString, normalizePopularityCount, isDocumentScroller, runWithoutSmoothScroll, bindPassiveScroll, shouldAutoScrollSchedule } from '../utils'
 import TalkSession from './Session'
 import ShiftSession from '../teamshifts-adapter/Session.vue'
 import { isShiftSchedule } from '../teamshifts-adapter'
@@ -52,6 +52,7 @@ export default {
 		},
 		currentDay: String,
 		forceScrollDay: { type: Number, default: 0 },
+		pendingGoToNow: { type: Boolean, default: false },
 		now: Object,
 		scrollParent: Element,
 		onHomeServer: Boolean,
@@ -103,10 +104,15 @@ export default {
 		showsMultiDay () {
 			return !this.includeDateSortKey
 		},
+		pendingHeaderLabel () {
+			const m = (typeof window !== 'undefined' && window.PRETALX_MESSAGES) || {}
+			return m.schedule_pending_secondary || this.$t('To be announced')
+		},
 		/** First session bucket per calendar day (for toolbar day jump without scanning all buckets). */
 		bucketFirstByDay () {
 			const map = Object.create(null)
 			for (const b of this.sessionBuckets) {
+				if (!b.date) continue
 				const k = b.date.format('YYYY-MM-DD')
 				if (map[k] === undefined) map[k] = b
 			}
@@ -178,7 +184,8 @@ export default {
 			if (pendingSessions.length) {
 				const sortedPending = this.sortBucketSessions(pendingSessions)
 				groupedBuckets.push({
-					date: moment(),
+					date: null,
+					isPending: true,
 					sessions: sortedPending,
 				})
 			}
@@ -190,67 +197,46 @@ export default {
 	},
 	watch: {
 		forceScrollDay () {
+			if (this.pendingGoToNow) {
+				return
+			}
 			this.scrollToDay(this.currentDay, { force: true })
 		},
 		async sortObserverKey () {
 			await this.$nextTick()
-			if (this.observer) {
-				this.observer.disconnect()
-			}
-			this.observer = new IntersectionObserver(this.onIntersect, {
-				root: this.scrollParent,
-				rootMargin: '-45% 0px'
-			})
-			let lastBucket
-			for (const [ref, el] of Object.entries(this.$refs)) {
-				if (!ref.startsWith('bucket')) continue
-				const date = moment(el[0].dataset.date).tz(this.timezone)
-				if (lastBucket) {
-					if (lastBucket.format('YYYY-MM-DD') === date.format('YYYY-MM-DD')) continue
-				}
-				lastBucket = date
-				this.observer.observe(el[0])
-			}
+			this.publishScrolledDay()
+		},
+		scrollParent () {
+			this.rebindDayTracking()
 		},
 		currentDay (day) {
 			if (this._scrollDayUpdate) {
 				this._scrollDayUpdate = false
 				return
 			}
+			if (this.pendingGoToNow) {
+				return
+			}
 			this.scrollToDay(day)
 		}
 	},
 	async mounted () {
+		const fragment = (window.location.hash || '').slice(1)
+		const autoScroll = shouldAutoScrollSchedule({
+			disableAutoScroll: this.disableAutoScroll,
+			fragment,
+			currentDay: this.currentDay,
+			now: this.now,
+			timezone: this.timezone
+		}) || this.pendingGoToNow
 		await this.$nextTick()
-		this.observer = new IntersectionObserver(this.onIntersect, {
-			root: this.scrollParent,
-			rootMargin: '-45% 0px'
-		})
-		let lastBucket
-		for (const [ref, el] of Object.entries(this.$refs)) {
-			if (!ref.startsWith('bucket')) continue
-			const date = moment(el[0].dataset.date).tz(this.timezone)
-			if (lastBucket) {
-				if (lastBucket.format('YYYY-MM-DD') === date.format('YYYY-MM-DD')) continue
-			}
-			lastBucket = date
-			this.observer.observe(el[0])
-		}
-		// scroll to now
-		// scroll to now, unless URL overrides now
-		let fragmentIsDate = false
-		const fragment = window.location.hash.slice(1)
-		if (fragment && fragment.length === 10) {
-			const initialDay = moment.tz(fragment, this.timezone)
-			if (initialDay.isValid()) {
-				fragmentIsDate = true
-			}
-		}
-		if (this.disableAutoScroll) return
-		const today = this.now.clone().tz(this.timezone).format('YYYY-MM-DD')
-		if (this.currentDay !== today) return // Auto-scroll does not trigger when viewing a non-current day
+		this.rebindDayTracking()
+		if (!autoScroll) return
 		await new Promise(resolve => requestAnimationFrame(resolve))
-		this.scrollToNow()
+		this.scrollToNow({ smooth: false })
+	},
+	beforeUnmount () {
+		this.unbindDayTracking()
 	},
 	methods: {
 		titleSortKey (session) {
@@ -260,6 +246,10 @@ export default {
 		roomSortKey (session) {
 			const localizedRoom = getLocalizedString(session?.room?.name)
 			return (localizedRoom || '').toString().toLowerCase()
+		},
+		trackSortKey (session) {
+			const localizedTrack = getLocalizedString(session?.track?.name)
+			return (localizedTrack || '').toString().toLowerCase()
 		},
 		sessionComparator (a, b) {
 			if (!a?.id && b?.id) return 1
@@ -287,6 +277,10 @@ export default {
 				}
 				const dateCmp = a.start.diff(b.start)
 				if (dateCmp !== 0) return dateCmp
+				const roomCmp = this.roomSortKey(a).localeCompare(this.roomSortKey(b))
+				if (roomCmp !== 0) return roomCmp
+				const trackCmp = this.trackSortKey(a).localeCompare(this.trackSortKey(b))
+				if (trackCmp !== 0) return trackCmp
 			}
 
 			const direction = this.sortBy === 'title_desc' ? -1 : 1
@@ -326,18 +320,60 @@ export default {
 			}
 			return Math.max(0, offset) + toolbarHeight + versionWarning + 6
 		},
-		scrollToNow() {
-			const nowIndex = this.sessionBuckets.findIndex(bucket => this.now < bucket.date)
-			if (nowIndex < 0) return
-			const nowBucket = this.sessionBuckets[Math.max(0, nowIndex - 1)]
+		scrollToNow({ smooth = false } = {}) {
+			if (!this.includeDateSortKey || !this.sessionBuckets?.length) return
+			// Pending accepted sessions have no start time and must not become the scroll target.
+			const datedBuckets = this.sessionBuckets.filter(bucket => bucket.date)
+			if (!datedBuckets.length) return
+			const nowIndex = datedBuckets.findIndex(bucket => this.now < bucket.date)
+			const nowBucket = nowIndex < 0
+				? datedBuckets[datedBuckets.length - 1]
+				: datedBuckets[Math.max(0, nowIndex - 1)]
+			if (!nowBucket?.date) return
 			const el = this.$refs[this.getBucketName(nowBucket.date)]?.[0]
 			if (!el) return
-			if (this.scrollParent) {
-				const top = el.getBoundingClientRect().top - this.scrollParent.getBoundingClientRect().top + this.scrollParent.scrollTop - this.getStickyClearance()
-				this.scrollParent.scrollTop = top
-			} else {
-				window.scroll({top: el.offsetTop + this.getOffsetTop() - this.getStickyClearance()})
+			const clearance = this.getStickyClearance()
+			const rect = el.getBoundingClientRect()
+			const scrollEl = this.scrollParent
+			const isWindowScroll = isDocumentScroller(scrollEl)
+			const delta = isWindowScroll
+				? rect.top - clearance
+				: rect.top - scrollEl.getBoundingClientRect().top - clearance
+			if (Math.abs(delta) < 2) return
+			runWithoutSmoothScroll(scrollEl, () => {
+				if (!isWindowScroll) {
+					scrollEl.scrollTop += delta
+				} else {
+					window.scrollBy({ top: delta })
+				}
+			})
+		},
+		rebindDayTracking () {
+			this.unbindDayTracking()
+			this._unbindDayScroll = bindPassiveScroll(this.scrollParent, () => this.publishScrolledDay())
+			this.publishScrolledDay()
+		},
+		unbindDayTracking () {
+			this._unbindDayScroll?.()
+			this._unbindDayScroll = null
+		},
+		publishScrolledDay () {
+			if (!this.showDayHeaders) return
+			const labels = this.$el?.querySelectorAll('.bucket-label[data-date]')
+			if (!labels?.length) return
+			const origin = isDocumentScroller(this.scrollParent) ? 0 : this.scrollParent.getBoundingClientRect().top
+			const line = origin + this.getStickyClearance()
+			let day = moment(labels[0].dataset.date).tz(this.timezone).startOf('day')
+			for (const el of labels) {
+				if (el.getBoundingClientRect().top > line + 2) break
+				const next = moment(el.dataset.date).tz(this.timezone).startOf('day')
+				if (!day || next.format('YYYY-MM-DD') !== day.format('YYYY-MM-DD')) day = next
 			}
+			const dayStr = day.format('YYYY-MM-DD')
+			if (!dayStr || dayStr === this.currentDay) return
+			this.scrolledDay = day
+			this._scrollDayUpdate = true
+			this.$emit('changeDay', day)
 		},
 		scrollToDay (day, { force = false } = {}) {
 			if (!this.showDayHeaders || !day) return
@@ -347,27 +383,15 @@ export default {
 			if (!dayBucket) return
 			const el = this.$refs[this.getBucketName(dayBucket.date)]?.[0]
 			if (!el) return
-			if (this.scrollParent) {
-				const top = el.getBoundingClientRect().top - this.scrollParent.getBoundingClientRect().top + this.scrollParent.scrollTop - 8
-				this.scrollParent.scrollTop = top
-			} else {
-				window.scroll({ top: el.offsetTop + this.getOffsetTop() - 8 })
-			}
+			runWithoutSmoothScroll(this.scrollParent, () => {
+				if (this.scrollParent) {
+					const top = el.getBoundingClientRect().top - this.scrollParent.getBoundingClientRect().top + this.scrollParent.scrollTop - 8
+					this.scrollParent.scrollTop = top
+				} else {
+					window.scrollTo(0, el.offsetTop + this.getOffsetTop() - 8)
+				}
+			})
 			this.scrolledDay = moment.tz(dayStr, 'YYYY-MM-DD', this.timezone).startOf('day')
-		},
-		onIntersect (results) {
-			if (!this.showDayHeaders) return
-			const intersection = results[0]
-			const day = moment(intersection.target.dataset.date).tz(this.timezone).startOf('day')
-			if (intersection.isIntersecting) {
-				this.scrolledDay = day
-				this._scrollDayUpdate = true
-				this.$emit('changeDay', this.scrolledDay)
-			} else if (intersection.rootBounds && (intersection.boundingClientRect.y - intersection.rootBounds.y) > 0) {
-				this.scrolledDay = day.clone().subtract(1, 'day')
-				this._scrollDayUpdate = true
-				this.$emit('changeDay', this.scrolledDay)
-			}
 		}
 	}
 }
@@ -383,12 +407,13 @@ export default {
 			font-size: 14px
 			font-weight: 500
 			color: $clr-secondary-text-light
-			padding-left: 5px
+			padding-left: 0
 			.day
 				font-weight: 600
 		.break
 			z-index: 10
-			margin: 8px
+			margin: 8px 0
+			margin-right: 8px
 			padding: 8px
 			border-radius: 4px
 			background-color: $clr-grey-200
@@ -405,9 +430,10 @@ export default {
 		.bucket
 			.bucket-label
 				font-size: 13px
-				padding-left: 8px
+				padding-left: 0
 			.break
-				margin: 6px 4px
+				margin: 6px 0
+				margin-right: 4px
 				.title
 					font-size: 16px
 
@@ -417,7 +443,7 @@ export default {
 		.bucket-label
 			font-size: 12px
 		.break
-			margin: 4px
+			margin: 4px 4px
 			padding: 4px
 			.title
 				font-size: 16px
@@ -428,7 +454,7 @@ export default {
 		.bucket-label
 			font-size: 16px
 		.break
-			margin: 12px
+			margin: 12px 8px
 			padding: 12px
 			.title
 				font-size: 22px

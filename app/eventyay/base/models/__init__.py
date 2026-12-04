@@ -18,6 +18,9 @@ from .devices import Device, Gate
 from .event import (
     Event,
     Event_SettingsStore,
+    EventAnonymizationRun,
+    EventAnonymizationSnapshotPart,
+    EventDataRetention,
     EventExtraLink,
     EventLock,
     EventMetaProperty,
@@ -38,9 +41,15 @@ from .janus import JanusServer
 from .jitsi import JitsiServer
 from .log import ActivityLog, LogEntry
 from .admin_mail import AdminEmailQueue, AdminEmailQueueFilter, AdminEmailQueueRecipient, AdminEmailStatus, AdminRecipientGroup
-from .loungemesh import LoungeMeshAccessToken, LoungeMeshServer
+from .loungemesh import LoungeMeshServer
 from .mail import MailTemplate, MailTemplateRoles, QueuedMail
 from .mixins import FileCleanupMixin, GenerateCode, LogMixin, OrderedModel, PretalxModel, TimestampedModel
+from .organizer_request import (
+    OrganizerRequest,
+    OrganizerRequestAnswer,
+    OrganizerRequestFieldSetting,
+    OrganizerRequestQuestion,
+)
 from .notifications import NotificationSetting
 from .orders import (
     AbstractPosition,
@@ -69,6 +78,7 @@ from .organizer import (
 )
 from .organizer_follower import OrganizerFollower
 from .poll import Poll, PollOption, PollVote
+from .privacy import ConsentCategory, ConsentProvider, ThirdPartyService
 from .product import (
     Product,
     ProductAddOn,
@@ -102,6 +112,12 @@ from .seating import Seat, SeatCategoryMapping, SeatingPlan
 from .settings import GlobalSettings
 from .slot import TalkSlot
 from .stream_schedule import StreamSchedule
+from .speaker_invitation import (
+    SpeakerInvitation,
+    SpeakerInvitationMailStates,
+    SpeakerInvitationStates,
+)
+from .speaker_voucher import SpeakerVoucher, SpeakerVoucherSettings, SpeakerVoucherStatus
 from .submission import Submission, SubmissionFavourite, SubmissionStates
 from .systemlog import SystemLog
 from .tag import Tag
@@ -117,6 +133,9 @@ __all__ = [
     'AbstractPosition',
     'ActivityLog',
     'Announcement',
+    'ConsentCategory',
+    'ConsentProvider',
+    'ThirdPartyService',
     'Answer',
     'AnswerOption',
     'AuditLog',
@@ -214,8 +233,14 @@ __all__ = [
     'Seat',
     'SeatCategoryMapping',
     'SeatingPlan',
+    'SpeakerInvitation',
+    'SpeakerInvitationMailStates',
+    'SpeakerInvitationStates',
     'SpeakerProfile',
     'SpeakerSocialLink',
+    'SpeakerVoucher',
+    'SpeakerVoucherSettings',
+    'SpeakerVoucherStatus',
     'SubEvent',
     'SubEventProduct',
     'SubEventProductVariation',

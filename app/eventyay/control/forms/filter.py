@@ -59,6 +59,29 @@ from eventyay.helpers.i18n import i18ncomp
 PAYMENT_PROVIDERS = []
 
 
+def searchable_product_select():
+    # Product lists can be long, so let organizers type to filter them (see common/js/searchable-select.js).
+    return forms.Select(
+        attrs={
+            'data-searchable-select': '',
+            'data-search-placeholder': _('Search'),
+            'data-empty-text': _('No results'),
+            'data-all-label': _('All products'),
+        }
+    )
+
+
+def searchable_country_select():
+    return forms.Select(
+        attrs={
+            'data-searchable-select': '',
+            'data-search-placeholder': _('Search'),
+            'data-empty-text': _('No results'),
+            'data-all-label': _('All countries'),
+        }
+    )
+
+
 def get_all_payment_providers():
     global PAYMENT_PROVIDERS
 
@@ -358,6 +381,7 @@ class EventOrderFilterForm(OrderFilterForm):
     product = forms.ChoiceField(
         label=_('Products'),
         required=False,
+        widget=searchable_product_select(),
     )
     subevent = forms.ModelChoiceField(
         label=pgettext_lazy('subevent', 'Date'),
@@ -456,13 +480,15 @@ class EventOrderFilterForm(OrderFilterForm):
 
         product = fdata.get('product')
         if product:
+            # Fully canceled orders only have canceled positions
+            position_filter = {} if fdata.get('status') == Order.STATUS_CANCELED else {'all_positions__canceled': False}
             if '-' in product:
                 var = product.split('-')[1]
-                qs = qs.filter(all_positions__variation_id=var, all_positions__canceled=False).distinct()
+                qs = qs.filter(all_positions__variation_id=var, **position_filter).distinct()
             else:
                 qs = qs.filter(
                     all_positions__product_id=fdata.get('product'),
-                    all_positions__canceled=False,
+                    **position_filter,
                 ).distinct()
 
         if fdata.get('subevent'):
@@ -593,6 +619,7 @@ class EventOrderExpertFilterForm(EventOrderFilterForm):
     )
 
     def __init__(self, *args, **kwargs):
+        """Initialize expert filter form with dynamic fields, choices, and searchable dropdowns."""
         super().__init__(*args, **kwargs)
         del self.fields['query']
         del self.fields['question']
@@ -634,7 +661,8 @@ class EventOrderExpertFilterForm(EventOrderFilterForm):
         self.fields['invoice_address_country'] = forms.ChoiceField(
             required=False,
             label=gettext('Invoice address') + ': ' + gettext('Country'),
-            choices=[('', '')] + list(CachedCountries()),
+            choices=[('', _('All countries'))] + list(CachedCountries()),
+            widget=searchable_country_select(),
         )
         self.fields['attendee_name'] = forms.CharField(required=False, label=_('Attendee name'))
         self.fields['attendee_email'] = forms.CharField(required=False, label=_('Attendee e-mail address'))
@@ -659,7 +687,8 @@ class EventOrderExpertFilterForm(EventOrderFilterForm):
         self.fields['attendee_address_country'] = forms.ChoiceField(
             required=False,
             label=gettext('Attendee address') + ': ' + gettext('Country'),
-            choices=[('', '')] + list(CachedCountries()),
+            choices=[('', _('All countries'))] + list(CachedCountries()),
+            widget=searchable_country_select(),
         )
         self.fields['ticket_secret'] = forms.CharField(label=_('Ticket secret'), required=False)
         for q in self.event.questions.all():
@@ -1169,6 +1198,7 @@ class GiftCardFilterForm(FilterForm):
         'issuance': 'issuance',
         'expires': F('expires').asc(nulls_last=True),
         '-expires': F('expires').desc(nulls_first=True),
+        'code': 'secret',
         'secret': 'secret',
         'value': 'cached_value',
     }
@@ -1199,8 +1229,40 @@ class GiftCardFilterForm(FilterForm):
     )
 
     def __init__(self, *args, **kwargs):
-        kwargs.pop('request')
+        request = kwargs.pop('request', None)
         super().__init__(*args, **kwargs)
+        self.fields['query'].widget.attrs.update({
+            'placeholder': _('Search by gift card code...'),
+            'class': 'form-control gc-filter-input',
+        })
+        self.fields['state'].choices = [
+            ('', _('Filter by Status')),
+            ('empty', _('Empty (no remaining value)')),
+            ('valid_value', _('Valid and with value')),
+            ('expired_value', _('Expired and with value')),
+            ('expired', _('Expired')),
+        ]
+        self.fields['state'].widget.attrs['class'] = 'form-control gc-filter-select'
+        self.fields['testmode'].choices = [
+            ('', _('Filter by Mode')),
+            ('yes', _('Test mode')),
+            ('no', _('Live')),
+        ]
+        self.fields['testmode'].widget.attrs['class'] = 'form-control gc-filter-select'
+        self.currencies = []
+        if request and hasattr(request, 'organizer'):
+            self.currencies = list(
+                request.organizer.issued_gift_cards.order_by('currency')
+                .values_list('currency', flat=True)
+                .distinct()
+            )
+            if len(self.currencies) > 1:
+                self.fields['currency'] = forms.ChoiceField(
+                    label=_('Currency'),
+                    choices=[('', _('Filter by Currency'))] + [(c, c) for c in self.currencies],
+                    required=False,
+                    widget=forms.Select(attrs={'class': 'form-control gc-filter-select'}),
+                )
 
     def filter_qs(self, qs):
         fdata = self.cleaned_data
@@ -1212,6 +1274,8 @@ class GiftCardFilterForm(FilterForm):
                 | Q(transactions__text__icontains=query)
                 | Q(transactions__order__code__icontains=query)
             )
+        if fdata.get('currency'):
+            qs = qs.filter(currency=fdata.get('currency'))
         if fdata.get('testmode') == 'yes':
             qs = qs.filter(testmode=True)
         elif fdata.get('testmode') == 'no':
@@ -1235,27 +1299,27 @@ class GiftCardFilterForm(FilterForm):
 
 class EventFilterForm(FilterForm):
     orders = {
+        'name': 'name',
         'slug': 'slug',
         'organizer': 'organizer__name',
         'date_from': 'order_from',
         'date_to': 'order_to',
         'live': 'live',
     }
-    status = forms.ChoiceField(
+    status = forms.MultipleChoiceField(
         label=_('Status'),
         choices=(
-            ('', _('All events')),
-            ('my_events', _('My Events')),
-            ('live', _('Shop live')),
-            ('running', _('Shop live and presale running')),
-            ('notlive', _('Shop not live')),
-            ('future', _('Presale not started')),
-            ('past', _('Presale over')),
-            ('date_future', _('Single event running or in the future')),
-            ('date_past', _('Single event in the past')),
-            ('series', _('Event series')),
+            ('live', _('Live')),
+            ('draft', _('Draft')),
+            ('past', _('Past')),
         ),
+        widget=forms.SelectMultiple(attrs={
+            'data-model-select2': 'tags',
+            'data-placeholder': _('Status'),
+            'class': 'form-control select2-static',
+        }),
         required=False,
+        initial=['live', 'draft', 'past'],
     )
     organizer = forms.ModelChoiceField(
         label=_('Organizer'),
@@ -1314,49 +1378,28 @@ class EventFilterForm(FilterForm):
     def filter_qs(self, qs):
         fdata = self.cleaned_data
 
-        if fdata.get('status') == 'my_events':
-            # Filter for events where user is a team member
-            user = self.request.user
-            qs = qs.filter(
-                Q(organizer__teams__members=user)
-                & (
-                    Q(organizer__teams__all_events=True)
-                    | Q(organizer__teams__limit_events__in=qs.values_list('pk', flat=True))
-                )
-            ).distinct()
-        elif fdata.get('status') == 'live':
-            qs = qs.filter(live=True)
-        elif fdata.get('status') == 'running':
-            qs = (
-                qs.filter(live=True)
-                .annotate(p_end=Coalesce(F('presale_end'), F('date_to'), F('date_from')))
-                .filter(Q(presale_start__isnull=True) | Q(presale_start__lte=now()))
-                .filter(Q(p_end__gte=now()))
-            )
-        elif fdata.get('status') == 'notlive':
-            qs = qs.filter(live=False)
-        elif fdata.get('status') == 'future':
-            qs = qs.filter(presale_start__gte=now())
-        elif fdata.get('status') == 'past':
-            qs = qs.filter(presale_end__lte=now())
-        elif fdata.get('status') == 'date_future':
-            qs = qs.filter(
-                Q(has_subevents=False)
-                & Q(
-                    Q(Q(date_to__isnull=True) & Q(date_from__gte=now()))
-                    | Q(Q(date_to__isnull=False) & Q(date_to__gte=now()))
-                )
-            )
-        elif fdata.get('status') == 'date_past':
-            qs = qs.filter(
+        statuses = fdata.get('status')
+        if statuses:
+            q_past = Q(
                 Q(has_subevents=False)
                 & Q(
                     Q(Q(date_to__isnull=True) & Q(date_from__lt=now()))
                     | Q(Q(date_to__isnull=False) & Q(date_to__lt=now()))
                 )
             )
-        elif fdata.get('status') == 'series':
-            qs = qs.filter(has_subevents=True)
+            q_live = Q(live=True) & ~q_past
+            q_draft = Q(live=False) & ~q_past
+            
+            q_status = Q()
+            if 'live' in statuses:
+                q_status |= q_live
+            if 'draft' in statuses:
+                q_status |= q_draft
+            if 'past' in statuses:
+                q_status |= q_past
+                
+            if q_status:
+                qs = qs.filter(q_status)
 
         if fdata.get('organizer'):
             qs = qs.filter(organizer=fdata.get('organizer'))
@@ -1460,6 +1503,7 @@ class CheckInFilterForm(FilterForm):
         queryset=Product.objects.none(),
         required=False,
         empty_label=_('All products'),
+        widget=searchable_product_select(),
     )
 
     def __init__(self, *args, **kwargs):
@@ -1528,6 +1572,8 @@ class UserFilterForm(FilterForm):
         'verified': 'is_email_verified',
         'admin': 'is_staff',
         'spam': 'is_spam',
+        'date_joined': 'date_joined',
+        'last_login': 'last_login',
     }
     status = forms.ChoiceField(
         label=_('Status'),
@@ -1616,7 +1662,18 @@ class UserFilterForm(FilterForm):
                     ordering = 'admin_list_fullname'
                 elif ordering == '-fullname':
                     ordering = '-admin_list_fullname'
-            qs = qs.order_by(ordering)
+            if ordering == 'last_login':
+                qs = qs.annotate(admin_last_accessed=Coalesce('last_login', 'date_joined')).order_by(
+                    F('admin_last_accessed').asc(nulls_last=True), '-pk'
+                )
+            elif ordering == '-last_login':
+                qs = qs.annotate(admin_last_accessed=Coalesce('last_login', 'date_joined')).order_by(
+                    F('admin_last_accessed').desc(nulls_last=True), '-pk'
+                )
+            elif ordering in ('date_joined', '-date_joined'):
+                qs = qs.order_by(ordering, '-pk')
+            else:
+                qs = qs.order_by(ordering)
 
         return qs
 
@@ -1692,7 +1749,7 @@ class VoucherFilterForm(FilterForm):
         required=False,
         empty_label=pgettext_lazy('subevent', 'All dates'),
     )
-    productvar = forms.ChoiceField(label=_('Product'), required=False)
+    productvar = forms.ChoiceField(label=_('Product'), required=False, widget=searchable_product_select())
 
     def __init__(self, *args, **kwargs):
         self.event = kwargs.pop('event')

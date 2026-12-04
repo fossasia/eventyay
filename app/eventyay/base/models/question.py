@@ -1,12 +1,20 @@
+from contextlib import suppress
+from pathlib import Path
+
+import dateutil.parser
 from django.db import models
+from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.formats import date_format
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import ScopedManager
 from i18nfield.fields import I18nCharField
+from django_scopes import scope
 
 from eventyay.base.models import Choices
 from eventyay.base.models.fields import MultiStringField
+from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
@@ -21,6 +29,22 @@ from .mixins import OrderedModel, PretalxModel
 
 def answer_file_path(instance, filename):
     return path_with_hash(filename, base_path=f'{instance.question.event.slug}/question_uploads/')
+
+
+def _as_pk_lookup(value):
+    """Normalize a filter argument into a value usable with a ``pk__in`` lookup.
+
+    A :class:`~django.db.models.QuerySet` is passed through unchanged so the ORM can
+    turn it into an efficient subquery. Any other iterable (list, tuple, set,
+    generator, ``dict_values``, …) is reduced to a list of primary keys, accepting
+    either model instances or raw primary keys as items. A single instance or
+    primary key is wrapped in a list.
+    """
+    if isinstance(value, models.QuerySet):
+        return value
+    if isinstance(value, (models.Model, int, str)):
+        return [getattr(value, 'pk', value)]
+    return [getattr(item, 'pk', item) for item in value]
 
 
 class TalkQuestionManager(models.Manager):
@@ -330,29 +354,43 @@ class TalkQuestion(OrderedModel, PretalxModel):
     def get_order_queryset(event):
         return event.questions(manager='all_objects').all()
 
-    def missing_answers(self, filter_speakers: list = False, filter_talks: list = False) -> int:
-        """Returns how many answers are still missing or this question.
+    def missing_answers(self, filter_speakers=None, filter_talks=None) -> int:
+        """Returns how many answers are still missing for this question.
 
-        This method only supports submission questions and speaker questions.
-        For missing reviews, please use the get_missing_reviews method.
-
-        :param filter_speakers: Apply only to these speakers.
-        :param filter_talks: Apply only to these talks.
+        :param filter_speakers: Apply only to these speakers (queryset or iterable).
+        :param filter_talks: Apply only to these talks (queryset or iterable).
         """
-        from eventyay.base.models import Submission, User
+        from eventyay.base.models import SubmissionStates, User
 
-        answers = self.answers.all()
-        filter_talks = filter_talks or Submission.objects.none()
-        filter_speakers = filter_speakers or User.objects.none()
-        if filter_speakers or filter_talks:
-            answers = answers.filter(models.Q(person__in=filter_speakers) | models.Q(submission__in=filter_talks))
-        answer_count = answers.count()
         if self.target == TalkQuestionTarget.SUBMISSION:
-            submissions = filter_talks or self.event.submissions.all()
-            return max(submissions.count() - answer_count, 0)
+            if filter_talks is None:
+                submissions = self.event.submissions.all()
+            else:
+                submissions = self.event.submissions.filter(pk__in=_as_pk_lookup(filter_talks))
+            submissions = submissions.filter(state__in=SubmissionStates.valid_submission_states)
+            if self.tracks.exists():
+                submissions = submissions.filter(track__in=self.tracks.all())
+            if self.submission_types.exists():
+                submissions = submissions.filter(submission_type__in=self.submission_types.all())
+            answered = self.answers.filter(submission__in=submissions).order_by().values('submission').distinct().count()
+            return max(submissions.count() - answered, 0)
+
         if self.target == TalkQuestionTarget.SPEAKER:
-            users = filter_speakers or User.objects.filter(submissions__event_id=self.event.pk)
-            return max(users.count() - answer_count, 0)
+            speaker_filter = models.Q(
+                submissions__event_id=self.event_id,
+                submissions__state__in=SubmissionStates.valid_submission_states,
+            )
+            # Kept in the same Q so track and type apply to the same submission.
+            if self.tracks.exists():
+                speaker_filter &= models.Q(submissions__track__in=self.tracks.all())
+            if self.submission_types.exists():
+                speaker_filter &= models.Q(submissions__submission_type__in=self.submission_types.all())
+            if filter_speakers is not None:
+                speaker_filter &= models.Q(pk__in=_as_pk_lookup(filter_speakers))
+            speakers = User.objects.filter(speaker_filter).distinct()
+            answered = self.answers.filter(person__in=speakers).order_by().values('person').distinct().count()
+            return max(speakers.count() - answered, 0)
+
         return 0
 
 
@@ -424,6 +462,17 @@ class Answer(PretalxModel):
 
     objects = ScopedManager(event='question__event')
 
+    @cached_property
+    def speaker_profile(self):
+        if not self.person_id:
+            return None
+            
+        with scope(event=self.question.event):
+            for profile in self.person.profiles.all():
+                if profile.event_id == self.question.event_id:
+                    return profile
+            return None
+
     class Meta:
         rules_permissions = {
             # Getting the answer API right is even trickier than getting the
@@ -466,6 +515,34 @@ class Answer(PretalxModel):
             return False
 
     @property
+    def answer_file_name(self):
+        """The uploaded file's name, without the internal storage path."""
+        if not self.answer_file:
+            return ''
+        return Path(self.answer_file.name).name
+
+    @property
+    def answer_file_is_image(self):
+        """Whether the upload can be displayed inline with an ``<img>`` tag."""
+        if not self.answer_file:
+            return False
+        return Path(self.answer_file.name).suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+
+    @property
+    def answer_date(self):
+        """A date question's answer as a ``date``, or ``None`` if it does not parse."""
+        with suppress(ValueError):
+            return parse_date(self.answer or '')
+        return None
+
+    @property
+    def answer_datetime(self):
+        """A date and time question's answer as a ``datetime``, or ``None`` if it does not parse."""
+        with suppress(ValueError):
+            return parse_datetime(self.answer or '')
+        return None
+
+    @property
     def answer_string(self):
         if self.question.variant in ('number', 'string', 'text', 'url', 'video', 'tel'):
             return self.answer or ''
@@ -481,6 +558,18 @@ class Answer(PretalxModel):
             return ', '.join(str(option.answer) for option in self.options.all())
         if self.question.variant == TalkQuestionVariant.COUNTRY:
             return get_country_name(self.answer) or self.answer or ''
+        if self.question.variant in (TalkQuestionVariant.DATE, TalkQuestionVariant.DATETIME):
+            if not self.answer:
+                return ''
+            try:
+                value = dateutil.parser.parse(self.answer)
+                if self.question.variant == TalkQuestionVariant.DATE:
+                    return date_format(value, 'SHORT_DATE_FORMAT')
+                if value.tzinfo:
+                    value = value.astimezone(self.event.tz)
+                return date_format(value, 'SHORT_DATETIME_FORMAT')
+            except (ValueError, OverflowError):
+                return self.answer
 
     @property
     def is_answered(self):

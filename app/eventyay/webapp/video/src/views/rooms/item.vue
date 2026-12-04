@@ -5,7 +5,15 @@
 			i.mdi.mdi-alert-circle-outline(aria-hidden="true")
 			h2 {{ $t('Feature No Longer Available') }}
 			p.disabled-message {{ roomDisabledReason }}
-			router-link.btn-back-dashboard(:to="{name: 'home'}") {{ $t('Back to Dashboard') }}
+			router-link.btn-back-dashboard(:to="{name: 'about'}") {{ $t('Back to Overview') }}
+	.room-feature-disabled.room-connection-error(v-else-if="roomFatalError")
+		.disabled-card
+			i.mdi.mdi-cloud-off-outline(aria-hidden="true")
+			h2 {{ $t('Room Connection Issue') }}
+			p.disabled-message {{ roomFatalError.message || $t('Could not connect to this room service. Other parts of the event remain accessible.') }}
+			.action-buttons
+				bunt-button.btn-retry(@click="retryRoom") {{ $t('Retry Connection') }}
+				router-link.btn-back-dashboard(:to="{name: 'about'}") {{ $t('Back to Overview') }}
 	.stage(v-else-if="modules['livestream.native'] || modules['livestream.youtube'] || modules['livestream.vimeo']", :style="{ '--stage-video-gap': videoGapPx + 'px' }")
 		.stage-canvas-container(ref="stageCanvas")
 			.media-canvas-wrapper(ref="mediaCanvas")
@@ -13,7 +21,7 @@
 				reactions-overlay(v-if="hasLivestream")
 				upcoming-stream-countdown(:room="room")
 		.stage-tool-blocker(v-if="activeStageTool !== null", @click="activeStageTool = null")
-		.stage-captions-dock(v-if="hasLivestream", :class="{open: ccEnabled}")
+		.stage-captions-dock(v-if="hasLivestream && isInterpretationEnabled", :class="{open: ccEnabled}")
 			.docked-captions-card
 				.captions-header
 					.header-left
@@ -26,7 +34,9 @@
 					LiveCaptions(:ws-url="selectedCcWsUrl", :text-size="captionTextSize", :docked="true")
 		.stage-tools(v-if="hasLivestream")
 			.stage-tools-left
-				.tool-section.captions-section
+				reactions-bar
+			.stage-tools-right
+				.tool-section.captions-section(v-if="isInterpretationEnabled")
 					button.stage-tool.cc-toggle(:class="{active: ccEnabled}", @click="toggleCc", :title="$t('Toggle Captions')")
 						i.mdi(:class="ccEnabled ? 'mdi-closed-caption' : 'mdi-closed-caption-outline'")
 						span.cc-label {{ ccEnabled ? $t('Captions On') : $t('Captions Off') }}
@@ -50,7 +60,7 @@
 							i.mdi.mdi-plus
 					.lang-wrapper(v-if="ccEnabled && pluginLanguages.length > 0")
 						AudioTranslationDropdown(:key="`${room.id}-cc`", :languages="pluginLanguages", :selected-language="selectedCcLanguage", :label="$t('Caption Language')", @languageChanged="handleCcLanguageChange")
-				.tool-section.audio-section
+				.tool-section.audio-section(v-if="isInterpretationEnabled")
 					.dropdown-wrapper(v-if="showPluginLanguageDropdown")
 						i.mdi.mdi-account-voice
 						AudioTranslationDropdown(:key="`${room.id}-plugin`", :languages="interpretationLanguages", :selected-language="selectedPluginLanguage", :label="$t('Interpretation')", @languageChanged="handlePluginLanguageChange")
@@ -62,8 +72,6 @@
 							i.mdi(:class="interpMuted || interpVolume === 0 ? 'mdi-volume-off' : 'mdi-volume-high'")
 						input.interp-volume-slider(type="range", min="0", max="1", step="0.05", :value="interpMuted ? 0 : interpVolume", @input="onInterpVolumeInput", :aria-label="$t('Interpretation Volume')", :style="{'--interp-vol': interpMuted ? 0 : interpVolume}")
 						span.vol-pct {{ Math.round((interpMuted ? 0 : interpVolume) * 100) }}%
-			.stage-tools-right
-				reactions-bar
 	.stage(v-else-if="modules['call.janus'] || modules['call.bigbluebutton'] || modules['call.zoom'] || modules['call.jitsi'] || modules['call.loungemesh']")
 		.stage-canvas-container
 			.media-canvas-wrapper
@@ -73,8 +81,6 @@
 	chat(v-else-if="room.modules.length === 1 && modules['chat.native']", :room="room", :module="modules['chat.native']", mode="standalone", :key="room.id")
 	.room-sidebar(v-if="hasSidebar", :class="[unreadTabsClasses, { collapsed: isSidebarCollapsed, 'hover-expanded': isSidebarCollapsed && sidebarHovered }]", role="complementary", @mouseenter="sidebarHovered = true", @mouseleave="sidebarHovered = false")
 		.sidebar-edge-tab(v-if="isSidebarCollapsed && !sidebarHovered && !isMobileLayout")
-			button.expand-btn(@click.stop="toggleSidebar", :title="$t('Expand Sidebar')")
-				i.mdi.mdi-arrow-expand-left
 			.edge-tab-actions
 				button.edge-item-btn(
 					v-if="modules['chat.native']",
@@ -109,10 +115,9 @@
 					bunt-tabs(:model-value="activeSidebarTab", @update:modelValue="onTabSelect")
 						bunt-tab(v-if="modules['chat.native']", id="chat", :header="$t('Chat')")
 						bunt-tab(v-if="modules['question']", id="questions", :header="$t('Questions')")
-						bunt-tab(v-if="modules['poll']", id="polls", :header="$t('Polls')")
 				.single-tab-title(v-else-if="activeSidebarTab") {{ activeTabTitle }}
-				button.sidebar-collapse-btn(v-if="!isMobileLayout", @click="toggleSidebar", :title="$t('Collapse Sidebar')")
-					i.mdi.mdi-arrow-collapse-right
+				button.sidebar-collapse-btn(v-if="!isMobileLayout", @click="toggleSidebar", :title="$t('Unpin / Collapse Sidebar')", :aria-label="$t('Unpin / Collapse Sidebar')")
+					i.mdi.mdi-pin
 			.sidebar-body
 				chat(v-if="modules['chat.native']", v-show="activeSidebarTab === 'chat'", :room="room", :module="modules['chat.native']", mode="compact", :key="room.id", @change="changedTabContent('chat')")
 				questions(v-if="modules['question']", v-show="activeSidebarTab === 'questions'", :module="modules['question']", @change="changedTabContent('questions')")
@@ -135,7 +140,7 @@ import LiveCaptions from 'components/LiveCaptions'
 import UpcomingStreamCountdown from 'components/UpcomingStreamCountdown'
 import { isUsableAudioTranslationEntry, normalizeAudioTranslationSource } from 'lib/validators'
 import { firstCaptionLanguage, pluginLanguageStreams, roomUsesPluginLanguageStreams } from '../../interpretation-streams'
-import { interpretationApiUrl, interpretationAuthHeaders } from 'lib/interpretation-api'
+import { fetchListenerToken } from 'lib/interpretation-api'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
@@ -193,6 +198,9 @@ export default {
 		},
 		rooms() {
 			return this.$store.state.rooms
+		},
+		roomFatalError() {
+			return this.$store.state.roomFatalErrors?.[this.room?.id] || null
 		},
 		roomIsDisabled() {
 			if (!this.room) return false
@@ -281,6 +289,9 @@ export default {
 			if (!this.room?.id) return null
 			return this.$store.state.interpretationStreamsByRoom?.[this.room.id] || this.$store.state.youtubeTranslationsByRoom?.[this.room.id] || null
 		},
+		isInterpretationEnabled() {
+			return roomUsesPluginLanguageStreams(this.room)
+		},
 		showPluginLanguageDropdown() {
 			return roomUsesPluginLanguageStreams(this.room) && this.interpretationLanguages.some(entry => entry.language !== 'Original')
 		},
@@ -294,10 +305,37 @@ export default {
 			if (!this.ccEnabled) return null
 			const lang = this.pluginLanguages.find(l => l.language === this.selectedCcLanguage)
 			if (!lang?.caption_ws_url) return null
+			if (lang.is_schedule_stream) {
+				return lang.caption_ws_url
+			}
 			// VoxBento caption WS is public; do not require listenerToken (often unavailable with OAuth-only).
 			if (this.listenerToken) {
-				const sep = lang.caption_ws_url.includes('?') ? '&' : '?'
-				return `${lang.caption_ws_url}${sep}token=${this.listenerToken}`
+				let isTrusted = false
+				let captionHost = null
+				try {
+					captionHost = new URL(lang.caption_ws_url, window.location.href).host
+				} catch (e) {
+					console.warn('Failed to parse caption WebSocket URL:', lang.caption_ws_url, e)
+				}
+
+				let apiHost = null
+				try {
+					const apiUrl = this.room?.id
+						? interpretationApiUrl(this.$store, this.room.id)
+						: window.location.href
+					apiHost = new URL(apiUrl, window.location.href).host
+				} catch (e) {
+					console.warn('Failed to parse interpretation API URL:', e)
+				}
+
+				if (captionHost && apiHost && captionHost === apiHost) {
+					isTrusted = true
+				}
+
+				if (isTrusted) {
+					const sep = lang.caption_ws_url.includes('?') ? '&' : '?'
+					return `${lang.caption_ws_url}${sep}token=${this.listenerToken}`
+				}
 			}
 			return lang.caption_ws_url
 		},
@@ -348,7 +386,12 @@ export default {
 			immediate: true
 		},
 		'room.currentStream': {
-			handler: 'initializeLanguages'
+			handler: 'initializeLanguages',
+			deep: true
+		},
+		'room.upcomingStream': {
+			handler: 'initializeLanguages',
+			deep: true
 		},
 		'room.interpretation_language_streams': {
 			handler: 'initializeLanguages'
@@ -363,6 +406,13 @@ export default {
 				}
 			},
 			immediate: true
+		},
+		'$store.state.world': {
+			handler(newWorld) {
+				if (newWorld && this.room?.id && this.showPluginLanguageDropdown && !this.listenerToken) {
+					this.fetchListenerToken()
+				}
+			}
 		},
 		ccEnabled() {
 			if (!this.ccEnabled) {
@@ -401,27 +451,19 @@ export default {
 		this.$store.dispatch('stopStreamPolling')
 	},
 	methods: {
+		retryRoom() {
+			if (this.room?.id) {
+				this.$store.commit('clearRoomFatalError', this.room.id)
+				this.$store.dispatch('reconnect')
+			}
+		},
 		async fetchListenerToken() {
-			if (!this.room?.id) return;
-			const currentRoomId = this.room.id;
-			// Use interpretationApiUrl + interpretationAuthHeaders so X-CSRFToken is included
-			const url = interpretationApiUrl(this.$store, this.room.id, 'listener-token/');
-			const headers = await interpretationAuthHeaders(true);
-			try {
-				const response = await fetch(url, { method: 'POST', headers, credentials: 'include' });
-				if (this.room?.id !== currentRoomId) return;
-				if (response.ok) {
-					const data = await response.json();
-					if (data && data.token) {
-						this.listenerToken = data.token;
-					}
-				} else {
-					logOperational({action: 'interpretation.token', outcome: 'failure', backend: 'interpretation', error_code: 'http_error', status: response.status});
-				}
-			} catch (err) {
-				if (this.room?.id === currentRoomId) {
-					logOperational({action: 'interpretation.token', outcome: 'failure', backend: 'interpretation', error_code: 'network_error'});
-				}
+			if (!this.room?.id) return
+			const currentRoomId = this.room.id
+			const token = await fetchListenerToken(this.$store, currentRoomId)
+			if (this.room?.id !== currentRoomId) return
+			if (token) {
+				this.listenerToken = token
 			}
 		},
 		checkDirectAccess() {
@@ -446,7 +488,7 @@ export default {
 		},
 		handleCcLanguageChange(translationConfig) {
 			this.isManualCCOverride = true
-			this.selectedCcLanguage = this.getLanguageForTranslation(translationConfig, this.pluginLanguages) || 'Original'
+			this.selectedCcLanguage = translationConfig?.language || 'Original'
 		},
 		toggleCc() {
 			this.ccEnabled = !this.ccEnabled
@@ -474,6 +516,9 @@ export default {
 		},
 		initializeLanguages() {
 			this.pluginLanguages = pluginLanguageStreams(this.room)
+			if (!this.pluginLanguages.some(l => l.language === this.selectedCcLanguage && l.caption_ws_url)) {
+				this.selectedCcLanguage = firstCaptionLanguage(this.pluginLanguages) || 'Original'
+			}
 			this.clearStaleTranslation()
 		},
 		getLanguageForTranslation(translationConfig, languages) {
@@ -487,8 +532,26 @@ export default {
 		},
 		clearStaleTranslation() {
 			if (!this.room?.id || !this.currentInterpretation) return
+			const selectedLang = this.activeTranslationConfig?.language
+				|| this.currentInterpretation?.language
+				|| this.selectedPluginLanguage
 			const matchesPlugin = this.getLanguageForTranslation(this.currentInterpretation, this.pluginLanguages)
-			if (!this.showPluginLanguageDropdown || !matchesPlugin) {
+			const sameLang = selectedLang && selectedLang !== 'Original'
+				? this.pluginLanguages.find(l => l.language === selectedLang)
+				: null
+			const audioSource = normalizeAudioTranslationSource(sameLang?.url || sameLang?.youtube_id)
+			if (!this.showPluginLanguageDropdown || !matchesPlugin || (audioSource && audioSource !== this.currentInterpretation.url)) {
+				if (sameLang) {
+					if (audioSource) {
+						this.updateActiveTranslation({
+							...sameLang,
+							url: audioSource,
+							useVideo: Boolean(sameLang.use_video),
+							language: sameLang.language,
+						})
+						return
+					}
+				}
 				this.$store.commit('updateInterpretationAudio', {
 					roomId: this.room.id,
 					interpretation: null
@@ -632,208 +695,201 @@ export default {
 
 		.stage-tools
 			flex: none
-			min-height: 0
-			height: auto
+			min-height: 44px
 			display: flex
-			align-items: flex-start
+			flex-wrap: wrap
+			align-items: center
 			justify-content: space-between
 			width: 100%
 			box-sizing: border-box
-			padding: 6px 12px
+			padding: 4px 12px
 			background-color: var(--clr-surface, #ffffff)
 			border-top: 1px solid var(--clr-grey-200, #e2e8f0)
 			border-bottom: 1px solid var(--clr-grey-200, #e2e8f0)
 			user-select: none
 			color: var(--clr-text-primary, #1e293b)
 			z-index: 12
-			gap: 12px
-			overflow: visible
+			gap: 8px 12px
 
 			.stage-tools-left
 				display: flex
-				flex-direction: column
-				align-items: stretch
-				justify-content: flex-start
-				gap: 4px
+				align-items: center
 				min-width: 0
-				flex: 0 1 auto
-				width: max-content
-				min-width: 156px
-				max-width: calc(100% - 196px)
-
-				.tool-section
-					display: flex
-					align-items: center
-					gap: 6px
-					flex-wrap: wrap
-					padding: 4px 6px
-					border: 1px solid var(--clr-grey-200, #e2e8f0)
-					border-radius: 6px
-					background: var(--clr-grey-50, #f8f9fa)
-					width: 100%
-					box-sizing: border-box
-
-				.captions-section
-					display: grid
-					grid-template-columns: auto 1fr
-					align-items: center
-					column-gap: 6px
-					row-gap: 4px
-					.stage-tool.cc-toggle
-						grid-column: 1
-						grid-row: 1
-					.caption-size-stepper
-						grid-column: 2
-						grid-row: 1
-						justify-self: stretch
-						width: 100%
-						justify-content: space-between
-					.lang-wrapper
-						grid-column: 1 / -1
-						grid-row: 2
-						width: 100%
-
-				.lang-wrapper,
-				.dropdown-wrapper
-					display: flex
-					align-items: center
-					gap: 4px
-					min-width: 0
-					width: 100%
-					color: var(--clr-text-secondary, #64748b)
-					.mdi
-						font-size: 16px
-						flex: none
-						color: var(--clr-primary, #2185d0)
-					.c-audio-translation
-						flex: 1
-						min-width: 0
-						width: 100%
-						.field-shell
-							width: 100%
-							min-width: 0
-
-				.static-audio-pill
-					display: inline-flex
-					align-items: center
-					gap: 4px
-					height: 26px
-					padding: 0 8px
-					border-radius: 13px
-					background: var(--clr-grey-100, #f1f5f9)
-					color: var(--clr-text-secondary, #64748b)
-					font-size: 11px
-					font-weight: 500
-					.mdi
-						font-size: 14px
-						color: var(--clr-primary, #2185d0)
-
-				.interp-volume-box
-					display: inline-flex
-					align-items: center
-					gap: 4px
-					height: 26px
-					padding: 0 6px
-					border-radius: 6px
-					background: var(--clr-grey-100, #f1f5f9)
-					.interp-mute-btn
-						display: flex
-						align-items: center
-						justify-content: center
-						width: 20px
-						height: 20px
-						border: none
-						background: transparent
-						color: var(--clr-text-primary, #1e293b)
-						cursor: pointer
-						padding: 0
-						.mdi
-							font-size: 14px
-					.interp-volume-slider
-						width: 56px
-						height: 3px
-						accent-color: var(--clr-primary, #2185d0)
-						cursor: pointer
-					.vol-pct
-						font-size: 11px
-						font-weight: 600
-						color: var(--clr-text-secondary, #64748b)
-						min-width: 28px
-
-				.stage-tool.cc-toggle
-					display: inline-flex
-					align-items: center
-					gap: 4px
-					height: 26px
-					padding: 0 8px
-					border-radius: 5px
-					border: 1px solid var(--clr-grey-300, #cbd5e1)
-					background: var(--clr-surface, #ffffff)
-					color: var(--clr-text-secondary, #64748b)
-					font-size: 11px
-					font-weight: 500
-					cursor: pointer
-					transition: all 0.15s ease
-					&:hover
-						border-color: var(--clr-primary, #2185d0)
-						color: var(--clr-primary, #2185d0)
-					&.active
-						background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
-						border-color: var(--clr-primary, #2185d0)
-						color: var(--clr-primary, #2185d0)
-						font-weight: 600
-					.mdi
-						font-size: 15px
-
-				.caption-size-stepper
-					display: inline-flex
-					align-items: center
-					height: 26px
-					border: 1px solid var(--clr-grey-300, #cbd5e1)
-					border-radius: 5px
-					overflow: hidden
-					background: var(--clr-surface, #ffffff)
-					flex: none
-
-					.size-step
-						display: flex
-						align-items: center
-						justify-content: center
-						width: 22px
-						height: 26px
-						padding: 0
-						border: none
-						background: transparent
-						color: var(--clr-text-secondary, #64748b)
-						cursor: pointer
-						&:hover:not(:disabled)
-							background-color: var(--clr-grey-100, #f1f5f9)
-							color: var(--clr-primary, #2185d0)
-						&:disabled
-							opacity: 0.35
-							cursor: default
-						.mdi
-							font-size: 14px
-
-					.size-sign
-						display: flex
-						align-items: center
-						justify-content: center
-						width: 18px
-						font-size: 13px
-						font-weight: 700
-						line-height: 1
-						color: var(--clr-text-primary, #1e293b)
-						pointer-events: none
+				flex: 1 1 auto
+				overflow-x: auto
+				scrollbar-width: none
+				&::-webkit-scrollbar
+					display: none
 
 			.stage-tools-right
 				display: flex
-				align-items: flex-start
-				justify-content: flex-end
+				align-items: center
 				gap: 8px
 				flex: none
-				padding-top: 0
-				overflow: visible
+
+			.tool-section
+				display: flex
+				align-items: center
+				gap: 6px
+				flex-wrap: wrap
+				padding: 4px 6px
+				border: 1px solid var(--clr-grey-200, #e2e8f0)
+				border-radius: 6px
+				background: var(--clr-white, #ffffff)
+				width: auto
+				box-sizing: border-box
+
+			.captions-section
+				display: flex
+				align-items: center
+				gap: 6px
+				flex-wrap: wrap
+
+			.lang-wrapper,
+			.dropdown-wrapper
+				display: flex
+				align-items: center
+				gap: 4px
+				min-width: 150px
+				color: var(--clr-text-secondary, #64748b)
+				.mdi
+					font-size: 16px
+					flex: none
+					color: var(--clr-primary, #2185d0)
+				.c-audio-translation
+					flex: 1
+					min-width: 0
+					.field-shell
+						width: 100%
+						border: none !important
+						background: transparent !important
+						box-shadow: none !important
+						padding: 0
+						min-width: 0
+
+			.static-audio-pill
+				display: inline-flex
+				align-items: center
+				gap: 4px
+				height: 26px
+				padding: 0 8px
+				border-radius: 13px
+				background: var(--clr-grey-100, #f1f5f9)
+				color: var(--clr-text-secondary, #64748b)
+				font-size: 11px
+				font-weight: 500
+				.mdi
+					font-size: 14px
+					color: var(--clr-primary, #2185d0)
+
+			.interp-volume-box
+				display: inline-flex
+				align-items: center
+				gap: 4px
+				height: 26px
+				padding: 0 6px
+				border-radius: 6px
+				background: var(--clr-grey-100, #f1f5f9)
+				.interp-mute-btn
+					display: flex
+					align-items: center
+					justify-content: center
+					width: 20px
+					height: 20px
+					border: none
+					background: transparent
+					color: var(--clr-text-primary, #1e293b)
+					cursor: pointer
+					padding: 0
+					.mdi
+						font-size: 14px
+				.interp-volume-slider
+					width: 56px
+					height: 3px
+					accent-color: var(--clr-primary, #2185d0)
+					cursor: pointer
+				.vol-pct
+					font-size: 11px
+					font-weight: 600
+					color: var(--clr-text-secondary, #64748b)
+					min-width: 28px
+
+			.stage-tool.cc-toggle
+				display: inline-flex
+				align-items: center
+				gap: 4px
+				height: 26px
+				padding: 0 8px
+				border-radius: 5px
+				border: 1px solid var(--clr-grey-300, #cbd5e1)
+				background: var(--clr-surface, #ffffff)
+				color: var(--clr-text-secondary, #64748b)
+				font-size: 11px
+				font-weight: 500
+				cursor: pointer
+				transition: all 0.15s ease
+				&:hover
+					border-color: var(--clr-primary, #2185d0)
+					color: var(--clr-primary, #2185d0)
+				&.active
+					background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
+					border-color: var(--clr-primary, #2185d0)
+					color: var(--clr-primary, #2185d0)
+					font-weight: 600
+				.mdi
+					font-size: 15px
+
+			.caption-size-stepper
+				display: inline-flex
+				align-items: center
+				height: 26px
+				border: 1px solid var(--clr-grey-300, #cbd5e1)
+				border-radius: 5px
+				overflow: hidden
+				background: var(--clr-surface, #ffffff)
+				flex: none
+
+				.size-step
+					display: flex
+					align-items: center
+					justify-content: center
+					width: 22px
+					height: 26px
+					padding: 0
+					border: none
+					background: transparent
+					color: var(--clr-text-secondary, #64748b)
+					cursor: pointer
+					&:hover:not(:disabled)
+						background-color: var(--clr-grey-100, #f1f5f9)
+						color: var(--clr-primary, #2185d0)
+					&:disabled
+						opacity: 0.35
+						cursor: default
+					.mdi
+						font-size: 14px
+
+				.size-sign
+					display: flex
+					align-items: center
+					justify-content: center
+					width: 18px
+					font-size: 13px
+					font-weight: 700
+					line-height: 1
+					color: var(--clr-text-primary, #1e293b)
+					pointer-events: none
+
+			.stage-tools-right
+				display: flex
+				flex-direction: row
+				flex-wrap: wrap
+				align-items: center
+				justify-content: flex-end
+				gap: 8px
+				min-width: 0
+				flex: 0 1 auto
+				width: max-content
 
 		.stage-captions-dock
 			flex: none
@@ -1151,7 +1207,7 @@ export default {
 				gap: 8px
 				.stage-tools-left
 					min-width: 148px
-					max-width: calc(100% - 172px)
+					max-width: 100%
 				.stage-tool.cc-toggle
 					padding: 0
 					width: 26px
@@ -1245,6 +1301,13 @@ export default {
 				color: $clr-grey-700
 				margin: 0 0 24px
 
+			.action-buttons
+				display: flex
+				align-items: center
+				justify-content: center
+				gap: 12px
+				flex-wrap: wrap
+
 			.btn-back-dashboard
 				display: inline-block
 				padding: 9px 22px
@@ -1258,6 +1321,8 @@ export default {
 				&:hover
 					background-color: #286090
 					text-decoration: none
+			.btn-retry
+				button-style(color: $clr-primary)
 
 @keyframes pulse
 	0%

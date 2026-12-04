@@ -16,8 +16,9 @@ from django_scopes import scopes_disabled
 
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
+from eventyay.features.live.exceptions import ConsumerException
 from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import User
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
@@ -668,7 +669,7 @@ def get_public_users(
     return [
         dict(
             id=str(u["id"]),
-            profile=u["profile"],
+            profile=public_profile(u["profile"]),
             pretalx_id=u["pretalx_id"],
             deleted=u["deleted"],
             inactive=(
@@ -773,10 +774,14 @@ def get_user(
             # On attendee side, attendee sessions only have attendee traits.
             # Strip any organizer, admin, or moderator traits.
             raw_traits = with_token.get("traits") or []
+            from eventyay.eventyay_common.video.permissions import managed_video_trait_values
+            managed_traits = managed_video_trait_values(event.slug)
             token_traits = [
                 t for t in raw_traits
-                if t != 'admin'
-                and not (isinstance(t, str) and (t.endswith('-organizer') or t.endswith('-moderator') or t.endswith('-video-moderator')))
+                if isinstance(t, str)
+                and t != 'admin'
+                and t not in managed_traits
+                and not (t.endswith('-organizer') or t.endswith('-moderator') or t.endswith('-video-moderator'))
             ]
             attendee_trait = video_attendee_trait(event.slug)
             if 'attendee' not in token_traits:
@@ -906,6 +911,14 @@ def update_user(
 
     if data is not None:
         save_fields = []
+        if "profile" in data and not isinstance(data["profile"], dict):
+            raise ConsumerException("user.profile.invalid", "Profile must be an object.")
+        if "profile" in data:
+            # Server-only keys are set from the ticket, never by the client.
+            profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
+            stored = user.profile if isinstance(user.profile, dict) else {}
+            profile.update({k: v for k, v in stored.items() if k in PRIVATE_PROFILE_KEYS})
+            data = {**data, "profile": profile}
         if "profile" in data and data["profile"] != user.profile:
             AuditLog.objects.create(
                 event_id=event_id,
@@ -1294,7 +1307,7 @@ def list_users(
                 (
                     dict(
                         id=str(u["id"]),
-                        profile=u["profile"],
+                        profile=public_profile(u["profile"]),
                         pretalx_id=u["pretalx_id"],
                         inactive=u["last_login"] is None
                         or u["last_login"] < now() - timedelta(hours=36),

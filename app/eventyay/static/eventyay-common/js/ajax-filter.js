@@ -4,7 +4,7 @@ const isFilterForm = function(form) {
         return false;
     }
 
-    return form.classList.contains('filter-form') || !!form.querySelector('.filter-form') || !!form.closest('.filter-form');
+    return form.classList.contains('filter-form') || form.classList.contains('gc-filter-form') || !!form.querySelector('.filter-form') || !!form.closest('.filter-form');
 };
 
 const getFilterForms = function(root = document) {
@@ -17,7 +17,97 @@ const hasAjaxResultsRegion = function(root = document) {
     return !!root.querySelector('[data-ajax-results-region]');
 };
 
+const REQUEST_TIMEOUT_MS = 15000;
+const LOADING_ANNOUNCEMENT_DELAY_MS = 200;
+
 let activeRequestController = null;
+let activeResultsContainer = null;
+let loadingStatusTimer = null;
+
+const cancelLoadingStatusTimer = function() {
+    if (loadingStatusTimer !== null) {
+        window.clearTimeout(loadingStatusTimer);
+        loadingStatusTimer = null;
+    }
+};
+
+const getAdjacentLoadingStatusRegion = function(resultsContainer) {
+    const sibling = resultsContainer.nextElementSibling;
+    if (sibling && sibling.matches('[data-ajax-loading-status]')) {
+        return sibling;
+    }
+    return null;
+};
+
+const getLoadingStatusRegion = function(resultsContainer) {
+    const parent = resultsContainer.parentElement;
+    if (!parent) {
+        return null;
+    }
+
+    let statusEl = getAdjacentLoadingStatusRegion(resultsContainer);
+    if (!statusEl) {
+        statusEl = document.createElement('span');
+        statusEl.className = 'sr-only';
+        statusEl.setAttribute('data-ajax-loading-status', '');
+        statusEl.setAttribute('role', 'status');
+        statusEl.setAttribute('aria-live', 'polite');
+        statusEl.setAttribute('aria-atomic', 'true');
+        parent.insertBefore(statusEl, resultsContainer.nextSibling);
+    }
+
+    return statusEl;
+};
+
+const clearLoadingStatus = function(resultsContainer) {
+    cancelLoadingStatusTimer();
+    resultsContainer.removeAttribute('aria-busy');
+    const statusEl = getAdjacentLoadingStatusRegion(resultsContainer);
+    if (statusEl) {
+        statusEl.textContent = '';
+    }
+};
+
+const finishLoadingStatus = function(statusEl) {
+    cancelLoadingStatusTimer();
+    if (!statusEl) {
+        return;
+    }
+
+    // Announce completion only if the loading message was actually spoken.
+    statusEl.textContent = statusEl.textContent
+        ? (typeof window.gettext === 'function' ? window.gettext('Events updated.') : 'Events updated.')
+        : '';
+};
+
+const enterLoadingState = function(resultsContainer) {
+    cancelLoadingStatusTimer();
+    resultsContainer.setAttribute('aria-busy', 'true');
+    resultsContainer.style.opacity = '1';
+
+    const statusEl = getLoadingStatusRegion(resultsContainer);
+    if (statusEl) {
+        statusEl.textContent = '';
+        loadingStatusTimer = window.setTimeout(function() {
+            loadingStatusTimer = null;
+            if (resultsContainer.getAttribute('aria-busy') === 'true') {
+                statusEl.textContent = typeof window.gettext === 'function' ? window.gettext('Loading…') : 'Loading…';
+            }
+        }, LOADING_ANNOUNCEMENT_DELAY_MS);
+    }
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'text-center text-muted';
+    wrapper.style.padding = '2rem 0';
+    wrapper.setAttribute('aria-hidden', 'true');
+
+    const spinner = document.createElement('span');
+    spinner.className = 'fa fa-spinner fa-spin';
+    wrapper.appendChild(spinner);
+
+    resultsContainer.replaceChildren(wrapper);
+    return statusEl;
+};
 
 const getTableContainer = function(context) {
     return context.querySelector('.table-responsive') || context.querySelector('table.table') || context.querySelector('.empty-collection');
@@ -154,24 +244,128 @@ const syncMarkedRegions = function(oldContext, newContext) {
     });
 };
 
-const fetchAndReplace = async function(url, replaceUrlParams, form) {
+/**
+ * Synchronizes filter form controls from the fetched document into the current DOM form(s).
+ * Restores input and select values during browser history navigation (popstate).
+ *
+ * @param {Element|Document} oldContext - The current container or document.
+ * @param {Element|Document} newContext - The freshly fetched container or document.
+ */
+const syncFormControls = function(oldContext, newContext) {
+    if (!oldContext || !newContext) return;
+
+    const oldForms = getFilterForms(oldContext);
+    const newForms = getFilterForms(newContext);
+    if (!oldForms.length || !newForms.length) return;
+
+    oldForms.forEach(function(oldForm, index) {
+        const newForm = newForms[index];
+        if (!newForm) return;
+
+        const newControlsMap = new Map();
+        newForm.querySelectorAll('input, select, textarea').forEach(function(ctrl) {
+            if (ctrl.name) {
+                newControlsMap.set(ctrl.name, ctrl);
+            }
+        });
+
+        oldForm.querySelectorAll('input, select, textarea').forEach(function(oldCtrl) {
+            if (!oldCtrl.name || (oldCtrl.type === 'hidden' && oldCtrl.name === 'csrfmiddlewaretoken')) {
+                return;
+            }
+            const newCtrl = newControlsMap.get(oldCtrl.name);
+            if (!newCtrl) {
+                return;
+            }
+
+            if (oldCtrl.type === 'checkbox' || oldCtrl.type === 'radio') {
+                if (oldCtrl.checked !== newCtrl.checked) {
+                    oldCtrl.checked = newCtrl.checked;
+                    oldCtrl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            } else if (oldCtrl.value !== newCtrl.value) {
+                oldCtrl.value = newCtrl.value;
+                oldCtrl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+    });
+};
+
+const readResponseTextWithSignal = function(response, signal) {
+    if (!signal) {
+        return response.text();
+    }
+    if (signal.aborted) {
+        return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+    }
+
+    return new Promise(function(resolve, reject) {
+        const onAbort = function() {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        Promise.resolve(response.text()).then(
+            function(text) {
+                signal.removeEventListener('abort', onAbort);
+                resolve(text);
+            },
+            function(error) {
+                signal.removeEventListener('abort', onAbort);
+                reject(error);
+            }
+        );
+    });
+};
+
+const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingState = false) {
     const tabContext = getTabContextFromForm(form);
     let resultsContainer = getResultsContainer(tabContext.context);
     let requestController = null;
+    let requestTimeoutId = null;
+    let timedOut = false;
+    let loadingStatus = null;
     if (!resultsContainer) {
         window.location.href = url;
         return;
     }
 
-    resultsContainer.style.opacity = '0.5';
+    const previousContainer = activeResultsContainer;
+    if (activeRequestController) {
+        activeRequestController.abort();
+    }
+    if (previousContainer && previousContainer !== resultsContainer) {
+        clearLoadingStatus(previousContainer);
+        previousContainer.style.opacity = '1';
+    }
+
+    const preserveLoadingState = (
+        !showLoadingState
+        && previousContainer === resultsContainer
+        && resultsContainer.getAttribute('aria-busy') === 'true'
+    );
+
+    if (showLoadingState) {
+        loadingStatus = enterLoadingState(resultsContainer);
+    } else if (preserveLoadingState) {
+        loadingStatus = getLoadingStatusRegion(resultsContainer);
+    } else {
+        resultsContainer.style.opacity = '0.5';
+    }
 
     try {
-        if (activeRequestController) {
-            activeRequestController.abort();
-        }
-
         requestController = new AbortController();
         activeRequestController = requestController;
+        activeResultsContainer = resultsContainer;
+
+        requestTimeoutId = window.setTimeout(function() {
+            requestTimeoutId = null;
+            if (activeRequestController !== requestController) {
+                return;
+            }
+            timedOut = true;
+            requestController.abort();
+        }, REQUEST_TIMEOUT_MS);
 
         const response = await fetch(url, {
             method: 'GET',
@@ -187,12 +381,19 @@ const fetchAndReplace = async function(url, replaceUrlParams, form) {
             throw new Error('Unexpected response status: ' + response.status);
         }
 
-        const data = await response.text();
+        const data = await readResponseTextWithSignal(response, requestController.signal);
+        // A newer request may have superseded this one while reading the body.
+        if (activeRequestController !== requestController) {
+            return;
+        }
+
         const doc = new DOMParser().parseFromString(data, 'text/html');
         const newContext = tabContext.tabId ? doc.getElementById(tabContext.tabId) : doc;
         const newResultsContainer = newContext ? getResultsContainer(newContext) : null;
 
         if (!newResultsContainer) {
+            clearLoadingStatus(resultsContainer);
+            resultsContainer.style.opacity = '1';
             window.location.href = url;
             return;
         }
@@ -200,9 +401,14 @@ const fetchAndReplace = async function(url, replaceUrlParams, form) {
         resultsContainer.replaceWith(newResultsContainer);
         resultsContainer = newResultsContainer;
         resultsContainer.style.opacity = '1';
+        finishLoadingStatus(loadingStatus);
 
         syncFilterBadge(tabContext.context, newContext); 
         syncMarkedRegions(tabContext.context, newContext);
+
+        if (!replaceUrlParams) {
+            syncFormControls(tabContext.context, newContext);
+        }
 
         reinitializeBehaviors(resultsContainer);
 
@@ -212,26 +418,46 @@ const fetchAndReplace = async function(url, replaceUrlParams, form) {
 
         updateNextInputs(url, tabContext.tabId);
     } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-            resultsContainer.style.opacity = '1';
+        if (error instanceof DOMException && error.name === 'AbortError' && !timedOut) {
             return;
         }
 
+        if (activeRequestController !== requestController) {
+            return;
+        }
+
+        clearLoadingStatus(resultsContainer);
+        resultsContainer.style.opacity = '1';
         console.error('AJAX filter update failed', {
             url: url,
             error: error,
         });
         window.location.href = url;
     } finally {
+        if (requestTimeoutId !== null) {
+            window.clearTimeout(requestTimeoutId);
+            requestTimeoutId = null;
+        }
         if (requestController && activeRequestController === requestController) {
             activeRequestController = null;
+            activeResultsContainer = null;
         }
     }
 };
 
 const buildFormUrl = function(form) {
-    const url = form.getAttribute('action') || window.location.pathname;
-    const query = new URLSearchParams(new FormData(form)).toString();
+    const action = form.getAttribute('action');
+    const url = action || window.location.pathname;
+    const params = new URLSearchParams(new FormData(form));
+    const currentSort = new URLSearchParams(window.location.search).get('sort');
+    if (!action && currentSort && !params.has('sort')) {
+        params.set('sort', currentSort);
+    }
+    const currentOrdering = new URLSearchParams(window.location.search).get('ordering');
+    if (!action && currentOrdering && !params.has('ordering')) {
+        params.set('ordering', currentOrdering);
+    }
+    const query = params.toString();
     if (!query) {
         return url;
     }
@@ -282,11 +508,17 @@ const handleClearFilter = function(event) {
         }));
     });
 
-    fetchAndReplace(url, true, form);
+    const clearUrl = new URL(url, window.location.href);
+    const tabInput = form.querySelector('input[name="tab"][data-events-overview-tab]');
+    if (tabInput && tabInput.value) {
+        clearUrl.searchParams.set('tab', tabInput.value);
+    }
+
+    fetchAndReplace(clearUrl.pathname + clearUrl.search, true, form);
 };
 
 const handlePaginationClick = function(event) {
-    const paginationLink = event.target.closest('.pagination-container a, .pagination a');
+    const paginationLink = event.target.closest('.pagination-container a, .pagination a, .gc-pagination a');
     if (!paginationLink) {
         return;
     }
@@ -304,14 +536,26 @@ const handlePaginationClick = function(event) {
     fetchAndReplace(url, true, formInTab || tabPane || defaultForm);
 };
 
+/**
+ * Intercepts clicks on column sort header links within table headers or results regions,
+ * loading sorted results asynchronously and updating browser history via pushState.
+ *
+ * @param {MouseEvent} event - The click event.
+ */
 const handleSortClick = function(event) {
-    const sortLink = event.target.closest('thead a[href]');
+    const sortLink = event.target.closest(
+        'thead a[href], [data-ajax-results-region] th a[href], .table-sort a[href], .gc-sort-arrows a[href]'
+    );
     if (!sortLink) {
         return;
     }
 
     const url = sortLink.getAttribute('href');
-    if (!url || !url.startsWith('?')) {
+    if (!url || url === '#' || url.startsWith('javascript:')) {
+        return;
+    }
+
+    if (!url.startsWith('?') && !url.includes('ordering=') && !url.includes('sort=')) {
         return;
     }
 
@@ -321,6 +565,26 @@ const handleSortClick = function(event) {
     const formInTab = tabPane ? tabPane.querySelector('form') : null;
     const defaultForm = getFilterForms()[0] || null;
     fetchAndReplace(url, true, formInTab || tabPane || defaultForm);
+};
+
+const syncSelectedEventTab = function(tabId) {
+    if (!tabId) {
+        return;
+    }
+
+    document.querySelectorAll('input[name="tab"][data-events-overview-tab]').forEach(function(input) {
+        input.value = tabId;
+    });
+
+    document.querySelectorAll('a[data-events-overview-clear]').forEach(function(link) {
+        const href = link.getAttribute('href');
+        if (!href) {
+            return;
+        }
+        const nextUrl = new URL(href, window.location.href);
+        nextUrl.searchParams.set('tab', tabId);
+        link.setAttribute('href', nextUrl.pathname + nextUrl.search);
+    });
 };
 
 const setActiveTabUI = function(tabId) {
@@ -374,24 +638,35 @@ const handleTabClick = function(event) {
     event.preventDefault();
 
     setActiveTabUI(tabParam);
+    const isEventsOverviewTab = !!tabLink.closest('.events-overview-tabs');
+    if (isEventsOverviewTab) {
+        syncSelectedEventTab(tabParam);
+    }
 
     const activeTab = document.getElementById(tabParam);
     const targetElement = (activeTab && activeTab.querySelector('form')) || activeTab || null;
 
-    fetchAndReplace(url, true, targetElement);
+    fetchAndReplace(url, true, targetElement, isEventsOverviewTab);
 };
 
 const handlePopState = function() {
     const url = new URL(window.location.href, window.location.origin);
     const tabParam = url.searchParams.get('tab');
-    if (tabParam) {
-        setActiveTabUI(tabParam);
+    let resolvedTab = tabParam;
+    const isEventsOverview = !!document.querySelector('.events-overview-tabs');
+    if (isEventsOverview) {
+        const status = url.searchParams.get('status');
+        resolvedTab = tabParam || (status === 'draft' || status === 'past' || status === 'live' ? status : 'live');
+        setActiveTabUI(resolvedTab);
+        syncSelectedEventTab(resolvedTab);
+    } else if (resolvedTab) {
+        setActiveTabUI(resolvedTab);
     }
-    const tabPane = tabParam ? document.getElementById(tabParam) : null;
+    const tabPane = resolvedTab ? document.getElementById(resolvedTab) : null;
     const activeTab = tabPane || document.querySelector('.tab-pane.active');
     const targetElement = (activeTab && activeTab.querySelector('form')) || activeTab || getFilterForms()[0] || null;
 
-    fetchAndReplace(window.location.href, false, targetElement);
+    fetchAndReplace(window.location.href, false, targetElement, isEventsOverview);
 };
 
 const initAjaxFilter = function() {

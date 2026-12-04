@@ -11,7 +11,7 @@
 			bunt-input.display-name(name="displayName", :label="`${$t('Display name')} *`", v-model.trim="profile.display_name", :validation="v$.profile.display_name")
 			template(v-if="languages")
 				h2 {{ $t('Interface Language') }}
-				bunt-select#select-interface-language(name="interface-language", v-model="interfaceLanguage", :options="languages", option-value="code", option-label="nativeLabel")
+				bunt-select#select-interface-language(name="interface-language", v-model="interfaceLanguage", :options="languages", option-value="code", option-label="nativeLabel", :placeholder="$t('Select Language')")
 			h2 {{ $t('Profile Visibility') }}
 			p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are completely hidden.') }}
 			bunt-switch#switch-show-publicly(
@@ -27,9 +27,6 @@
 			template(v-else)
 				bunt-switch(name="notificationSettings.notify", :label="$t('Enable desktop notifications')", v-model="notificationSettings.notify")
 				bunt-switch(name="notificationSettings.playSounds", :label="$t('Play a sound for notifications')", v-model="notificationSettings.playSounds")
-			h2 {{ $t('Stream Autoplay') }}
-			p {{ $t('By default, livestreams start playing automatically when you enter a stage. Disable autoplay when you attend this event physically and want to use stage features without watching the livestream.') }}
-			bunt-switch(name="autoplay", v-model="autoplay", :label="$t('Autoplay streams')")
 	.ui-form-actions
 		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
 	transition(name="prompt")
@@ -46,7 +43,7 @@ import { mapState } from 'vuex'
 import { cloneDeep } from 'lodash'
 import { useVuelidate } from '@vuelidate/core'
 import config from 'config'
-import { resolveLanguageOptions } from 'locales'
+import { resolveLanguageOptions, resolveCurrentLanguage } from 'locales'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
@@ -58,9 +55,8 @@ export default {
 	data() {
 		return {
 			profile: null,
-			interfaceLanguage: this.$i18n.resolvedLanguage,
+			interfaceLanguage: null,
 			notificationSettings: cloneDeep(this.$store.state.notifications.settings),
-			autoplay: true,
 			showChangeAvatar: false,
 			savingAvatar: false,
 			blockSave: false,
@@ -89,9 +85,19 @@ export default {
 			return options.length ? options : null
 		}
 	},
+	watch: {
+		languages: {
+			handler(langs) {
+				if (!this.interfaceLanguage && langs?.length) {
+					this.interfaceLanguage = this.resolveInitialLanguage()
+				}
+			},
+			immediate: true
+		}
+	},
 	created() {
 		this.profile = Object.assign({}, this.user.profile)
-		this.autoplay = this.$store.getters.autoplay
+		this.interfaceLanguage = this.resolveInitialLanguage()
 		if (!this.profile.avatar || (!this.profile.avatar.url && !this.profile.avatar.identicon)) {
 			this.profile.avatar = {
 				identicon: this.user.id
@@ -99,6 +105,12 @@ export default {
 		}
 	},
 	methods: {
+		resolveInitialLanguage() {
+			return resolveCurrentLanguage(
+				this.languages,
+				this.$store?.state?.userLocale || this.$i18n?.language || this.$i18n?.resolvedLanguage || config.defaultLocale || config.locale || 'en'
+			)
+		},
 		async toggleVisibility(value) {
 			await this.$store.dispatch('setProfileVisibility', value)
 		},
@@ -115,7 +127,6 @@ export default {
 			this.saving = true
 			await this.$store.dispatch('updateUser', {profile: this.profile})
 			this.$store.dispatch('notifications/updateSettings', this.notificationSettings)
-			this.$store.dispatch('setAutoplay', this.autoplay)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
 			try {
 				await this.$store.dispatch('updateUserLocale', this.interfaceLanguage)

@@ -2,6 +2,7 @@ from collections import Counter, defaultdict, namedtuple
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
+from zoneinfo import ZoneInfo
 
 from celery.exceptions import MaxRetriesExceededError
 from django.core.exceptions import ValidationError
@@ -10,7 +11,7 @@ from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Value
 from django.dispatch import receiver
 from django.utils.timezone import make_aware, now
 from django.utils.translation import gettext as _
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import ngettext, pgettext_lazy
 from django_scopes import scopes_disabled
 
 from eventyay.base.channels import get_all_sales_channels
@@ -167,7 +168,11 @@ class CartManager:
             'bundled',
             'seat',
             'price_before_voucher',
+            'regular_operation',
+            'regular_error',
+            'fallback_if_exhausted',
         ),
+        defaults=(None, None, False),
     )
     RemoveOperation = namedtuple('RemoveOperation', ('position',))
     VoucherOperation = namedtuple('VoucherOperation', ('position', 'voucher', 'price'))
@@ -216,10 +221,14 @@ class CartManager:
         self._widget_data = widget_data or {}
         self._sales_channel = sales_channel
         self._last_warning = None
+        self._voucher_split = None
 
     def get_last_warning(self):
         """Get the last warning message from cart operations."""
         return self._last_warning
+
+    def get_voucher_split(self) -> tuple[int, int] | None:
+        return self._voucher_split
 
     @property
     def positions(self):
@@ -250,7 +259,7 @@ class CartManager:
                         tlv.datetime(self.event).date(),
                         time(hour=23, minute=59, second=59),
                     ),
-                    self.event.timezone,
+                    ZoneInfo(self.event.settings.timezone),
                 )
                 if term_last < self.now_dt:
                     raise CartError(error_messages['payment_ended'])
@@ -281,7 +290,7 @@ class CartManager:
                             tlv.datetime(cp.subevent).date(),
                             time(hour=23, minute=59, second=59),
                         ),
-                        self.event.timezone,
+                        ZoneInfo(self.event.settings.timezone),
                     )
                     if term_last < self.now_dt:
                         err = error_messages['some_subevent_ended']
@@ -349,7 +358,9 @@ class CartManager:
                 if op.product.hide_without_voucher and (op.voucher is None or not op.voucher.show_hidden_products):
                     raise CartError(error_messages['voucher_required'])
 
-            if not op.product.is_available() or (op.variation and not op.variation.active):
+            if not op.product.is_available() or (
+                op.variation and not op.variation.is_available(subevent=op.subevent)
+            ):
                 raise CartError(error_messages['unavailable'])
 
             if self._sales_channel not in op.product.sales_channels:
@@ -418,7 +429,7 @@ class CartManager:
                             tlv.datetime(op.subevent).date(),
                             time(hour=23, minute=59, second=59),
                         ),
-                        self.event.timezone,
+                        ZoneInfo(self.event.settings.timezone),
                     )
                     if term_last < self.now_dt:
                         raise CartError(error_messages['payment_ended'])
@@ -440,6 +451,8 @@ class CartManager:
         cp_is_net: bool = None,
         force_custom_price=False,
         bundled_sum=Decimal('0.00'),
+        addon_to=None,
+        validate_free_price_bounds=True,
     ):
         try:
             return get_price(
@@ -452,6 +465,8 @@ class CartManager:
                 invoice_address=self.invoice_address,
                 force_custom_price=force_custom_price,
                 bundled_sum=bundled_sum,
+                addon_to=addon_to,
+                validate_free_price_bounds=validate_free_price_bounds,
             )
         except TaxRule.SaleNotAllowed:
             raise CartError(error_messages['country_blocked'])
@@ -486,9 +501,9 @@ class CartManager:
             requires_seat = Value(0, output_field=IntegerField())
         expired = (
             self.positions.filter(expires__lte=self.now_dt)
-            .select_related('product', 'variation', 'voucher', 'addon_to', 'addon_to__product')
+            .select_related('product', 'variation', 'voucher', 'addon_to', 'addon_to__product', 'addon_to__voucher')
             .annotate(requires_seat=requires_seat)
-            .prefetch_related('product__quotas', 'variation__quotas', 'addons')
+            .prefetch_related('product__quotas', 'variation__quotas', 'addons', 'addon_to__product__addons')
             .order_by('-is_bundled')
         )
         err = None
@@ -504,7 +519,9 @@ class CartManager:
                 bundle = cp.addon_to.product.bundles.filter(
                     bundled_product=cp.product, bundled_variation=cp.variation
                 ).first()
-                if bundle:
+                if cp.addon_to.voucher_id and cp.addon_to.voucher.all_bundles_included:
+                    price = Decimal('0.00')
+                elif bundle:
                     price = bundle.designated_price or 0
                 else:
                     price = cp.price
@@ -549,6 +566,8 @@ class CartManager:
                         cp.subevent,
                         cp_is_net=True,
                         bundled_sum=bundled_sum,
+                        addon_to=cp.addon_to,
+                        validate_free_price_bounds=False,
                     )
                     price = TaxedPrice(net=price.net, gross=price.net, rate=0, tax=0, name='')
                     pbv = self._get_price(
@@ -559,6 +578,8 @@ class CartManager:
                         cp.subevent,
                         cp_is_net=True,
                         bundled_sum=bundled_sum,
+                        addon_to=cp.addon_to,
+                        validate_free_price_bounds=False,
                     )
                     pbv = TaxedPrice(net=pbv.net, gross=pbv.net, rate=0, tax=0, name='')
                 else:
@@ -569,6 +590,8 @@ class CartManager:
                         cp.price,
                         cp.subevent,
                         bundled_sum=bundled_sum,
+                        addon_to=cp.addon_to,
+                        validate_free_price_bounds=False,
                     )
                     pbv = self._get_price(
                         cp.product,
@@ -577,11 +600,22 @@ class CartManager:
                         cp.price,
                         cp.subevent,
                         bundled_sum=bundled_sum,
+                        addon_to=cp.addon_to,
+                        validate_free_price_bounds=False,
                     )
 
             quotas = list(cp.quotas)
             if not quotas:
-                self._operations.append(self.RemoveOperation(position=cp))
+                self._queue_unavailable_removal(cp)
+                err = error_messages['unavailable']
+                continue
+
+            # Variation past available_until (or inactive) must not abort commit —
+            # remove the position so queued additions can still proceed.
+            if not cp.product.is_available() or (
+                cp.variation and not cp.variation.is_available(subevent=cp.subevent)
+            ):
+                self._queue_unavailable_removal(cp)
                 err = error_messages['unavailable']
                 continue
 
@@ -611,6 +645,46 @@ class CartManager:
             self._operations.append(op)
         return err
 
+    def _queue_unavailable_removal(self, cp):
+        """Remove an unavailable expired position; drop the whole bundle if needed."""
+        removed_roots = {cp.pk}
+        self._operations.append(self.RemoveOperation(position=cp))
+        # Bundles are all-or-nothing on create; keep the same rule on renew.
+        if cp.is_bundled and cp.addon_to_id:
+            already = {op.position.pk for op in self._operations if isinstance(op, self.RemoveOperation)}
+            if cp.addon_to_id not in already:
+                self._operations.append(self.RemoveOperation(position=cp.addon_to))
+            removed_roots.add(cp.addon_to_id)
+        self._drop_extends_for_removed(removed_roots)
+
+    def _drop_extends_for_removed(self, removed_roots):
+        """Cancel ExtendOperations voided by a removal and restore quota/voucher diffs."""
+        kept = []
+        for op in self._operations:
+            if isinstance(op, self.ExtendOperation) and (
+                op.position.pk in removed_roots
+                or (op.position.addon_to_id and op.position.addon_to_id in removed_roots)
+            ):
+                for q in op.quotas:
+                    self._quota_diff[q] -= op.count
+                if op.voucher:
+                    self._voucher_use_diff[op.voucher] -= op.count
+                continue
+            kept.append(op)
+        self._operations = kept
+
+    @staticmethod
+    def _apply_included_addon_prices(position, voucher):
+        if not voucher.all_addons_included and not voucher.all_bundles_included:
+            return
+        for addon in position.addons.all():
+            if (addon.is_bundled and voucher.all_bundles_included) or (
+                not addon.is_bundled and voucher.all_addons_included
+            ):
+                if addon.price != Decimal('0.00'):
+                    addon.price = Decimal('0.00')
+                    addon.save(update_fields=['price'])
+
     def apply_voucher(self, voucher_code: str):
         if self._operations:
             raise CartError('Applying a voucher to the whole cart should not be combined with other operations.')
@@ -624,7 +698,7 @@ class CartManager:
         if not voucher.is_active():
             raise CartError(error_messages['voucher_expired'])
 
-        for p in self.positions:
+        for p in self.positions.prefetch_related('addons'):
             if p.voucher_id:
                 continue
 
@@ -641,7 +715,7 @@ class CartManager:
                 continue
 
             bundled_sum = Decimal('0.00')
-            if not p.addon_to_id:
+            if not p.addon_to_id and not voucher.all_bundles_included:
                 for bundledp in p.addons.all():
                     if bundledp.is_bundled:
                         bundledprice = bundledp.price
@@ -673,6 +747,7 @@ class CartManager:
         operations = []
 
         for i in products:
+            previous_quota_diff = quota_diff.copy()
             if self.event.has_subevents:
                 if not i.get('subevent') or int(i.get('subevent')) not in self._subevents_cache:
                     raise CartError(error_messages['subevent_required'])
@@ -754,7 +829,9 @@ class CartManager:
                 else:
                     bundle_quotas = []
 
-                if bundle.designated_price:
+                if voucher and voucher.all_bundles_included:
+                    bprice = TAXED_ZERO
+                elif bundle.designated_price:
                     bprice = self._get_price(
                         bproduct,
                         bvar,
@@ -766,7 +843,8 @@ class CartManager:
                     )
                 else:
                     bprice = TAXED_ZERO
-                bundled_sum += bundle.designated_price * bundle.count
+                if not (voucher and voucher.all_bundles_included):
+                    bundled_sum += bundle.designated_price * bundle.count
 
                 bop = self.AddOperation(
                     count=bundle.count,
@@ -793,7 +871,15 @@ class CartManager:
                 subevent,
                 bundled_sum=bundled_sum,
             )
-            pbv = self._get_price(product, variation, None, i.get('price'), subevent, bundled_sum=bundled_sum)
+            pbv = self._get_price(
+                product,
+                variation,
+                None,
+                i.get('price'),
+                subevent,
+                bundled_sum=bundled_sum,
+                validate_free_price_bounds=False,
+            )
 
             op = self.AddOperation(
                 count=i['count'],
@@ -808,8 +894,34 @@ class CartManager:
                 bundled=bundled,
                 seat=seat,
                 price_before_voucher=pbv,
+                fallback_if_exhausted=bool(i.get('fallback_if_exhausted')),
             )
             self._check_product_constraints(op, operations)
+            if voucher:
+                regular_manager = CartManager(
+                    event=self.event,
+                    cart_id=self.cart_id,
+                    invoice_address=self.invoice_address,
+                    widget_data=self._widget_data,
+                    sales_channel=self._sales_channel,
+                )
+                regular_manager._products_cache = self._products_cache
+                regular_manager._variations_cache = self._variations_cache
+                regular_manager._subevents_cache = self._subevents_cache
+                regular_manager._seated_cache = self._seated_cache
+                regular_input = dict(i)
+                regular_input.pop('voucher', None)
+                if op.fallback_if_exhausted:
+                    regular_input['price'] = ''
+                try:
+                    regular_manager.add_new_products([regular_input])
+                except CartError as exc:
+                    op = op._replace(regular_error=str(exc))
+                else:
+                    op = op._replace(regular_operation=regular_manager._operations[0])
+                    for quota, demand in regular_manager._quota_diff.items():
+                        existing = quota_diff[quota] - previous_quota_diff[quota]
+                        quota_diff[quota] += max(0, demand - existing)
             operations.append(op)
 
         self._quota_diff.update(quota_diff)
@@ -855,7 +967,7 @@ class CartManager:
         toplevel_cp = (
             self.positions.filter(addon_to__isnull=True)
             .prefetch_related('addons', 'product__addons', 'product__addons__addon_category')
-            .select_related('product', 'variation')
+            .select_related('product', 'variation', 'voucher')
         )
 
         # Prefill some of the cache containers
@@ -903,7 +1015,7 @@ class CartManager:
             input_addons[cp.id][a['product'], a['variation']] = a.get('count', 1)
             selected_addons[cp.id, product.category_id][a['product'], a['variation']] = a.get('count', 1)
 
-            if price_included[cp.pk].get(product.category_id):
+            if price_included[cp.pk].get(product.category_id) or (cp.voucher and cp.voucher.all_addons_included):
                 price = TAXED_ZERO
             else:
                 price = self._get_price(product, variation, None, a.get('price'), cp.subevent)
@@ -1025,7 +1137,6 @@ class CartManager:
 
     def _get_voucher_availability(self):
         vouchers_ok = {}
-        self._voucher_depend_on_cart = set()
         for voucher, count in self._voucher_use_diff.items():
             # Use pessimistic locking to prevent race conditions
             # This ensures only one thread can check and modify voucher availability at a time
@@ -1041,11 +1152,14 @@ class CartManager:
             v_avail = voucher.max_usages - voucher.redeemed - cart_count
             
             # Validate availability after acquiring lock to prevent over-redemption
-            if v_avail < count:
-                raise CartError(error_messages['voucher_redeemed'])
-            
-            if cart_count > 0:
-                self._voucher_depend_on_cart.add(voucher)
+            if v_avail < 1:
+                voucher_ops = [op for op in self._operations if getattr(op, 'voucher', None) == voucher]
+                if not voucher_ops or not all(
+                    isinstance(op, self.AddOperation) and op.fallback_if_exhausted for op in voucher_ops
+                ):
+                    raise CartError(error_messages['voucher_redeemed'])
+                v_avail = 0
+
             vouchers_ok[voucher] = v_avail
 
         return vouchers_ok
@@ -1189,6 +1303,7 @@ class CartManager:
 
     def _perform_operations(self):
         vouchers_ok = self._get_voucher_availability()
+        vouchers_used = Counter()
         quotas_ok = self._get_quota_availability()
         err = None
         warning = None
@@ -1203,9 +1318,30 @@ class CartManager:
 
         self._operations.sort(key=lambda a: self.order[type(a)])
         seats_seen = set()
+        regular_operations = {}
+        regular_used = Counter()
+        removed_pks = set()
 
         for iop, op in enumerate(self._operations):
+            if isinstance(op, self.AddOperation) and op.voucher and op.count > vouchers_ok[op.voucher]:
+                voucher_count = max(0, vouchers_ok[op.voucher])
+                if op.regular_operation and (
+                    op.fallback_if_exhausted or voucher_count or vouchers_used[self.AddOperation, op.voucher]
+                ):
+                    regular = op.regular_operation._replace(count=op.count - voucher_count)
+                    regular_operations[id(regular)] = op.voucher
+                    self._operations.insert(iop + 1, regular)
+                    if not voucher_count:
+                        continue
+                    op = op._replace(count=voucher_count)
+                elif op.regular_error and (
+                    op.fallback_if_exhausted or voucher_count or vouchers_used[self.AddOperation, op.voucher]
+                ):
+                    err = err or op.regular_error
             if isinstance(op, self.RemoveOperation):
+                removed_pks.add(op.position.pk)
+                for addon in op.position.addons.all():
+                    removed_pks.add(addon.pk)
                 if op.position.expires > self.now_dt:
                     for q in op.position.quotas:
                         quotas_ok[q] += 1
@@ -1213,66 +1349,78 @@ class CartManager:
                 op.position.delete()
 
             elif isinstance(op, (self.AddOperation, self.ExtendOperation)):
+                # A parent RemoveOperation may already have deleted this row (and its
+                # addons). Do not deduct quota for a renewal that cannot succeed.
+                if isinstance(op, self.ExtendOperation) and op.position.pk in removed_pks:
+                    continue
+
                 # Create a CartPosition for as much products as we can
                 requested_count = quota_available_count = voucher_available_count = op.count
 
-                if op.seat:
-                    if op.seat in seats_seen:
-                        err = err or error_messages['seat_multiple']
-                    seats_seen.add(op.seat)
-
-                if op.quotas:
-                    quota_available_count = min(requested_count, min(quotas_ok[q] for q in op.quotas))
-
-                if op.voucher:
-                    voucher_available_count = min(voucher_available_count, vouchers_ok[op.voucher])
-
-                if quota_available_count < 1:
-                    err = err or error_messages['unavailable']
-                elif quota_available_count < requested_count:
-                    err = err or error_messages['in_part']
-
-                if voucher_available_count < 1:
-                    if op.voucher in self._voucher_depend_on_cart:
-                        err = err or error_messages['voucher_redeemed_cart'] % GlobalSettingsObject().settings.get('reservation_time', default='30')
-                    else:
-                        err = err or error_messages['voucher_redeemed']
-                elif voucher_available_count < requested_count:
-                    err = err or error_messages['voucher_redeemed_partial'] % voucher_available_count
-
-                available_count = min(quota_available_count, voucher_available_count)
-
-                if isinstance(op, self.AddOperation):
-                    for b in op.bundled:
-                        b_quotas = list(b.quotas)
-                        if not b_quotas:
-                            if not op.voucher or not op.voucher.allow_ignore_quota:
-                                err = err or error_messages['unavailable']
-                                available_count = 0
-                            continue
-                        b_quota_available_count = min(
-                            available_count * b.count,
-                            min(quotas_ok[q] for q in b_quotas),
-                        )
-                        if b_quota_available_count < b.count:
-                            err = err or error_messages['unavailable']
-                            available_count = 0
-                        elif b_quota_available_count < available_count * b.count:
-                            err = err or error_messages['in_part']
-                            available_count = b_quota_available_count // b.count
-                        for q in b_quotas:
-                            quotas_ok[q] -= available_count * b.count
-                            # TODO: is this correct?
-
-                for q in op.quotas:
-                    quotas_ok[q] -= available_count
-                if op.voucher:
-                    vouchers_ok[op.voucher] -= available_count
-
-                if any(qa < 0 for qa in quotas_ok.values()):
-                    # Safeguard, shouldn't happen
+                # Reject expired/upcoming products before deducting shared quota/voucher
+                # allowance so a later valid operation is not starved.
+                if not op.product.is_available() or (
+                    op.variation and not op.variation.is_available(subevent=op.subevent)
+                ):
                     err = err or error_messages['unavailable']
                     available_count = 0
+                else:
+                    if op.seat:
+                        if op.seat in seats_seen:
+                            err = err or error_messages['seat_multiple']
+                        seats_seen.add(op.seat)
+
+                    if op.quotas:
+                        quota_available_count = min(requested_count, min(quotas_ok[q] for q in op.quotas))
+
+                    if op.voucher:
+                        voucher_available_count = min(voucher_available_count, vouchers_ok[op.voucher])
+
+                    if quota_available_count < 1:
+                        err = err or error_messages['unavailable']
+                    elif quota_available_count < requested_count:
+                        err = err or error_messages['in_part']
+
+                    if voucher_available_count < requested_count:
+                        voucher_left = vouchers_ok[op.voucher] or vouchers_used[type(op), op.voucher]
+                        if voucher_left < 1:
+                            err = err or error_messages['voucher_redeemed']
+                        else:
+                            err = err or error_messages['voucher_redeemed_partial'] % voucher_left
+
+                    available_count = min(quota_available_count, voucher_available_count)
+
+                    if isinstance(op, self.AddOperation):
+                        for b in op.bundled:
+                            b_quotas = list(b.quotas)
+                            if not b_quotas:
+                                if not op.voucher or not op.voucher.allow_ignore_quota:
+                                    err = err or error_messages['unavailable']
+                                    available_count = 0
+                                continue
+                            b_quota_available_count = min(
+                                available_count * b.count,
+                                min(quotas_ok[q] for q in b_quotas),
+                            )
+                            if b_quota_available_count < b.count:
+                                err = err or error_messages['unavailable']
+                                available_count = 0
+                            elif b_quota_available_count < available_count * b.count:
+                                err = err or error_messages['in_part']
+                                available_count = b_quota_available_count // b.count
+                            for q in b_quotas:
+                                quotas_ok[q] -= available_count * b.count
+                                # TODO: is this correct?
+
+                    for q in op.quotas:
+                        quotas_ok[q] -= available_count
+                    if op.voucher:
+                        vouchers_ok[op.voucher] -= available_count
+
+                    if any(qa < 0 for qa in quotas_ok.values()):
+                        # Safeguard, shouldn't happen
+                        err = err or error_messages['unavailable']
+                        available_count = 0
 
                 if isinstance(op, self.AddOperation):
                     if op.seat and not op.seat.is_available(
@@ -1357,6 +1505,10 @@ class CartManager:
                                     )
 
                         new_cart_positions.append(cp)
+                    if op.voucher:
+                        vouchers_used[type(op), op.voucher] += available_count
+                    elif id(op) in regular_operations:
+                        regular_used[regular_operations[id(op)]] += available_count
                 elif isinstance(op, self.ExtendOperation):
                     if op.seat and not op.seat.is_available(
                         ignore_cart=op.position,
@@ -1376,6 +1528,9 @@ class CartManager:
                         except DatabaseError:
                             # Best effort... The position might have been deleted in the meantime!
                             pass
+                        else:
+                            if op.voucher:
+                                vouchers_used[type(op), op.voucher] += 1
                     elif available_count == 0:
                         op.position.addons.all().delete()
                         op.position.delete()
@@ -1395,6 +1550,7 @@ class CartManager:
                 op.position.voucher = op.voucher
                 op.position.save()
                 vouchers_ok[op.voucher] -= 1
+                self._apply_included_addon_prices(op.position, op.voucher)
 
         for p in new_cart_positions:
             if getattr(p, '_answers', None):
@@ -1404,6 +1560,11 @@ class CartManager:
         CartPosition.objects.bulk_create(
             [p for p in new_cart_positions if not getattr(p, '_answers', None) and not p.pk]
         )
+        if not err and not warning and regular_used:
+            self._voucher_split = (
+                sum(vouchers_used[self.AddOperation, voucher] for voucher in regular_used),
+                sum(regular_used.values()),
+            )
         return err, warning
 
     def _require_locking(self):
@@ -1436,7 +1597,9 @@ class CartManager:
             with transaction.atomic():
                 self.now_dt = now_dt
                 self._extend_expiry_of_valid_existing_positions()
-                err, warning = self._perform_operations()
+                op_err, warning = self._perform_operations()
+            # Keep cleanup messages from extend/timeframe after successful renewals.
+            err = op_err or err
             if err:
                 raise CartError(err)
             # Store warning for later retrieval if needed
@@ -1483,12 +1646,14 @@ def get_fees(event, request, total, invoice_address, provider, positions):
     cs = cart_session(request)
     effective_testmode = event.testmode or event.private_testmode_tickets_enabled
     if cs.get('gift_cards'):
-        gcs = cs['gift_cards']
+        # Rebuild the list from cards that are still usable, so IDs the organizer no longer
+        # accepts (e.g. other organizers' cards from an older session) cannot block checkout.
+        gcs = []
         gc_qs = event.organizer.accepted_gift_cards.filter(pk__in=cs.get('gift_cards'), currency=event.currency)
         for gc in gc_qs:
             if gc.testmode != effective_testmode:
-                gcs.remove(gc.pk)
                 continue
+            gcs.append(gc.pk)
             fval = Decimal(gc.value)  # TODO: don't require an extra query
             fval = min(fval, total)
             if fval > 0:
@@ -1575,12 +1740,30 @@ def add_products_to_cart(
                 cm.add_new_products(products)
                 cm.commit()
                 
-                # Check if there was a warning about quantity adjustment
                 warning = cm.get_last_warning()
                 if warning:
                     return {'success': True, 'warning': str(warning)}
-                else:
-                    return {'success': True}
+                voucher_split = cm.get_voucher_split()
+                if voucher_split:
+                    discounted, regular = voucher_split
+                    if not discounted:
+                        return {'success': True, 'info': ngettext(
+                            'The voucher has no uses left. One ticket was added at regular price.',
+                            'The voucher has no uses left. %(count)d tickets were added at regular price.',
+                            regular,
+                        ) % {'count': regular}}
+                    first = ngettext(
+                        'Voucher applied to %(count)d ticket.',
+                        'Voucher applied to %(count)d tickets.',
+                        discounted,
+                    ) % {'count': discounted}
+                    second = ngettext(
+                        'The other %(count)d ticket was added at regular price.',
+                        'The other %(count)d tickets were added at regular price.',
+                        regular,
+                    ) % {'count': regular}
+                    return {'success': True, 'info': f'{first} {second}'}
+                return {'success': True}
                     
             except LockTimeoutException:
                 self.retry()

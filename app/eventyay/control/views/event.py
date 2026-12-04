@@ -1,20 +1,25 @@
+import csv
 import html
 import io
 import json
 import logging
 import operator
 import re
+import tempfile
 from collections import OrderedDict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from itertools import groupby
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files import File
 from django.db import transaction
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, Q
 from django.forms import inlineformset_factory
 from django.http import (
     Http404,
@@ -27,14 +32,17 @@ from django.http import (
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
-from django.utils.timezone import now
+from django.utils.html import strip_tags
+from django.utils.timezone import localtime, now
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import DeleteView, FormView, ListView
 from django.views.generic.base import TemplateView, View
 from django.views.generic.detail import SingleObjectMixin
+from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 from i18nfield.utils import I18nJSONEncoder
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.email import get_available_placeholders
@@ -42,9 +50,13 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.common.sanitizers import sanitize_email_html
 from eventyay.timezones import localize_datetime
 from eventyay.base.models import (
+    CachedFile,
     Event,
+    EventAnonymizationRun,
+    Invoice,
     LogEntry,
     Order,
+    OrderPosition,
     RequiredAction,
     TaxRule,
     Voucher,
@@ -53,16 +65,31 @@ from eventyay.base.models.event import EventMetaValue
 from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
+from eventyay.base.services.anonymization_export import export_anonymization_data
+from eventyay.base.services.anonymization_trash import snapshot_is_live
+from eventyay.base.services.event_anonymization import (
+    ANONYMIZATION_RUN_QUEUE_TIMEOUT,
+    anonymization_available_from,
+    anonymize_event,
+    clear_anonymization_run_active,
+    is_anonymization_run_stalled,
+    mark_anonymization_run_active,
+)
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.services.invoices import build_preview_invoice_pdf
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.base.templatetags.rich_text import (
     expand_email_preview_placeholders,
     is_placeholder_html_sample,
+    is_tiptap_email_html,
     markdown_compile_email,
 )
+from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.forms.event import (
+    AnonymizationExportForm,
     CancelSettingsForm,
     CommentForm,
+    EventAnonymizeForm,
     EventDeleteForm,
     EventMetaValueForm,
     GeneralEventSettingsForm,
@@ -78,6 +105,7 @@ from eventyay.control.forms.event import (
     TaxRuleLineFormSet,
     TicketSettingsForm,
     WidgetCodeForm,
+    can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
@@ -814,6 +842,12 @@ class MailSettings(EventSettingsViewMixin, EventSettingsFormView):
             return self.get(request)
 
 
+# Exceptions a malformed mail template can raise while interpolating
+# placeholders (str.format_map / attribute / index lookups on sample values).
+# They are turned into a 400 validation response instead of an HTTP 500.
+TEMPLATE_FORMAT_ERRORS = (ValueError, KeyError, IndexError, AttributeError, TypeError)
+
+
 class MailSettingsPreview(EventPermissionRequiredMixin, View):
     permission = 'can_change_event_settings'
 
@@ -837,9 +871,12 @@ class MailSettingsPreview(EventPermissionRequiredMixin, View):
         url_pattern = re.compile(r'^(https?://|www\.)[^\s]+$')
 
         for p in get_available_placeholders(self.request.event, MailSettingsForm.base_context[product]).values():
-            s = str(p.render_sample(self.request.event)).strip()
+            sample = p.render_sample(self.request.event)
+            s = str(sample).strip()
 
-            if s.startswith('*') or is_placeholder_html_sample(s):
+            # Markdown list samples (e.g. {orders}) stay raw so markdown_compile_email
+            # renders the list; its output is bleach-cleaned either way.
+            if s.startswith('*') or is_placeholder_html_sample(sample):
                 ctx[p.identifier] = s
             elif url_pattern.match(s):
                 ctx[p.identifier] = f'<a href="{s}" target="_blank" rel="noopener noreferrer">{s}</a>'
@@ -849,6 +886,19 @@ class MailSettingsPreview(EventPermissionRequiredMixin, View):
                     html.escape(s),
                 )
         return self.SafeDict(ctx)
+
+    @staticmethod
+    def _invalid_template_response():
+        return JsonResponse(
+            {
+                'error': _(
+                    'Invalid email template! '
+                    'Please check that you don’t have stray { or } somewhere, '
+                    'and that there are no spaces inside the {} blocks.'
+                )
+            },
+            status=400,
+        )
 
     def post(self, request, *args, **kwargs):
         preview_product = request.POST.get('product', '')
@@ -871,10 +921,27 @@ class MailSettingsPreview(EventPermissionRequiredMixin, View):
             if matched is not None:
                 idx = matched.group('idx')
                 if idx in self.supported_locale:
-                    with language(self.supported_locale[idx], self.request.event.settings.region):
-                        msgs[self.supported_locale[idx]] = markdown_compile_email(
-                            v.format_map(self.placeholders(preview_product))
-                        )
+                    locale = self.supported_locale[idx]
+                    with language(locale, self.request.event.settings.region):
+                        if is_tiptap_email_html(v):
+                            # Bodies edited with the Tiptap email editor are already
+                            # HTML; sanitize, then expand {placeholder} tokens and chips.
+                            safe_html = sanitize_email_html(v)
+                            try:
+                                msgs[locale] = expand_email_preview_placeholders(
+                                    safe_html,
+                                    self.request.event,
+                                    locale=locale,
+                                    base_parameters=MailSettingsForm.base_context[preview_product],
+                                )
+                            except TEMPLATE_FORMAT_ERRORS:
+                                return self._invalid_template_response()
+                            continue
+                        try:
+                            formatted = v.format_map(self.placeholders(preview_product))
+                        except TEMPLATE_FORMAT_ERRORS:
+                            return self._invalid_template_response()
+                        msgs[locale] = markdown_compile_email(formatted)
 
         return JsonResponse({'product': preview_product, 'msgs': msgs})
 
@@ -936,7 +1003,7 @@ class EditorEmailPreview(EventPermissionRequiredMixin, View):
        Returns ``{ "previews": { "en": "...", "de": "..." } }``.
     """
 
-    permission = ('can_change_orders', 'can_change_event_settings')
+    permission = ('can_change_orders', 'can_change_event_settings', 'can_change_vouchers')
 
     def post(self, request, *args, **kwargs):
         content_type = request.content_type or ''
@@ -960,7 +1027,12 @@ class EditorEmailPreview(EventPermissionRequiredMixin, View):
             return HttpResponseBadRequest('locale must be a string')
 
         safe_html = sanitize_email_html(raw_html)
-        preview_html = expand_email_preview_placeholders(safe_html, request.event, locale=locale or None)
+        preview_html = expand_email_preview_placeholders(
+            safe_html,
+            request.event,
+            locale=locale or None,
+            preview_context=request.GET.get('context'),
+        )
         return JsonResponse({'html': preview_html})
 
     def _handle_form(self, request):
@@ -975,7 +1047,12 @@ class EditorEmailPreview(EventPermissionRequiredMixin, View):
             if not body:
                 continue
             safe_html = sanitize_email_html(body)
-            previews[locale] = expand_email_preview_placeholders(safe_html, event, locale=locale)
+            previews[locale] = expand_email_preview_placeholders(
+                safe_html,
+                event,
+                locale=locale,
+                preview_context=request.GET.get('context'),
+            )
 
         if not previews:
             body = request.POST.get('body', '')
@@ -983,7 +1060,9 @@ class EditorEmailPreview(EventPermissionRequiredMixin, View):
                 safe_html = sanitize_email_html(body)
                 event_locales = list(event.settings.locales)
                 previews[event_locales[0] if event_locales else 'en'] = expand_email_preview_placeholders(
-                    safe_html, event
+                    safe_html,
+                    event,
+                    preview_context=request.GET.get('context'),
                 )
 
         return JsonResponse({'previews': previews})
@@ -1217,6 +1296,192 @@ class EventDelete(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixi
         return reverse('eventyay_common:dashboard')
 
 
+class EventAnonymizationAccessMixin(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
+            raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
+        return super().dispatch(request, *args, **kwargs)
+
+
+class EventAnonymize(EventAnonymizationAccessMixin, FormView):
+    """
+    Anonymize the buyer and attendee identity of every order of the event.
+
+    Only members of the Core Organizing Team or platform administrators with an active staff session may open
+    this page, and only once the event has ended and the waiting period configured by the platform
+    administrators has passed.
+    """
+
+    permission = 'can_change_event_settings'
+    template_name = 'pretixcontrol/event/anonymize.html'
+    form_class = EventAnonymizeForm
+
+    @cached_property
+    def run(self):
+        return EventAnonymizationRun.objects.filter(event=self.request.event).first()
+
+    @cached_property
+    def available_from(self):
+        return anonymization_available_from(self.request.event)
+
+    @property
+    def waiting_period_over(self) -> bool:
+        return self.available_from is not None and now() >= self.available_from
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['event'] = self.request.event
+        kwargs['run'] = self.run
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        event = self.request.event
+        orders = Order.objects.filter(event=event)
+        finished = bool(self.run and self.run.status == EventAnonymizationRun.Status.COMPLETED)
+        stalled = bool(self.run and is_anonymization_run_stalled(self.run))
+        running = bool(self.run and self.run.status == EventAnonymizationRun.Status.RUNNING and not stalled)
+        ctx.update(
+            run=self.run,
+            available_from=self.available_from,
+            waiting_period_over=self.waiting_period_over,
+            order_count=orders.count(),
+            remaining_order_count=orders.filter(is_anonymized=False).count(),
+            position_count=OrderPosition.all.filter(order__event=event, order__is_anonymized=False).count(),
+            invoice_count=Invoice.objects.filter(event=event, order__is_anonymized=False).count(),
+            export_form=AnonymizationExportForm()
+            if self.run is None or self.run.status == EventAnonymizationRun.Status.FAILED
+            else None,
+            finished=finished,
+            running=running,
+        )
+        return ctx
+
+    def get_success_url(self) -> str:
+        return reverse(
+            'control:event.anonymize',
+            kwargs={'organizer': self.request.organizer.slug, 'event': self.request.event.slug},
+        )
+
+    def post(self, request, *args, **kwargs):
+        if not self.waiting_period_over:
+            messages.error(request, _('The waiting period after this event has not ended.'))
+            return redirect(self.get_success_url())
+        if (
+            self.run
+            and self.run.status != EventAnonymizationRun.Status.FAILED
+            and not is_anonymization_run_stalled(self.run)
+        ):
+            messages.error(request, _('The ticketing data of this event is already being anonymized or has been.'))
+            return redirect(self.get_success_url())
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        event = self.request.event
+        with transaction.atomic():
+            # Two requests must not both pass the admission check, so they queue up on the event row first.
+            Event.objects.select_for_update().filter(pk=event.pk).first()
+            run, created = EventAnonymizationRun.objects.get_or_create(
+                event=event,
+                defaults={
+                    'trigger': EventAnonymizationRun.Trigger.MANUAL,
+                    'requested_by': self.request.user,
+                    'keep_trash': form.cleaned_data.get('keep_trash', False),
+                },
+            )
+            if not created:
+                run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
+                if run.status != EventAnonymizationRun.Status.FAILED and not is_anonymization_run_stalled(run):
+                    messages.error(
+                        self.request, _('The ticketing data of this event is already being anonymized or has been.')
+                    )
+                    return redirect(self.get_success_url())
+                update_fields = ['status', 'started', 'error', 'finished']
+                if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
+                    run.keep_trash = form.cleaned_data['keep_trash']
+                    update_fields.append('keep_trash')
+                    if not run.keep_trash or not snapshot_is_live(run):
+                        run.snapshot_key = ''
+                        # Keep the abandoned path discoverable by cleanup when opting out.
+                        run.snapshot_expires = now() if run.snapshot_path and not run.keep_trash else None
+                        update_fields += ['snapshot_key', 'snapshot_expires']
+                run.status = EventAnonymizationRun.Status.RUNNING
+                run.started = now()
+                run.error = ''
+                run.finished = None
+                run.save(update_fields=update_fields)
+            mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
+            event.log_action('eventyay.event.ticketing_data.anonymization.requested', user=self.request.user)
+            transaction.on_commit(partial(self._queue_run, run.pk, run.trigger, self.request.user.pk))
+        return redirect(self.get_success_url())
+
+    def _queue_run(self, run_pk: int, trigger: str, user_pk: int) -> None:
+        event = self.request.event
+        try:
+            anonymize_event.apply_async(args=(event.pk, trigger, user_pk), kwargs={'run_id': run_pk})
+            messages.success(self.request, _('The ticketing data of this event is being anonymized.'))
+        except BrokerOperationalError:
+            logger.exception('Could not queue the anonymization of event %s', event.pk)
+            clear_anonymization_run_active(run_pk)
+            # The task never started, so leave the run in a state the page offers to resume.
+            with scope(event=event):
+                EventAnonymizationRun.objects.filter(pk=run_pk).update(
+                    status=EventAnonymizationRun.Status.FAILED, error='QueueUnavailable', finished=now()
+                )
+            messages.error(
+                self.request, _('The anonymization could not be started. Please try again in a few minutes.')
+            )
+
+
+class EventAnonymizationExport(EventAnonymizationAccessMixin, AsyncAction, View):
+    permission = 'can_view_orders'
+    task = export_anonymization_data
+    known_errortypes = ['ValidationError', 'ExportError']
+
+    def post(self, request, *args, **kwargs):
+        form = AnonymizationExportForm(request.POST)
+        if not form.is_valid():
+            return self.error(ValidationError(' '.join(form.errors['categories'])))
+        created = now()
+        cached_file = CachedFile.objects.create(
+            date=created,
+            expires=created + timedelta(hours=24),
+            filename=f'{request.event.slug}-ticketing-data.zip',
+            type='application/zip',
+            session_key=request.session.session_key,
+            web_download=True,
+        )
+        return self.do(request.event.pk, str(cached_file.pk), form.cleaned_data['categories'])
+
+    def get_success_message(self, value):
+        return None
+
+    def get_success_url(self, value):
+        return reverse('cachedfile.download', kwargs={'id': value})
+
+    def get_error_url(self):
+        return reverse(
+            'control:event.anonymize',
+            kwargs={'organizer': self.request.organizer.slug, 'event': self.request.event.slug},
+        )
+
+
+def _csv_text(value):
+    """Keep spreadsheet apps from running exported text as a formula."""
+    value = str(value)
+    if value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(('=', '+', '-', '@')):
+        return f"'{value}"
+    return value
+
+
+def _csv_plain_text(value):
+    """Export the text of a value the page shows as HTML, such as a link to an object."""
+    return _csv_text(html.unescape(strip_tags(str(value))))
+
+
 class EventLog(EventPermissionRequiredMixin, PaginationMixin, ListView):
     template_name = 'pretixcontrol/event/logs.html'
     model = LogEntry
@@ -1282,11 +1547,85 @@ class EventLog(EventPermissionRequiredMixin, PaginationMixin, ListView):
             if self.request.GET.get('object'):
                 qs = qs.filter(object_id=self.request.GET.get('object'))
 
+        query = self.request.GET.get('q', '').strip()
+        if query:
+            search_filter = (
+                Q(action_type__icontains=query)
+                | Q(user__fullname__icontains=query)
+                | Q(user__email__icontains=query)
+                | Q(device__name__icontains=query)
+                | Q(api_token__name__icontains=query)
+                | Q(oauth_application__name__icontains=query)
+            )
+            if self.request.user.has_active_staff_session(
+                self.request.session.session_key
+            ):
+                search_filter |= Q(data__icontains=query)
+
+            qs = qs.filter(search_filter)
+
         return qs
+
+    def get(self, request, *args, **kwargs):
+        if request.GET.get('download', '') == 'yes':
+            return self._download_csv()
+        return super().get(request, *args, **kwargs)
+
+    def _download_csv(self):
+        """Export every log entry that matches the current filters, not only the current page.
+
+        The rows are written to a temporary file, which moves to disk once it gets
+        large, and the log entries are loaded in chunks, so a long log does not
+        have to fit into memory.
+        """
+        output = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
+        text = io.TextIOWrapper(output, encoding='utf-8', newline='')
+        writer = csv.writer(text, quoting=csv.QUOTE_NONNUMERIC, delimiter=',')
+        writer.writerow([_('Date'), _('User'), _('Object'), _('Action')])
+
+        logs = self.get_queryset().exclude_unresolvable_content_types().prefetch_related('content_object')
+        for log in logs.iterator(chunk_size=500):
+            if log.user:
+                user = log.user.get_full_name()
+                if log.oauth_application:
+                    user = f'{user} ({log.oauth_application.name})'
+            elif log.device:
+                user = log.device.name
+            elif log.api_token:
+                user = log.api_token.name
+            else:
+                user = ''
+            writer.writerow(
+                [
+                    localtime(log.datetime).replace(microsecond=0).isoformat(),
+                    _csv_text(user),
+                    _csv_plain_text(log.display_object),
+                    _csv_plain_text(log.display()),
+                ]
+            )
+
+        text.flush()
+        text.detach()
+        output.seek(0)
+        return FileResponse(
+            output,
+            as_attachment=True,
+            filename=f'{self.request.event.slug}-logs.csv',
+            content_type='text/csv',
+        )
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data()
-        ctx['userlist'] = self.request.event.logentry_set.order_by().distinct().values('user__id', 'user__email')
+        params = self.request.GET.copy()
+        params.pop('q', None)
+        params.pop('page', None)
+        ctx['clear_search_query'] = params.urlencode()
+        # String ids, so the template can compare them with request.GET['user'].
+        ctx['userlist'] = [
+            {'user__id': str(row['user__id']), 'user__email': row['user__email']}
+            for row in self.request.event.logentry_set.order_by().distinct().values('user__id', 'user__email')
+            if row['user__id']
+        ]
         ctx['devicelist'] = (
             self.request.event.logentry_set.order_by('device__name').distinct().values('device__id', 'device__name')
         )
@@ -1563,7 +1902,7 @@ class WidgetSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         return ctx
 
 
-class QuickSetupView(FormView):
+class QuickSetupView(EventPermissionRequiredMixin, FormView):
     template_name = 'pretixcontrol/event/quick_setup.html'
     permission = 'can_change_event_settings'
     form_class = QuickSetupForm
@@ -1635,7 +1974,6 @@ class QuickSetupView(FormView):
                 payment_enabled = any(
                     bool(form.cleaned_data.get(k))
                     for k in (
-                        'payment_banktransfer__enabled',
                         'payment_manualpayment__enabled',
                         'payment_stripe__enabled',
                         'payment_paypal__enabled',
@@ -1650,7 +1988,6 @@ class QuickSetupView(FormView):
         else:
             plugins_active = self.request.event.get_plugins()
             payment_plugins = {
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.stripe',
                 'eventyay.plugins.paypal',
                 'eventyay.plugins.manualpayment',
@@ -1745,28 +2082,6 @@ class QuickSetupView(FormView):
 
         else:
             self.request.event.settings.ticket_download = False
-
-        if form.cleaned_data.get('payment_banktransfer__enabled', None):
-            if 'eventyay.plugins.banktransfer' not in plugins_active:
-                self.request.event.log_action(
-                    'eventyay.event.plugins.enabled',
-                    user=self.request.user,
-                    data={'plugin': 'eventyay.plugins.banktransfer'},
-                )
-                plugins_active.append('eventyay.plugins.banktransfer')
-            self.request.event.settings.payment_banktransfer__enabled = True
-            for f in (
-                'bank_details',
-                'bank_details_type',
-                'bank_details_sepa_name',
-                'bank_details_sepa_iban',
-                'bank_details_sepa_bic',
-                'bank_details_sepa_bank',
-            ):
-                self.request.event.settings.set(
-                    'payment_banktransfer_%s' % f,
-                    form.cleaned_data.get('payment_banktransfer_%s' % f),
-                )
 
         if form.cleaned_data.get('payment_stripe__enabled', None):
             if 'eventyay.plugins.stripe' not in plugins_active:

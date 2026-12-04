@@ -19,6 +19,11 @@ from .views.event import EventCreatedFor
 
 logger = logging.getLogger(__name__)
 
+# Event pages served under /control/ that use the unified layout with the Home, Tickets, Talks and Video navigation.
+COMMON_LAYOUT_CONTROL_URL_NAMES = frozenset(
+    {'event.anonymize', 'event.retention', 'event.orders.invoice_downloads'}
+)
+
 
 def contextprocessor(request: HttpRequest):
     if not hasattr(request, '_eventyay_common_default_context'):
@@ -35,6 +40,7 @@ def _default_context(request: HttpRequest):
     if not (
         request.path.startswith(f'{get_script_prefix()}common')
         or request.path.startswith(f'{get_script_prefix()}social')
+        or (url.namespace == 'control' and url.url_name in COMMON_LAYOUT_CONTROL_URL_NAMES)
     ):
         return {}
     ctx = {
@@ -94,7 +100,7 @@ def _default_context(request: HttpRequest):
     ctx['has_ticket_access'] = access['has_ticket_access']
     ctx['has_talk_access'] = access['has_talk_access']
     ctx['has_video_access'] = access['has_video_access']
-    if not event.testmode:
+    if not (event.testmode or event.private_testmode_tickets_enabled):
         with scope(organizer=organizer):
             complain_testmode_orders = event.cache.get('complain_testmode_orders')
             if complain_testmode_orders is None:

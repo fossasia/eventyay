@@ -202,65 +202,6 @@ select.required-status-dropdown[data-current="after_deadline"] {
     cursor: not-allowed;
 }
 
-.profile-picture-settings-popover {
-    position: fixed;
-    z-index: 1100;
-    display: flex;
-    flex-direction: column;
-    width: min(280px, calc(100vw - 16px));
-    min-height: 140px;
-    padding: 16px;
-    color: #212529;
-    text-align: left;
-    white-space: normal;
-    background: #fff;
-    border: 1px solid #ccc;
-    border-radius: 0;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
-}
-
-.profile-picture-settings-title {
-    color: #212529;
-    font-size: 1rem;
-    font-weight: 700;
-}
-
-.profile-picture-settings-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-bottom: 10px;
-    margin-bottom: 10px;
-    border-bottom: 1px solid #ddd;
-}
-
-.profile-picture-settings-help {
-    display: block;
-    line-height: 1.4;
-}
-
-.profile-picture-settings-popover::after {
-    position: absolute;
-    right: 18px;
-    width: 10px;
-    height: 10px;
-    content: "";
-    background: #fff;
-    transform: rotate(45deg);
-}
-
-.profile-picture-settings-popover[data-placement="above"]::after {
-    bottom: -6px;
-    border-right: 1px solid #ccc;
-    border-bottom: 1px solid #ccc;
-}
-
-.profile-picture-settings-popover[data-placement="below"]::after {
-    top: -6px;
-    border-top: 1px solid #ccc;
-    border-left: 1px solid #ccc;
-}
-
 .cfp-inline-help-wrapper {
     position: relative;
     display: inline-block;
@@ -305,6 +246,32 @@ select.required-status-dropdown[data-current="after_deadline"] {
     display: block;
 }
 
+.cfp-organizer-only-label {
+    display: inline-block;
+    padding: 0.1em 0.35em;
+    background-color: var(--color-grey-pale);
+    border-radius: 2px;
+}
+
+.cfp-session-videos-heading-content {
+    display: grid;
+    width: 100%;
+    grid-template-columns: max-content max-content;
+    align-items: center;
+    justify-items: end;
+    justify-content: end;
+    column-gap: 0.25rem;
+}
+
+@media (max-width: 768px) {
+    .cfp-session-videos-heading-content {
+        display: inline-grid;
+        width: auto;
+        justify-content: start;
+        justify-items: start;
+    }
+}
+
 /* CFP Option Table Styles - Use more specific selectors to avoid unintended hiding */
 .cfp-option-table tbody select[name^="cfp_ask_"] {
     display: none;
@@ -324,6 +291,17 @@ select.required-status-dropdown[data-current="after_deadline"] {
 /* Vertically center toggle switches and dropdowns in table cells */
 .cfp-option-table tbody td {
     vertical-align: middle;
+}
+
+.cfp-option-table tbody tr[dragsort-id="session_videos"] > th,
+.cfp-option-table tbody tr[dragsort-id="session_videos"] > td {
+    vertical-align: middle;
+}
+
+@media (min-width: 769px) {
+    .cfp-option-table tbody tr[dragsort-id="session_videos"] > th {
+        padding-top: 0;
+    }
 }
 
 .cfp-option-table td.text-right {

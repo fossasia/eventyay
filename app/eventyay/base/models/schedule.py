@@ -2,34 +2,37 @@ from __future__ import annotations
 
 from collections import defaultdict, namedtuple
 from contextlib import suppress
-from datetime import UTC
+from datetime import UTC, date, timedelta
 from functools import lru_cache
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 from xml.etree.ElementTree import tostring as xml_tostring
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import qrcode as qr_lib
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Count
 from django.db.utils import DatabaseError
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.timezone import now
-from django.utils.translation import gettext_lazy as _, ngettext
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext, pgettext_lazy
 from django_scopes import scope
 from i18nfield.fields import I18nTextField
 from qrcode.image.svg import SvgPathFillImage
 
 from eventyay.agenda.export_resources import enriched_resource_entry
 from eventyay.agenda.signals import register_recording_provider
-from eventyay.common.social_links import serialize_social_link
-from eventyay.person.services import build_public_speaker_role
 from eventyay.agenda.tasks import export_schedule_html
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
+from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
 from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
+from eventyay.person.services import build_public_speaker_role
 from eventyay.schedule.notifications import render_notifications
 from eventyay.schedule.signals import schedule_release
 from eventyay.talk_rules.agenda import (
@@ -37,9 +40,9 @@ from eventyay.talk_rules.agenda import (
     can_view_wip_schedule,
     is_agenda_visible,
     is_widget_visible,
+    public_talk_visibility_q,
 )
 from eventyay.talk_rules.submission import is_wip, orga_can_change_submissions
-from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 
 from .auth import User, list_avatar_urls, needs_avatar_thumbnails
 
@@ -97,6 +100,189 @@ def make_speaker_qr_map(speaker_base_url: str) -> dict:
         'google_calendar': make_qr_svg(f'{b}/talks/export/google-calendar'),
         'webcal': make_qr_svg(f'{b}/talks/export/webcal'),
     }
+
+
+def resolve_schedule_timezone(event, view_timezone: str | None) -> tuple[ZoneInfo, str]:
+    """Timezone used to split a schedule into calendar days.
+
+    The returned name is the caller's string when it is a real zone, so the
+    client can match it against the timezone it requested.
+    """
+    if view_timezone:
+        try:
+            return ZoneInfo(view_timezone), view_timezone
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            return event.tz, event.timezone
+    return event.tz, event.timezone
+
+
+def local_days_for_slot(start, end, tz: ZoneInfo) -> list[date]:
+    """Calendar days a slot occupies in ``tz``.
+
+    A slot that ends exactly at local midnight does not occupy that next date.
+    The schedule hides a day that has no session and no break.
+    """
+    if start is None:
+        return []
+    if timezone.is_naive(start):
+        start = timezone.make_aware(start, UTC)
+    end_value = end or start
+    if timezone.is_naive(end_value):
+        end_value = timezone.make_aware(end_value, UTC)
+    day = start.astimezone(tz).date()
+    local_end = end_value.astimezone(tz)
+    last = local_end.date()
+    ends_at_midnight = (
+        local_end.hour == 0
+        and local_end.minute == 0
+        and local_end.second == 0
+        and local_end.microsecond == 0
+    )
+    if ends_at_midnight and last > day:
+        last -= timedelta(days=1)
+    days = []
+    while day <= last:
+        days.append(day)
+        day += timedelta(days=1)
+        if len(days) > 14:
+            break
+    return days
+
+
+def default_schedule_day(days: list[str], today: date) -> date | None:
+    """Prefer today, otherwise the first future day, otherwise the last day."""
+    parsed = []
+    for value in days:
+        try:
+            parsed.append(date.fromisoformat(value))
+        except ValueError:
+            continue
+    if not parsed:
+        return None
+    if today in parsed:
+        return today
+    if today < parsed[0]:
+        return parsed[0]
+    return parsed[-1]
+
+
+def compact_schedule_index(talks, tz: ZoneInfo) -> dict:
+    """Day membership and filter metadata without loading talk text."""
+    rows = talks.values_list(
+        'pk',
+        'start',
+        'end',
+        'room_id',
+        'submission__track_id',
+        'submission__submission_type__name',
+        'submission__content_locale',
+    )
+    days = set()
+    ids_by_day = defaultdict(list)
+    untimed_ids = []
+    room_ids = set()
+    track_ids = set()
+    session_types = []
+    seen_types = set()
+    locales = []
+    seen_locales = set()
+    for pk, start, end, room_id, track_id, session_type, locale in rows:
+        if room_id:
+            room_ids.add(room_id)
+        if track_id:
+            track_ids.add(track_id)
+        if session_type:
+            type_key = str(session_type)
+            if type_key not in seen_types:
+                seen_types.add(type_key)
+                session_types.append(session_type)
+        if locale and locale not in seen_locales:
+            seen_locales.add(locale)
+            locales.append(locale)
+        if not start:
+            untimed_ids.append(pk)
+            continue
+        for day in local_days_for_slot(start, end, tz):
+            key = day.isoformat()
+            days.add(key)
+            ids_by_day[key].append(pk)
+    return {
+        'days': sorted(days),
+        'ids_by_day': ids_by_day,
+        'untimed_ids': untimed_ids,
+        'room_ids': room_ids,
+        'track_ids': track_ids,
+        'session_types': session_types,
+        'locales': locales,
+    }
+
+
+def serialize_schedule_room(room) -> dict:
+    return {
+        'id': room.id,
+        'name': room.name,
+        'description': room.description if room.description else '',
+        'video_url': getattr(room, 'video_url', ''),
+        'has_interpretation': room.has_interpretation,
+    }
+
+
+def serialize_schedule_track(track) -> dict:
+    return {
+        'id': track.id,
+        'name': track.name,
+        'description': track.description,
+        'color': track.color,
+    }
+
+
+def compact_index_payload(schedule, compact_index, view_tz_name, show_content_locale) -> dict:
+    """Days, rooms, tracks, and filter metadata with no session cards."""
+    event = schedule.event
+    rooms = event.rooms.filter(pk__in=compact_index['room_ids'], deleted=False, is_unscheduled=False)
+    tracks = event.tracks.filter(pk__in=compact_index['track_ids'])
+    locales = list(event.content_locales if show_content_locale else [])
+    if show_content_locale:
+        for locale in compact_index['locales']:
+            if locale not in locales:
+                locales.append(locale)
+    return {
+        'talks': [],
+        'speakers': [],
+        'version': schedule.version,
+        'timezone': event.timezone,
+        'event_start': event.date_from.isoformat(),
+        'event_end': event.date_to.isoformat(),
+        'content_locales': locales,
+        'feature_flags': event.schedule_client_feature_flags(),
+        'compact': True,
+        'days': compact_index['days'],
+        'date': None,
+        'view_timezone': view_tz_name,
+        'session_types': compact_index['session_types'],
+        'rooms': [
+            serialize_schedule_room(room)
+            for room in sorted(rooms, key=lambda room: (room.position if room.position is not None else 9999, room.id))
+        ],
+        'tracks': [
+            serialize_schedule_track(track)
+            for track in sorted(tracks, key=lambda track: track.position or 0)
+        ],
+    }
+
+
+def apply_compact_shell(result, schedule, compact_index, view_tz_name, selected_day, show_content_locale):
+    """Attach day index and full filter metadata onto a compact day payload."""
+    shell = compact_index_payload(schedule, compact_index, view_tz_name, show_content_locale)
+    result['compact'] = True
+    result['days'] = shell['days']
+    result['view_timezone'] = shell['view_timezone']
+    result['date'] = selected_day.isoformat() if selected_day else None
+    result['session_types'] = shell['session_types']
+    result['content_locales'] = shell['content_locales']
+    result['rooms'] = shell['rooms']
+    result['tracks'] = shell['tracks']
+    return result
 
 
 class Schedule(PretalxModel):
@@ -159,12 +345,30 @@ class Schedule(PretalxModel):
         :rtype: Schedule
         """
 
-        if name in ('wip', 'latest'):
-            raise Exception(f'Cannot use reserved name "{name}" for schedule version.')
-        if self.version:
-            raise Exception(f'Cannot freeze schedule version: already versioned as "{self.version}".')
-        if not name:
-            raise Exception('Cannot create schedule version without a version name.')
+        if not name or not name.strip():
+            raise ValidationError(_('Cannot create schedule version without a version name.'))
+        name = name.strip()
+        if name.lower() in ('wip', 'latest'):
+            raise ValidationError(_('This schedule version is reserved. Please choose a different name.'))
+
+        with scope(event=self.event):
+            type(self.event).objects.select_for_update(no_key=True).get(pk=self.event_id)
+            try:
+                self.version = Schedule.objects.select_for_update().get(pk=self.pk).version
+            except Schedule.DoesNotExist as exc:
+                raise ValidationError(
+                    _('This schedule draft no longer exists. Please reload and try again.')
+                ) from exc
+            if self.version:
+                raise ValidationError(
+                    _('Cannot freeze schedule version: already versioned as "%(version)s".'),
+                    params={'version': self.version},
+                )
+            if Schedule.objects.filter(event_id=self.event_id, version__iexact=name).exists():
+                raise ValidationError(
+                    _("A schedule with the version '%(version)s' already exists for this event."),
+                    params={'version': name},
+                )
 
         self.version = name
         self.comment = comment
@@ -216,9 +420,15 @@ class Schedule(PretalxModel):
         if not self.version:
             raise Exception('Cannot unfreeze schedule version: not released yet.')
 
+        with scope(event=self.event):
+            type(self.event).objects.select_for_update(no_key=True).get(pk=self.event.pk)
+            with suppress(AttributeError):
+                del self.event.wip_schedule
+            draft = self.event.schedules.select_for_update().get(pk=self.event.wip_schedule.pk)
+
         # collect all talks, which have been added since this schedule (#72)
         submission_ids = self.talks.all().values_list('submission_id', flat=True)
-        talks = self.event.wip_schedule.talks.exclude(submission_id__in=submission_ids)
+        talks = draft.talks.exclude(submission_id__in=submission_ids)
         try:
             talks = list(talks.union(self.talks.all()))  # We force evaluation to catch the DatabaseError early
         except DatabaseError:  # SQLite cannot deal with ordered querysets in union()
@@ -230,8 +440,8 @@ class Schedule(PretalxModel):
             new_talks.append(talk.copy_to_schedule(wip_schedule, save=False))
         TalkSlot.objects.bulk_create(new_talks)
 
-        self.event.wip_schedule.talks.all().delete()
-        self.event.wip_schedule.delete()
+        draft.talks.all().delete()
+        draft.delete()
 
         with suppress(AttributeError):
             del wip_schedule.event.wip_schedule
@@ -447,12 +657,11 @@ class Schedule(PretalxModel):
             overlaps = talk.pk in room_overlap_ids
         else:
             overlaps = (
-                TalkSlot.objects.filter(schedule=self, room=talk.room)
-                .filter(
-                    models.Q(start__lt=talk.start, end__gt=talk.start)
-                    | models.Q(start__lt=talk.real_end, end__gt=talk.real_end)
-                    | models.Q(start__gt=talk.start, end__lt=talk.real_end)
-                    | models.Q(start=talk.start, end=talk.real_end)
+                TalkSlot.objects.filter(
+                    schedule=self,
+                    room=talk.room,
+                    start__lt=talk.real_end,
+                    end__gt=talk.start,
                 )
                 .exclude(pk=talk.pk)
                 .exists()
@@ -497,14 +706,13 @@ class Schedule(PretalxModel):
                 overlaps = speaker.pk in speaker_overlaps_by_talk.get(talk.pk, ())
             else:
                 overlaps = (
-                    TalkSlot.objects.filter(schedule=self, submission__speakers__in=[speaker])
-                    .exclude(pk=talk.pk)
-                    .filter(
-                        models.Q(start__lt=talk.start, end__gt=talk.start)
-                        | models.Q(start__lt=talk.real_end, end__gt=talk.real_end)
-                        | models.Q(start__gt=talk.start, end__lt=talk.real_end)
-                        | models.Q(start=talk.start, end=talk.real_end)
+                    TalkSlot.objects.filter(
+                        schedule=self,
+                        submission__speakers__in=[speaker],
+                        start__lt=talk.real_end,
+                        end__gt=talk.start,
                     )
+                    .exclude(pk=talk.pk)
                     .exists()
                 )
             if overlaps:
@@ -604,8 +812,9 @@ class Schedule(PretalxModel):
         """Compute room- and speaker-overlap sets for the given scheduled talks.
 
         Replaces per-talk ``.exists()`` probes in ``get_talk_warnings`` with a single
-        scan over all scheduled slots and the prefetched speakers. Preserves the
-        original query's semantics: strict-inequality overlap plus exact-bounds match.
+        scan over all scheduled slots and the prefetched speakers. Two slots overlap
+        when their open time ranges intersect, including when one sits inside the
+        other. Slots that only touch at an endpoint do not overlap.
 
         If ``subset_pks`` is provided, the ``talks`` argument is expected to contain
         the full scan set (every relevant scheduled slot), while results are only
@@ -619,12 +828,7 @@ class Schedule(PretalxModel):
         """
 
         def is_overlap(a_start, a_end, b_start, b_end):
-            return (
-                (b_start < a_start and b_end > a_start)
-                or (b_start < a_end and b_end > a_end)
-                or (b_start > a_start and b_end < a_end)
-                or (b_start == a_start and b_end == a_end)
-            )
+            return a_start < b_end and b_start < a_end
 
         by_room = defaultdict(list)
         by_speaker = defaultdict(list)
@@ -732,8 +936,10 @@ class Schedule(PretalxModel):
             'release_warning': self.release_warning_message(),
             'acknowledgement_messages': self.release_acknowledgement_messages(talk_warnings),
         }
-        if self.event.get_feature_flag('use_tracks'):
-            warnings['no_track'] = talks.filter(submission__track_id__isnull=True)
+        with scope(event=self.event):
+            has_tracks = self.event.tracks.exists()
+            if has_tracks:
+                warnings['no_track'] = talks.filter(submission__track_id__isnull=True)
         return warnings
 
     @cached_property
@@ -827,6 +1033,12 @@ class Schedule(PretalxModel):
         include_featured_speaker_metadata=True,
         include_qrcodes=False,
         respect_public_visibility=True,
+        include_scheduled_slots=True,
+        compact=False,
+        on_date=None,
+        view_timezone=None,
+        include_text=False,
+        index_only=False,
     ):
         """Build schedule JSON for widgets and exports.
 
@@ -836,25 +1048,38 @@ class Schedule(PretalxModel):
 
         ``respect_public_visibility``: when False, keeps organizer-only field data.
 
+        ``include_scheduled_slots``: when False, omit room and time assignments.
+        Callers that render a public page decide this. Accepted sessions can still
+        be appended as pending entries.
+
         ``submission_codes``: optional collection of submission codes; when given, only those
         talks are included.  Useful for building per-talk or per-speaker slim payloads.
+
+        ``compact``: schedule-grid payload. Omits abstracts, descriptions, biographies,
+        exporter URLs, and full-size avatars. ``on_date`` limits talks to one local day.
+        ``include_text`` adds abstracts and descriptions for list view and search.
+        ``index_only`` returns days, rooms, tracks, and filter metadata without talks.
         """
         talks = self.talks.all()
         if not all_talks:
-            talks = self.talks.filter(is_visible=True)
+            talks = self.talks.filter(public_talk_visibility_q(self.event))
         if respect_public_visibility:
             talks = talks.filter(room__isnull=False).exclude(room__deleted=True)
+        scheduled_slots = talks
+        if not include_scheduled_slots:
+            talks = talks.none()
         if filter_updated:
             talks = talks.filter(updated__gte=filter_updated)
         if submission_codes is not None:
             talks = talks.filter(submission__code__in=submission_codes)
+        talks = talks.exclude(submission__state=SubmissionStates.DELETED)
         talks = talks.select_related(
             'submission',
             'room',
             'submission__track',
             'submission__event',
             'submission__submission_type',
-        ).prefetch_related('submission__speakers')
+        ).prefetch_related('submission__speakers', 'submission__tags')
         if enrich:
             talks = talks.prefetch_related(
                 'submission__resources',
@@ -863,9 +1088,53 @@ class Schedule(PretalxModel):
                 'submission__answers__options',
             )
         talks = talks.order_by('start')
+        if compact and not include_text:
+            talks = talks.defer('submission__abstract', 'submission__description')
+
+        view_tz, view_tz_name = resolve_schedule_timezone(self.event, view_timezone if compact else None)
+        compact_index = compact_schedule_index(talks, view_tz) if compact else None
+        selected_day = None
+        default_day = None
+        if compact_index is not None and not index_only:
+            today = timezone.now().astimezone(view_tz).date()
+            default_day = default_schedule_day(compact_index['days'], today)
+            selected_day = on_date or default_day
+            day_ids = []
+            if selected_day is not None:
+                day_ids.extend(compact_index['ids_by_day'].get(selected_day.isoformat(), []))
+            if selected_day is not None and selected_day == default_day:
+                day_ids.extend(compact_index['untimed_ids'])
+            elif selected_day is None:
+                day_ids.extend(compact_index['untimed_ids'])
+            talks = talks.filter(pk__in=day_ids)
 
         popularity_enabled = bool(self.event.get_feature_flag('session_popularity_enabled'))
         show_content_locale = not respect_public_visibility or self.event.cfp.public_content_locale
+        if (
+            compact_index is not None
+            and self.event.get_feature_flag('show_accepted_publicly')
+            and not getattr(self.event, 'private_testmode_talks_enabled', False)
+        ):
+            with scope(event=self.event):
+                accepted_types = list(
+                    self.event.submissions.filter(
+                        state__in=SubmissionStates.accepted_states,
+                    ).values_list('track_id', 'submission_type__name', 'content_locale')
+                )
+            seen_types = {str(st) for st in compact_index['session_types']}
+            seen_locales = set(compact_index['locales'])
+            for track_id, st_name, locale in accepted_types:
+                if track_id:
+                    compact_index['track_ids'].add(track_id)
+                if st_name and str(st_name) not in seen_types:
+                    seen_types.add(str(st_name))
+                    compact_index['session_types'].append(st_name)
+                if show_content_locale and locale and locale not in seen_locales:
+                    seen_locales.add(locale)
+                    compact_index['locales'].append(locale)
+
+        if compact_index is not None and index_only:
+            return compact_index_payload(self, compact_index, view_tz_name, show_content_locale)
 
         talk_list = list(talks)
         fav_counts: dict[str, int] = {}
@@ -949,8 +1218,6 @@ class Schedule(PretalxModel):
                     'code': talk.submission.code,
                     'id': talk.id,
                     'title': talk.submission.title,
-                    'abstract': talk.submission.abstract if show_abstract else '',
-                    'description': talk.submission.description if show_description else '',
                     'speakers': [speaker.code for speaker in talk_speakers],
                     'track': talk.submission.track_id if talk.submission else None,
                     'start': talk.local_start,
@@ -967,6 +1234,9 @@ class Schedule(PretalxModel):
                     'session_type': talk.submission.submission_type.name,
                     'content_locale': talk.submission.content_locale if show_content_locale else '',
                 }
+                if not compact or include_text:
+                    talk_data['abstract'] = talk.submission.abstract if show_abstract else ''
+                    talk_data['description'] = talk.submission.description if show_description else ''
                 # Attach stream URL if a stream schedule overlaps this slot.
                 if talk.room_id and talk.start and talk.end:
                     schedules = stream_schedules_by_room.get(talk.room_id)
@@ -988,7 +1258,7 @@ class Schedule(PretalxModel):
                         if match:
                             talk_data['stream_url'] = match.url
                             talk_data['stream_type'] = match.stream_type
-                if enrich:
+                if enrich and not compact:
                     talk_data['resources'] = [
                         enriched_resource_entry(resource)
                         for resource in talk.submission.resources.all()
@@ -1057,6 +1327,74 @@ class Schedule(PretalxModel):
                         'room': talk.room_id,
                     }
                 )
+
+        include_pending = (
+            not index_only
+            and (
+                compact_index is None
+                or selected_day is None
+                or selected_day == default_day
+            )
+        )
+        if (
+            respect_public_visibility
+            and include_pending
+            and self.event.get_feature_flag('show_accepted_publicly')
+            and not getattr(self.event, 'private_testmode_talks_enabled', False)
+        ):
+            with scope(event=self.event):
+                if include_scheduled_slots:
+                    scheduled_codes = set(
+                        scheduled_slots.exclude(submission__isnull=True).values_list('submission__code', flat=True)
+                    )
+                else:
+                    # Placements stay hidden, so those sessions are listed as pending instead.
+                    scheduled_codes = set()
+                sub_qs = self.event.submissions.filter(
+                    state__in=SubmissionStates.accepted_states,
+                )
+                if submission_codes is not None:
+                    sub_qs = sub_qs.filter(code__in=submission_codes)
+                if scheduled_codes:
+                    sub_qs = sub_qs.exclude(code__in=scheduled_codes)
+                if filter_updated:
+                    sub_qs = sub_qs.filter(updated__gte=filter_updated)
+                sub_qs = sub_qs.select_related(
+                    'track',
+                    'submission_type',
+                )
+                if popularity_enabled:
+                    sub_qs = sub_qs.annotate(_pending_fav_count=Count('favourites'))
+                sub_qs = sub_qs.prefetch_related('speakers', 'tags').order_by('title')
+                for sub in sub_qs:
+                    if sub.track:
+                        tracks.add(sub.track)
+                    sub_speakers = list(sub.speakers.all())
+                    speakers.update(sub_speakers)
+                    sub_data = {
+                        'code': sub.code,
+                        'id': sub.code,
+                        'title': sub.title,
+                        'speakers': [s.code for s in sub_speakers],
+                        'track': sub.track_id,
+                        'start': None,
+                        'end': None,
+                        'room': None,
+                        'duration': sub.get_duration(),
+                        'updated': sub.updated.isoformat() if sub.updated else None,
+                        'state': None,
+                        'fav_count': sub._pending_fav_count if popularity_enabled else 0,
+                        'do_not_record': (sub.do_not_record if show_do_not_record else None),
+                        'tags': sub.get_tag(),
+                        'session_type': sub.submission_type.name,
+                        'content_locale': sub.content_locale if show_content_locale else '',
+                        'schedule_pending': True,
+                    }
+                    if not compact or include_text:
+                        sub_data['abstract'] = sub.abstract if show_abstract else ''
+                        sub_data['description'] = sub.description if show_description else ''
+                    result['talks'].append(sub_data)
+
         tracks.discard(None)
         tracks = sorted(tracks, key=lambda track: track.position or 0)
         result['tracks'] = [
@@ -1083,13 +1421,15 @@ class Schedule(PretalxModel):
         speaker_list = []
         # Prefetch all speaker profiles for this event to avoid N+1 queries
 
-        speaker_profiles = {
-            profile.user_id: profile
-            for profile in SpeakerProfile.objects.filter(
-                event=self.event,
-                user__in=speakers,
-            ).select_related('user').prefetch_related('social_links')
-        }
+        profile_queryset = SpeakerProfile.objects.filter(
+            event=self.event,
+            user__in=speakers,
+        ).select_related('user')
+        if compact:
+            profile_queryset = profile_queryset.defer('biography')
+        else:
+            profile_queryset = profile_queryset.prefetch_related('social_links')
+        speaker_profiles = {profile.user_id: profile for profile in profile_queryset}
         show_social_links = getattr(self.event.cfp, 'request_social_links', False) and (
             not respect_public_visibility or self.event.cfp.is_field_public('social_links')
         )
@@ -1103,20 +1443,35 @@ class Schedule(PretalxModel):
             speaker_data = {
                 'code': user.code,
                 'name': user.fullname or None,
-                'biography': getattr(profile, 'biography', '') if show_biography else '',
-                'speaker_role': build_public_speaker_role(profile, self.event) if profile else '',
                 'is_featured': bool(getattr(profile, 'is_featured', False)),
                 'featured_position': getattr(profile, 'position', None),
+                'speaker_role': build_public_speaker_role(profile, self.event) if profile else '',
             }
-            speaker_data.update(list_avatar_urls(user, self.event, include=include_avatar))
-            if include_avatar and needs_avatar_thumbnails(user, speaker_data):
+            if not compact:
+                speaker_data['biography'] = getattr(profile, 'biography', '') if show_biography else ''
+            avatar_urls = list_avatar_urls(user, self.event, include=include_avatar)
+            if compact:
+                tiny = avatar_urls.get('avatar_thumbnail_tiny')
+                if tiny:
+                    speaker_data['avatar_thumbnail_tiny'] = tiny
+                elif avatar_urls.get('avatar_thumbnail_default'):
+                    speaker_data['avatar_thumbnail_default'] = avatar_urls['avatar_thumbnail_default']
+                # In compact mode, also include the 460x460 default thumbnail for featured speakers
+                # who need hero cards on initial load, keeping the regular schedule grid lean.
+                if speaker_data.get('is_featured') and include_featured_speaker_metadata:
+                    default = avatar_urls.get('avatar_thumbnail_default')
+                    if default:
+                        speaker_data['avatar_thumbnail_default'] = default
+            else:
+                speaker_data.update(avatar_urls)
+            if include_avatar and needs_avatar_thumbnails(user, avatar_urls):
                 missing_thumb_user_ids.append(user.pk)
-            if show_social_links and profile:
+            if show_social_links and profile and not compact:
                 speaker_data['social_links'] = [serialize_social_link(link) for link in profile.social_links.all()]
             if not include_featured_speaker_metadata:
                 speaker_data['is_featured'] = False
                 speaker_data['featured_position'] = None
-            if enrich:
+            if enrich and not compact:
                 spk_base = f'{base_url}speakers/{user.code}'
                 spk_full_base = f'{full_base_url}speakers/{user.code}'
                 spk_ics = f'{spk_base}/talks.ics'
@@ -1134,6 +1489,10 @@ class Schedule(PretalxModel):
                     speaker_data['exporters']['qrcodes'] = make_speaker_qr_map(spk_full_base)
             speaker_list.append(speaker_data)
         result['speakers'] = speaker_list
+        if compact_index is not None:
+            apply_compact_shell(result, self, compact_index, view_tz_name, selected_day, show_content_locale)
+            if include_text:
+                result['text'] = True
         if missing_thumb_user_ids:
             from eventyay.person.tasks import enqueue_missing_avatar_thumbnails
 

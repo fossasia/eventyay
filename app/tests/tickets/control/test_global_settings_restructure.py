@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import pytest
 from django import forms as dj_forms
-from django.urls import reverse
+from django.apps import apps
+from django.urls import NoReverseMatch, resolve, reverse
 from django.utils.timezone import now
 
 from eventyay.base.models import User
@@ -17,8 +18,16 @@ from eventyay.base.signals import register_global_settings
 from eventyay.control.forms.global_settings import (
     GlobalSettingsForm,
     GlobalTicketingSettingsForm,
-    paypal_connect_endpoint_choice,
 )
+
+
+RETENTION_POST_DEFAULTS = {
+    'ticketing_retention_manual_min_days': '14',
+    'ticketing_retention_periods': '30, 60, 90, 180, 365',
+    'ticketing_retention_warning_days': '14',
+    'ticketing_retention_allow_trash': 'on',
+    'ticketing_retention_trash_days': '30',
+}
 
 
 @pytest.fixture
@@ -49,6 +58,7 @@ class TestGlobalSettingsTabsAndSections:
             'update-check',
             'maps',
             'etherpad',
+            'security',
             'voxbento',
             'hubspot',
         ]
@@ -76,6 +86,10 @@ class TestGlobalSettingsTabsAndSections:
         assert 'id="tab-etherpad"' in content
         assert 'id="tab-voxbento"' in content
         assert 'id="tab-hubspot"' in content
+        if apps.is_installed('eventyay_business'):
+            assert f'data-business-redirect-url="{reverse("plugins:eventyay_business:settings")}"' in content
+        else:
+            assert f'data-business-redirect-url="{reverse("eventyay_admin:admin.vouchers")}"' in content
 
         # Check Meta data content
         assert 'seo_homepage_title' in content
@@ -102,12 +116,16 @@ class TestGlobalSettingsTabsAndSections:
 
     def test_settings_save_behavior(self, staff_client):
         url = reverse('eventyay_admin:admin.global.settings')
+        gs = GlobalSettingsObject()
+        gs.settings.set('billing_validation', False)
+        gs.settings.set('payment_stripe_secret_key', 'sk_live_keep_me')
         post_data = {
             'region': 'DE',
             'mail_from': 'noreply@example.com',
             'email_vendor': 'smtp',
             'smtp_host': 'smtp.example.com',
             'smtp_port': '587',
+            'anti_abuse_provider': 'disabled',
             'allow_all_users_create_organizer': 'on',
             'allow_payment_users_create_organizer': 'on',
             'event_series_creation_enabled': 'on',
@@ -122,16 +140,18 @@ class TestGlobalSettingsTabsAndSections:
         assert response.status_code == 302, (response.context['form'].errors if response.context and 'form' in response.context else response.content)
         assert response['Location'] == reverse('eventyay_admin:admin.global.settings')
 
-        gs = GlobalSettingsObject()
-        assert gs.settings.get('seo_homepage_title') == 'My Platform Title'
-        assert gs.settings.get('seo_homepage_description') == 'My Platform Description'
-        assert gs.settings.get('allow_all_users_create_organizer', as_type=bool) is True
-        assert gs.settings.get('allow_payment_users_create_organizer', as_type=bool) is True
-        assert gs.settings.get(EVENT_SERIES_CREATION_ENABLED, as_type=bool) is True
-        assert gs.settings.get(MEETUP_CREATION_ENABLED, as_type=bool) is True
-        assert gs.settings.get('update_check_perform', as_type=bool) is True
-        assert gs.settings.get('update_check_email') == 'updates@example.com'
-        assert gs.settings.get('telemetry_enabled', as_type=bool) is True
+        saved_gs = GlobalSettingsObject()
+        assert saved_gs.settings.get('seo_homepage_title') == 'My Platform Title'
+        assert saved_gs.settings.get('seo_homepage_description') == 'My Platform Description'
+        assert saved_gs.settings.get('allow_all_users_create_organizer', as_type=bool) is True
+        assert saved_gs.settings.get('allow_payment_users_create_organizer', as_type=bool) is True
+        assert saved_gs.settings.get(EVENT_SERIES_CREATION_ENABLED, as_type=bool) is True
+        assert saved_gs.settings.get(MEETUP_CREATION_ENABLED, as_type=bool) is True
+        assert saved_gs.settings.get('update_check_perform', as_type=bool) is True
+        assert saved_gs.settings.get('update_check_email') == 'updates@example.com'
+        assert saved_gs.settings.get('telemetry_enabled', as_type=bool) is True
+        assert saved_gs.settings.get('billing_validation', as_type=bool) is False
+        assert saved_gs.settings.get('payment_stripe_secret_key') == 'sk_live_keep_me'
 
     @patch('eventyay.control.views.global_settings.update_check.apply')
     def test_update_check_trigger_in_settings(self, mock_update_check, staff_client):
@@ -158,6 +178,7 @@ class TestGlobalSettingsTabsAndSections:
                 'email_vendor': 'smtp',
                 'smtp_host': 'smtp.example.com',
                 'smtp_port': '587',
+                'anti_abuse_provider': 'disabled',
             }
             form_files = {
                 'seo_social_image': uploaded_file,
@@ -192,7 +213,7 @@ class TestGlobalTicketingSettings:
         resp_non_staff = client.get(url)
         assert resp_non_staff.status_code == 403
 
-    def test_ticketing_page_renders_payment_gateways_and_cart(self, staff_client):
+    def test_ticketing_page_renders_tabs(self, staff_client):
         url = reverse('eventyay_admin:admin.global.ticketing')
         response = staff_client.get(url)
         assert response.status_code == 200
@@ -202,15 +223,12 @@ class TestGlobalTicketingSettings:
         assert '<h1>Ticketing Settings</h1>' in content
         assert 'id="tab-payment-gateways"' in content
         assert 'id="tab-cart"' in content
+        assert 'id="tab-data-retention"' in content
 
         # Payment gateway providers
-        assert 'Stripe — Ticket Payments' in content
-        assert 'PayPal — Ticket Payments' in content
-        assert 'payment_stripe_connect_client_id' in content
-        assert 'payment_stripe_connect_publishable_key' in content
-        assert 'payment_stripe_connect_secret_key' in content
-        assert 'payment_paypal_connect_client_id' in content
-        assert 'payment_paypal_connect_endpoint' in content
+        if not apps.is_installed('eventyay_stripe'):
+            assert 'Stripe — Ticket Payments' not in content
+            assert 'name="payment_stripe_connect_client_id"' not in content
 
         # Cart fields
         assert 'reservation_time' in content
@@ -241,15 +259,74 @@ class TestGlobalTicketingSettings:
         assert response.status_code == 200
         assert 'payment_paypal_connect_partner_payer_id' in response.content.decode('utf-8')
 
+    def test_ticketing_page_renders_only_registered_stripe_fields(self, staff_client):
+        with patch.object(
+            register_global_settings,
+            'send',
+            return_value=[
+                (
+                    'stripe',
+                    OrderedDict(
+                        [
+                            (
+                                'payment_stripe_connect_secret_key',
+                                dj_forms.CharField(required=False),
+                            ),
+                        ]
+                    ),
+                ),
+            ],
+        ):
+            response = staff_client.get(reverse('eventyay_admin:admin.global.ticketing'))
+
+        assert response.status_code == 200
+        content = response.content.decode('utf-8')
+        assert 'Stripe — Ticket Payments' in content
+        assert 'Live Credentials' in content
+        assert 'name="payment_stripe_connect_secret_key"' in content
+        assert 'Client Configuration' not in content
+        assert 'Test Credentials' not in content
+
+    def test_ticketing_page_saves_stripe_fields_registered_by_plugin(self, staff_client):
+        def stripe_settings(sender, **kwargs):
+            return OrderedDict(
+                (key, dj_forms.CharField(required=False))
+                for key in (
+                    'payment_stripe_connect_client_id',
+                    'payment_stripe_connect_publishable_key',
+                    'payment_stripe_connect_secret_key',
+                    'payment_stripe_connect_test_publishable_key',
+                    'payment_stripe_connect_test_secret_key',
+                )
+            )
+
+        register_global_settings.connect(stripe_settings, dispatch_uid='test_stripe_settings')
+        try:
+            url = reverse('eventyay_admin:admin.global.ticketing')
+            response = staff_client.get(url)
+            assert response.status_code == 200
+            assert 'Stripe — Ticket Payments' in response.content.decode('utf-8')
+            assert 'name="payment_stripe_connect_client_id"' in response.content.decode('utf-8')
+
+            response = staff_client.post(url, {
+                'payment_stripe_connect_client_id': 'ca_test_client_id',
+                'payment_stripe_connect_publishable_key': 'pk_live_ticket_stripe_key',
+                **RETENTION_POST_DEFAULTS,
+                'reservation_time': '30',
+                'max_products_per_order': '0',
+            })
+        finally:
+            register_global_settings.disconnect(dispatch_uid='test_stripe_settings')
+
+        assert response.status_code == 302
+        gs = GlobalSettingsObject()
+        assert gs.settings.get('payment_stripe_connect_client_id') == 'ca_test_client_id'
+        assert gs.settings.get('payment_stripe_connect_publishable_key') == 'pk_live_ticket_stripe_key'
+
     def test_ticketing_settings_save_behavior(self, staff_client):
         url = reverse('eventyay_admin:admin.global.ticketing')
         post_data = {
-            'payment_stripe_connect_client_id': 'ca_test_client_id',
-            'payment_stripe_connect_publishable_key': 'pk_live_ticket_stripe_key',
-            'payment_stripe_connect_secret_key': 'sk_live_ticket_stripe_key',
-            'payment_stripe_connect_app_fee_percent': '2.50',
-            'payment_paypal_connect_client_id': 'paypal_client_123',
-            'payment_paypal_connect_endpoint': 'sandbox',
+            **RETENTION_POST_DEFAULTS,
             'reservation_time': '45',
             'max_products_per_order': '10',
         }
@@ -258,44 +335,70 @@ class TestGlobalTicketingSettings:
         assert response['Location'] == reverse('eventyay_admin:admin.global.ticketing')
 
         gs = GlobalSettingsObject()
-        assert gs.settings.get('payment_stripe_connect_client_id') == 'ca_test_client_id'
-        assert gs.settings.get('payment_stripe_connect_publishable_key') == 'pk_live_ticket_stripe_key'
-        assert gs.settings.get('payment_stripe_connect_app_fee_percent', as_type=Decimal) == Decimal('2.50')
-        assert gs.settings.get('payment_paypal_connect_client_id') == 'paypal_client_123'
-        assert gs.settings.get('payment_paypal_connect_endpoint') == 'sandbox'
         assert gs.settings.get('reservation_time', as_type=int) == 45
         assert gs.settings.get('max_products_per_order', as_type=int) == 10
-
-    def test_ticketing_paypal_endpoint_coerces_legacy_urls(self):
-        gs = GlobalSettingsObject()
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.sandbox.paypal.com')
-        form = GlobalTicketingSettingsForm()
-        assert form.initial['payment_paypal_connect_endpoint'] == 'sandbox'
-
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.paypal.com')
-        form = GlobalTicketingSettingsForm()
-        assert form.initial['payment_paypal_connect_endpoint'] == 'live'
-        assert 'payment_stripe_connect_client_id' in form.fields
-        assert 'payment_stripe_connect_secret_key' in form.fields
-
-    def test_ticketing_form_accepts_legacy_paypal_endpoint_on_save(self):
-        gs = GlobalSettingsObject()
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.sandbox.paypal.com')
-        form = GlobalTicketingSettingsForm(
-            data={
-                'payment_paypal_connect_endpoint': 'https://api.sandbox.paypal.com',
-                'reservation_time': '30',
-                'max_products_per_order': '0',
-            }
-        )
-        assert form.is_valid(), form.errors
-        assert form.cleaned_data['payment_paypal_connect_endpoint'] == 'sandbox'
-        form.save()
-        assert gs.settings.get('payment_paypal_connect_endpoint') == 'sandbox'
 
 
 @pytest.mark.django_db
 class TestLegacyUrlsAndRedirects:
+    def test_business_plugin_settings_route_renders_plugin_page(self, staff_client):
+        if not apps.is_installed('eventyay_business'):
+            pytest.skip('Business plugin is not enabled')
+        try:
+            url = reverse('plugins:eventyay_business:settings')
+        except NoReverseMatch:
+            pytest.skip('Business plugin URLs are not installed')
+
+        assert resolve(url).namespace == 'plugins:eventyay_business'
+        response = staff_client.get(url)
+        assert response.status_code == 200
+        assert b'Business Settings' in response.content
+
+    def test_legacy_business_url_redirects_to_vouchers_without_plugin(self, staff_client):
+        url = reverse('eventyay_admin:admin.global.business')
+
+        def reverse_without_business_plugin(name, *args, **kwargs):
+            if name == 'plugins:eventyay_business:settings':
+                raise NoReverseMatch(name)
+            return reverse(name, *args, **kwargs)
+
+        with patch('eventyay.control.views.global_settings.reverse', side_effect=reverse_without_business_plugin):
+            response = staff_client.get(url)
+        assert response.status_code == 302
+        assert response['Location'] == reverse('eventyay_admin:admin.vouchers')
+
+    @pytest.mark.parametrize(
+        ('tab', 'fragment'),
+        [
+            ('organizer_billing', '#tab-organizer_billing'),
+            ('billing_validation', '#tab-billing_validation'),
+            ('ticket_fee', ''),
+        ],
+    )
+    def test_legacy_business_tab_redirects_to_plugin(self, staff_client, tab, fragment):
+        business_url = '/admin/global/business/settings/'
+
+        def reverse_with_business_plugin(name, *args, **kwargs):
+            if name == 'plugins:eventyay_business:settings':
+                return business_url
+            return reverse(name, *args, **kwargs)
+
+        with patch('eventyay.control.views.global_settings.reverse', side_effect=reverse_with_business_plugin):
+            response = staff_client.get(reverse('eventyay_admin:admin.global.settings'), {'tab': tab})
+        assert response.status_code == 302
+        assert response['Location'] == business_url + fragment
+
+    def test_legacy_business_tab_falls_back_to_vouchers_without_plugin(self, staff_client):
+        def reverse_without_business_plugin(name, *args, **kwargs):
+            if name == 'plugins:eventyay_business:settings':
+                raise NoReverseMatch(name)
+            return reverse(name, *args, **kwargs)
+
+        with patch('eventyay.control.views.global_settings.reverse', side_effect=reverse_without_business_plugin):
+            response = staff_client.get(reverse('eventyay_admin:admin.global.settings'), {'tab': 'ticket_fee'})
+        assert response.status_code == 302
+        assert response['Location'] == reverse('eventyay_admin:admin.vouchers')
+
     def test_legacy_metadata_url_redirects_to_settings_tab(self, staff_client):
         url = reverse('eventyay_admin:admin.global.metadata')
         response = staff_client.get(url)
@@ -348,7 +451,6 @@ class TestPluginProvidedPaymentSettingsRegression:
         def custom_payment_receiver(sender, **kwargs):
             return OrderedDict([
                 ('payment_customplugin_api_key', dj_forms.CharField(label='Custom Plugin API Key', required=False)),
-                ('customplugin_general_setting', dj_forms.CharField(label='General Plugin Setting', required=False)),
             ])
 
         register_global_settings.connect(custom_payment_receiver, dispatch_uid='test_custom_payment_receiver')
@@ -356,19 +458,18 @@ class TestPluginProvidedPaymentSettingsRegression:
             # GlobalTicketingSettingsForm must collect payment_customplugin_api_key
             ticketing_form = GlobalTicketingSettingsForm()
             assert 'payment_customplugin_api_key' in ticketing_form.fields
-            assert 'customplugin_general_setting' not in ticketing_form.fields
 
             payment_group = next(g for g in ticketing_form.field_groups if g[0] == 'payment-gateways')
             assert 'payment_customplugin_api_key' in payment_group[2]
 
-            # GlobalSettingsForm must collect customplugin_general_setting and NOT payment_customplugin_api_key
+            # Payment plugin fields belong only to the ticketing form.
             settings_form = GlobalSettingsForm()
-            assert 'customplugin_general_setting' in settings_form.fields
             assert 'payment_customplugin_api_key' not in settings_form.fields
 
             # Verify saving via GlobalTicketingSettingsForm persists the value
             post_data = {
                 'payment_customplugin_api_key': 'test_secret_token_123',
+                **RETENTION_POST_DEFAULTS,
                 'reservation_time': '30',
                 'max_products_per_order': '5',
             }
@@ -380,13 +481,3 @@ class TestPluginProvidedPaymentSettingsRegression:
             assert gs.settings.get('payment_customplugin_api_key') == 'test_secret_token_123'
         finally:
             register_global_settings.disconnect(dispatch_uid='test_custom_payment_receiver')
-
-
-def test_paypal_connect_endpoint_choice_maps_legacy_urls():
-    assert paypal_connect_endpoint_choice(None) == 'live'
-    assert paypal_connect_endpoint_choice('live') == 'live'
-    assert paypal_connect_endpoint_choice('sandbox') == 'sandbox'
-    assert paypal_connect_endpoint_choice('test') == 'sandbox'
-    assert paypal_connect_endpoint_choice('https://api.sandbox.paypal.com') == 'sandbox'
-    assert paypal_connect_endpoint_choice('https://api.paypal.com') == 'live'
-    assert paypal_connect_endpoint_choice('https://api-m.sandbox.paypal.com') == 'sandbox'

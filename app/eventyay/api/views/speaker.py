@@ -70,6 +70,7 @@ class SpeakerImportSerializer(serializers.Serializer):
 class SpeakerImportView(APIView):
     permission_classes = (EventPermission,)
     permission = 'can_change_submissions'
+    endpoint = 'speakers'
 
     @extend_schema(summary='Import Speakers', request=SpeakerImportSerializer)
     def post(self, request, organizer, event):
@@ -126,6 +127,7 @@ class SpeakerViewSet(
     search_fields = ('user__fullname', 'user__email')
     endpoint = 'speakers'
     allow_public_read = True
+    write_permission = 'can_change_submissions'
     filter_backends = (SpeakerSearchFilter, DjangoFilterBackend)
 
     def get_legacy_serializer_class(self):  # pragma: no cover

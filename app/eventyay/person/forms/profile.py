@@ -1,5 +1,5 @@
-import datetime as dt
 from functools import partial
+import datetime as dt
 import logging
 import os
 
@@ -10,9 +10,10 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
+from django.db.models.functions import Trim
+from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
 from django.utils.timezone import now
-from django.utils.crypto import get_random_string
 from django.utils.translation import gettext_lazy as _
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nModelForm
@@ -45,7 +46,9 @@ from eventyay.common.forms.widgets import (
     EnhancedSelectMultiple,
     RichTextWidget,
 )
+from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
+from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.consts import SizeKey
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 
@@ -75,6 +78,22 @@ def validate_avatar_license_text(value):
     return value
 
 
+def is_default_cfp_text(value, default):
+    """Recognize cached defaults without overwriting organiser custom text."""
+    if not value or value is default:
+        return True
+    translations = getattr(value, 'data', None)
+    if not isinstance(translations, dict):
+        return False
+    with language('en'):
+        english = str(default)
+    for locale, text in translations.items():
+        with language(locale):
+            if text and text not in (english, str(default)):
+                return False
+    return True
+
+
 class SpeakerProfileForm(
     CfPFormMixin,
     ConfiguredFieldOrderMixin,
@@ -93,11 +112,7 @@ class SpeakerProfileForm(
             'after finishing the proposal process.'
         ),
         required=False,
-    )
-    no_email = forms.BooleanField(
-        label=_('This speaker does not require an email'),
-        help_text=_('No account or invitation email will be created for this speaker.'),
-        required=False,
+        widget=forms.EmailInput(attrs={'autocomplete': 'off'}),
     )
     USER_FIELDS = [
         'fullname',
@@ -115,6 +130,10 @@ class SpeakerProfileForm(
         self.event = kwargs.pop('event', None)
         self.with_email = kwargs.pop('with_email', True)
         self.essential_only = kwargs.pop('essential_only', False)
+        # Orga Speakers → Add speaker only. Never enable on public/CFP forms.
+        self.allow_no_email = kwargs.pop('allow_no_email', False)
+        if self.allow_no_email and self.user and self.user.email:
+            self.allow_no_email = False
         self.ignore_first_time_exclude = kwargs.pop('ignore_first_time_exclude', False)
         self.enforce_account_name_match = enforce_account_name_match
         kwargs['instance'] = None
@@ -135,12 +154,15 @@ class SpeakerProfileForm(
         if self.user:
             initial.update({field: getattr(self.user, field) for field in self.user_fields})
         for field in self.user_fields:
-            field_class = self.Meta.field_classes.get(field, User._meta.get_field(field).formfield)
+            model_field = User._meta.get_field(field)
+            field_class = self.Meta.field_classes.get(field, model_field.formfield)
             field_kwargs = {
                 'initial': initial.get(field),
                 'disabled': read_only,
-                'help_text': User._meta.get_field(field).help_text,
+                'help_text': model_field.help_text,
             }
+            if field in self.Meta.labels:
+                field_kwargs['label'] = model_field.verbose_name
             if field == 'avatar':
                 field_kwargs['max_size'] = settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE]
             self.fields[field] = field_class(**field_kwargs)
@@ -156,6 +178,14 @@ class SpeakerProfileForm(
                         new_widget.attrs[attr_name] = old_widget.attrs[attr_name]
                 self.fields[field].widget = new_widget
             self._update_cfp_texts(field)
+            # Resolve cached CfP defaults before applying speaker-specific wording.
+            if field in self.Meta.labels and is_default_cfp_text(self.fields[field].label, model_field.verbose_name):
+                self.fields[field].label = self.Meta.labels[field]
+            if field in self.Meta.help_texts:
+                stored_help = (self.field_configuration or {}).get(field, {}).get('help_text')
+                if is_default_cfp_text(stored_help, model_field.help_text):
+                    self.fields[field].help_text = self.Meta.help_texts[field]
+                    self.fields[field].original_help_text = self.Meta.help_texts[field]
 
         field_names = list(self.fields)
         if 'fullname' in field_names:
@@ -164,8 +194,15 @@ class SpeakerProfileForm(
 
         for field_name in ('fullname', 'email'):
             if field_name in self.fields:
-                is_req = not getattr(self, 'not_strict', False)
-                if field_name == 'email' and self.is_bound and self.data.get('no_email'):
+                is_req = not self.not_strict
+                # Only honour no_email when the orga create form explicitly enables it.
+                # Never trust a bare POST flag on public/CFP forms.
+                if (
+                    field_name == 'email'
+                    and self.allow_no_email
+                    and self.is_bound
+                    and self.data.get(self.add_prefix('no_email'))
+                ):
                     is_req = False
                 self.fields[field_name].required = is_req
                 if hasattr(self.fields[field_name].widget, 'is_required'):
@@ -247,6 +284,18 @@ class SpeakerProfileForm(
         # Reorder fields based on configuration
         self.order_fields_by_config('speaker')
 
+        # Orga Speakers create only: keep this off public/CFP forms that iterate `{% for field in form %}`.
+        if self.allow_no_email and 'email' in self.fields:
+            self.fields['no_email'] = forms.BooleanField(
+                label=_('This speaker does not require an email'),
+                help_text=_('No account or invitation email will be created for this speaker.'),
+                required=False,
+            )
+            field_order = list(self.fields.keys())
+            field_order.remove('no_email')
+            field_order.insert(field_order.index('email') + 1, 'no_email')
+            self.order_fields(field_order)
+
         if self.is_bound and not self.is_valid() and 'availabilities' in self.errors:
             # Replace self.data with a version that uses initial["availabilities"]
             # in order to have event and timezone data available
@@ -261,27 +310,46 @@ class SpeakerProfileForm(
         return [
             field
             for field in self.USER_FIELDS
-            if (self.ignore_first_time_exclude or field not in self.FIRST_TIME_EXCLUDE) and (field != 'email' or self.with_email)
+            if (self.ignore_first_time_exclude or field not in self.FIRST_TIME_EXCLUDE)
+            and (field != 'email' or self.with_email)
         ]
 
     def clean_email(self):
-        if self.cleaned_data.get('no_email') or not self.with_email:
+        # email is declared before no_email, so clean_email runs before no_email
+        # lands in cleaned_data. Read the submitted checkbox from data instead.
+        if self.allow_no_email:
+            no_email = self.data.get(self.add_prefix('no_email')) if self.is_bound else None
+            if no_email or self.cleaned_data.get('no_email'):
+                return None
+        if not self.with_email:
             return None
         email = self.cleaned_data.get('email')
         if not email:
-            return email
+            return None
         qs = User.objects.all()
         if self.user:
             qs = qs.exclude(pk=self.user.pk)
         existing_user = qs.filter(email__iexact=email).first()
         if existing_user:
+            if self.user:
+                raise ValidationError(get_email_address_error())
+            # Create path: only reuse users already associated with this event.
             is_associated = (
                 existing_user.profiles.filter(event=self.event).exists()
                 or existing_user.submissions.filter(event=self.event).exists()
-                or existing_user.teams.filter(organizer=self.event.organizer).exists()
+                or existing_user.teams.filter(
+                    Q(organizer=self.event.organizer)
+                    & (Q(all_events=True) | Q(limit_events=self.event))
+                ).exists()
             )
             if not is_associated:
-                raise ValidationError(_("A user with this email address exists but is not associated with this event. For privacy reasons, you cannot directly add them. Please ask them to submit a proposal or register first."))
+                raise ValidationError(
+                    _(
+                        'A user with this email address exists but is not associated with this event. '
+                        'For privacy reasons, you cannot directly add them. Please ask them to submit '
+                        'a proposal or register first.'
+                    )
+                )
             if existing_user.profiles.filter(event=self.event).exists():
                 raise ValidationError(get_email_address_error())
         return email
@@ -291,7 +359,7 @@ class SpeakerProfileForm(
         if avatar and 'avatar' in self.files:
             try:
                 result = optimize_uploaded_image(avatar, 'avatar', None)
-                base_name, _ = os.path.splitext(avatar.name)
+                base_name = os.path.splitext(avatar.name)[0]
                 avatar = SimpleUploadedFile(
                     f"{base_name}.{result.optimized_ext}",
                     result.optimized.read(),
@@ -308,19 +376,33 @@ class SpeakerProfileForm(
     def clean_avatar_license(self):
         return validate_avatar_license_text(self.cleaned_data.get('avatar_license'))
 
+    def clean_biography(self):
+        value = self.cleaned_data.get('biography')
+        field = self.fields.get('biography')
+        if is_empty_rich_text(value):
+            if field and field.required:
+                raise ValidationError(_('This field is required.'))
+            return ""
+        return value
+
     def clean(self):
         data = super().clean()
-        
-        if not data.get('no_email') and not data.get('email') and not getattr(self, 'not_strict', False):
-            if 'email' in self.fields and not self.errors.get('email'):
-                self.add_error('email', forms.ValidationError(_('This field is required.')))
+        if (
+            self.allow_no_email
+            and not data.get('no_email')
+            and not data.get('email')
+            and not getattr(self, 'not_strict', False)
+            and 'email' in self.fields
+            and not self.errors.get('email')
+        ):
+            self.add_error('email', forms.ValidationError(_('This field is required.')))
 
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar') and not data.get('get_gravatar'):
             if _cfp.enable_gravatar:
-                msg = _('Please provide a profile picture or allow us to load your picture from gravatar!')
+                msg = _('Please provide a speaker photo or allow us to load your photo from gravatar!')
             else:
-                msg = _('Please provide a profile picture!')
+                msg = _('Please provide a speaker photo!')
             self.add_error('avatar', forms.ValidationError(msg))
 
         fullname = self.cleaned_data.get('fullname')
@@ -346,10 +428,7 @@ class SpeakerProfileForm(
         self._user_was_preexisting = False
         if not self.user:
             email = self.cleaned_data.get('email')
-            existing_user = None
-            if email:
-                existing_user = User.objects.filter(email__iexact=email).first()
-
+            existing_user = User.objects.filter(email__iexact=email).first() if email else None
             if existing_user:
                 self.user = existing_user
                 self._user_was_preexisting = True
@@ -365,9 +444,7 @@ class SpeakerProfileForm(
                 self.user.save()
 
         if self._user_was_preexisting:
-            # Do not mutate the pre-existing account's global data (name, avatar, email, etc.).
-            # The organizer only has permission to create a SpeakerProfile, not to edit
-            # another user's account. We only need the user attached to the profile.
+            # Organizers may attach a SpeakerProfile, not mutate another account.
             self.instance.event = self.event
             self.instance.user = self.user
             self.speaker = self.user
@@ -431,6 +508,18 @@ class SpeakerProfileForm(
         model = SpeakerProfile
         fields = ('biography', 'job_title', 'organization')
         public_fields = ['fullname', 'biography', 'job_title', 'organization', 'avatar']
+        labels = {
+            'avatar': _('Speaker photo'),
+            'avatar_source': _('Speaker photo source'),
+            'avatar_license': _('Speaker photo license'),
+            'get_gravatar': _('Retrieve speaker photo via gravatar'),
+        }
+        help_texts = {
+            'get_gravatar': _(
+                'If you have registered with an email address that has a gravatar account, '
+                'we can retrieve your speaker photo from there.'
+            ),
+        }
         widgets = {
             'biography': RichTextWidget,
             'avatar': AvatarInput,
@@ -498,7 +587,7 @@ class SpeakerInformationForm(I18nHelpText, I18nModelForm):
         self.event = event
         super().__init__(*args, **kwargs)
         self.fields['limit_types'].queryset = event.submission_types.all()
-        if not event.get_feature_flag('use_tracks'):
+        if not event.tracks.exists():
             self.fields.pop('limit_tracks')
         else:
             self.fields['limit_tracks'].queryset = event.tracks.all()
@@ -551,6 +640,20 @@ class SpeakerFilterForm(forms.Form):
         required=False,
         widget=EnhancedSelect,
     )
+    readiness = forms.ChoiceField(
+        required=False,
+        label=_('Readiness'),
+        choices=(
+            ('', _('All states')),
+            ('featured', _('Featured')),
+            ('confirmed', _('Confirmed speakers')),
+            ('missing_biography', _('Missing biography')),
+            ('missing_profile_image', _('Missing speaker photo')),
+            ('missing_affiliation', _('Missing affiliation')),
+            ('without_session', _('Without session')),
+        ),
+        widget=EnhancedSelect,
+    )
     question = SafeModelChoiceField(queryset=TalkQuestion.objects.none(), required=False, widget=forms.HiddenInput())
 
     def __init__(self, *args, event=None, filter_arrival=False, **kwargs):
@@ -572,6 +675,37 @@ class SpeakerFilterForm(forms.Form):
             )
         if has_arrived := data.get('arrived'):
             queryset = queryset.filter(has_arrived=(has_arrived == 'true'))
+
+        if readiness := data.get('readiness'):
+            if readiness == 'featured':
+                queryset = queryset.filter(is_featured=True)
+            elif readiness == 'confirmed':
+                queryset = queryset.filter(user__submissions__state=SubmissionStates.CONFIRMED, user__submissions__event=self.event)
+            elif readiness == 'missing_biography':
+                import html
+                from django.utils.html import strip_tags
+                def is_empty(text):
+                    if not text:
+                        return True
+                    return not html.unescape(strip_tags(text)).strip()
+                empty_ids = [p.id for p in queryset if is_empty(p.biography)]
+                queryset = queryset.filter(id__in=empty_ids)
+            elif readiness == 'missing_profile_image':
+                queryset = queryset.filter(Q(user__avatar__isnull=True) | Q(user__avatar=''))
+            elif readiness == 'missing_affiliation':
+                import html
+                from django.utils.html import strip_tags
+                def is_empty(text):
+                    if not text:
+                        return True
+                    return not html.unescape(strip_tags(text)).strip()
+                empty_ids = [p.id for p in queryset if is_empty(p.organization)]
+                queryset = queryset.filter(id__in=empty_ids)
+            elif readiness == 'without_session':
+                queryset = queryset.exclude(
+                    user__submissions__in=self.event.submissions.filter(state__in=SubmissionStates.accepted_states)
+                )
+
         return queryset
 
 
@@ -612,7 +746,10 @@ class UserSpeakerFilterForm(forms.Form):
             .annotate(
                 submission_count=Count(
                     'submissions',
-                    filter=Q(submissions__event__in=events),
+                    filter=Q(
+                        submissions__event__in=events,
+                        submissions__state__in=SubmissionStates.valid_submission_states,
+                    ),
                     distinct=True,
                 ),
                 accepted_submission_count=Count(

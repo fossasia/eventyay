@@ -44,10 +44,11 @@ from eventyay.base.models.organizer import Organizer
 from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
 from eventyay.common.text.phrases import phrases
 from eventyay.common.permissions import is_admin_mode_active
+from django.db.models.functions import Trim
 from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
 from eventyay.event.stages import get_stages
 from eventyay.orga.views.submission import SubmissionStatsMixin
-from eventyay.talk_rules.submission import get_missing_reviews
+from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
 
 
 def start_redirect_view(request):
@@ -187,9 +188,30 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'todo': _('Pending'),
         }
 
+        can_change_settings = self.request.user.has_perm('base.change_settings.event', event)
+        is_admin = getattr(self.request.user, 'is_administrator', False)
+        user_perms = {
+            'can_change_settings': can_change_settings,
+            'can_update_submission': self.request.user.has_perm('base.orga_update_submission', event),
+            'can_view_submission_stats': self.request.user.has_perm('base.orga_list_submission', event),
+            'can_edit_schedule': self.request.user.has_perm('base.orga_edit_schedule', event),
+            'can_view_schedule': self.request.user.has_perm('base.orga_view_schedule', event),
+            'can_list_speaker': self.request.user.has_perm('base.orga_list_speakerprofile', event),
+            'can_send_mail': self.request.user.has_perm('base.list_queuedmail', event),
+            'can_view_teams': self.user_can_view_organizer_teams(event),
+            'can_review': is_admin or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
+        }
+
         for key, stage in stages.items():
             stage['status_text'] = status_map.get(stage.get('phase'), '')
             stage['summary'] = ''
+
+            filtered_links = []
+            for link in stage.get('links', []):
+                perm = link.get('permission')
+                if not perm or is_admin or user_perms.get(perm, False):
+                    filtered_links.append(link)
+            stage['links'] = filtered_links
 
             if key == 'CFP_OPEN' and hasattr(event, 'cfp') and getattr(event.cfp, 'max_deadline', None):
                 if stage['phase'] == 'current':
@@ -267,7 +289,15 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 )
         return result
 
-    def get_review_tiles(self, can_change_settings):
+    def user_can_view_organizer_teams(self, event):
+        return self.request.user.has_organizer_permission(
+            event.organizer,
+            'can_change_organizer_settings',
+            request=self.request,
+        )
+
+    def get_review_tiles(self):
+        can_view_teams = self.user_can_view_organizer_teams(self.request.event)
         result = []
         review_count = self.request.event.reviews.count()
         if review_count:
@@ -279,7 +309,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 {
                     'large': active_reviewers,
                     'small': _('Active reviewers'),
-                    'url': (self.request.event.organizer.orga_urls.teams if can_change_settings else None),
+                    'url': (self.request.event.organizer.orga_urls.teams if can_view_teams else None),
                     'priority': 60,
                 }
             )
@@ -314,6 +344,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     | Q(action_type__contains='schedule'),
                     event=self.request.event,
                 )
+                .exclude_unresolvable_content_types()
                 .select_related('user', 'event', 'content_type')
                 .prefetch_related('content_object')[:10]
             )
@@ -348,7 +379,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
         can_view_speakers = can_list_speaker
         can_send_mail = self.request.user.has_perm('base.list_queuedmail', event)
         can_view_mails = can_send_mail
-        can_view_teams = can_change_settings
+        can_view_teams = self.user_can_view_organizer_teams(event)
         
         result.update({
             'can_update_event': can_update_event,
@@ -435,9 +466,14 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
 
             scheduled_sessions_count = 0
             if getattr(event, 'current_schedule', None):
-                scheduled_sessions_count = event.current_schedule.talks.filter(
-                    start__isnull=False, room__isnull=False, is_visible=True, submission__isnull=False
-                ).count()
+                # Released schedules keep the slots of sessions deleted afterwards.
+                scheduled_sessions_count = (
+                    event.current_schedule.talks.filter(
+                        start__isnull=False, room__isnull=False, is_visible=True, submission__isnull=False
+                    )
+                    .exclude(submission__state=SubmissionStates.DELETED)
+                    .count()
+                )
 
             speakers_count = event.speakers.count()
         
@@ -466,5 +502,60 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 'current_schedule_version': current_schedule_version,
                 'active_reviewers': active_reviewers_count,
             }
+
+            # Readiness metrics
+            wip_schedule = getattr(event, 'wip_schedule', None)
+            
+            session_readiness = {
+                'confirmed': confirmed_sessions_count,
+                'canceled': event.submissions.filter(state=SubmissionStates.CANCELED).count(),
+                'scheduled': 0,
+                'unscheduled': confirmed_sessions_count if not wip_schedule else 0,
+                'with_conflicts': 0,
+            }
+            if wip_schedule:
+                confirmed_talks = wip_schedule.talks.filter(submission__state=SubmissionStates.CONFIRMED, is_visible=True)
+                confirmed_submissions = event.submissions.filter(state=SubmissionStates.CONFIRMED)
+                visible_submission_ids = confirmed_talks.values('submission_id')
+                unscheduled_submission_ids = confirmed_talks.filter(start__isnull=True, room__isnull=True).values('submission_id')
+                
+                session_readiness['scheduled'] = confirmed_talks.filter(start__isnull=False, room__isnull=False).values('submission_id').distinct().count()
+                session_readiness['unscheduled'] = confirmed_submissions.filter(
+                    Q(id__in=unscheduled_submission_ids) | ~Q(id__in=visible_submission_ids)
+                ).count()
+                session_readiness['with_conflicts'] = len({
+                    k.submission_id for k, v in wip_schedule.get_all_talk_warnings().items() 
+                    if v and k.submission.state == SubmissionStates.CONFIRMED and k.is_visible
+                })
+            
+            if can_list_speaker:
+                import html
+                from django.utils.html import strip_tags
+
+                def is_empty(text):
+                    if not text:
+                        return True
+                    return not html.unescape(strip_tags(text)).strip()
+
+                speaker_profiles = speaker_profiles_for_user(event, self.request.user)
+                
+                missing_bio_count = sum(1 for bio in speaker_profiles.values_list('biography', flat=True) if is_empty(bio))
+                missing_org_count = sum(1 for org in speaker_profiles.values_list('organization', flat=True) if is_empty(org))
+
+                speaker_readiness = {
+                    'total_speakers': speaker_profiles.count(),
+                    'confirmed_speakers': speaker_profiles.filter(user__submissions__state=SubmissionStates.CONFIRMED, user__submissions__event=event).distinct().count(),
+                    'missing_biography': missing_bio_count,
+                    'missing_profile_image': speaker_profiles.filter(Q(user__avatar__isnull=True) | Q(user__avatar='')).count(),
+                    'missing_affiliation': missing_org_count,
+                    'without_session': speaker_profiles.exclude(
+                        user__submissions__in=event.submissions.filter(
+                            state__in=[SubmissionStates.ACCEPTED, SubmissionStates.CONFIRMED]
+                        )
+                    ).distinct().count(),
+                }
+                result['speaker_readiness'] = speaker_readiness
+            
+            result['session_readiness'] = session_readiness
         
         return result

@@ -49,9 +49,9 @@
 
 .provider-logo i        { font-size: 26px; }
 .provider-logo i.icon-lg { font-size: 32px; }
+.provider-logo img      { width: 40px; }
 
 /* Per-provider colours */
-.bg-banktransfer { background-color: #e0f2fe; color: #0284c7; }
 .bg-bitpay        { background-color: #fef3c7; color: #b45309; }
 .bg-giftcard      { background-color: #f3e8ff; color: #7c3aed; }
 .bg-manual        { background-color: #ffedd5; color: #c2410c; }
@@ -256,6 +256,46 @@
 /* ── Responsive ───────────────────────────────────── */
 @media (max-width: 900px) {
     .payment-providers-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .provider-body {
+        padding: 12px;
+        gap: 12px;
+    }
+
+    .provider-row-title {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .provider-row-right {
+        flex-wrap: wrap;
+    }
+
+    .provider-name {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .provider-badge {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .provider-help-details {
+        position: static;
+    }
+
+    .provider-help-panel {
+        left: auto;
+        inset-inline-start: 0;
+        width: min(260px, 100%);
+        box-sizing: border-box;
+    }
+
+    .provider-help-panel-arrow {
+        display: none;
     }
 }

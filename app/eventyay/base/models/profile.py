@@ -90,6 +90,8 @@ class SpeakerProfile(PretalxModel):
         public = '{self.event.urls.base}speakers/{self.user.code}/'
         social_image = '{public}og-image'
         talks_ical = '{self.urls.public}talks.ics'
+        export_google_calendar = '{self.urls.public}talks/export/google-calendar'
+        export_webcal = '{self.urls.public}talks/export/webcal'
 
     class orga_urls(EventUrls):
         """URL patterns for organizer panel views of this speaker profile."""
@@ -97,6 +99,7 @@ class SpeakerProfile(PretalxModel):
         password_reset = '{self.event.orga_urls.speakers}{self.user.code}/reset'
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'
+        voucher_cancel = '{base}voucher/cancel'
 
     def __str__(self):
         """Help when debugging."""

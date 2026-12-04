@@ -17,9 +17,9 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 					export-dropdown.session-export-area(v-if="talkExportOptions.length && !exportsDisabled", :options="talkExportOptions", :qrcodesUrl="talkQrcodesUrl")
 				.text-content
 					.recording-embed(v-if="modalContent.contentObject.recording_iframe", v-html="modalContent.contentObject.recording_iframe")
-					.field-section(v-if="modalContent.contentObject.abstract")
+					.field-section(v-if="resolvedAbstract")
 						h4.field-heading {{ $t('Abstract') }}
-						.field-content(v-html="renderRichText(modalContent.contentObject.abstract)")
+						.field-content(v-html="renderRichText(resolvedAbstract)")
 					.field-section(v-if="modalContent.contentObject.apiContent?.description?.length > 0 || modalContent.contentObject.description?.length > 0")
 						h4.field-heading {{ $t('Description') }}
 						.field-content(v-html="renderRichText(modalContent.contentObject.apiContent?.description || modalContent.contentObject.description)")
@@ -81,7 +81,7 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 						.downloads(v-if="displayResources.length > 0")
 							hr
 							h4 {{ t.downloads }}
-							a.download(v-for="{resource, description} of displayResources", :href="resource", target="_blank")
+							a.download(v-for="{resource, link, description} of displayResources", :href="getAbsoluteResourceUrl(resource || link)", target="_blank", rel="noopener noreferrer")
 								svg.download-icon(viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 6px; flex-shrink: 0; opacity: 0.7;")
 									path(d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71")
 									path(d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71")
@@ -90,7 +90,7 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 			.speakers(v-if="modalContent.contentObject.speakers")
 				a.speaker.inner-card(v-for="speaker in modalContent.contentObject.speakers", @click="handleSpeakerClick(speaker, $event)", :href="`#speakers/${speaker.code}`", :key="speaker.code")
 					.img-wrapper
-						img(v-if="speaker.avatar", :src="speaker.avatar", :alt="speaker.name")
+						img(v-if="speakerAvatar(speaker)", :src="speakerAvatar(speaker)", :alt="speaker.name")
 						.avatar-placeholder(v-else)
 							svg(viewBox="0 0 24 24")
 								path(fill="currentColor", d="M12,1A5.8,5.8 0 0,1 17.8,6.8A5.8,5.8 0 0,1 12,12.6A5.8,5.8 0 0,1 6.2,6.8A5.8,5.8 0 0,1 12,1M12,15C18.63,15 24,17.67 24,21V23H0V21C0,17.67 5.37,15 12,15Z")
@@ -101,7 +101,7 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 			.speaker-details
 				.speaker-header
 					.speaker-avatar
-						img(v-if="modalContent.contentObject.avatar", :src="modalContent.contentObject.avatar", :alt="modalContent.contentObject.name")
+						img(v-if="speakerAvatar(modalContent.contentObject)", :src="speakerAvatar(modalContent.contentObject)", :alt="modalContent.contentObject.name")
 						.avatar-placeholder(v-else)
 							svg(viewBox="0 0 24 24")
 								path(fill="currentColor", d="M12,1A5.8,5.8 0 0,1 17.8,6.8A5.8,5.8 0 0,1 12,12.6A5.8,5.8 0 0,1 6.2,6.8A5.8,5.8 0 0,1 12,1M12,15C18.63,15 24,17.67 24,21V23H0V21C0,17.67 5.37,15 12,15Z")
@@ -152,7 +152,7 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 </template>
 
 <script>
-import { getLocalizedString, getSessionTime, getIconByFileEnding, buildExportMenuItems, computeSpeakerExporters, parseBooleanAnswer, buildQrcodesUrl, getVideoEmbedUrl } from '../utils'
+import { getLocalizedString, getSessionTime, getIconByFileEnding, buildExportMenuItems, computeSpeakerExporters, parseBooleanAnswer, buildQrcodesUrl, getVideoEmbedUrl, resolveAbsoluteUrl } from '../utils'
 import { renderEventyayRichText } from '../utils/eventyayRichText'
 import FavButton from './FavButton.vue'
 import Session from './Session.vue'
@@ -192,17 +192,30 @@ export default {
 		}
 	},
 	computed: {
+		resolvedAbstract () {
+			const obj = this.modalContent?.contentObject
+			if (!obj || this.modalContent?.contentType !== 'session') return ''
+			return obj.abstract || obj.apiContent?.abstract || ''
+		},
 		displayResources() {
 			const obj = this.modalContent?.contentObject
 			if (!obj) return []
 			const resources = obj.apiContent?.resources ?? obj.resources ?? []
 			return resources.map(r => {
 				const resPath = r.resource || r.link
-				if (resPath && resPath.toLowerCase().endsWith('.pdf')) {
-					return {
-						...r,
-						resource: r.resource ? `${r.resource}#resource` : undefined,
-						link: r.link ? `${r.link}#resource` : undefined
+				if (resPath) {
+					const cleanPath = resPath.split(/[?#]/)[0]
+					if (cleanPath.toLowerCase().endsWith('.pdf')) {
+						const appendHash = (url) => {
+							if (!url) return undefined
+							const baseAndQuery = url.split('#')[0]
+							return `${baseAndQuery}#resource`
+						}
+						return {
+							...r,
+							resource: appendHash(r.resource),
+							link: appendHash(r.link)
+						}
 					}
 				}
 				return r
@@ -298,6 +311,14 @@ export default {
 		}
 	},
 	methods: {
+		speakerAvatar (speaker) {
+			if (!speaker) return ''
+			return speaker.avatar
+				|| speaker.apiContent?.avatar_url
+				|| speaker.avatar_thumbnail_default
+				|| speaker.avatar_thumbnail_tiny
+				|| ''
+		},
 		expandVideoAnswers (answers) {
 			const result = []
 			for (const answer of answers || []) {
@@ -329,6 +350,21 @@ export default {
 		},
 		close () {
 			this.$refs.modal?.close()
+		},
+		getAbsoluteResourceUrl (resource) {
+			if (!resource) return ''
+			if (/^https?:\/\//i.test(resource)) return resource
+			if (resource.startsWith('/')) {
+				return resolveAbsoluteUrl(resource, this.eventUrl)
+			}
+			try {
+				const origin = window.location.origin
+				const eventBase = this.eventUrl ? new URL(this.eventUrl, origin).href : origin
+				const base = eventBase.endsWith('/') ? eventBase : `${eventBase}/`
+				return new URL(resource, base).href
+			} catch {
+				return resolveAbsoluteUrl(resource, this.eventUrl)
+			}
 		},
 		handleSpeakerClick (speaker, event) {
 			this.$emit('showSpeaker', speaker, event)

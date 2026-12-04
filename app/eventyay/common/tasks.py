@@ -9,9 +9,9 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Submission, User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
 from eventyay.common.image import process_image
-from eventyay.common.signals import periodic_task
 
 
 logger = logging.getLogger(__name__)
@@ -127,15 +127,25 @@ def send_scheduled_queuedmail(self, mail_pk: int):
 @app.task(name='eventyay.common.tasks.send_periodic_signal')
 def send_periodic_signal():
     """
-    Celery task that sends the periodic_task signal.
+    Celery task that sends the canonical ``periodic_task`` signal.
 
     This task is intended to be run periodically by Celery beat (for example,
     via django-celery-beat's DatabaseScheduler) and triggers all signal receivers
-    listening to the periodic_task signal, including process_scheduled_emails.
+    listening to ``eventyay.base.signals.periodic_task``, including
+    process_scheduled_emails. Receiver errors are logged and do not stop the
+    remaining receivers.
 
     Celery beat loads this task from CELERY_BEAT_SCHEDULE with a one-minute
     interval.
     """
     logger.debug('Sending periodic_task signal')
-    periodic_task.send(sender=None)
+    for receiver, response in periodic_task.send_robust(sender=None):
+        if isinstance(response, Exception):
+            log_event('core', 'periodic_task.receiver', OUTCOME_FAILURE, error_code='receiver_error')
+            logger.error(
+                'Periodic task receiver %s.%s failed',
+                receiver.__module__,
+                receiver.__name__,
+                exc_info=response,
+            )
     logger.debug('Periodic_task signal sent successfully')

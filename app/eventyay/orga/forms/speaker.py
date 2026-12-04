@@ -5,15 +5,47 @@ import logging
 from django import forms
 from django.db.models import Prefetch
 from django.utils.functional import cached_property
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 from django.utils.translation import gettext_lazy as _
 
-from eventyay.base.models import SubmissionStates, User
+from eventyay.base.models import SubmissionStates, User, Voucher
+from eventyay.common.social_links import format_social_links_for_csv
 from eventyay.common.text.phrases import phrases
 from eventyay.orga.forms.export import ExportForm
 
 
 logger = logging.getLogger(__name__)
+
+
+class SpeakerVoucherSettingsForm(forms.Form):
+    voucher_tag = forms.ChoiceField(
+        required=False,
+        label=_('Voucher batch'),
+        help_text=_(
+            'Select a voucher batch (tag) created in Tickets → Vouchers. '
+            'Selecting a batch turns speaker vouchers on for this event.'
+        ),
+        widget=forms.Select(attrs={'class': 'form-control'}),
+    )
+
+    def __init__(self, *args, event=None, **kwargs):
+        self.event = event
+        super().__init__(*args, **kwargs)
+
+        tag_choices = [('', _('— Select voucher batch —'))]
+        if event is not None:
+            with scopes_disabled():
+                tags = (
+                    Voucher.objects.filter(event=event)
+                    .exclude(tag='')
+                    .values_list('tag', flat=True)
+                    .distinct()
+                    .order_by('tag')
+                )
+                tag_choices += [(tag, tag) for tag in tags]
+        self.fields['voucher_tag'].choices = tag_choices
+
+
 
 
 class SpeakerExportForm(ExportForm):
@@ -46,18 +78,40 @@ class SpeakerExportForm(ExportForm):
     avatar = forms.BooleanField(
         required=False,
         initial=True,
-        label=_('Picture'),
-        help_text=_('The link to the speaker’s profile picture'),
+        label=_('Speaker photo'),
+        help_text=_('The link to the speaker’s photo'),
     )
     avatar_source = forms.BooleanField(
         required=False,
-        label=_('Picture Source'),
-        help_text=_("The source of the speaker's profile picture"),
+        label=_('Speaker photo source'),
+        help_text=_("The source of the speaker's photo"),
     )
     avatar_license = forms.BooleanField(
         required=False,
-        label=_('Picture License'),
-        help_text=_("The license of the speaker's profile picture"),
+        label=_('Speaker photo license'),
+        help_text=_("The license of the speaker's photo"),
+    )
+    job_title = forms.BooleanField(
+        required=False,
+        initial=True,
+        label=_('Job title/role'),
+    )
+    organization = forms.BooleanField(
+        required=False,
+        initial=True,
+        label=_('Organization'),
+    )
+    social_links = forms.BooleanField(
+        required=False,
+        initial=True,
+        label=_('Social links'),
+        help_text=_('Active social media and website links, formatted as network: URL.'),
+    )
+    is_featured = forms.BooleanField(
+        required=False,
+        initial=True,
+        label=_('Featured'),
+        help_text=_('Show this speaker in public list of featured speakers.'),
     )
 
     class Meta:
@@ -90,6 +144,10 @@ class SpeakerExportForm(ExportForm):
     def export_field_names(self) -> list[str]:
         field_names = self.Meta.model_fields + [
             'biography',
+            'job_title',
+            'organization',
+            'social_links',
+            'is_featured',
             'avatar',
             'avatar_source',
             'avatar_license',
@@ -111,8 +169,9 @@ class SpeakerExportForm(ExportForm):
                     )
                 ).distinct()
             return queryset.prefetch_related(
-                'profiles', 
+                'profiles',
                 'profiles__event',
+                'profiles__social_links',
                 Prefetch('submissions', queryset=self.event.submissions.all(), to_attr='event_submissions')
             ).order_by('code')
 
@@ -121,6 +180,22 @@ class SpeakerExportForm(ExportForm):
 
     def _get_biography_value(self, obj):
         return obj._profile.biography
+
+    def _get_job_title_value(self, obj):
+        profile = getattr(obj, '_profile', None)
+        return profile.job_title if profile else ''
+
+    def _get_organization_value(self, obj):
+        profile = getattr(obj, '_profile', None)
+        return profile.organization if profile else ''
+
+    def _get_social_links_value(self, obj):
+        profile = getattr(obj, '_profile', None)
+        return format_social_links_for_csv(profile.social_links.all()) if profile else ''
+
+    def _get_is_featured_value(self, obj):
+        profile = getattr(obj, '_profile', None)
+        return profile.is_featured if profile else False
 
     def _get_submission_ids_value(self, obj):
         return [sub.code for sub in obj.event_submissions]

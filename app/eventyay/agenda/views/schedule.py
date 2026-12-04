@@ -1,6 +1,6 @@
 import json
 import textwrap
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import timedelta
 from urllib.parse import unquote, urljoin, urlparse, urlunparse
 
@@ -15,20 +15,22 @@ from django.http import (
     JsonResponse,
 )
 from django.urls import resolve, reverse
-from django.utils import timezone
+from django.utils import timezone, translation
+from django.utils.cache import patch_vary_headers
 from django.utils.functional import cached_property
 from django.utils.http import urlencode
-from django.utils.translation import get_language, gettext_lazy as _, pgettext_lazy
+from django.utils.translation import check_for_language, get_language, pgettext_lazy
+from django.utils.translation import gettext_lazy as _
 from django.views.decorators.cache import cache_page
 from django.views.decorators.http import require_http_methods
 from django.views.generic import TemplateView
 from django_context_decorator import context
+from django_scopes import scope
 
 from eventyay.agenda.views.utils import (
     CACHE_TTL,
     build_schedule_json,
     build_schedule_meta_json,
-    escape_json_for_script,
     get_schedule_exporter_content,
     get_schedule_exporters,
     is_public_schedule_empty,
@@ -42,7 +44,11 @@ from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
 from eventyay.schedule.ascii import draw_ascii_schedule
 from eventyay.schedule.exporters import ScheduleData
-from eventyay.talk_rules.agenda import require_wip_schedule_access
+from eventyay.talk_rules.agenda import (
+    accepted_sessions_publicly_visible,
+    schedule_exposes_slot_times,
+    require_wip_schedule_access,
+)
 from eventyay.talk_rules.submission import are_featured_submissions_visible, can_use_featured_exports
 
 
@@ -212,6 +218,18 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
     template_name = 'agenda/schedule.html'
     permission_required = 'base.view_schedule'
 
+    def has_permission(self):
+        if self.version == 'wip':
+            return super().has_permission()
+        if super().has_permission():
+            return True
+        # Accepted sessions can appear on the schedule once a release exists.
+        # The WIP preview URL stays on the organiser permission above.
+        if not accepted_sessions_publicly_visible(self.request.event):
+            return False
+        with scope(event=self.request.event):
+            return bool(self.request.event.current_schedule)
+
     def get_text(self, request, **kwargs):
         data = ScheduleData(
             event=self.request.event,
@@ -255,6 +273,16 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
         accept_header = request.headers.get('Accept') or ''
         if getattr(self, 'is_html_export', False) or (accept_header and request.accepts('text/html')):
             return super().get(request, **kwargs)
+        # Plain-text and export redirects include room times. Pending-only
+        # visitors get the HTML schedule, which omits those assignments.
+        slots_public = schedule_exposes_slot_times(
+            request.user,
+            request.event,
+            self.schedule,
+            preview=self.version == 'wip',
+        )
+        if not slots_public:
+            return super().get(request, **kwargs)
 
         if not accept_header or request.accepts('text/plain'):
             return self.get_text(request, **kwargs)
@@ -278,12 +306,21 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
         if self.version == 'wip':
             return self.request.event.wip_schedule
         schedule = super().get_object()
-        if not schedule:
-            raise Http404()
-        return schedule
+        if schedule:
+            return schedule
+        raise Http404()
 
     def get_permission_object(self):
         return self.object
+
+    @context
+    def hide_visibility_warning(self):
+        if self.version == 'wip':
+            return False
+        return bool(
+            self.request.event.current_schedule
+            and accepted_sessions_publicly_visible(self.request.event)
+        )
 
     @context
     def exporters(self):
@@ -349,13 +386,26 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
 
     @context
     def schedule_data_json(self):
-        """Inline non-enriched schedule JSON for all schedule pages.
+        """Inline compact schedule JSON for the interactive schedule.
 
-        Vue reads this directly and skips the widget endpoint fetch entirely,
-        removing a full round-trip from every page load.  Released schedules are
-        cached for 5 minutes; WIP is never cached (and uses all_talks=True).
+        One day's session cards are embedded so the grid can render without a
+        second request. Abstracts and descriptions are included only when the
+        page renders them (list view). Other days are fetched on demand.
         """
-        return build_schedule_json(self.request, self.schedule)
+        wip_preview = self.version == 'wip'
+        return build_schedule_json(
+            self.request,
+            self.schedule,
+            compact=True,
+            include_text=self.show_talk_list(),
+            include_scheduled_slots=schedule_exposes_slot_times(
+                self.request.user,
+                self.request.event,
+                self.schedule,
+                preview=wip_preview,
+            ),
+            respect_public_visibility=not wip_preview,
+        )
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -382,95 +432,99 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
         return ctx
 
 
-@cache_page(60 * 60 * 24, key_prefix='schedule-messages-v8')
+@cache_page(60 * 60 * 24, key_prefix='schedule-messages-v10')
 def schedule_messages(request, **kwargs):
     """Cached for static exports; bump key_prefix when message keys or copy change."""
-    strings = {
-        'favs_anonymous_notice': _(
-            'Your favourites can only be saved locally in this browser. '
-            'Please sign in or register to sync starred sessions and use more features. '
-            'Locally saved stars may be lost if you clear your browser data; '
-            'we are not responsible for data loss in this case.'
-        ),
-        'favs_not_saved': _(
-            'Could not save favourites in this browser. Please check your browser storage settings.'
-        ),
-        'no_matching_options': _('Sorry, no matching options.'),
-        'view_changelog': _('View Changelog'),
-        'go_to_current_version': _('Go to current version'),
-        'reset_all_filters': _('Reset all filters'),
-        'sort_by': _('Sort'),
-        'sort_by_room': _('By room'),
-        'sort_by_title': _('A–Z'),
-        'sort_by_popularity': _('Most popular'),
-        'fullscreen': _('Fullscreen'),
-        'exit_fullscreen': _('Exit Fullscreen'),
-        'latest': _('Latest'),
-        'version_warning_editable': _(
-            'You are currently viewing the editable schedule version. It may not match the released version.'
-        ),
-        'version_warning_wip': _(
-            'You are currently viewing the unreleased schedule preview. '
-            'It may change at any time and is not visible to the public.'
-        ),
-        'version_warning_old': _('You are currently viewing an older schedule version.'),
-        'join_room': _('Join room'),
-        'join_session': _('Join session'),
-        'view_video': _('View Video'),
-        'watch_live': _('Watch live'),
-        'speaker_fallback': pgettext_lazy('noun', 'Speaker'),
-        'speaker_name_not_provided': _('Speaker name not provided'),
-        'add_to_calendar': _('Add to Calendar'),
-        'public_schedule_only': _(
-            'Only available on the public schedule once a schedule is released and public.'
-        ),
-        'ical': _('iCal'),
-        'json': _('JSON'),
-        'xml': _('XML'),
-        'xcal': _('XCal'),
-        'google_calendar': _('Google Calendar'),
-        'webcal': _('Webcal'),
-        'yes': _('Yes'),
-        'no': _('No'),
-        'no_speakers_found': _('No speakers found.'),
-        'sessions': _('Sessions'),
-        'tracks': _('Tracks'),
-        'speakers': _('Speakers'),
-        'downloads': _('Downloads'),
-        'starred_by': _('Starred by'),
-        'starred': _('Starred'),
-        'show_talk_starrers': _('Share starred sessions'),
-        'show_talk_starrers_tooltip': _(
-            'Make your starred sessions visible to others. You can open someone else\'s starred list only if they have enabled sharing.'
-        ),
-        'no_file_provided': _('No file provided'),
-        'no_response': _('No response'),
-        'other_timezones': _('Other Timezones'),
-        'current': _('current'),
-        'print': _('Print'),
-        'list_view': _('List View'),
-        'calendar_view': _('Calendar View'),
-        'search': _('Search'),
-        'featured_speakers': _('Featured Speakers'),
-        'view_profile': _('View speaker profile'),
-        'view_all_speakers': _('View all speakers'),
-        'no_starred_sessions': _('No starred sessions.'),
-        'schedule_do_not_record': _('This session will not be recorded.'),
-        'schedule_room_has_interpretation': _('This room has live interpretation.'),
-        'back': _('Back'),
-        'schedule_pending_secondary': _('To be announced'),
-        'schedule_pending_tentative': _(
-            'These details are tentative and may change, including speakers and other session information.'
-        ),
-        'schedule_speakers_overflow_hint': _('+%(count)s more'),
-        'schedule_speakers_overflow_label': _('+%(count)s more speakers'),
-        'no_schedule_available': _('No schedule has been published yet. Please check back later.'),
-    }
-    strings = {key: str(value) for key, value in strings.items()}
-    return HttpResponse(
-        f'const PRETALX_MESSAGES = {json.dumps(strings)};',
-        content_type='application/javascript',
-    )
+    locale = request.GET.get('locale') or request.GET.get('lang')
+    lang_context = translation.override(locale) if locale and check_for_language(locale) else nullcontext()
+    with lang_context:
+        strings = {
+            'favs_anonymous_notice': _(
+                'Your favourites can only be saved locally in this browser. '
+                'Please sign in or register to sync starred sessions and use more features. '
+                'Locally saved stars may be lost if you clear your browser data; '
+                'we are not responsible for data loss in this case.'
+            ),
+            'favs_not_saved': _(
+                'Could not save favourites in this browser. Please check your browser storage settings.'
+            ),
+            'no_matching_options': _('Sorry, no matching options.'),
+            'view_changelog': _('View Changelog'),
+            'go_to_current_version': _('Go to current version'),
+            'reset_all_filters': _('Reset all filters'),
+            'sort_by': _('Sort'),
+            'sort_by_room': _('By room'),
+            'sort_by_title': _('A–Z'),
+            'sort_by_popularity': _('Most popular'),
+            'fullscreen': _('Fullscreen'),
+            'exit_fullscreen': _('Exit Fullscreen'),
+            'schedule_versions': _('Schedule versions'),
+            'version_warning_editable': _(
+                'You are currently viewing the editable schedule version. It may not match the released version.'
+            ),
+            'version_warning_wip': _(
+                'You are currently viewing the unreleased schedule preview. '
+                'It may change at any time and is not visible to the public.'
+            ),
+            'version_warning_old': _('You are currently viewing an older schedule version.'),
+            'join_room': _('Join room'),
+            'join_session': _('Join session'),
+            'view_video': _('View Video'),
+            'watch_live': _('Watch live'),
+            'speaker_fallback': pgettext_lazy('noun', 'Speaker'),
+            'speaker_name_not_provided': _('Speaker name not provided'),
+            'add_to_calendar': _('Add to Calendar'),
+            'public_schedule_only': _('Only available on the public schedule once a schedule is released and public.'),
+            'ical': _('iCal'),
+            'json': _('JSON'),
+            'xml': _('XML'),
+            'xcal': _('XCal'),
+            'google_calendar': _('Google Calendar'),
+            'webcal': _('Webcal'),
+            'yes': _('Yes'),
+            'no': _('No'),
+            'no_speakers_found': _('No speakers found.'),
+            'sessions': _('Sessions'),
+            'tracks': _('Tracks'),
+            'speakers': _('Speakers'),
+            'downloads': _('Downloads'),
+            'starred_by': _('Starred by'),
+            'starred': _('Starred'),
+            'show_talk_starrers': _('Share starred sessions'),
+            'show_talk_starrers_tooltip': _(
+                'Make your starred sessions visible to others. '
+                "You can open someone else's starred list only if they have enabled sharing."
+            ),
+            'no_file_provided': _('No file provided'),
+            'no_response': _('No response'),
+            'other_timezones': _('Other Timezones'),
+            'current': _('current'),
+            'print': _('Print'),
+            'list_view': _('List View'),
+            'calendar_view': _('Calendar View'),
+            'search': _('Search'),
+            'featured_speakers': _('Featured Speakers'),
+            'view_profile': _('View speaker profile'),
+            'view_all_speakers': _('View all speakers'),
+            'no_starred_sessions': _('No starred sessions.'),
+            'schedule_do_not_record': _('This session will not be recorded.'),
+            'schedule_room_has_interpretation': _('This room has live interpretation.'),
+            'back': _('Back'),
+            'schedule_pending_secondary': _('To be announced'),
+            'schedule_pending_tentative': _(
+                'These details are tentative and may change, including speakers and other session information.'
+            ),
+            'schedule_speakers_overflow_hint': _('+%(count)s more'),
+            'schedule_speakers_overflow_label': _('+%(count)s more speakers'),
+            'no_schedule_available': _('No schedule has been published yet. Please check back later.'),
+        }
+        strings = {key: str(value) for key, value in strings.items()}
+        response = HttpResponse(
+            f'const PRETALX_MESSAGES = {json.dumps(strings)};',
+            content_type='application/javascript',
+        )
+        patch_vary_headers(response, ('Accept-Language',))
+        return response
 
 
 @require_http_methods(['GET', 'POST'])
@@ -507,6 +561,10 @@ def talk_sort_key(talk):
 
 class ScheduleNoJsView(ScheduleView):
     template_name = 'agenda/schedule_nojs.html'
+
+    def schedule_data_json(self):
+        # The fallback page renders sessions from the database, including abstracts.
+        return ''
 
     def get_schedule_data(self):
         schedule = self.get_object()

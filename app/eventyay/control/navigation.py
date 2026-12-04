@@ -12,6 +12,16 @@ from eventyay.control.signals import (
 )
 
 
+def global_nav_label_key(label) -> str:
+    """
+    Sort key for plugin entries in the global sidebar and the profile dropdown.
+
+    Both menus list the same plugin pages, so they must order them the same way
+    even when a plugin capitalizes the label differently in each signal.
+    """
+    return str(label).casefold()
+
+
 def _vouchers_nav_active(url) -> bool:
     return 'event.vouchers' in url.url_name or 'event.voucher' in url.url_name
 
@@ -393,11 +403,7 @@ def get_event_navigation(request: HttpRequest):
             ]
         )
 
-    has_banktransfer = (
-        'eventyay.plugins.banktransfer' in request.event.get_plugins()
-        and 'can_manage_bank_transfers' in request.eventpermset
-    )
-    if 'can_view_orders' in request.eventpermset or 'can_change_orders' in request.eventpermset or has_banktransfer:
+    if 'can_view_orders' in request.eventpermset or 'can_change_orders' in request.eventpermset:
         children.append(
             {
                 'label': _('Import / Export'),
@@ -412,7 +418,6 @@ def get_event_navigation(request: HttpRequest):
                     'event.orders.import_export' in url.url_name
                     or 'event.orders.export' in url.url_name
                     or 'event.orders.import' in url.url_name
-                    or (url.namespace == 'plugins:banktransfer' and url.url_name in ('import', 'refunds.list', 'import.job'))
                 ),
             }
         )
@@ -513,7 +518,7 @@ def get_global_navigation(request):
         nav,
         sorted(
             sum((list(a[1]) for a in nav_global.send(request, request=request)), []),
-            key=lambda r: (1 if r.get('parent') else 0, r['label']),
+            key=lambda r: (1 if r.get('parent') else 0, global_nav_label_key(r['label'])),
         ),
     )
     return nav
@@ -537,12 +542,6 @@ def get_admin_navigation(request):
     if not url:
         return []
     business_children = [
-        {
-            'label': _('Business Settings'),
-            'url': reverse('eventyay_admin:admin.global.business'),
-            'active': (url.url_name == 'admin.global.business'),
-            'position': 10,
-        },
         {
             'label': _('Event vouchers'),
             'url': reverse('eventyay_admin:admin.vouchers'),
@@ -573,6 +572,11 @@ def get_admin_navigation(request):
             'active': 'pages' in url.url_name,
         },
         {
+            'label': _('Privacy & Compliance'),
+            'url': reverse('eventyay_admin:admin.global.privacy'),
+            'active': (url.url_name == 'admin.global.privacy'),
+        },
+        {
             'label': _('Generate keys for SSO'),
             'url': reverse('eventyay_admin:admin.global.sso'),
             'active': (url.url_name == 'admin.global.sso'),
@@ -598,7 +602,7 @@ def get_admin_navigation(request):
         },
         {
             'label': _('Business'),
-            'url': reverse('eventyay_admin:admin.global.business'),
+            'url': reverse('eventyay_admin:admin.vouchers'),
             'active': any(c['active'] for c in business_children),
             'icon': 'briefcase',
             'children': business_children,
@@ -652,16 +656,21 @@ def get_admin_navigation(request):
         )
     # --------------------------------------------------------------------------
 
+    url_name = url.url_name or ''
     platform_data_children = [
         {
             'label': _('Events'),
             'url': reverse('eventyay_admin:admin.events'),
-            'active': 'events' in url.url_name,
+            'active': 'events' in url_name,
         },
         {
             'label': _('Organizers'),
             'url': reverse('eventyay_admin:admin.organizers'),
-            'active': 'organizers' in url.url_name,
+            'active': (
+                url_name == 'admin.organizers'
+                or url_name.startswith('admin.organizer_requests')
+                or url_name.startswith('admin.organizer_forms')
+            ),
         },
         {
             'label': _('Attendees'),
@@ -683,7 +692,7 @@ def get_admin_navigation(request):
     nav.extend(
         [
             {
-                'label': _('Platform Data'),
+                'label': _('Platform data'),
                 'url': reverse('eventyay_admin:admin.events'),
                 'active': any(c['active'] for c in platform_data_children),
                 'icon': 'database',
@@ -747,12 +756,20 @@ def get_admin_navigation(request):
         'children': message_center_children,
     })
 
+    admin_nav_urls = {item['url'] for item in nav if 'url' in item}
+    legacy_business_url = reverse('eventyay_admin:admin.global.business')
+    vouchers_url = reverse('eventyay_admin:admin.vouchers')
+    admin_nav_urls.add(legacy_business_url)
+
+    plugin_items = sum((list(a[1]) for a in nav_global.send(request, request=request)), [])
+    plugin_items = [
+        {**item, 'parent': vouchers_url} if item.get('parent') == legacy_business_url else item
+        for item in plugin_items
+    ]
+    plugin_items = [item for item in plugin_items if item.get('parent') in admin_nav_urls]
     merge_in(
         nav,
-        sorted(
-            sum((list(a[1]) for a in nav_global.send(request, request=request)), []),
-            key=lambda r: (1 if r.get('parent') else 0, r.get('position', 100), r['label']),
-        ),
+        sorted(plugin_items, key=lambda r: (1 if r.get('parent') else 0, r.get('position', 100), r['label'])),
     )
 
     def _business_child_sort_key(item):
@@ -775,7 +792,7 @@ def get_admin_navigation(request):
         return (100, label)
 
     for item in nav:
-        if item.get('url') == reverse('eventyay_admin:admin.global.business') and 'children' in item:
+        if item.get('url') == reverse('eventyay_admin:admin.vouchers') and 'children' in item:
             item['children'].sort(key=_business_child_sort_key)
 
     return nav

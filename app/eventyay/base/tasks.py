@@ -6,8 +6,12 @@ registered with the Celery worker via autodiscover_tasks().
 """
 
 from eventyay.base.services import (  # noqa: F401
+    anonymization_export,
+    auth,
     cancelevent,
     cart,
+    cleanup,
+    event_anonymization,
     export,
     invoices,
     mail,
@@ -16,7 +20,9 @@ from eventyay.base.services import (  # noqa: F401
     orders,
     shredder,
     talkimport,
+    teams,
     telemetry,
+    ticketing_retention,
     tickets,
     update_check,
     waitinglist,

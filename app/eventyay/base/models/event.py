@@ -36,7 +36,7 @@ from django.utils.formats import date_format
 from django.utils.functional import cached_property
 from django.utils.html import format_html
 from django.utils.timezone import make_aware, now
-from django.utils.translation import gettext
+from django.utils.translation import gettext, override
 from django.utils.translation import gettext_lazy as _
 from django_scopes import ScopedManager, scope, scopes_disabled
 from i18nfield.fields import I18nCharField, I18nTextField
@@ -80,6 +80,7 @@ from eventyay.talk_rules.event import (
     can_create_events,
     has_any_permission,
     has_talk_permission,
+    is_event_speaker,
     is_event_visible,
 )
 
@@ -119,6 +120,7 @@ FEATURE_FLAGS = [
 def default_feature_flags():
     return {
         'show_schedule': True,
+        'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
         'show_widget_if_not_public': False,
@@ -360,9 +362,12 @@ class EventMixin:
             .annotate(products=GroupConcat('pk', delimiter=','))
             .values('products')
         )
+        # Include sellout candidates (allow_sellout_override=True); best_availability_state
+        # applies ProductVariation.is_available() so future variations whose predecessor
+        # has not sold out do not inflate availability.
         sq_active_variation = (
             ProductVariation.objects.filter(
-                Q(active=True)
+                ProductVariation.filter_available_q(allow_sellout_override=True)
                 & Q(product__active=True)
                 & Q(Q(product__available_from__isnull=True) | Q(product__available_from__lte=now()))
                 & Q(Q(product__available_until__isnull=True) | Q(product__available_until__gte=now()))
@@ -392,6 +397,28 @@ class EventMixin:
                 .select_related('event', 'subevent'),
             )
         )
+
+    def _filter_variation_ids_by_sales_period(self, variation_ids, quota_cache):
+        """Drop variation IDs that fail runtime sales-period / sellout checks."""
+        ids = {int(vid) for vid in variation_ids if vid}
+        if not ids:
+            return set()
+        from .product import ProductVariation
+
+        event = getattr(self, 'event', self)
+        subevent = self if getattr(self, 'event_id', None) else None
+        available = set()
+        # ProductVariation.objects is scoped on organizer=product__event__organizer.
+        with scope(organizer=event.organizer):
+            variations = (
+                ProductVariation.objects.filter(pk__in=ids)
+                .select_related('product', 'product__event')
+                .prefetch_related('product__variations', 'quotas')
+            )
+            for variation in variations:
+                if variation.is_available(subevent=subevent, _quota_cache=quota_cache):
+                    available.add(str(variation.pk))
+        return available
 
     @cached_property
     def best_availability_state(self):
@@ -425,6 +452,16 @@ class EventMixin:
                     products_gone.update(q.active_products.split(','))
                 if q.active_variations:
                     vars_gone.update(q.active_variations.split(','))
+
+        # One eligibility pass so a variation cannot stay in vars_available while
+        # dropping from vars_gone if available_until flips between checks.
+        eligible = self._filter_variation_ids_by_sales_period(
+            vars_available | vars_reserved | vars_gone, r
+        )
+        vars_available &= eligible
+        vars_reserved &= eligible
+        vars_gone &= eligible
+
         if not self.active_quotas:
             return None
         if products_available - products_reserved - products_gone or vars_available - vars_reserved - vars_gone:
@@ -758,7 +795,8 @@ class Event(
         delete = '{base}delete'
         cfp = '{base}cfp/'
         history = '{base}history/'
-        users = '{base}api/users'
+        speaker_autocomplete = '{base}speaker-autocomplete/'
+        users = '{speaker_autocomplete}'
         mail = '{base}mails/'
         compose_mails = '{mail}compose'
         compose_mails_sessions = '{compose_mails}/sessions/'
@@ -775,13 +813,14 @@ class Event(
         submissions = '{base}submissions/'
         tags = '{submissions}tags/'
         new_tag = '{tags}new/'
-        submission_cards = '{base}submissions/cards/'
         submission_feed = '{base}submissions/feed/'
         new_submission = '{submissions}new'
         feedback = '{submissions}feedback/'
         apply_pending = '{submissions}apply-pending/'
         speakers = '{base}speakers/'
         new_speaker = '{speakers}new/'
+        speaker_vouchers = '{speakers}vouchers/'
+        speaker_vouchers_send = '{speaker_vouchers}send/'
         settings = edit_settings = '{base}settings/'
         review_settings = '{settings}review/'
         feedback_settings = '{settings}feedback/'
@@ -801,6 +840,7 @@ class Event(
         release_schedule = '{schedule}release'
         reset_schedule = '{schedule}reset'
         toggle_schedule = '{schedule}toggle'
+        toggle_show_accepted_publicly = '{schedule}toggle-accepted'
         reviews = '{base}reviews/'
         review_assignments = '{reviews}assign/'
         schedule_api = '{base}schedule/api/'
@@ -854,7 +894,7 @@ class Event(
         rules_permissions = {
             'orga_access': has_any_permission,
             'talk_orga_access': has_talk_permission,
-            'view': is_event_visible | has_any_permission,
+            'view': is_event_visible | has_any_permission | is_event_speaker,
             'update': can_change_event_settings,
             'create': can_create_events,
         }
@@ -877,6 +917,24 @@ class Event(
         self.settings.ticket_download = True
         self.settings.private_testmode_tickets = False
         self.settings.private_testmode_talks = False
+        self.settings.talks_testmode = False
+
+    def reset_publishing_and_testmode_state(self):
+        """
+        Consolidate draft status initialization: ensure the event is in an
+        unpublished draft state with all public ticketing, talks, and testmode
+        flags disabled.
+        """
+        self.live = False
+        self.testmode = False
+        self.private_testmode = False
+        self.tickets_published = False
+        self.talks_published = False
+        if self.pk:
+            self.settings.flush()
+            self.settings.set('private_testmode_tickets', False)
+            self.settings.set('private_testmode_talks', False)
+            self.settings.set('talks_testmode', False)
 
     @property
     def social_image(self):
@@ -1174,10 +1232,7 @@ class Event(
 
         if other.date_admission:
             self.date_admission = self.date_from + (other.date_admission - other.date_from)
-        self.testmode = other.testmode
-        self.private_testmode = other.private_testmode
-        self.tickets_published = other.tickets_published
-        self.talks_published = other.talks_published
+        self.reset_publishing_and_testmode_state()
         self.save()
         self.log_action('eventyay.object.cloned', data={'source': other.slug, 'source_id': other.pk})
 
@@ -1229,6 +1284,14 @@ class Event(
                             i.category = category_map.get(i.category_id)
                         if i.tax_rule_id:
                             i.tax_rule = tax_map.get(i.tax_rule_id)
+                        if i.free_price:
+                            if i.free_price_min is not None and i.free_price_min < 0:
+                                i.free_price_min = None
+                            if i.free_price_max is not None and i.free_price_max < 0:
+                                i.free_price_max = None
+                        else:
+                            i.free_price_min = None
+                            i.free_price_max = None
                         i.save()
                         i.log_action('eventyay.object.cloned')
                         for v in vars:
@@ -1379,6 +1442,9 @@ class Event(
             'ticket_secrets_eventyay_sig1_pubkey',
             'ticket_secrets_eventyay_sig1_privkey',
             'frontpage_text',
+            'private_testmode_tickets',
+            'private_testmode_talks',
+            'talks_testmode',
         )
         def is_email_key(k):
             return k.startswith('mail_') or k.startswith('smtp_')
@@ -1394,7 +1460,7 @@ class Event(
             )
 
         def is_payment_key(k):
-            return k.startswith('payment_') or k.startswith('invoice_')
+            return k.startswith('payment_') or k.startswith('invoice_') or k.startswith('refund_')
 
         if clone_common or clone_payment_settings:
             for s in other.settings._objects.all():
@@ -1436,7 +1502,7 @@ class Event(
                     s.save()
 
             self.settings.flush()
-            
+
         if clone_talks:
             from eventyay.base.models.type import SubmissionType
             from eventyay.base.models.track import Track
@@ -2048,6 +2114,23 @@ class Event(
             if has_channel:
                 Channel.objects.create(room=r, event=self)
 
+    def allows_refund(self, provider: str, *, original: bool = False) -> bool:
+        if original and self.settings.refund_original_method:
+            return True
+        if not self.settings.refund_specific_methods:
+            return False
+        if provider == 'stripe' or provider.startswith('stripe_'):
+            return original and 'stripe' in self.settings.refund_methods
+        if provider in ('banktransfer', 'offsetting', 'manual'):
+            return 'manual' in self.settings.refund_methods
+        return provider == 'giftcard' and 'giftcard' in self.settings.refund_methods
+
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        if self.allows_refund('giftcard'):
+            return self.settings.cancel_allow_user_paid_refund_as_giftcard
+        return 'off'
+
     def get_payment_providers(self, cached=False) -> dict:
         """
         Returns a dictionary of initialized payment providers mapped by their identifiers.
@@ -2141,6 +2224,22 @@ class Event(
         """
         tsgs = self.ticket_secret_generators
         return tsgs.get(self.settings.ticket_secret_generator, tsgs.get('random'))
+
+    def get_ticketing_anonymizers(self) -> dict:
+        """
+        Returns a dictionary of initialized ticketing anonymizers mapped by their identifiers, in the order
+        they were registered.
+        """
+        from ..signals import register_ticketing_anonymizers
+
+        anonymizers = {}
+        for receiver, response in register_ticketing_anonymizers.send(self):
+            if not isinstance(response, list):
+                response = [response]
+            for cls in response:
+                anonymizer = cls(self)
+                anonymizers[anonymizer.identifier] = anonymizer
+        return anonymizers
 
     def get_data_shredders(self) -> dict:
         """
@@ -2236,6 +2335,61 @@ class Event(
     @property
     def private_testmode_talks_enabled(self):
         return self.private_testmode and self.settings.get('private_testmode_talks', False, as_type=bool)
+
+    def send_orga_mail(self, text, stats=False, **kwargs):
+        from eventyay.base.models import QueuedMail
+
+        class SafeDict(dict):
+            def __missing__(self, key):
+                return '{' + key + '}'
+
+        context = {
+            'event_dashboard': self.orga_urls.base.full() if hasattr(self, 'orga_urls') else '',
+            'event_review': self.orga_urls.reviews.full() if hasattr(self, 'orga_urls') else '',
+            'event_schedule': self.orga_urls.schedule.full() if hasattr(self, 'orga_urls') else '',
+            'event_submissions': self.orga_urls.submissions.full() if hasattr(self, 'orga_urls') else '',
+            'event_team': self.orga_urls.team_settings.full() if hasattr(self, 'orga_urls') else '',
+        }
+        with scope(event=self):
+            context['submission_count'] = self.submissions.all().count() if hasattr(self, 'submissions') else 0
+            if stats:
+                context.update(
+                    {
+                        'talk_count': (
+                            self.current_schedule.talks.filter(is_visible=True).count()
+                            if self.current_schedule
+                            else 0
+                        ),
+                        'review_count': self.reviews.count() if hasattr(self, 'reviews') else 0,
+                        'schedule_count': (
+                            max(0, self.schedules.count() - 1)
+                            if hasattr(self, 'schedules')
+                            else 0
+                        ),
+                        'mail_count': (
+                            self.queued_mails.filter(sent__isnull=False).count()
+                            if hasattr(self, 'queued_mails')
+                            else 0
+                        ),
+                    }
+                )
+        if kwargs:
+            context.update(kwargs)
+
+        with override(self.locale):
+            try:
+                formatted_text = str(text).format_map(SafeDict(context))
+            except (ValueError, KeyError, IndexError):
+                formatted_text = str(text)
+
+            mail = QueuedMail(
+                event=self,
+                subject=_('News from your content system'),
+                text=formatted_text,
+                to=self.email,
+                locale=self.locale,
+            )
+            mail.send()
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:
@@ -2487,10 +2641,11 @@ class Event(
         from eventyay.base.models.feedback import Feedback
         from eventyay.base.models.log import ActivityLog, LogEntry
         from eventyay.base.models.mail import QueuedMail
-        from eventyay.base.models.question import Answer, AnswerOption
+        from eventyay.base.models.question import Answer, AnswerOption, TalkQuestion
         from eventyay.base.models.resource import Resource
         from eventyay.base.models.slot import TalkSlot
         from eventyay.base.models.storage_model import StoredFile
+        from eventyay.base.models.submission import Submission
         from eventyay.base.models.systemlog import SystemLog
 
         self.cartposition_set.filter(addon_to__isnull=False).delete()
@@ -2526,8 +2681,11 @@ class Event(
         self.vouchers.all().delete()
         self.products.all().delete()
         self.subevents.all().delete()
-        self.talkquestions.all().delete()
-        self.submissions.all().delete()
+        from django_scopes import scope
+
+        with scope(event=self):
+            TalkQuestion.all_objects.filter(event=self).delete()
+            Submission.all_objects.filter(event=self).delete()
         self.rooms.all().delete()
         self.tracks.all().delete()
         self.tags.all().delete()
@@ -2566,9 +2724,10 @@ class Event(
         from eventyay.base.models.mail import QueuedMail
         from eventyay.base.models.profile import SpeakerProfile
         from eventyay.base.models.feedback import Feedback
-        from eventyay.base.models.question import Answer, AnswerOption
+        from eventyay.base.models.question import Answer, AnswerOption, TalkQuestion
         from eventyay.base.models.resource import Resource
         from eventyay.base.models.slot import TalkSlot
+        from eventyay.base.models.submission import Submission
 
         answers = Answer.objects.filter(question__event=self)
         for answer in answers.only('pk', 'answer_file').iterator():
@@ -2595,8 +2754,11 @@ class Event(
         # Clear unsent (outbox) emails linked to this event
         QueuedMail.objects.filter(event=self, sent__isnull=True).delete()
 
-        self.talkquestions.all().delete()
-        self.submissions.all().delete()
+        from django_scopes import scope
+
+        with scope(event=self):
+            TalkQuestion.all_objects.filter(event=self).delete()
+            Submission.all_objects.filter(event=self).delete()
         self.rooms.all().delete()
         self.tracks.all().delete()
         self.tags.all().delete()
@@ -3105,6 +3267,12 @@ class Event(
         """
         if not self.current_schedule:
             return False
+        if self.get_feature_flag('show_accepted_publicly') and not self.private_testmode_talks_enabled:
+            from eventyay.base.models import SubmissionStates
+
+            with scope(event=self):
+                if self.submissions.filter(state__in=SubmissionStates.accepted_states).exists():
+                    return True
         schedule = self.current_schedule
         if schedule.scheduled_talks.exists():
             return True
@@ -3200,6 +3368,7 @@ class Event(
 
     update_review_phase.alters_data = True
 
+    @transaction.atomic
     def release_schedule(self, name: str, user=None, notify_speakers: bool = False, comment: str = None):
         """Releases a new :class:`~eventyay.base.models.schedule.Schedule`
         by finalising the current WIP schedule.
@@ -3210,7 +3379,11 @@ class Event(
         :param comment: Public comment for the release
         :type user: :class:`~eventyay.base.models.user.User`
         """
-        self.wip_schedule.freeze(name=name, user=user, notify_speakers=notify_speakers, comment=comment)
+        with scope(event=self):
+            type(self).objects.select_for_update(no_key=True).get(pk=self.pk)
+            with suppress(AttributeError):
+                del self.wip_schedule
+            return self.wip_schedule.freeze(name=name, user=user, notify_speakers=notify_speakers, comment=comment)
 
     release_schedule.alters_data = True
 
@@ -3827,3 +4000,60 @@ class EventView(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['start'])]
+
+
+class EventAnonymizationRun(models.Model):
+    class Trigger(models.TextChoices):
+        MANUAL = 'manual', _('Manual')
+        AUTOMATIC = 'automatic', _('Automatic')
+
+    class Status(models.TextChoices):
+        RUNNING = 'running', _('Running')
+        FAILED = 'failed', _('Failed')
+        COMPLETED = 'completed', _('Completed')
+
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='ticketing_anonymization_run')
+    trigger = models.CharField(max_length=12, choices=Trigger.choices)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RUNNING)
+    counts = models.JSONField(default=dict)
+    last_order_id = models.PositiveBigIntegerField(default=0)
+    keep_trash = models.BooleanField(default=False)
+    snapshot_path = models.CharField(max_length=100, blank=True)
+    snapshot_key = models.CharField(max_length=44, blank=True, editable=False)
+    snapshot_expires = models.DateTimeField(null=True, db_index=True)
+    restored_at = models.DateTimeField(null=True)
+    pending_file_deletions = models.JSONField(default=list)
+    started = models.DateTimeField(auto_now_add=True)
+    finished = models.DateTimeField(null=True)
+    error = models.TextField(blank=True)
+
+    objects = ScopedManager(event='event')
+
+
+class EventAnonymizationSnapshotPart(models.Model):
+    run = models.ForeignKey(EventAnonymizationRun, on_delete=models.CASCADE)
+    # Zero identifies the event-level part. Other parts are identified by order PK.
+    order_id = models.PositiveBigIntegerField()
+
+    objects = ScopedManager(event='run__event')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('run', 'order_id'), name='base_unique_anonymization_snapshot_part'),
+        ]
+
+
+class EventDataRetention(models.Model):
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='data_retention')
+    enabled = models.BooleanField(default=False)
+    days = models.PositiveIntegerField(default=90)
+    postponed_until = models.DateTimeField(null=True)
+    postponed_days = models.PositiveIntegerField(default=0)
+    warning_for = models.DateTimeField(null=True)
+    final_warning_for = models.DateTimeField(null=True)
+    completion_sent = models.DateTimeField(null=True)
+    email_claimed_until = models.DateTimeField(null=True)
+    keep_trash = models.BooleanField(default=False)
+
+    objects = ScopedManager(event='event')

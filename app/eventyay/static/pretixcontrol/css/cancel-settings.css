@@ -4,15 +4,15 @@
   max-width: 960px;
 }
 
-.cancel-settings-form > .tab-content {
+.cancel-settings-form > .tabbed-form.tab-content {
   padding: 16px 20px;
 }
 
-.cancel-settings-form .tabbed-form > .tab-pane {
+.cancel-settings-form > .tabbed-form > .tab-pane {
   padding: 0;
 }
 
-.cancel-settings-form .tabbed-form > .tab-pane > .alert:last-child {
+.cancel-settings-form > .tabbed-form > .tab-pane > .alert:last-child {
   margin-bottom: 0;
 }
 
@@ -171,8 +171,12 @@ html.rtl .cancel-settings-form .radio > label {
 }
 
 @media (max-width: 767px) {
-  .cancel-settings-form > .tab-content {
+  #page-wrapper .cancel-settings-form > .tabbed-form.tab-content {
     padding: 0.75rem;
+  }
+
+  #page-wrapper form.cancel-settings-form > .tabbed-form > .tab-pane {
+    padding: 0;
   }
 
   .cancel-settings-form .reldatetime .radio {

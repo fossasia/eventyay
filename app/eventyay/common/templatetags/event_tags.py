@@ -7,13 +7,14 @@ from django.contrib.auth.models import AnonymousUser
 from django.http import QueryDict
 from django.urls import reverse
 
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Order, OrderPosition
 from eventyay.common.urls import is_http_url
 from eventyay.common.permissions import is_admin_mode_active, user_has_cfp_submissions
 from eventyay.talk_rules.agenda import (
+    accepted_sessions_publicly_visible,
     is_agenda_visible,
     is_wip_agenda_url,
     public_speakers_nav_available,
@@ -204,13 +205,21 @@ def can_list_schedule(context, event=None):
     if getattr(user, 'is_authenticated', False):
         if is_admin_mode_active(request):
             return True
-        return user.has_perm('base.list_schedule', event)
+        if user.has_perm('base.list_schedule', event):
+            return True
 
-    return bool(
+    timetable_public = bool(
         event.talks_published
         and event.get_feature_flag('show_schedule')
         and event.current_schedule
+        and not event.private_testmode_talks_enabled
     )
+    if timetable_public:
+        return True
+    if not accepted_sessions_publicly_visible(event):
+        return False
+    with scope(event=event):
+        return bool(event.current_schedule)
 
 
 @register.simple_tag(takes_context=True)
@@ -239,6 +248,8 @@ def show_schedule_nav_tab(context, event=None):
     if is_wip_agenda_url(path):
         return True
     if is_agenda_visible(user, event) and event.has_schedule_content:
+        return True
+    if accepted_sessions_publicly_visible(event) and event.has_schedule_content:
         return True
     if '/featured/' in path:
         return False
@@ -323,7 +334,16 @@ def is_event_team_member(context, event=None):
     user = getattr(request, 'user', None)
     if not event or not user or user.is_anonymous:
         return False
-    return user.has_event_permission(event.organizer, event, request=request)
+    if getattr(user, 'is_administrator', False) or user.has_event_permission(event.organizer, event, request=request):
+        return True
+    if event.private_testmode_talks_enabled:
+        from eventyay.talk_rules.event import is_event_speaker
+        if is_event_speaker(user, event) or user_has_cfp_submissions(request, event):
+            return True
+        resolver_match = getattr(request, 'resolver_match', None)
+        if resolver_match and resolver_match.url_name == 'invitation.view':
+            return True
+    return False
 
 
 @register.simple_tag(takes_context=True)

@@ -1,7 +1,7 @@
 import json
 import logging
 import string
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -9,7 +9,6 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.validators import RegexValidator
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Q
 from django.db.models.signals import m2m_changed
 from django.dispatch import receiver
 from django.urls import reverse
@@ -39,6 +38,9 @@ from .auth import User
 
 
 logger = logging.getLogger(__name__)
+
+TEAM_INVITE_VALIDITY = timedelta(hours=48)
+TEAM_INVITE_REMINDER_AFTER = timedelta(hours=24)
 
 
 class TeamPermissionError(PermissionDenied):
@@ -160,8 +162,8 @@ class Organizer(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, me
         base = '{base_path}/orga/organizer/{self.slug}/'
         settings = '{base_path}/orga/organizer/{self.slug}/settings/'
         delete = '{settings}delete'
-        teams = '{base}teams/'
-        new_team = '{teams}new'
+        teams = '{base_path}/common/organizer/{self.slug}/teams'
+        new_team = '{base_path}/common/organizer/{self.slug}/team/add'
         user_search = '{base}api/users'
 
     @transaction.atomic
@@ -251,16 +253,14 @@ class Organizer(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, me
         return self.cache.get_or_set(
             key='has_gift_cards',
             timeout=15,
-            default=lambda: self.issued_gift_cards.exists() or self.gift_card_issuer_acceptance.exists(),
+            default=self.issued_gift_cards.exists,
         )
 
     @property
     def accepted_gift_cards(self):
-        from .giftcards import GiftCard, GiftCardAcceptance
-
-        return GiftCard.objects.annotate(
-            accepted=Exists(GiftCardAcceptance.objects.filter(issuer=OuterRef('issuer'), collector=self))
-        ).filter(Q(issuer=self) | Q(accepted=True))
+        # Gift cards are only valid within the organizer that issued them. Money paid for a card
+        # is held by the issuer's payment account, so redeeming it elsewhere would shift liability.
+        return self.issued_gift_cards.all()
 
     @property
     def default_gift_card_expiry(self):
@@ -352,6 +352,9 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
     :type can_change_teams: bool
     :param can_change_organizer_settings: If ``True``, the members can change the settings of this organizer account.
     :type can_change_organizer_settings: bool
+    :param can_view_event_info: If ``True``, the members can read the public-facing setup of the associated
+                                events, e.g. for website integrations. It does not allow any changes.
+    :type can_view_event_info: bool
     :param can_change_event_settings: If ``True``, the members can change the settings of the associated events.
     :type can_change_event_settings: bool
     :param can_change_items: If ``True``, the members can change and add items and related objects
@@ -376,6 +379,15 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
     members = models.ManyToManyField(User, related_name='teams', verbose_name=_('Team members'))
     all_events = models.BooleanField(default=False, verbose_name=_('All events (including newly created ones)'))
     limit_events = models.ManyToManyField('Event', verbose_name=_('Limit to events'), blank=True)
+    is_core_team = models.BooleanField(
+        editable=False,
+        default=False,
+        verbose_name=_('Core Organizing Team'),
+        help_text=_(
+            'Members of the core team are the owners of the organizer account and can perform owner-only '
+            'actions such as anonymizing event data. This designation is permanent.'
+        ),
+    )
 
     can_create_events = models.BooleanField(
         default=False,
@@ -395,6 +407,11 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
     )
     can_manage_gift_cards = models.BooleanField(default=False, verbose_name=_('Can manage gift cards'))
 
+    can_view_event_info = models.BooleanField(
+        default=False,
+        verbose_name=_('Read-only access to event information'),
+        help_text=_('For website and other integrations that only display event information'),
+    )
     can_change_event_settings = models.BooleanField(default=False, verbose_name=_('Can change event settings'))
     can_change_config = models.BooleanField(
         default=False,
@@ -450,6 +467,10 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
         'can_manage_bank_transfers': ('can_view_orders',),
     }
 
+    # Boolean ``is_*`` fields that describe the team rather than grant a permission. They must stay out of
+    # ``permission_set()`` so that API tokens and devices of the team never inherit them.
+    NON_PERMISSION_FLAGS = frozenset({'is_core_team'})
+
     @classmethod
     def _permission_field_names(cls) -> tuple:
         cached = cls.__dict__.get('_permission_field_names_cache')
@@ -459,9 +480,33 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
                 for field in cls._meta.get_fields()
                 if isinstance(field, models.BooleanField)
                 and (field.name.startswith('can_') or field.name.startswith('is_'))
+                and field.name not in cls.NON_PERMISSION_FLAGS
             )
             cls._permission_field_names_cache = cached
         return cached
+
+    def save(self, *args, **kwargs):
+        if self.pk and not self._state.adding:
+            previous = Team.objects.values('is_core_team', 'organizer_id').get(pk=self.pk)
+            if previous['is_core_team'] != self.is_core_team or (
+                self.is_core_team and previous['organizer_id'] != self.organizer_id
+            ):
+                raise TeamPermissionError(_('The Core Organizing Team designation is permanent.'))
+        if self.is_core_team:
+            for field in self._permission_field_names():
+                setattr(self, field, True)
+            self.all_events = True
+            self.all_teamshifts_roles = True
+            self.teamshifts_role = 'coordinator'
+            self.limit_teamshifts_roles = []
+            self.force_hide_speaker_names = self.force_hide_speaker_emails = False
+            self.hide_exhibition_applicant_emails = self.hide_teamshifts_emails = False
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.is_core_team:
+            raise TeamPermissionError(_('The Core Organizing Team cannot be deleted.'))
+        return super().delete(*args, **kwargs)
 
     def _granted_permissions(self) -> set:
         return {name for name in self._permission_field_names() if getattr(self, name) is True}
@@ -519,6 +564,9 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
     class Meta:
         verbose_name = _('Team')
         verbose_name_plural = _('Teams')
+        constraints = [
+            models.UniqueConstraint(fields=['organizer'], condition=models.Q(is_core_team=True), name='unique_core_team_per_organizer'),
+        ]
         rules_permissions = TEAM_PERMISSIONS
 
     # From Talk
@@ -652,14 +700,32 @@ class Team(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, metacla
     class orga_urls(EventUrls):
         """URL patterns for organizer panel views of this team."""
 
+        base_path = settings.BASE_PATH
         base = '{self.organizer.orga_urls.teams}?team={self.pk}&section=permissions'
-        delete = '{self.organizer.orga_urls.base}team/{self.pk}/delete/'
+        delete = '{base_path}/common/organizer/{self.organizer.slug}/team/{self.pk}/delete'
+
+
+def default_team_invite_expiry():
+    return now() + TEAM_INVITE_VALIDITY
+
+
+class TeamInviteQuerySet(models.QuerySet):
+    def open(self):
+        """Invites that are still pending and have not expired yet."""
+        return self.filter(state=TeamInvite.State.PENDING, expires__gt=now())
+
+
+class TeamInviteManager(models.Manager.from_queryset(TeamInviteQuerySet)):
+    """Hides accepted invites; the invitee is a team member from then on."""
+
+    def get_queryset(self):
+        return super().get_queryset().exclude(state=TeamInvite.State.ACCEPTED)
 
 
 class TeamInvite(models.Model):
     """
-    A TeamInvite represents someone who has been invited to a team but hasn't accept the invitation
-    yet.
+    A TeamInvite represents someone who has been invited to a team. Team membership is only
+    granted once the invitee accepts the invitation.
 
     :param team: The team the person is invited to
     :type team: Team
@@ -667,11 +733,46 @@ class TeamInvite(models.Model):
     :type email: str
     :param token: The secret required to redeem the invite
     :type token: str
+    :param user: The account the invite is bound to, set when the invitee already has an account,
+        registers through the invitation link, or opens that link while logged in with the invited address
+    :type user: User
+    :param state: Whether the invite is pending, accepted, declined or expired
+    :type state: str
+    :param expires: After this point in time, the invite can no longer be accepted
+    :type expires: datetime
     """
+
+    class State(models.TextChoices):
+        PENDING = 'pending', _('Pending')
+        ACCEPTED = 'accepted', _('Accepted')
+        DECLINED = 'declined', _('Declined')
+        EXPIRED = 'expired', _('Expired')
 
     team = models.ForeignKey(Team, related_name='invites', on_delete=models.CASCADE)
     email = models.EmailField(null=True, blank=True)
     token = models.CharField(default=generate_invite_token, max_length=64, null=True, blank=True)
+    user = models.ForeignKey(
+        User,
+        related_name='team_invites',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
+    invited_by = models.ForeignKey(
+        User,
+        related_name='+',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+    state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
+    created = models.DateTimeField(default=now)
+    expires = models.DateTimeField(default=default_team_invite_expiry)
+    reminder_sent = models.DateTimeField(null=True, blank=True)
+    responded = models.DateTimeField(null=True, blank=True)
+
+    objects = TeamInviteManager()
+    all_objects = models.Manager.from_queryset(TeamInviteQuerySet)()
 
     def __str__(self) -> str:
         return _("Invite to team '{team}' for '{email}'").format(team=str(self.team), email=self.email)
@@ -682,37 +783,39 @@ class TeamInvite(models.Model):
 
     @cached_property
     def invitation_url(self):
-        return build_absolute_uri('orga:invitation.view', kwargs={'code': self.token})
+        return build_absolute_uri('eventyay_common:auth.invite', kwargs={'token': self.token})
+
+    @property
+    def is_expired(self) -> bool:
+        if self.state == self.State.EXPIRED:
+            return True
+        return self.state == self.State.PENDING and self.expires <= now()
+
+    @property
+    def is_open(self) -> bool:
+        return self.state == self.State.PENDING and self.expires > now()
+
+    @property
+    def display_state(self) -> str:
+        return self.State.EXPIRED if self.is_expired else self.state
+
+    @property
+    def display_state_label(self) -> str:
+        return self.State(self.display_state).label
+
+    @property
+    def display_state_css_class(self) -> str:
+        return {
+            self.State.ACCEPTED: 'label-success',
+            self.State.DECLINED: 'label-danger',
+            self.State.EXPIRED: 'label-warning',
+            self.State.PENDING: 'label-info',
+        }.get(self.display_state, 'label-default')
 
     def send(self):
-        from django.utils.translation import get_language
+        from eventyay.base.services.teams import send_team_invite
 
-        from eventyay.base.models.mail import QueuedMail
-
-        invitation_link = self.invitation_url
-        invitation_text = _(
-            """Hi!
-You have been invited to the {name} event organizer team - Please click here to accept:
-
-{invitation_link}
-
-See you there,
-The {organizer} team"""
-        ).format(
-            name=str(self.team.name),
-            invitation_link=invitation_link,
-            organizer=str(self.team.organizer.name),
-        )
-        invitation_subject = _('You have been invited to an organizer team')
-
-        mail = QueuedMail.objects.create(
-            to=self.email,
-            subject=str(invitation_subject),
-            text=str(invitation_text),
-            locale=get_language(),
-        )
-        mail.send()
-        return mail
+        return send_team_invite(self)
 
     send.alters_data = True
 

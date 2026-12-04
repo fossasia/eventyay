@@ -1,20 +1,21 @@
 import json
+import uuid
 
 import nh3
 from django.contrib import messages
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.template.loader import render_to_string
 from django.utils.functional import cached_property
 from django.utils.html import escape
-from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy, npgettext_lazy
 from django.views.generic import FormView, ListView, TemplateView, View
 from django_context_decorator import context
-from i18nfield.strings import LazyI18nString
 
-from eventyay.base.entitlements import check_entitlement
+from eventyay.base.entitlements import check_entitlement, record_usage
+from eventyay.base.models import Organizer
 from eventyay.base.models.mail import MailTemplate, QueuedMail, get_prefixed_subject
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
@@ -32,7 +33,8 @@ from eventyay.common.views.mixins import (
     PermissionRequired,
     Sortable,
 )
-from eventyay.helpers.timezone import format_scheduled_datetime
+from eventyay.helpers.placeholders import escape_stray_braces
+from eventyay.helpers.timezone import format_scheduled_datetime, format_timezone_name
 from eventyay.mail.signals import request_pre_send
 from eventyay.orga.forms.mails import (
     DraftRemindersForm,
@@ -86,7 +88,7 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
     @context
     @cached_property
     def show_tracks(self):
-        return self.request.event.get_feature_flag('use_tracks')
+        return self.request.event.tracks.exists()
 
     @context
     @cached_property
@@ -127,7 +129,7 @@ class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, L
     @context
     @cached_property
     def show_tracks(self):
-        return self.request.event.get_feature_flag('use_tracks')
+        return self.request.event.tracks.exists()
 
 
 class DraftList(OutboxList):
@@ -236,7 +238,10 @@ class DraftToOutbox(PermissionRequired, ActionConfirmMixin, TemplateView):
     def question(self):
         return str(_('Move this draft to the outbox so it can be sent?'))
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
+        """Move the draft and record usage under the shared organizer allowance lock."""
+        Organizer.objects.select_for_update().get(pk=request.event.organizer_id)
         mail = self.object
         decision = check_entitlement(
             self.request.event.organizer,
@@ -447,7 +452,7 @@ class ComposeMailPreview(EventPermissionRequired, View):
                 request.event,
                 ['event', 'submission', 'user', 'slot'],
             )
-            expanded = safe_html.format_map(context_dict)
+            expanded = escape_stray_braces(safe_html).format_map(context_dict)
             preview_html = expand_email_variable_chips(expanded, dict(context_dict))
             return JsonResponse({'html': preview_html})
 
@@ -514,7 +519,10 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
         return self.form_invalid(form)
 
     def form_invalid(self, form):
-        if self.request.POST.get('action') == 'preview' and self.request.headers.get('x-requested-with') == 'XMLHttpRequest':
+        if (
+            self.request.POST.get('action') == 'preview'
+            and self.request.headers.get('x-requested-with') == 'XMLHttpRequest'
+        ):
             errors = form.errors.get_json_data() if hasattr(form.errors, 'get_json_data') else dict(form.errors)
             return JsonResponse({'success': False, 'error': True, 'errors': errors}, status=400)
         return super().form_invalid(form)
@@ -538,7 +546,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             subject = nh3.clean(subject_data.localize(locale), tags=set()) if subject_data else ''
             if not subject.strip():
                 subject = str(_('Example Subject for {event_name}'))
-            subject = get_prefixed_subject(event, subject.format_map(context_dict))
+            subject = get_prefixed_subject(event, escape_stray_braces(subject).format_map(context_dict))
 
             text_data = form.cleaned_data.get('text')
             text = text_data.localize(locale) if text_data else ''
@@ -546,16 +554,19 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                 if 'proposal_title' in context_dict:
                     text = str(
                         _(
-                            'Hello {name},\n\nThis is an example test email for your proposal "{proposal_title}" at {event_name}.\n\nBest regards,\nThe {event_name} team'
+                            'Hello {name},\n\n'
+                            'This is an example test email for your proposal "{proposal_title}" '
+                            'at {event_name}.\n\nBest regards,\nThe {event_name} team'
                         )
                     )
                 else:
                     text = str(
                         _(
-                            'Hello {name},\n\nThis is an example test email for {event_name}.\n\nBest regards,\nThe {event_name} team'
+                            'Hello {name},\n\nThis is an example test email for {event_name}.\n\n'
+                            'Best regards,\nThe {event_name} team'
                         )
                     )
-            text = text.format_map(context_dict)
+            text = escape_stray_braces(text).format_map(context_dict)
 
         mail_send_task.apply_async(
             kwargs={
@@ -574,6 +585,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
         return self.render_to_response(self.get_context_data(form=form))
 
     def form_valid(self, form):
+        """Persist composed mail and usage together before immediate delivery."""
         action = self.request.POST.get('action')
         if action == 'test':
             return self.send_test_email(form)
@@ -603,7 +615,9 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             self.preview_warning = None
             if not result:
                 if self.request.headers.get('x-requested-with') == 'XMLHttpRequest':
-                    self.preview_warning = _('Preview generated with sample recipient data because no recipient is currently selected.')
+                    self.preview_warning = _(
+                        'Preview generated with sample recipient data because no recipient is currently selected.'
+                    )
                 else:
                     messages.warning(
                         self.request,
@@ -624,7 +638,9 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                     subject = nh3.clean(subject_data.localize(locale), tags=set()) if subject_data else ''
                     if not subject.strip():
                         subject = str(_('Example Subject for {event_name}'))
-                    preview_subject = get_prefixed_subject(self.request.event, subject.format_map(context_dict))
+                    preview_subject = get_prefixed_subject(
+                        self.request.event, escape_stray_braces(subject).format_map(context_dict)
+                    )
                     message = text_data.localize(locale) if text_data else ''
                     if not str(message).strip():
                         if 'proposal_title' in context_dict:
@@ -644,7 +660,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                                     'Best regards,\nThe {event_name} team'
                                 )
                             )
-                    preview_text = compile_email_body(message.format_map(context_dict))
+                    preview_text = compile_email_body(escape_stray_braces(message).format_map(context_dict))
                     self.output[locale] = {
                         'subject': _('Subject: {subject}').format(subject=preview_subject),
                         'html': preview_text,
@@ -664,23 +680,24 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             form.add_error(None, message)
             return self.render_to_response(self.get_context_data(form=form))
 
-        if not is_draft:
-            recipients_count = len(form.get_recipients())
-            decision = check_entitlement(
-                self.request.event.organizer,
-                'email.bulk.monthly',
-                event=self.request.event,
-                quantity=recipients_count
-            )
-            if not decision.allowed:
-                error_msg = decision.message or _(
-                    'You have reached the limit for sending bulk emails on your plan.'
-                )
-                form.add_error(None, error_msg)
-                return self.render_to_response(self.get_context_data(form=form))
-
         with transaction.atomic():
-            result = form.save()
+            if not is_draft:
+                Organizer.objects.select_for_update().get(pk=self.request.event.organizer_id)
+                recipients_count = len(form.get_recipients())
+                decision = check_entitlement(
+                    self.request.event.organizer,
+                    'email.bulk.monthly',
+                    event=self.request.event,
+                    quantity=recipients_count
+                )
+                if not decision.allowed:
+                    error_msg = decision.message or _(
+                        'You have reached the limit for sending bulk emails on your plan.'
+                    )
+                    form.add_error(None, error_msg)
+                    return self.render_to_response(self.get_context_data(form=form))
+
+            result = form.save(send=False)
             if is_draft and result:
                 # Until this runs, the rows look like ordinary outbox entries.
                 QueuedMail.objects.filter(pk__in=[mail.pk for mail in result]).update(is_draft=True)
@@ -697,6 +714,11 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                     event=self.request.event,
                 )
         scheduled_at = form.cleaned_data.get('scheduled_at')
+        if not is_draft and not scheduled_at and (
+            form.always_send_immediately or form.cleaned_data.get('skip_queue')
+        ):
+            for mail in result:
+                mail.send(requestor=self.request.user)
         if len(result) and result[0].sent:
             self.success_url = self.request.event.orga_urls.sent_mails
             messages.success(
@@ -722,7 +744,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                 _('{count} emails have been scheduled for {datetime} ({timezone}).').format(
                     count=len(result),
                     datetime=format_scheduled_datetime(self.request.event, scheduled_at),
-                    timezone=self.request.event.timezone,
+                    timezone=format_timezone_name(self.request.event.timezone),
                 ),
             )
         elif is_draft:
@@ -839,7 +861,56 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
         return self.request.event.orga_urls.base
 
     def form_valid(self, form):
-        result = form.save()
+        """Reserve allowance before sending, then release any unsent reminders."""
+        event = self.request.event
+        recipients = form.get_recipients()
+        recipients_count = len(recipients)
+        source_id = uuid.uuid4().hex
+        with transaction.atomic():
+            Organizer.objects.select_for_update().get(pk=event.organizer_id)
+            if recipients_count:
+                decision = check_entitlement(
+                    event.organizer,
+                    'email.bulk.monthly',
+                    event=event,
+                    quantity=recipients_count,
+                )
+                if not decision.allowed:
+                    error_msg = decision.message or _(
+                        'You have reached the limit for sending bulk emails on your plan.'
+                    )
+                    form.add_error(None, error_msg)
+                    return self.form_invalid(form)
+
+                # Commit the reservation before dispatch: a usage failure must not send mail.
+                record_usage(
+                    event.organizer,
+                    'email.bulk.monthly',
+                    quantity=recipients_count,
+                    unit='emails',
+                    source_type='bulk_email',
+                    source_id=source_id,
+                    idempotency_key=f'bulk_mail_draft_reminders_{source_id}',
+                    event=event,
+                )
+
+        try:
+            result = form.save(recipients=recipients)
+        finally:
+            unsent_count = recipients_count - form.sent_count
+            if unsent_count:
+                with transaction.atomic():
+                    Organizer.objects.select_for_update().get(pk=event.organizer_id)
+                    record_usage(
+                        event.organizer,
+                        'email.bulk.monthly',
+                        quantity=-unsent_count,
+                        unit='emails',
+                        source_type='bulk_email',
+                        source_id=source_id,
+                        idempotency_key=f'bulk_mail_draft_reminders_{source_id}_release',
+                        event=event,
+                    )
         messages.success(
             self.request,
             _('{count} emails have been sent.').format(count=result),

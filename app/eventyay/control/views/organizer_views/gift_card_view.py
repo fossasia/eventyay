@@ -5,12 +5,13 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import OuterRef, Subquery, Sum
+from django.db.models import OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.forms import DecimalField
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
@@ -38,7 +39,7 @@ class GiftCardListView(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixi
     template_name = 'pretixcontrol/organizers/giftcards.html'
     permission = 'can_manage_gift_cards'
     context_object_name = 'giftcards'
-    paginate_by = 50
+    paginate_by = 10
 
     def get_queryset(self):
         s = (
@@ -55,45 +56,64 @@ class GiftCardListView(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixi
             qs = self.filter_form.filter_qs(qs)
         return qs
 
-    def post(self, request, *args, **kwargs):
-        if 'add' in request.POST:
-            o = (
-                self.request.user.get_organizers_with_permission('can_manage_gift_cards', self.request)
-                .exclude(pk=self.request.organizer.pk)
-                .filter(slug=request.POST.get('add'))
-                .first()
-            )
-            if o:
-                self.request.organizer.gift_card_issuer_acceptance.get_or_create(issuer=o)
-                self.request.organizer.log_action(
-                    'eventyay.giftcards.acceptance.added',
-                    data={'issuer': o.slug},
-                    user=request.user,
-                )
-                messages.success(self.request, _('The selected gift card issuer has been added.'))
-        if 'del' in request.POST:
-            o = Organizer.objects.filter(slug=request.POST.get('del')).first()
-            if o:
-                self.request.organizer.gift_card_issuer_acceptance.filter(issuer=o).delete()
-                self.request.organizer.log_action(
-                    'eventyay.giftcards.acceptance.removed',
-                    data={'issuer': o.slug},
-                    user=request.user,
-                )
-                messages.success(self.request, _('The selected gift card issuer has been removed.'))
-        return redirect(
-            reverse(
-                'control:organizer.giftcards',
-                kwargs={'organizer': self.request.organizer.slug},
-            )
-        )
-
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['filter_form'] = self.filter_form
-        ctx['other_organizers'] = self.request.user.get_organizers_with_permission(
-            'can_manage_gift_cards', self.request
-        ).exclude(pk=self.request.organizer.pk)
+
+        base_cards = self.request.organizer.issued_gift_cards
+        now_dt = now()
+        ctx['total_cards_count'] = base_cards.count()
+        ctx['expired_cards_count'] = base_cards.filter(expires__lt=now_dt).count()
+
+        s = (
+            GiftCardTransaction.objects.filter(card=OuterRef('pk'))
+            .order_by()
+            .values('card')
+            .annotate(s=Sum('value'))
+            .values('s')
+        )
+        cards = base_cards.annotate(
+            cached_value=Coalesce(Subquery(s), Decimal('0.00'))
+        )
+        ctx['active_cards_count'] = cards.filter(
+            Q(expires__isnull=True) | Q(expires__gte=now_dt),
+            cached_value__gt=Decimal('0.00'),
+        ).count()
+
+        vals = (
+            GiftCardTransaction.objects.filter(card__issuer=self.request.organizer)
+            .values('card__currency')
+            .annotate(total=Sum('value'))
+            .order_by('card__currency')
+        )
+        total_values = [
+            {'currency': row['card__currency'], 'value': row['total'] or Decimal('0.00')}
+            for row in vals
+        ]
+        card_currencies = getattr(self.filter_form, 'currencies', None)
+        if card_currencies is None:
+            card_currencies = list(
+                base_cards.order_by('currency')
+                .values_list('currency', flat=True)
+                .distinct()
+            )
+        default_currency = (
+            card_currencies[0]
+            if card_currencies
+            else getattr(self.request.organizer, 'default_currency', None) or settings.DEFAULT_CURRENCY
+        )
+
+        ctx['total_values'] = total_values
+        ctx['total_current_value'] = total_values[0]['value'] if len(total_values) == 1 else None
+        ctx['currency'] = total_values[0]['currency'] if total_values else default_currency
+        ctx['default_currency'] = default_currency
+        if len(card_currencies) > 1:
+            ctx['filter_currencies'] = card_currencies
+
+        if ctx.get('page_obj') and ctx.get('paginator'):
+            page_num = ctx['page_obj'].number
+            ctx['page_range'] = ctx['paginator'].get_elided_page_range(number=page_num)
+
         return ctx
 
     @cached_property

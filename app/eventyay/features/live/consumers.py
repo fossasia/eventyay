@@ -9,7 +9,7 @@ from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 from django.db import OperationalError
-from sentry_sdk import capture_exception, configure_scope
+from sentry_sdk import capture_exception, set_extra
 from websockets import ConnectionClosed
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
@@ -44,6 +44,10 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = None
+        self.platform_user = None
+        self.platform_user_id = None
+        self.session_key = None
+        self.platform_auth_checked = False
         self.socket_id = str(uuid.uuid4())
         self.event = None
         self.room_cache = {}
@@ -108,8 +112,7 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
             return
 
         if settings.SENTRY_DSN:
-            with configure_scope() as scope:
-                scope.set_extra("event", self.event.id)
+            set_extra("event", self.event.id)
 
         async with statsd() as s:
             s.increment(f"connection.established,event={self.event.pk}")
@@ -189,6 +192,20 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
                 await component.dispatch_command(content)
             except ConsumerException as e:
                 await self.send_error(e.code, e.message)
+            except Exception as e:
+                if isinstance(e, StopConsumer):
+                    raise e
+                if settings.SENTRY_DSN:
+                    capture_exception(e)
+                logger.exception("Error handling live command %s", content[0])
+                log_event(
+                    'video',
+                    'live.command',
+                    OUTCOME_FAILURE,
+                    error_code='command_failed',
+                    event_id=getattr(self.event, 'pk', None),
+                )
+                await self.send_error("command.error", "Failed to process request")
         else:
             await self.send_error("protocol.unknown_command")
 
@@ -251,6 +268,8 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
                 error_code='server_fatal',
                 event_id=getattr(self.event, 'pk', None),
             )
+            # Async events are not the client command stored in self.content.
+            # Clear it so server.fatal is not correlated with that request.
             self.content = []
             await self.send_error(code="server.fatal", message="Fatal Server Error")
             await asyncio.sleep(0.5)

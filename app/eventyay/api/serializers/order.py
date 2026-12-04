@@ -6,7 +6,7 @@ import pycountry
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files import File
-from django.db.models import F, Q
+from django.db.models import F, Q, prefetch_related_objects
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy
 from django_countries.fields import Country
@@ -197,7 +197,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
         except CachedFile.DoesNotExist:
             raise ValidationError(f'The submitted file ID "{submitted_file_id}" was not found.')
 
-        allowed_types = ('image/png', 'image/jpeg', 'image/gif', 'application/pdf')
+        allowed_types = ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf')
         if cf.type not in allowed_types:
             raise ValidationError(
                 f'The submitted file "{submitted_file_id}" has a file type that is not allowed in this field.'
@@ -932,7 +932,9 @@ class PriceCalcSerializer(serializers.Serializer):
 
 
 class AnswerCreateSerializer(AnswerSerializer):
-    pass
+    """Serializer for creating answers, allowing optional answer string for choice-based questions."""
+
+    answer = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
 
 
 class OrderFeeCreateSerializer(I18nAwareModelSerializer):
@@ -1250,7 +1252,7 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
             ia = None
 
         lockfn = self.context['event'].lock
-        if simulate:
+        if simulate or self.context.get('event_locked'):
             lockfn = NoLockManager
         with lockfn() as now_dt:
             free_seats = set()
@@ -1454,6 +1456,12 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                     order.invoice_address = ia
                     ia.last_modified = now()
 
+            # Load add-on rules of parent products once, so pricing add-ons does not query per position
+            parent_positionids = {pos_data['addon_to'] for pos_data in positions_data if pos_data.get('addon_to')}
+            prefetch_related_objects(
+                [pos_data['product'] for pos_data in positions_data if pos_data['positionid'] in parent_positionids],
+                'addons',
+            )
             pos_map = {}
             for pos_data in positions_data:
                 answers_data = pos_data.pop('answers', [])
@@ -1766,6 +1774,15 @@ class OrderRefundCreateSerializer(I18nAwareModelSerializer):
         else:
             p = None
 
+        provider = validated_data['provider']
+        is_recorded_refund = (
+            validated_data.get('state') == OrderRefund.REFUND_STATE_DONE
+            or validated_data.get('source') == OrderRefund.REFUND_SOURCE_EXTERNAL
+        )
+        if not is_recorded_refund and not self.context['order'].event.allows_refund(
+            provider, original=bool(p and p.provider == provider)
+        ):
+            raise ValidationError({'provider': 'Refund method unavailable.'})
         order = OrderRefund(order=self.context['order'], payment=p, **validated_data)
         order.save()
         return order

@@ -99,9 +99,7 @@ dependencies = [
     "elementpath>=5.1.4",
     "emoji>=2.15.0",
     "et-xmlfile>=2.0.0",
-    "eventyay-paypal",
     "eventyay-stripe",
-    "eventyay-bitpay",
     "eventyay-socialmedia",
     "exhibition",
     "eventyay-teamshifts",
@@ -135,7 +133,6 @@ dependencies = [
     "maxminddb>=3.0.0",
     "more-itertools>=11.1.0",
     "msgspec>=0.21.1",
-    "mt-940>=5.0.0",
     "nh3>=0.3.6",
     "oauthlib>=3.2.2",
     "openpyxl>=3.1.5",
@@ -190,8 +187,7 @@ dependencies = [
     "google-api-python-client>=2.160.0",
     "google-auth-httplib2>=0.2.0",
     "google-auth-oauthlib>=1.2.0",
-    "sentry-sdk>=2.68.0",
-    "sepaxml>=2.7.0",
+    "sentry-sdk>=3.0.1",
     "service-identity>=26.1.0",
     "sortedcontainers>=2.4.0",
     "soupsieve>=2.9.2",
@@ -264,6 +260,7 @@ test = [
     "pytest-env>=1.7.0",
     "pytest-mock>=3.15.1",
     "pytest-rerunfailures>=16.5",
+    "pytest-split>=0.10",
     "pytest-sugar>=1.1.1",
     "pytest-xdist>=3.6.1",
 ]
@@ -311,12 +308,11 @@ EVY_RUNNING_ENVIRONMENT = "testing"
 environments = [
     "python_version == '3.12' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_version == '3.12' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
+    "python_version == '3.12' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 
 [tool.uv.sources]
-eventyay-paypal = { git = "https://github.com/fossasia/eventyay-paypal.git", branch = "main" }
 eventyay-stripe = { git = "https://github.com/fossasia/eventyay-stripe.git", branch = "main" }
-eventyay-bitpay = { git = "https://github.com/fossasia/eventyay-bitpay.git", branch = "main" }
 eventyay-socialmedia = { git = "https://github.com/fossasia/eventyay-socialmedia.git", branch = "main" }
 exhibition = { git = "https://github.com/fossasia/eventyay-exhibition.git", branch = "main" }
 eventyay-teamshifts = { git = "https://github.com/fossasia/eventyay-teamshifts.git", branch = "main" }

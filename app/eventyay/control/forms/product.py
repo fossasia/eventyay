@@ -18,6 +18,7 @@ from django.utils.translation import (
 from django.utils.translation import (
     pgettext_lazy,
 )
+from django_scopes import scope
 from django_scopes.forms import (
     SafeModelChoiceField,
     SafeModelMultipleChoiceField,
@@ -46,6 +47,9 @@ from eventyay.helpers.models import modelcopy
 from eventyay.helpers.money import change_decimal_field
 
 
+FREE_PRICE_FIELDS = ('free_price', 'free_price_min', 'free_price_max')
+
+
 def effective_free_price_min(default_price, free_price_min):
     """Match checkout pricing: minimum is the higher of default and configured minimum."""
     if default_price is None and free_price_min is None:
@@ -65,11 +69,27 @@ def clean_free_price_bounds(cleaned_data, form=None):
         cleaned_data['free_price_max'] = None
         return
 
+    errors = {}
+    free_price_min = cleaned_data.get('free_price_min')
+    if free_price_min is not None and free_price_min < 0:
+        msg = _('The minimum price must not be negative.')
+        if form is not None:
+            form.add_error('free_price_min', msg)
+        else:
+            errors['free_price_min'] = [msg]
+
+    free_price_max = cleaned_data.get('free_price_max')
+    if free_price_max is not None and free_price_max < 0:
+        msg = _('The maximum price must not be negative.')
+        if form is not None:
+            form.add_error('free_price_max', msg)
+        else:
+            errors['free_price_max'] = [msg]
+
     effective_min = effective_free_price_min(
         cleaned_data.get('default_price'),
         cleaned_data.get('free_price_min'),
     )
-    free_price_max = cleaned_data.get('free_price_max')
     if effective_min is not None and free_price_max is not None and effective_min > free_price_max:
         msg = _(
             'Maximum price must be greater than or equal to the effective minimum '
@@ -78,7 +98,29 @@ def clean_free_price_bounds(cleaned_data, form=None):
         if form is not None:
             form.add_error('free_price_max', msg)
         else:
-            raise forms.ValidationError({'free_price_max': [msg]})
+            errors.setdefault('free_price_max', []).append(msg)
+
+    if errors:
+        raise forms.ValidationError(errors)
+
+
+def copy_sanitized_free_price_bounds(target, source):
+    """Copy free-price configuration from source to target, clearing negative bounds."""
+    target.free_price = source.free_price
+    if source.free_price:
+        target.free_price_min = (
+            source.free_price_min
+            if source.free_price_min is not None and source.free_price_min >= 0
+            else None
+        )
+        target.free_price_max = (
+            source.free_price_max
+            if source.free_price_max is not None and source.free_price_max >= 0
+            else None
+        )
+    else:
+        target.free_price_min = None
+        target.free_price_max = None
 
 
 def clean_default_price(value):
@@ -353,6 +395,8 @@ class ProductCreateForm(I18nModelForm):
         kwargs.setdefault('initial', {})
         kwargs['initial'].setdefault('admission', True)
         super().__init__(*args, **kwargs)
+        if not getattr(self.instance, 'event_id', None) and not getattr(self.instance, 'event', None):
+            self.instance.event = self.event
 
         self.fields['category'].queryset = self.instance.event.categories.all()
         self.fields['category'].widget = Select2(
@@ -382,6 +426,46 @@ class ProductCreateForm(I18nModelForm):
             empty_label=_('Do not copy'),
             required=False,
         )
+
+        copy_from = None
+        if self.is_bound:
+            prefix_key = self.add_prefix('copy_from')
+            if prefix_key in self.data:
+                copy_from = self.data.get(prefix_key)
+            elif 'copy_from' in self.data:
+                copy_from = self.data.get('copy_from')
+            elif self.initial:
+                copy_from = self.initial.get('copy_from')
+        elif self.initial:
+            copy_from = self.initial.get('copy_from')
+
+        if copy_from:
+            source = None
+            if isinstance(copy_from, Product):
+                source = copy_from
+            else:
+                try:
+                    with scope(organizer=self.event.organizer):
+                        source = self.event.products.filter(pk=copy_from).first()
+                except (ValueError, TypeError, OverflowError):
+                    source = None
+
+            if source:
+                self.initial['free_price'] = source.free_price
+                if source.free_price:
+                    self.initial['free_price_min'] = (
+                        source.free_price_min
+                        if source.free_price_min is not None and source.free_price_min >= 0
+                        else None
+                    )
+                    self.initial['free_price_max'] = (
+                        source.free_price_max
+                        if source.free_price_max is not None and source.free_price_max >= 0
+                        else None
+                    )
+                else:
+                    self.initial['free_price_min'] = None
+                    self.initial['free_price_max'] = None
         if self.event.tax_rules.exists():
             self.fields['tax_rule'].required = True
 
@@ -424,7 +508,10 @@ class ProductCreateForm(I18nModelForm):
                 required=False,
             )
 
-    def save(self, *args, **kwargs):
+    def _has_free_price_changes(self):
+        return any(f in self.changed_data for f in FREE_PRICE_FIELDS)
+
+    def save(self, commit=True, *args, **kwargs):
         if self.cleaned_data.get('copy_from'):
             fields = (
                 'description',
@@ -438,15 +525,13 @@ class ProductCreateForm(I18nModelForm):
                 'max_per_order',
                 'generate_tickets',
                 'checkin_attention',
-                'free_price',
-                'free_price_min',
-                'free_price_max',
                 'original_price',
                 'sales_channels',
                 'issue_giftcard',
                 'require_approval',
                 'allow_waitinglist',
                 'allow_user_variation_change',
+                'start_next_variation_on_sellout',
                 'show_quota_left',
                 'hidden_if_available',
                 'require_bundling',
@@ -454,6 +539,8 @@ class ProductCreateForm(I18nModelForm):
             )
             for f in fields:
                 setattr(self.instance, f, getattr(self.cleaned_data['copy_from'], f))
+            if not self._has_free_price_changes():
+                copy_sanitized_free_price_bounds(self.instance, self.cleaned_data['copy_from'])
         else:
             # Add to all sales channels by default
             self.instance.sales_channels = list(get_all_sales_channels().keys())
@@ -481,7 +568,7 @@ class ProductCreateForm(I18nModelForm):
             self.instance.tax_rule = tax_rule
 
         self.instance.position = (self.event.products.aggregate(p=Max('position'))['p'] or 0) + 1
-        instance = super().save(*args, **kwargs)
+        instance = super().save(commit=commit, *args, **kwargs)
 
         if not self.event.has_subevents and not self.cleaned_data.get('has_variations'):
             if (
@@ -522,6 +609,13 @@ class ProductCreateForm(I18nModelForm):
                         default_price=variation.default_price,
                         description=variation.description,
                         original_price=variation.original_price,
+                        available_from=variation.available_from,
+                        available_until=variation.available_until,
+                        admission_validity_mode=variation.admission_validity_mode,
+                        admission_valid_from=variation.admission_valid_from,
+                        admission_valid_until=variation.admission_valid_until,
+                        admission_valid_from_offset_minutes=variation.admission_valid_from_offset_minutes,
+                        admission_valid_until_offset_minutes=variation.admission_valid_until_offset_minutes,
                     )
             else:
                 ProductVariation.objects.create(product=instance, value=__('Standard'))
@@ -576,7 +670,40 @@ class ProductCreateForm(I18nModelForm):
             elif tax_rule_rate is not None and not tax_rule_name:
                 self.add_error('tax_rule_name', _('Please enter a tax name.'))
 
-        clean_free_price_bounds(cleaned_data)
+        clean_free_price_bounds(cleaned_data, form=self)
+
+        if cleaned_data.get('copy_from') and not self._has_free_price_changes():
+            source = cleaned_data['copy_from']
+            if source.free_price:
+                source_min = (
+                    source.free_price_min
+                    if source.free_price_min is not None and source.free_price_min >= 0
+                    else None
+                )
+                source_max = (
+                    source.free_price_max
+                    if source.free_price_max is not None and source.free_price_max >= 0
+                    else None
+                )
+                cleaned_data['free_price'] = True
+                cleaned_data['free_price_min'] = source_min
+                cleaned_data['free_price_max'] = source_max
+
+                default_price = cleaned_data.get('default_price')
+                if default_price is not None and source_max is not None and default_price > source_max:
+                    self.add_error(
+                        'copy_from',
+                        _('The selected product’s maximum price is lower than the entered default price.'),
+                    )
+                if source_min is not None and source_max is not None and source_min > source_max:
+                    self.add_error(
+                        'copy_from',
+                        _('The selected product’s maximum price is lower than its configured minimum price.'),
+                    )
+            else:
+                cleaned_data['free_price'] = False
+                cleaned_data['free_price_min'] = None
+                cleaned_data['free_price_max'] = None
 
         return cleaned_data
 
@@ -698,6 +825,7 @@ class ProductUpdateForm(I18nModelForm):
         self.fields['category'].widget.choices = self.fields['category'].choices
         if not self.instance.has_variations:
             self.fields.pop('allow_user_variation_change', None)
+            self.fields.pop('start_next_variation_on_sellout', None)
 
     def clean_default_price(self):
         return clean_default_price(self.cleaned_data.get('default_price'))
@@ -800,6 +928,7 @@ class ProductUpdateForm(I18nModelForm):
             'hidden_if_available',
             'issue_giftcard',
             'allow_user_variation_change',
+            'start_next_variation_on_sellout',
         ]
         field_classes = {
             'available_from': SplitDateTimeField,
@@ -847,9 +976,33 @@ class ProductVariationsFormSet(I18nFormSet):
             return False
         return form.cleaned_data.get(DELETION_FIELD_NAME, False)
 
+    def _product_for_summary(self):
+        """Resolve the parent product for inherit-summary labels.
+
+        This formset is built via ``inlineformset_factory`` but inherits from
+        ``I18nFormSet`` (not an inline formset), and the view passes a filtered
+        queryset instead of ``instance=``, so ``self.instance`` is unavailable.
+
+        Do not read ``self.forms`` here: ``_construct_form`` calls this while
+        Django is still building that list, which would recurse forever.
+        """
+        qs = getattr(self, 'queryset', None)
+        if qs is not None:
+            variation = qs.select_related('product').first()
+            if variation is not None:
+                return variation.product
+        return None
+
+    def _attach_product(self, form):
+        if not getattr(form.instance, 'product_id', None):
+            product = self._product_for_summary()
+            if product is not None:
+                form.instance.product = product
+        return form
+
     def _construct_form(self, i, **kwargs):
         kwargs['event'] = self.event
-        return super()._construct_form(i, **kwargs)
+        return self._attach_product(super()._construct_form(i, **kwargs))
 
     @property
     def empty_form(self):
@@ -863,7 +1016,7 @@ class ProductVariationsFormSet(I18nFormSet):
             event=self.event,
         )
         self.add_fields(form, None)
-        return form
+        return self._attach_product(form)
 
 
 class ProductVariationForm(I18nModelForm):
@@ -873,16 +1026,51 @@ class ProductVariationForm(I18nModelForm):
         for f in ADMISSION_VALIDITY_FIELD_NAMES:
             if f in self.fields and f != 'admission_validity_mode':
                 self.fields[f].required = False
-        
+
         self.fields['default_price'].error_messages['invalid'] = _('Please enter a valid price.')
         if 'original_price' in self.fields:
             self.fields['original_price'].error_messages['invalid'] = _('Please enter a valid price.')
+
+        tzname = self.event.settings.timezone
+        self.fields['available_from'].required = False
+        self.fields['available_until'].required = False
+        self.fields['available_until'].help_text = _(
+            'After this time the variation can no longer be bought. Event time zone (%(tz)s).'
+        ) % {'tz': tzname}
+
+    def _inherit_checkin_summary(self):
+        inherit_label = dict(ProductVariation.ADMISSION_VALIDITY_MODE_CHOICES).get(
+            ProductVariation.ADMISSION_VALIDITY_MODE_INHERIT
+        )
+        product = getattr(self.instance, 'product', None)
+        if product is None or not getattr(product, 'pk', None):
+            product = getattr(self, 'product', None)
+        if product is not None and getattr(product, 'pk', None):
+            product_mode = product.admission_validity_mode or Product.ADMISSION_VALIDITY_MODE_NONE
+            product_label = dict(Product.ADMISSION_VALIDITY_MODE_CHOICES).get(product_mode, product_mode)
+            return f'{inherit_label} · {product_label}'
+        return str(inherit_label)
+
+    @property
+    def checkin_validity_summary(self):
+        if self.instance and self.instance.pk:
+            return self.instance.get_checkin_validity_summary()
+        return self._inherit_checkin_summary()
+
+    @property
+    def checkin_inherit_summary(self):
+        return self._inherit_checkin_summary()
+
+    @property
+    def checkin_fields_have_errors(self):
+        return any(name in self.errors for name in ADMISSION_VALIDITY_FIELD_NAMES)
 
     def clean_default_price(self):
         return clean_default_price(self.cleaned_data.get('default_price'))
 
     def clean(self):
         cleaned_data = super().clean()
+        Product.clean_available(cleaned_data.get('available_from'), cleaned_data.get('available_until'))
         Product.clean_admission_validity_data(cleaned_data, event=self.event)
         return cleaned_data
 
@@ -894,14 +1082,20 @@ class ProductVariationForm(I18nModelForm):
             'active',
             'default_price',
             'original_price',
+            'available_from',
+            'available_until',
             'description',
             *ADMISSION_VALIDITY_FIELD_NAMES,
         ]
         field_classes = {
+            'available_from': SplitDateTimeField,
+            'available_until': SplitDateTimeField,
             'admission_valid_from': SplitDateTimeField,
             'admission_valid_until': SplitDateTimeField,
         }
         widgets = {
+            'available_from': SplitDateTimePickerWidget(),
+            'available_until': SplitDateTimePickerWidget(),
             'admission_valid_from': SplitDateTimePickerWidget(),
             'admission_valid_until': SplitDateTimePickerWidget(),
         }

@@ -1,0 +1,321 @@
+/* Speaker Vouchers settings page */
+
+.speaker-vouchers-page {
+  width: 100%;
+}
+
+.speaker-vouchers-hero {
+  margin-bottom: 1.25rem;
+}
+
+.speaker-vouchers-hero h2 {
+  margin-top: 0;
+  margin-bottom: 0.35rem;
+}
+
+.speaker-vouchers-hero p {
+  margin-bottom: 0;
+  max-width: 42rem;
+  color: var(--color-text-muted, #6c757d);
+}
+
+.speaker-vouchers-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 1.25rem;
+  align-items: start;
+  width: 100%;
+}
+
+.speaker-vouchers-main,
+.speaker-vouchers-aside {
+  min-width: 0;
+}
+
+.speaker-vouchers-aside .card-body {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+/* Stable two-column field grid: labels share one edge with controls. */
+.speaker-vouchers-page .form-group.row.speaker-voucher-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.speaker-vouchers-page .speaker-voucher-row > .col-md-3,
+.speaker-vouchers-page .speaker-voucher-row > .col-md-9 {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.speaker-vouchers-page .speaker-voucher-row > .col-md-3 {
+  flex: 0 0 11.5rem;
+  max-width: 11.5rem;
+  width: 11.5rem;
+  margin-left: 0;
+  margin-right: 1rem;
+}
+
+.speaker-vouchers-page .speaker-voucher-row > .col-md-9 {
+  flex: 1 1 0;
+  max-width: none;
+  width: auto;
+  min-width: 0;
+}
+
+.speaker-vouchers-page .speaker-voucher-label {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0.5rem 0 0;
+  line-height: 1.35;
+  text-align: left;
+  font-weight: 600;
+}
+
+.speaker-vouchers-page .speaker-voucher-control {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+}
+
+.speaker-vouchers-page .speaker-voucher-help {
+  margin-top: 0.35rem;
+  margin-bottom: 0;
+  line-height: 1.4;
+}
+
+.speaker-voucher-batch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.speaker-voucher-batch-row select,
+.speaker-voucher-batch-row .form-control {
+  width: 14rem;
+  max-width: 100%;
+  flex: 0 1 14rem;
+}
+
+.speaker-voucher-batch-create {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.speaker-voucher-toggle {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.speaker-voucher-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.speaker-voucher-toggle-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--color-grey-light, #ced4da);
+  border-radius: 999px;
+  transition: background-color 0.2s ease;
+}
+
+.speaker-voucher-toggle-slider::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s ease;
+}
+
+.speaker-voucher-toggle input:checked + .speaker-voucher-toggle-slider {
+  background: var(--color-primary);
+}
+
+.speaker-voucher-toggle input:checked + .speaker-voucher-toggle-slider::before {
+  transform: translateX(16px);
+}
+
+.speaker-voucher-toggle input:focus-visible + .speaker-voucher-toggle-slider {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.speaker-voucher-email-subject,
+.speaker-voucher-remaining-value {
+  margin: 0;
+  padding-top: 0.5rem;
+  line-height: 1.35;
+}
+
+.speaker-voucher-email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.speaker-vouchers-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.speaker-vouchers-steps li + li {
+  margin-top: 0.75rem;
+}
+
+.speaker-vouchers-steps strong {
+  display: block;
+  margin-bottom: 0.15rem;
+}
+
+.speaker-vouchers-steps span {
+  color: var(--color-text-muted, #6c757d);
+  font-size: 0.925rem;
+}
+
+.speaker-vouchers-tips {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.speaker-vouchers-tips li + li {
+  margin-top: 0.5rem;
+}
+
+.speaker-vouchers-page .submit-group.panel {
+  align-items: center;
+  gap: 1rem;
+}
+
+.speaker-voucher-actions-summary {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.speaker-voucher-actions-hint {
+  margin: 0;
+  text-align: left;
+}
+
+.speaker-vouchers-page .composer-actions .btn-primary,
+.orga-confirm-dialog .composer-actions .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.orga-confirm-dialog .orga-confirm-dialog-actions .composer-actions {
+  margin-left: auto;
+}
+
+dialog.orga-confirm-dialog:not([open]),
+dialog.speaker-voucher-confirm-dialog:not([open]) {
+  display: none;
+}
+
+.speaker-voucher-confirm-dialog,
+.speaker-voucher-preview-dialog {
+  width: min(720px, 94vw);
+  max-height: min(90vh, 900px);
+  overflow: auto;
+}
+
+.speaker-voucher-mail-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.speaker-voucher-mail-preview .mail-preview {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 12rem;
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border, #ced4da);
+  border-radius: 6px;
+  background: #fff;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.speaker-voucher-mail-preview .mail-preview > strong {
+  display: block;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--color-border, #e9ecef);
+  font-size: 1.05rem;
+}
+
+.speaker-voucher-preview-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.speaker-voucher-confirm-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.speaker-voucher-confirm-summary dt {
+  font-weight: 600;
+  margin: 0;
+}
+
+.speaker-voucher-confirm-summary dd {
+  margin: 0;
+}
+
+@media (max-width: 991px) {
+  .speaker-vouchers-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .speaker-vouchers-page .speaker-voucher-row > .col-md-3 {
+    flex: 0 0 100%;
+    max-width: 100%;
+    width: 100%;
+    margin-right: 0;
+    margin-bottom: 0.25rem;
+  }
+
+  .speaker-vouchers-page .speaker-voucher-label {
+    padding-top: 0;
+  }
+
+  .speaker-voucher-batch-row select,
+  .speaker-voucher-batch-row .form-control {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+
+@media (min-width: 1400px) {
+  .speaker-vouchers-layout {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}

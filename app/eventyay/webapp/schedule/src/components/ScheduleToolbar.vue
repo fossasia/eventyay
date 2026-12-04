@@ -70,9 +70,10 @@
 					:aria-label="languageGroup.title",
 					@click="toggleFilterDropdown(languageGroup.refKey)")
 					span.filter-title.filter-icon-title
-						svg.tb-icon(viewBox="0 0 24 24", fill="currentColor", aria-hidden="true")
-							path(d="M12.87 15.07l-2.54-2.51c.86-1.02 1.52-2.12 1.99-3.28H14V7h-4V5H8v2H4v2h7.17c-.39 1.17-.96 2.27-1.7 3.25-.48-.63-.9-1.31-1.25-2.03H6.1c.5 1.09 1.17 2.14 2 3.11L3 20h2l5-5 3.11 3.11.76-3.04z")
-							path(d="M15.5 11h-2L9 22h2l1-3h4l1 3h2l-3.5-11zm-2.3 6 .8-2.8.8 2.8h-1.6z")
+						svg.tb-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2", stroke-linecap="round", stroke-linejoin="round", aria-hidden="true")
+							circle(cx="12", cy="12", r="10")
+							line(x1="2", y1="12", x2="22", y2="12")
+							path(d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z")
 						span.filter-dot(v-if="selectedCount(languageGroup) > 0")
 				.filter-dropdown-menu(v-if="openFilterDropdowns[languageGroup.refKey]")
 					template(v-if="languageGroup.data.length")
@@ -160,14 +161,14 @@
 						line(x1="3", y1="12", x2="3.01", y2="12")
 						line(x1="3", y1="18", x2="3.01", y2="18")
 				span.sessions-toggle-label {{ sessionsMode ? t.cal : t.list }}
-		.toolbar-center(v-if="!isListView && days && days.length > 1", ref="dayNavCenter")
+		.toolbar-center(v-if="!isFeaturedPage && days && days.length > 1", ref="dayNavCenter")
 			button.day-arrow(v-if="showDayArrows", :disabled="dayWindowStart <= 0", @click="shiftDays(-1)", :title="t.previous_days", :aria-label="t.previous_days")
 				svg(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
 					path(d="M15 18l-6-6 6-6")
 			button.day-btn(
 				v-for="day in visibleDays",
 				:key="day.id",
-				:class="{active: currentDay === day.id}",
+				:class="{active: isDayActive(day.id)}"
 				@click="$emit('selectDay', day.id)")
 				| {{ day.label }}
 			button.day-arrow(v-if="showDayArrows", :disabled="dayWindowStart + dayWindowSize >= days.length", @click="shiftDays(1)", :title="t.next_days", :aria-label="t.next_days")
@@ -216,7 +217,7 @@
 			.toolbar-right-quick
 				.timezone-area
 					.timezone-compact(ref="timezoneDropdown")
-						button.toolbar-btn.tz-btn(@click="toggleTzDropdown", :title="timezoneModel")
+						button.toolbar-btn.tz-btn(@click="toggleTzDropdown", :title="timezoneModel.replace(/_/g, ' ')")
 							svg.tb-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
 								circle(cx="12", cy="12", r="10")
 								line(x1="2", y1="12", x2="22", y2="12")
@@ -225,7 +226,7 @@
 							svg.chevron-icon(:class="{open: tzOpen}", viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
 								path(d="M6 9l6 6 6-6")
 						.tz-dropdown-menu(v-if="tzOpen")
-							.tz-section-label Pinned
+							.tz-section-label {{ t.pinned }}
 							.tz-option(
 								v-for="option in pinnedTimezones",
 								:key="option.id",
@@ -275,23 +276,25 @@
 			.toolbar-secondary(:class="{open: mobileMoreOpen}", ref="mobileMorePanel")
 				.version-area(v-if="!isFeaturedPage && (versionOptions.length || changelogUrl || isWipPreview)")
 					.version-dropdown(ref="versionDropdown")
-						button.toolbar-btn.version-btn.tooltip-align-right(
+						button.toolbar-btn.icon-only.version-btn.tooltip-align-right(
 							:class="{disabled: isWipPreview}",
 							@click="!isWipPreview && (versionOpen = !versionOpen)",
-							:aria-label="isWipPreview ? publicOnlyFeatureHint : undefined"
+							:aria-label="isWipPreview ? publicOnlyFeatureHint : t.schedule_versions",
+							:aria-disabled="isWipPreview ? 'true' : null",
+							:aria-expanded="isWipPreview ? null : (versionOpen ? 'true' : 'false')",
+							:aria-haspopup="isWipPreview ? null : 'menu'"
 						)
-							svg.tb-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
-								path(d="M12 8v4l3 3")
-								circle(cx="12", cy="12", r="10")
-							span.version-current {{ currentVersionLabel }}
-							svg.chevron-icon(:class="{open: versionOpen}", viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
-								path(d="M6 9l6 6 6-6")
+							svg.tb-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2", stroke-linecap="round", stroke-linejoin="round")
+								rect(x="11" y="4" width="10" height="16" rx="2")
+								line(x1="7" y1="6" x2="7" y2="18")
+								line(x1="3" y1="8" x2="3" y2="16")
 						.version-menu(v-if="versionOpen")
 							a.version-item(
 								v-for="v in versionOptions",
 								:key="v.version",
 								:href="v.url",
-								:class="{active: v.version === version}"
+								:class="{active: v.version === version}",
+								:aria-current="v.version === version ? 'page' : null"
 							)
 								span {{ formatVersionLabel(v.version) }}
 								span.version-current-badge(v-if="v.isCurrent") {{ t.current }}
@@ -323,7 +326,7 @@
 							role="menuitemradio",
 							:aria-checked="timeDensityMinutes === opt.value ? 'true' : 'false'",
 							@click="selectTimeDensity(opt.value)") {{ opt.label }}
-				button.toolbar-btn.icon-only(v-if="showPrint", @click="printSchedule", :aria-label="t.print")
+				button.toolbar-btn.icon-only.print-btn(v-if="showPrint", @click="printSchedule", :aria-label="t.print")
 					svg.tb-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2")
 						polyline(points="6 9 6 2 18 2 18 9")
 						path(d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2")
@@ -395,7 +398,8 @@ export default {
 		sortOptions: { type: Array, default: () => ['title', 'title_desc'] },
 		timeDensityMinutes: { type: Number, default: 30 },
 		isFeaturedPage: { type: Boolean, default: false },
-		isListView: { type: Boolean, default: false }
+		isListView: { type: Boolean, default: false },
+		selectedDay: { type: String, default: null }
 	},
 	emits: ['fullscreen-change', 'toggleFavs', 'resetFilters', 'saveTimezone', 'update:currentTimezone', 'update:searchQuery', 'update:recordingFilter', 'update:sortBy', 'update:includeRoomSortKey', 'update:includeDateSortKey', 'update:includePopularitySortKey', 'update:shareStarredSessions', 'filterToggle', 'selectDay', 'goToNow', 'toggleSessionsMode', 'setTimeDensityMinutes'],
 	data() {
@@ -424,7 +428,7 @@ export default {
 				group.refKey !== 'language' && Array.isArray(group.data) && group.data.some(item => item.selected)
 			);
 			const recordingActive = this.showRecordingFilter && this.recordingModel !== 'all';
-			return groupActive || recordingActive;
+			return groupActive || recordingActive || !!this.selectedDay;
 		},
 		t() {
 			const m = this.translationMessages || {}
@@ -446,7 +450,7 @@ export default {
 				print: m.print || this.$t('Print'),
 				fullscreen: m.fullscreen || this.$t('Fullscreen'),
 				exit_fullscreen: m.exit_fullscreen || this.$t('Exit Fullscreen'),
-				latest: m.latest || this.$t('Latest'),
+				schedule_versions: m.schedule_versions || this.$t('Schedule versions'),
 				version_warning_editable: m.version_warning_editable || this.$t('You are currently viewing the editable schedule version, which is unreleased and may change at any time.'),
 				version_warning_wip: m.version_warning_wip || this.$t('You are currently viewing the unreleased schedule preview. It may change at any time and is not visible to the public.'),
 				version_warning_old: m.version_warning_old || this.$t('You are currently viewing an older schedule version.'),
@@ -476,6 +480,9 @@ export default {
 				minutes: m.minutes || this.$t('min'),
 				list: this.$t('List'),
 				cal: this.$t('Calendar'),
+				pinned: m.pinned || this.$t('Pinned'),
+				local: m.local || this.$t('local'),
+				event: m.event || this.$t('event'),
 			}
 		},
 		timeDensityOptions() {
@@ -555,10 +562,6 @@ export default {
 		nonLanguageFilterGroups() {
 			return (this.filterGroups || []).filter(g => g.refKey !== 'language')
 		},
-		currentVersionLabel() {
-			if (this.version) return this.formatVersionLabel(this.version)
-			return this.t.latest
-		},
 		versionOptions() {
 			if (!this.versions || !this.versions.length) return []
 			const currentVersion = this.versions.find(v => v.isCurrent)?.version
@@ -587,11 +590,11 @@ export default {
 			const seen = new Set()
 			const addTimezone = (id, suffix) => {
 				if (!id || seen.has(id)) return
-				pinned.push({ id, label: `${id} (${suffix})` })
+				pinned.push({ id, label: `${id.replace(/_/g, ' ')} (${suffix})` })
 				seen.add(id)
 			}
-			addTimezone(this.userTimezone, 'local')
-			addTimezone(this.scheduleTimezone, 'event')
+			addTimezone(this.userTimezone, this.t.local)
+			addTimezone(this.scheduleTimezone, this.t.event)
 			return pinned
 		},
 		otherTimezones() {
@@ -793,7 +796,7 @@ export default {
 			if (this.$refs.densityDropdown && !path.includes(this.$refs.densityDropdown)) {
 				this.densityOpen = false
 			}
-			if (this.searchExpanded && this.$refs.searchArea && !path.includes(this.$refs.searchArea)) {
+			if (this.searchExpanded && this.$refs.searchArea && !path.includes(this.$refs.searchArea) && !this.eventTargetsStarToggle(path)) {
 				this.closeSearch()
 			}
 			if (!path.includes(this.$el)) {
@@ -952,11 +955,20 @@ export default {
 			addTz(this.userTimezone)
 			this.cachedOtherTimezones = result
 				.sort((a, b) => a.localeCompare(b))
-				.map(tz => ({ id: tz, label: tz }))
+				.map(tz => ({ id: tz, label: tz.replace(/_/g, ' ') }))
 		},
 		toggleFilter(item) {
 			item.selected = !item.selected
 			this.$emit('filterToggle', item)
+		},
+		isDayActive(dayId) {
+			if (this.selectedDay) {
+				return this.selectedDay === dayId
+			}
+			if (this.sessionsMode) {
+				return false
+			}
+			return this.currentDay === dayId
 		},
 		ensureCurrentDayVisible() {
 			if (!this.days || this.days.length <= 1) return
@@ -1041,6 +1053,13 @@ export default {
 		closeSearch() {
 			this.searchExpanded = false
 			this.$emit('update:searchQuery', '')
+		},
+		eventTargetsStarToggle(path) {
+			return path.some(node => {
+				const classList = node?.classList
+				if (!classList) return false
+				return classList.contains('fav-button') || classList.contains('btn-fav-container')
+			})
 		}
 	}
 }
@@ -1141,6 +1160,17 @@ export default {
 			color: #666
 		.filter-dropdown-area
 			position: relative
+			> .toolbar-btn:not(.icon-only)
+				border: 1px solid #ddd
+				border-radius: 6px
+				padding: 0 10px
+				height: 32px
+				justify-content: center
+				gap: 6px
+				background: #fff
+				&:hover
+					border-color: #bbb
+					background: #f8f8f8
 		.filter-dropdown-menu
 			position: absolute
 			left: 0
@@ -1535,13 +1565,9 @@ export default {
 		.version-dropdown
 			position: relative
 			display: inline-block
-		.version-btn
-			font-weight: 600
-			.version-current
-				margin: 0 4px
 		.version-menu
 			position: absolute
-			right: 0
+			inset-inline-end: 0
 			top: 100%
 			background: #fff
 			min-width: 180px
@@ -1667,6 +1693,8 @@ export default {
 				opacity: 1
 				transform: translateX(-50%) translateY(0)
 				transition: opacity 0.05s ease, transform 0.05s ease
+			&[aria-expanded="true"]::after
+				opacity: 0
 		&.disabled
 			opacity: 0.5
 			cursor: not-allowed
@@ -1802,18 +1830,25 @@ export default {
 			grid-template-columns: auto minmax(0, 1fr) auto
 			align-items: center
 			gap: 8px
+			padding: 0
 		.toolbar-left
 			flex: none
 			min-width: 0
+			grid-column: 1
+			align-self: center
 		.toolbar-center
 			flex: none
 			justify-content: center
 			min-width: 0
 			max-width: 100%
+			grid-column: 2
+			align-self: center
 		.toolbar-right
 			flex: none
 			min-width: 0
+			grid-column: 3
 			justify-self: end
+			align-self: center
 
 @media (max-width: 1024px)
 	.c-schedule-toolbar
@@ -1824,7 +1859,7 @@ export default {
 			align-items: center
 			height: auto
 			min-height: 40px
-			padding: 6px 8px
+			padding: 6px 0
 			gap: 6px
 			.toolbar-left
 				grid-area: left
@@ -2019,9 +2054,9 @@ export default {
 			fill: none
 		}
 		.language-filter-area svg.tb-icon {
-			fill: #111
+			fill: none
 			color: #111
-			stroke: none
+			stroke: #111
 		}
 		.sessions-toggle-label
 			display: none
@@ -2054,7 +2089,7 @@ export default {
 		.toolbar-btn.icon-only[aria-label]::after
 			display: none
 		.toolbar-row
-			padding: 6px
+			padding: 6px 0
 			.toolbar-center
 				.day-btn
 					font-size: 13px
@@ -2096,6 +2131,26 @@ export default {
 				stroke: currentColor
 				color: inherit
 				fill: none
+
+@media (min-width: 1025px)
+	.c-schedule-toolbar .toolbar-right
+		.toolbar-right-quick,
+		.toolbar-secondary
+			display: contents
+		.search-area
+			order: 10
+		.timezone-area
+			order: 20
+		.version-area
+			order: 30
+		.print-btn
+			order: 40
+		.exporter-area
+			order: 50
+		.density-area
+			order: 60
+		.fullscreen-desktop
+			order: 70
 
 @media print
 	.c-schedule-toolbar

@@ -121,7 +121,7 @@ class InfoForm(
     def _set_track(self, instance=None):
         if 'track' in self.fields:
             if (
-                not self.event.get_feature_flag('use_tracks')
+                not self.event.tracks.exists()
                 or instance
                 and instance.state != SubmissionStates.SUBMITTED
             ):
@@ -146,7 +146,7 @@ class InfoForm(
         _now = now()
         submission_types = self.event.submission_types
         if instance and instance.pk and (
-            instance.state != SubmissionStates.SUBMITTED
+            instance.state not in (SubmissionStates.DRAFT, SubmissionStates.SUBMITTED)
             or not (hasattr(self.event, 'cfp') and self.event.cfp.is_open)
         ):
             self.fields['submission_type'].queryset = submission_types.filter(pk=instance.submission_type_id)
@@ -236,7 +236,7 @@ class InfoForm(
         if image and 'image' in self.files:
             try:
                 result = optimize_uploaded_image(image, 'image', None)
-                base_name, _ = os.path.splitext(image.name)
+                base_name = os.path.splitext(image.name)[0]
                 image = SimpleUploadedFile(
                     f"{base_name}.{result.optimized_ext}",
                     result.optimized.read(),
@@ -249,6 +249,9 @@ class InfoForm(
 
     def clean(self):
         cleaned_data = super().clean()
+
+        if 'submission_type' in self.fields and not cleaned_data.get('submission_type') and not self.has_error('submission_type'):
+            self.add_error('submission_type', forms.ValidationError(_('This field is required.'), code='required_step_field'))
 
         if self.not_strict and not self.draft_save:
             self._validate_required_step_fields(cleaned_data)
@@ -468,9 +471,9 @@ class SubmissionFilterForm(forms.Form):
     state = forms.MultipleChoiceField(
         required=False,
         choices=[
-            (state, name)
+            (state, phrases.submission.not_accepted if state == SubmissionStates.REJECTED else name)
             for (state, name) in SubmissionStates.get_choices()
-            if state not in (SubmissionStates.DELETED, SubmissionStates.DRAFT)
+            if state != SubmissionStates.DRAFT
         ],
         widget=SelectMultipleWithCount(
             attrs={'title': _('Proposal states')},
@@ -489,11 +492,23 @@ class SubmissionFilterForm(forms.Form):
         required=False,
         label=_('Room status'),
         choices=(
-            ('', _('All room statuses')),
-            ('published', _('Room published')),
-            ('not_published', _('Room not published')),
-            ('not_assigned', _('Room not assigned')),
+            ('', _('Room status')),
+            ('published', _('Published')),
+            ('not_published', _('Not published')),
+            ('not_assigned', _('Not assigned')),
         ),
+        widget=EnhancedSelect,
+    )
+    readiness = forms.ChoiceField(
+        required=False,
+        label=_('Readiness'),
+        choices=(
+            ('', _('All states')),
+            ('scheduled', _('Scheduled')),
+            ('unscheduled', _('Unscheduled')),
+            ('with_conflicts', _('With conflicts')),
+        ),
+        widget=EnhancedSelect,
     )
     content_locale = forms.MultipleChoiceField(
         required=False,
@@ -529,7 +544,7 @@ class SubmissionFilterForm(forms.Form):
         initial['exclude_pending'] = False
         super().__init__(*args, initial=initial, **kwargs)
         qs = event.submissions
-        state_qs = Submission.objects.filter(event=event)
+        state_qs = Submission.all_objects.filter(event=event).exclude(state=SubmissionStates.DRAFT)
         if usable_states:
             qs = qs.filter(state__in=usable_states)
             state_qs = state_qs.filter(state__in=usable_states)
@@ -571,12 +586,9 @@ class SubmissionFilterForm(forms.Form):
                 count=Count(
                     'submissions',
                     distinct=True,
-                    filter=Q(event=event)
-                    & ~Q(
-                        submissions__state__in=[
-                            SubmissionStates.DELETED,
-                            SubmissionStates.DRAFT,
-                        ]
+                    filter=Q(
+                        submissions__event=event,
+                        submissions__state__in=SubmissionStates.valid_submission_states,
                     ),
                 )
             ).order_by('-count')
@@ -595,7 +607,14 @@ class SubmissionFilterForm(forms.Form):
 
         if self.event.tags.all().exists() or show_all_filters:
             self.fields['tags'].queryset = event.tags.prefetch_related('submissions').annotate(
-                submission_count=Count('submissions', distinct=True)
+                count=Count(
+                    'submissions',
+                    distinct=True,
+                    filter=Q(
+                        submissions__event=event,
+                        submissions__state__in=SubmissionStates.valid_submission_states,
+                    ),
+                )
             )
         else:
             self.fields.pop('tags', None)
@@ -683,6 +702,57 @@ class SubmissionFilterForm(forms.Form):
 
         return qs
 
+    def _filter_readiness(self, qs, readiness):
+        if not readiness:
+            return qs
+
+        wip_schedule = getattr(self.event, 'wip_schedule', None)
+        if wip_schedule is None:
+            return qs.none() if readiness != 'unscheduled' else qs
+
+        if readiness == 'scheduled':
+            assigned_slots = TalkSlot.objects.filter(
+                submission_id=OuterRef('pk'),
+                schedule=wip_schedule,
+                room__isnull=False,
+                start__isnull=False,
+                is_visible=True,
+            )
+            return qs.filter(state=SubmissionStates.CONFIRMED).annotate(is_scheduled=Exists(assigned_slots)).filter(is_scheduled=True)
+
+        if readiness == 'unscheduled':
+            visible_slots = TalkSlot.objects.filter(
+                submission_id=OuterRef('pk'),
+                schedule=wip_schedule,
+                is_visible=True,
+            )
+            unscheduled_slots = TalkSlot.objects.filter(
+                submission_id=OuterRef('pk'),
+                schedule=wip_schedule,
+                room__isnull=True,
+                start__isnull=True,
+                is_visible=True,
+            )
+            return qs.filter(state=SubmissionStates.CONFIRMED).annotate(
+                has_visible=Exists(visible_slots),
+                has_unscheduled=Exists(unscheduled_slots)
+            ).filter(Q(has_unscheduled=True) | Q(has_visible=False))
+
+
+        if readiness == 'with_conflicts':
+            warnings = wip_schedule.get_all_talk_warnings()
+            talks_with_conflicts = [
+                talk.submission_id
+                for talk, warns in warnings.items()
+                if warns
+                and talk.submission_id
+                and talk.submission.state == SubmissionStates.CONFIRMED
+                and talk.is_visible
+            ]
+            return qs.filter(id__in=talks_with_conflicts)
+
+        return qs
+
     def filter_queryset(self, qs):
         for field in ('submission_type', 'content_locale', 'track', 'tags'):
             value = self.cleaned_data.get(field)
@@ -691,19 +761,33 @@ class SubmissionFilterForm(forms.Form):
 
         state_filter = self.cleaned_data.get('state')
         if state_filter:
-            states = [state for state in state_filter if not state.startswith('pending_state__')]
-            pending_states = [state.split('__')[1] for state in state_filter if state not in states]
-            if states and not pending_states:
-                qs = qs.filter(state__in=states)
-            elif pending_states and not states:
-                qs = qs.filter(pending_state__in=pending_states)
-            else:
-                qs = qs.filter(Q(state__in=states) | Q(pending_state__in=pending_states))
+            states = [s for s in state_filter if not s.startswith('pending_state__')]
+            pending = []
+            for s in state_filter:
+                if not s.startswith('pending_state__'):
+                    continue
+                # Guard against malformed values such as a bare "pending_state__"
+                # with no actual state following the separator.
+                part = s.split('__', 1)[1]
+                if part:
+                    pending.append(part)
+            query = Q()
+            if states:
+                query |= Q(state__in=states)
+            if pending:
+                query |= Q(pending_state__in=pending)
+            qs = qs.filter(query)
+            if SubmissionStates.DELETED not in states and SubmissionStates.DELETED not in pending:
+                qs = qs.exclude(state=SubmissionStates.DELETED)
+        else:
+            qs = qs.exclude(state=SubmissionStates.DELETED)
 
         if self.cleaned_data.get('pending_state__isnull'):
             qs = qs.filter(pending_state__isnull=True)
 
         qs = self._filter_room_status(qs, self.cleaned_data.get('room_status'))
+
+        qs = self._filter_readiness(qs, self.cleaned_data.get('readiness'))
 
         search = self.cleaned_data.get('q')
         if search:
@@ -716,6 +800,4 @@ class SubmissionFilterForm(forms.Form):
             option=self.cleaned_data.get('answer__options'),
             unanswered=self.cleaned_data.get('unanswered'),
         )
-        if not self.cleaned_data.get('state'):
-            qs = qs.exclude(state='deleted')
         return qs

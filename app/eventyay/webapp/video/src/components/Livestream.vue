@@ -46,12 +46,12 @@
 // - show controls based on mouse move time
 // - backdrop controls with black for contrast on white
 // - add blocking backdrop on level chooser
-import { mapGetters, mapState } from 'vuex'
+import { mapState } from 'vuex'
 import Hls from 'hls.js'
 import mux from 'mux-embed'
 import config from 'config'
 import theme from 'theme'
-import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS } from 'lib/stage-streams'
+import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS, shouldAutoStartStream } from 'lib/stage-streams'
 import {logOperational} from 'lib/operationalLog'
 
 const RETRY_INTERVAL = 5000
@@ -126,7 +126,6 @@ export default {
 	},
 	computed: {
 		...mapState(['streamingRoom']),
-		...mapGetters(['autoplay']),
 		hasActiveInterpretation() {
 			if (!this.room?.id) return false
 			return Boolean(this.$store.state.interpretationStreamsByRoom?.[this.room.id]?.url)
@@ -171,6 +170,9 @@ export default {
 		},
 		hasAlternativeStreams() {
 			return this.module.config.alternatives?.length > 0
+		},
+		streamAutoStart() {
+			return shouldAutoStartStream(this.module?.config, this.room?.currentStream)
 		}
 	},
 	watch: {
@@ -184,6 +186,9 @@ export default {
 				if (newId !== oldId || newUrl !== oldUrl) {
 					if (newStream && newStream.stream_type === STREAM_TYPE_HLS) {
 						this.offline = false
+						const shouldAutoStart = shouldAutoStartStream(this.module?.config, newStream)
+						this.playing = shouldAutoStart
+						this.playbackRequested = shouldAutoStart
 					}
 					this.$nextTick(() => {
 						this.initializePlayer()
@@ -195,8 +200,9 @@ export default {
 		}
 	},
 	created() {
-		this.playing = this.autoplay
-		this.playbackRequested = this.autoplay
+		const shouldAutoStart = this.streamAutoStart
+		this.playing = shouldAutoStart
+		this.playbackRequested = shouldAutoStart
 		if (localStorage[`livestream.native.alternative:${this.room.id}`]) {
 			this.chosenAlternative = localStorage[`livestream.native.alternative:${this.room.id}`]
 		}
@@ -377,7 +383,9 @@ export default {
 				this.player?.startLoad()
 				// force live edge after unpausing
 				// TODO make this less yarring
-				this.$refs.video.currentTime = this.$refs.video.buffered.end(this.$refs.video.buffered.length - 1)
+				if (this.$refs.video.buffered?.length > 0) {
+					this.$refs.video.currentTime = this.$refs.video.buffered.end(this.$refs.video.buffered.length - 1)
+				}
 			} else {
 				this.playbackRequested = false
 				this.$refs.video.pause()

@@ -1,4 +1,5 @@
 import functools
+import logging
 import warnings
 from collections.abc import Callable
 from typing import Any
@@ -12,6 +13,7 @@ from .models import Event, GlobalPluginConfig
 
 
 app_cache = {}
+logger = logging.getLogger(__name__)
 
 
 def _populate_app_cache():
@@ -333,6 +335,26 @@ subclass of pretix.base.shredder.BaseDataShredder or a list of these
 As with all event-plugin signals, the ``sender`` keyword argument will contain the event.
 """
 
+register_ticketing_anonymizers = django.dispatch.Signal()
+"""
+This signal is sent out to get all known ticketing anonymizers. Receivers should return a
+subclass of ``eventyay.base.anonymizer.BaseTicketingAnonymizer`` or a list of these.
+
+Anonymizers replace the identity of buyers and attendees in data they own. They never delete
+records. To participate in encrypted trash they implement snapshot(order) and
+restore(order, data). See BaseTicketingAnonymizer for the contract.
+
+Unlike most event plugin signals, this one reaches every receiver whether or not the plugin is
+enabled for the event, because the data a plugin stored stays in the database after the plugin
+has been disabled. The ``sender`` keyword argument contains the event.
+"""
+
+ticketing_data_restored = django.dispatch.Signal()
+"""
+Sent with the event as sender and the anonymization run as ``run`` inside the
+restore transaction. Receivers may update database state in that transaction.
+"""
+
 register_ticket_outputs = EventPluginSignal()
 """
 This signal is sent out to get all known ticket outputs. Receivers should return a
@@ -624,11 +646,15 @@ copy to, the ``source`` keyword argument will contain the product to **copy from
 
 periodic_task = django.dispatch.Signal()
 """
-This is a regular django signal (no pretix event signal) that we send out every
-time the periodic task cronjob runs. This interval is not sharply defined, it can
-be everything between a minute and a day. The actions you perform should be
-idempotent, i.e. it should not make a difference if this is sent out more often
-than expected.
+Sent whenever the periodic task runner executes (Celery beat or ``runperiodic``).
+
+This is a regular Django signal, not an ``EventPluginSignal``. The interval is
+not sharply defined; it can be anything between a minute and a day. Receivers
+must be idempotent, so extra sends do not change the result.
+
+This is the canonical periodic-task signal. Import it from
+``eventyay.base.signals``. ``eventyay.common.signals.periodic_task`` is a
+deprecated alias of this same object.
 """
 
 register_global_settings = django.dispatch.Signal()
@@ -833,12 +859,55 @@ entitlement_usage_recorded = django.dispatch.Signal()
 """
 Sent to record usage of a specific capability.
 Sender is an ``Organizer`` instance.
-Kwargs: ``capability`` (str), ``amount`` (int)
+Kwargs: ``capability`` (str), ``quantity`` (number), ``unit`` (str),
+``source_type`` (str), ``source_id`` (str), ``idempotency_key`` (str),
+``event`` (Event or None), ``metadata`` (dict or None).
+Receivers must accept **kwargs.
 """
 
 register_entitlements = django.dispatch.Signal()
 """
-Sent to collect all available capabilities. 
+Sent to collect all available capabilities.
 Receivers should return a dictionary of capabilities they define or enforce.
 Sender is None.
 """
+
+platform_fee_policy = django.dispatch.Signal()
+"""
+Sent to resolve an optional platform fee policy for a payment.
+Sender is the ``Event`` instance. Kwargs are ``order`` and ``payment``.
+Receivers should return a ``PlatformFeePolicy`` or ``None`` when they do not
+provide a fee. Only one receiver may provide a policy.
+"""
+
+legacy_billing_collection_disabled = django.dispatch.Signal()
+"""
+Sent to determine whether Core's legacy organizer billing collector is disabled.
+Receivers return ``True`` when another installed component owns organizer billing.
+Sender and the ``organizer`` keyword argument are the Organizer instance.
+"""
+
+organizer_billing_payment_method_saved = django.dispatch.Signal()
+"""
+Sent after an organizer saves a payment method for future off-session billing.
+Sender and the ``organizer`` keyword argument are the Organizer instance. Additional
+kwargs are ``user``, ``stripe_customer_id`` and ``setup_intent_id``.
+"""
+
+
+def is_legacy_billing_collection_disabled(organizer) -> bool:
+    """Return whether an installed component has taken over organizer billing."""
+    for receiver, response in legacy_billing_collection_disabled.send_robust(
+        sender=organizer,
+        organizer=organizer,
+    ):
+        if isinstance(response, Exception):
+            logger.error(
+                "Legacy billing ownership provider %s failed",
+                getattr(receiver, "__qualname__", repr(receiver)),
+                exc_info=response,
+            )
+            return True
+        if response is True:
+            return True
+    return False

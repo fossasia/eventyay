@@ -6,8 +6,11 @@ from django.views.generic.base import RedirectView
 from eventyay.control.views import (
     admin,
     admin_messages,
-    global_settings,
+    anonymization,
     gmail_oauth,
+    global_settings,
+    organizer_request_forms,
+    organizer_requests,
     pages,
     typeahead,
     user,
@@ -18,9 +21,65 @@ from eventyay.control.views import (
 app_name = 'eventyay_admin'
 
 urlpatterns = [
+    path(
+        'organizer-requests/',
+        admin.OrganizerList.as_view(initial_organizer_tab='tab-organizer-requests'),
+        name='admin.organizer_requests',
+    ),
+    path('organizer-requests/<int:pk>/', organizer_requests.OrganizerRequestDetail.as_view(), name='admin.organizer_requests.detail'),
+    path(
+        'organizer-forms/',
+        admin.OrganizerList.as_view(initial_organizer_tab='tab-organizer-forms'),
+        name='admin.organizer_forms',
+    ),
+    path(
+        'organizer-forms/fields/<str:key>/',
+        organizer_request_forms.OrganizerRequestFieldUpdate.as_view(),
+        name='admin.organizer_forms.field',
+    ),
+    path(
+        'organizer-forms/toggle/',
+        organizer_request_forms.OrganizerRequestFeatureToggle.as_view(),
+        name='admin.organizer_forms.request.toggle',
+    ),
+    path(
+        'organizer-forms/order/',
+        organizer_request_forms.OrganizerRequestFormOrder.as_view(),
+        name='admin.organizer_forms.order',
+    ),
+    path(
+        'organizer-forms/add/',
+        organizer_request_forms.OrganizerRequestQuestionCreate.as_view(),
+        name='admin.organizer_forms.add',
+    ),
+    path(
+        'organizer-forms/<int:pk>/',
+        organizer_request_forms.OrganizerRequestQuestionEdit.as_view(),
+        name='admin.organizer_forms.edit',
+    ),
+    path(
+        'organizer-forms/<int:pk>/toggle/',
+        organizer_request_forms.OrganizerRequestQuestionToggle.as_view(),
+        name='admin.organizer_forms.toggle',
+    ),
+    path(
+        'organizer-forms/<int:pk>/delete/',
+        organizer_request_forms.OrganizerRequestQuestionDelete.as_view(),
+        name='admin.organizer_forms.delete',
+    ),
     url(r'^$', admin.AdminDashboard.as_view(), name='admin.dashboard'),
     url(r'^organizers/$', admin.OrganizerList.as_view(), name='admin.organizers'),
     url(r'^events/$', admin.AdminEventList.as_view(), name='admin.events'),
+    path(
+        'events/anonymization/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.events.anonymization',
+    ),
+    path(
+        'events/anonymization/<int:pk>/restore/',
+        anonymization.AnonymizationRunRestore.as_view(),
+        name='admin.events.anonymization.restore',
+    ),
     path('events/startpage-toggle/', admin.AdminEventStartpageToggle.as_view(), name='admin.events.startpage.toggle'),
     path('attendees/', admin.AttendeeListView.as_view(), name='admin.attendees'),
     path('submissions/', admin.SubmissionListView.as_view(), name='admin.submissions'),
@@ -45,13 +104,19 @@ urlpatterns = [
     ),
     url(r'^users/(?P<id>\d+)/anonymize', users.UserAnonymizeView.as_view(), name='admin.users.anonymize'),
     url(r'^global/settings/$', global_settings.GlobalSettingsView.as_view(), name='admin.global.settings'),
+    path('global/business-legacy/', global_settings.LegacyBusinessSettingsRedirectView.as_view(), name='admin.global.business'),
+    path(
+        'global/ticketing/retention/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.global.ticketing.retention',
+    ),
     path('global/ticketing/', global_settings.GlobalTicketingSettingsView.as_view(), name='admin.global.ticketing'),
-    path('global/business/', global_settings.GlobalBusinessSettingsView.as_view(), name='admin.global.business'),
     path('global/settings/preview/', global_settings.GlobalSettingsPagePreviewView.as_view(), name='admin.global.settings.preview'),
     path('global/settings/test-email/', global_settings.GlobalSettingsTestEmailView.as_view(), name='admin.global.settings.test_email'),
     path('global/settings/test-turnstile/', global_settings.GlobalSettingsTestTurnstileView.as_view(), name='admin.global.settings.test_turnstile'),
     path('global/settings/reveal-secret/', global_settings.RevealSecretSettingView.as_view(), name='admin.global.settings.reveal_secret'),
     path('global/metadata/', global_settings.MetaDataSettingsView.as_view(), name='admin.global.metadata'),
+    path('global/privacy/', global_settings.PrivacySettingsView.as_view(), name='admin.global.privacy'),
 
     path('global/gmail/connect/', gmail_oauth.GmailOAuthConnectView.as_view(), name='admin.global.gmail.connect'),
     path('global/gmail/callback/', gmail_oauth.GmailOAuthCallbackView.as_view(), name='admin.global.gmail.callback'),
