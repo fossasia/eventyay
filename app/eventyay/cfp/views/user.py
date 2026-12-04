@@ -1,6 +1,5 @@
 import html
 import logging
-import re
 import textwrap
 import urllib
 from contextlib import suppress
@@ -15,6 +14,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.defaultfilters import date as format_date
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.utils.timezone import override as tzoverride
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
@@ -205,16 +205,23 @@ def format_slot_for_mail(slot, event) -> str:
         else:
             time_str = start_str
         if slot.room:
-            return f'{time_str}, {escape_markdown_text(str(slot.room.name))}'
+            return f'{time_str}, {slot.room.name}'
         return time_str
 
 
-def escape_markdown_text(text: str) -> str:
-    """Escape HTML and Markdown syntax so user-entered text renders literally in HTML emails."""
-    escaped = html.escape(text, quote=False)
-    escaped = re.sub(r'([\\`*_[\]()#>~|])', r'\\\1', escaped)
-    escaped = re.sub(r'^(\s*[-+*])\s', r'\\\1 ', escaped, flags=re.MULTILINE)
-    return re.sub(r'^(\s*\d+)\.\s', r'\1\\. ', escaped, flags=re.MULTILINE)
+def plain_paragraphs_to_tiptap_html(paragraphs) -> str:
+    """Wrap plain-text paragraphs in escaped Tiptap HTML.
+
+    Storing escaped ``<p>`` paragraphs keeps ``QueuedMail.make_html()`` from
+    interpreting user input as Markdown or HTML while ``QueuedMail.make_text()``
+    converts the paragraphs back to literal plain text.
+    """
+    rendered = []
+    for paragraph in paragraphs:
+        for block in str(paragraph).split('\n\n'):
+            lines = block.splitlines() or ['']
+            rendered.append('<p>' + '<br>'.join(html.escape(line, quote=False) for line in lines) + '</p>')
+    return ''.join(rendered)
 
 
 def build_confirmed_withdrawal_orga_mail(
@@ -236,32 +243,29 @@ def build_confirmed_withdrawal_orga_mail(
         )
         return None
     with override(event.locale):
-        safe_title = escape_markdown_text(str(submission.title))
-        safe_speaker_name = escape_markdown_text(user.get_display_name())
+        title = str(submission.title)
+        speaker_name = user.get_display_name()
         if remaining_speakers:
-            remaining_names = ', '.join(
-                escape_markdown_text(s.get_display_name()) for s in remaining_speakers
-            )
+            remaining_names = ', '.join(s.get_display_name() for s in remaining_speakers)
             intro = _(
                 'Speaker {user} withdrew from the confirmed session “{title}”.\n'
                 'The session stays confirmed with the remaining speakers: {remaining_speakers}.'
             ).format(
-                user=safe_speaker_name,
-                title=safe_title,
+                user=speaker_name,
+                title=title,
                 remaining_speakers=remaining_names,
             )
         else:
             intro = _('The confirmed session “{title}” was withdrawn by {user}.').format(
-                title=safe_title,
-                user=safe_speaker_name,
+                title=title,
+                user=speaker_name,
             )
         lines = [intro]
         slot_text = '; '.join(format_slot_for_mail(slot, event) for slot in schedule_slots if slot.start)
         if slot_text:
             lines.append(_('Schedule slot: {slot}').format(slot=slot_text))
-        safe_reason = escape_markdown_text(reason) if reason else ''
-        if safe_reason:
-            lines.append(_('Reason: {reason}').format(reason=safe_reason))
+        if reason:
+            lines.append(_('Reason: {reason}').format(reason=reason))
         if is_in_published_schedule:
             lines.append(
                 _(
@@ -274,7 +278,7 @@ def build_confirmed_withdrawal_orga_mail(
             event_dashboard=event.orga_urls.base.full()
         )
         closing = _('Best regards,\neventyay')
-        text = '\n\n'.join([str(greeting), *(str(line) for line in lines), str(closing)])
+        text = plain_paragraphs_to_tiptap_html([greeting, *lines, closing])
         mail = QueuedMail.objects.create(
             event=event,
             subject=_('News from your content system'),
@@ -294,40 +298,38 @@ def build_confirmed_withdrawal_speaker_mail(submission, user, *, remaining_speak
     locale = submission.get_email_locale(user.locale)
     with override(locale):
         subject = _('Withdrawal confirmed: {title}').format(title=submission.title)
-        safe_name = escape_markdown_text(user.get_display_name())
-        safe_title = escape_markdown_text(str(submission.title))
-        safe_event = escape_markdown_text(str(event.name))
+        speaker_name = user.get_display_name()
+        title = str(submission.title)
+        event_name = str(event.name)
         if remaining_speakers:
-            remaining_names = ', '.join(
-                escape_markdown_text(s.get_display_name()) for s in remaining_speakers
-            )
-            text = _(
+            remaining_names = ', '.join(s.get_display_name() for s in remaining_speakers)
+            body = _(
                 'Hi {name},\n\n'
                 'This is a confirmation that you have withdrawn from the session “{title}” at {event}.\n'
                 'The session stays confirmed in the program with {remaining_speakers}.\n\n'
                 'The {event} organisers'
             ).format(
-                name=safe_name,
-                title=safe_title,
-                event=safe_event,
+                name=speaker_name,
+                title=title,
+                event=event_name,
                 remaining_speakers=remaining_names,
             )
         else:
-            text = _(
+            body = _(
                 'Hi {name},\n\n'
                 'This is a confirmation that you have withdrawn your session “{title}” from {event}.\n\n'
                 'The {event} organisers'
             ).format(
-                name=safe_name,
-                title=safe_title,
-                event=safe_event,
+                name=speaker_name,
+                title=title,
+                event=event_name,
             )
         if len(subject) > 200:
             subject = subject[:198] + '…'
         mail = QueuedMail.objects.create(
             event=event,
             subject=subject,
-            text=text,
+            text=plain_paragraphs_to_tiptap_html([body]),
             locale=locale,
         )
         mail.to_users.add(user)
@@ -465,6 +467,10 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                         mail.pk,
                         locked_obj.code,
                     )
+                    if mail.scheduled_at is None:
+                        with scope(event=self.request.event):
+                            mail.scheduled_at = now()
+                            mail.save(update_fields=['scheduled_at'])
 
         if removed_self_only:
             messages.success(self.request, _('You have been removed from this session.'))

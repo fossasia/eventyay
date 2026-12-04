@@ -484,12 +484,15 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             # Update data so we don't pass empty rich text to add_speaker
             data['biography'] = provided_bio
 
-        submission.add_speaker(
-            email=data['email'],
-            name=data.get('name'),
-            locale=data.get('locale'),
-            biography=data.get('biography')
-        )
+        try:
+            submission.add_speaker(
+                email=data['email'],
+                name=data.get('name'),
+                locale=data.get('locale'),
+                biography=data.get('biography'),
+            )
+        except SubmissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         submission.refresh_from_db()
         return Response(SubmissionOrgaSerializer(submission).data)
 

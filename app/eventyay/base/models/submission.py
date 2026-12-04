@@ -1143,36 +1143,42 @@ class Submission(GenerateCode, PretalxModel):
         from .profile import SpeakerProfile
         from .speaker_invitation import SpeakerInvitation
 
+        initial_state = self.state
         user_created = False
         context = {}
-        try:
-            speaker = User.objects.get(email__iexact=email)
-            if not speaker.profiles.filter(event=self.event).exists():
-                SpeakerProfile.objects.create(user=speaker, event=self.event)
-            normalized_name = name.strip() if name else ""
-            if normalized_name and speaker.fullname != normalized_name:
-                speaker.fullname = normalized_name
-                speaker.save(update_fields=['fullname'])
-        except User.DoesNotExist:
-            speaker = create_user(email=email, name=name, event=self.event)
-            user_created = True
-            context['invitation_link'] = build_absolute_uri(
-                'cfp:event.new_recover',
-                kwargs={
-                    'organizer': self.event.organizer.slug,
-                    'event': self.event.slug,
-                    'token': speaker.pw_reset_token,
-                },
-            )
-
-        if biography and not is_empty_rich_text(biography):
-            profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
-            if is_empty_rich_text(profile.biography):
-                profile.biography = biography
-                profile.save(update_fields=['biography'])
-
         with scope(event=self.event), transaction.atomic():
             locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+            if locked.state in (SubmissionStates.DELETED, SubmissionStates.DRAFT) or (
+                locked.state == SubmissionStates.WITHDRAWN
+                and initial_state != SubmissionStates.WITHDRAWN
+            ):
+                raise SubmissionError(_('This session is no longer available for speaker additions.'))
+            try:
+                speaker = User.objects.get(email__iexact=email)
+                if not speaker.profiles.filter(event=self.event).exists():
+                    SpeakerProfile.objects.create(user=speaker, event=self.event)
+                normalized_name = name.strip() if name else ""
+                if normalized_name and speaker.fullname != normalized_name:
+                    speaker.fullname = normalized_name
+                    speaker.save(update_fields=['fullname'])
+            except User.DoesNotExist:
+                speaker = create_user(email=email, name=name, event=self.event)
+                user_created = True
+                context['invitation_link'] = build_absolute_uri(
+                    'cfp:event.new_recover',
+                    kwargs={
+                        'organizer': self.event.organizer.slug,
+                        'event': self.event.slug,
+                        'token': speaker.pw_reset_token,
+                    },
+                )
+
+            if biography and not is_empty_rich_text(biography):
+                profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
+                if is_empty_rich_text(profile.biography):
+                    profile.biography = biography
+                    profile.save(update_fields=['biography'])
+
             locked.speakers.add(speaker)
             locked.log_action('eventyay.submission.speakers.add', person=user, orga=True)
             context['user'] = speaker
@@ -1225,16 +1231,19 @@ class Submission(GenerateCode, PretalxModel):
                     clear_schedule_caches,
                 )
 
-                try:
-                    clear_featured_speakers_without_active_submissions(locked.event, [speaker])
-                    clear_schedule_caches(locked.event, speaker=speaker)
-                    clear_schedule_caches(locked.event, submission=locked)
-                except (RedisError, TimeoutError, ConnectionError, OSError):
-                    logger.exception(
-                        'Failed to clear schedule caches after removing speaker %s from submission %s',
-                        speaker.code,
-                        locked.code,
-                    )
+                for action in (
+                    lambda: clear_featured_speakers_without_active_submissions(locked.event, [speaker]),
+                    lambda: clear_schedule_caches(locked.event, speaker=speaker),
+                    lambda: clear_schedule_caches(locked.event, submission=locked),
+                ):
+                    try:
+                        action()
+                    except (RedisError, TimeoutError, ConnectionError, OSError):
+                        logger.exception(
+                            'Failed to clear schedule caches after removing speaker %s from submission %s',
+                            speaker.code,
+                            locked.code,
+                        )
                 locked.log_action(
                     'eventyay.submission.speakers.remove',
                     person=user or speaker,

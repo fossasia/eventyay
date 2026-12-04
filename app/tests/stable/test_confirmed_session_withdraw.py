@@ -150,7 +150,8 @@ def test_single_speaker_withdraw_confirmed_session_published_schedule_and_past_d
     assert submission.title in orga_mail.body
     assert user.get_display_name() in orga_mail.body
     assert 'Test Room' in orga_mail.body
-    assert r'Travel issue with \[Fake link\]\(https://evil.example\)' in orga_mail.body
+    expected_reason = 'Travel issue with [Fake link](https://evil.example) and <img src="https://evil.example/x.png">'
+    assert expected_reason in orga_mail.body
     assert '>Fake link</a>' not in orga_mail.alternatives[0][0]
     assert '<img ' not in orga_mail.alternatives[0][0]
     assert submission.orga_urls.base.full() in orga_mail.body
@@ -322,33 +323,55 @@ def test_withdraw_persists_queued_mails_when_delivery_fails(
     with scope(event=event):
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.WITHDRAWN
-        unsent = QueuedMail.objects.filter(event=event, submissions=submission, sent__isnull=True)
+        unsent = QueuedMail.objects.filter(
+            event=event,
+            submissions=submission,
+            sent__isnull=True,
+            is_draft=False,
+            scheduled_at__isnull=False,
+        )
         assert unsent.filter(to=event.email).exists()
         assert unsent.filter(to_users=user).exists()
 
 
 @pytest.mark.django_db
-def test_withdraw_emails_escape_html_and_markdown_in_title_and_speaker_name(
+def test_withdraw_emails_preserve_literal_text_and_escape_html_without_markdown(
     client, event, user, confirmed_submission_factory
 ):
     submission = confirmed_submission_factory()
     with scope(event=event):
-        submission.title = 'Talk [click](https://evil.example) <img src="https://evil.example/a.png">'
+        submission.title = 'A & B [live] *star* <img src="https://evil.example/a.png">'
         submission.save(update_fields=['title'])
-        user.fullname = 'Speaker <img src="https://evil.example/b.png">'
+        user.fullname = 'Speaker & Guest <img src="https://evil.example/b.png">'
         user.save(update_fields=['fullname'])
     djmail.outbox = []
 
     client.force_login(user)
-    response = client.post(submission.urls.withdraw)
+    response = client.post(
+        submission.urls.withdraw,
+        data={'reason': 'Need *caution* & [click](https://evil.example)'},
+    )
     assert response.status_code == 302
 
     orga_mail = next(m for m in djmail.outbox if event.email in m.to)
     speaker_mail = next(m for m in djmail.outbox if user.email in m.to)
-    assert '<img ' not in orga_mail.alternatives[0][0]
-    assert '>click</a>' not in orga_mail.alternatives[0][0]
-    assert '<img ' not in speaker_mail.alternatives[0][0]
-    assert '>click</a>' not in speaker_mail.alternatives[0][0]
+    # Plain-text part must have literal unescaped values without escape sequences.
+    assert submission.title in orga_mail.body
+    assert user.fullname in orga_mail.body
+    assert 'Need *caution* & [click](https://evil.example)' in orga_mail.body
+    assert '&amp;' not in orga_mail.body
+    assert r'\[' not in orga_mail.body
+    assert submission.title in speaker_mail.body
+    assert user.fullname in speaker_mail.body
+    assert '&amp;' not in speaker_mail.body
+    # HTML part must escape HTML and must not render Markdown formatting or links.
+    orga_html = orga_mail.alternatives[0][0]
+    speaker_html = speaker_mail.alternatives[0][0]
+    assert '<img ' not in orga_html
+    assert '>click</a>' not in orga_html
+    assert '<em>' not in orga_html
+    assert '<img ' not in speaker_html
+    assert '<em>' not in speaker_html
 
 
 @pytest.mark.django_db
@@ -386,3 +409,76 @@ def test_multi_speaker_remove_updates_slot_timestamp_and_survives_cache_error(
         assert list(submission.speakers.all()) == [second_speaker]
         slot.refresh_from_db()
         assert slot.updated > previous_updated
+
+
+@pytest.mark.django_db
+def test_add_speaker_rejects_concurrent_withdrawal_and_deleted_mail_does_not_send(
+    event, user, confirmed_submission_factory, monkeypatch
+):
+    from eventyay.common.exceptions import SubmissionError
+
+    second_speaker = User.objects.create_user(
+        email='cospeaker4@example.com',
+        password='testpass123',
+        fullname='Fourth Speaker',
+        locale='en',
+    )
+    submission = confirmed_submission_factory(extra_speakers=[second_speaker])
+
+    # Loaded QueuedMail instance for an invitation deleted by remove_speaker must not dispatch.
+    with scope(event=event):
+        _, invitation = submission.add_speaker(
+            email='lateinvite@example.com',
+            name='Late Speaker',
+            send_immediately=False,
+        )
+        stale_mail = QueuedMail.objects.get(pk=invitation.mail_id)
+        late_user = invitation.user
+        submission.remove_speaker(late_user)
+        assert not QueuedMail.objects.filter(pk=stale_mail.pk).exists()
+        djmail.outbox = []
+        stale_mail.send()
+        assert djmail.outbox == []
+        assert not QueuedMail.objects.filter(pk=stale_mail.pk).exists()
+
+    # Concurrent withdrawal detected after locking in add_speaker raises SubmissionError.
+    with scope(event=event):
+        submission.refresh_from_db()
+        Submission.all_objects.filter(pk=submission.pk).update(state=SubmissionStates.WITHDRAWN)
+        with pytest.raises(SubmissionError):
+            submission.add_speaker(email='afterwithdraw@example.com', name='After Withdraw')
+        submission.refresh_from_db()
+        assert not submission.speakers.filter(email='afterwithdraw@example.com').exists()
+
+
+@pytest.mark.django_db
+def test_remove_speaker_still_clears_schedule_caches_if_featured_invalidation_fails(
+    event, user, confirmed_submission_factory, monkeypatch
+):
+    second_speaker = User.objects.create_user(
+        email='cospeaker5@example.com',
+        password='testpass123',
+        fullname='Fifth Speaker',
+        locale='en',
+    )
+    submission = confirmed_submission_factory(extra_speakers=[second_speaker])
+    schedule_calls = []
+
+    def fail_featured(*args, **kwargs):
+        raise RedisError('featured cache down')
+
+    def record_schedule_clear(evt, *, submission=None, speaker=None):
+        schedule_calls.append((evt.pk, getattr(submission, 'code', None), getattr(speaker, 'code', None)))
+
+    monkeypatch.setattr(
+        'eventyay.agenda.views.utils.clear_featured_speakers_without_active_submissions',
+        fail_featured,
+    )
+    monkeypatch.setattr('eventyay.agenda.views.utils.clear_schedule_caches', record_schedule_clear)
+
+    with scope(event=event):
+        submission.remove_speaker(user)
+
+    assert len(schedule_calls) == 2
+    assert (event.pk, None, user.code) in schedule_calls
+    assert (event.pk, submission.code, None) in schedule_calls

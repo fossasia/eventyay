@@ -412,14 +412,20 @@ class SubmissionSpeakers(ReviewerSubmissionFilter, SubmissionViewMixin, FormView
         if not email:
             return super().form_valid(form)
 
-        speaker, invitation = self.object.add_speaker(
-            email=email,
-            name=form.cleaned_data.get('name'),
-            locale=form.cleaned_data.get('locale'),
-            biography=form.cleaned_data.get('biography'),
-            user=self.request.user,
-            send_immediately=form.cleaned_data.get('send_immediately', True),
-        )
+        try:
+            speaker, invitation = self.object.add_speaker(
+                email=email,
+                name=form.cleaned_data.get('name'),
+                locale=form.cleaned_data.get('locale'),
+                biography=form.cleaned_data.get('biography'),
+                user=self.request.user,
+                send_immediately=form.cleaned_data.get('send_immediately', True),
+            )
+        except SubmissionError as exc:
+            if is_ajax_request(self.request):
+                return JsonResponse({'message': str(exc), 'success': False}, status=400)
+            messages.error(self.request, str(exc))
+            return redirect(self.get_success_url())
         delivered = invitation.mail_state == SpeakerInvitationMailStates.SENT
         if invitation.mail_state == SpeakerInvitationMailStates.QUEUED:
             delivered = None
@@ -672,8 +678,14 @@ def create_speaker_without_email(submission, *, name, biography, locale, actor):
     if biography:
         profile.biography = biography
     profile.save()
+    initial_state = submission.state
     with scope(event=submission.event), transaction.atomic():
         locked = Submission.all_objects.select_for_update().get(pk=submission.pk)
+        if locked.state in (SubmissionStates.DELETED, SubmissionStates.DRAFT) or (
+            locked.state == SubmissionStates.WITHDRAWN
+            and initial_state != SubmissionStates.WITHDRAWN
+        ):
+            raise SubmissionError(_('This session is no longer available for speaker additions.'))
         locked.speakers.add(speaker)
         locked.log_action('eventyay.submission.speakers.add', person=actor, orga=True)
     return speaker

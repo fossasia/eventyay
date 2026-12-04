@@ -14,6 +14,7 @@ from django.core import signing
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponse, HttpResponseNotModified, HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
@@ -1677,10 +1678,14 @@ def clear_schedule_caches(event, submission=None, speaker=None):
                     for code in speaker_codes
                 )
 
-    try:
-        cache.delete_many(keys)
-    except (RedisError, TimeoutError, ConnectionError, OSError):
-        logger.exception('Failed to delete schedule cache keys for event %s', event.pk)
+    def _delete_cache_keys():
+        try:
+            cache.delete_many(keys)
+        except (RedisError, TimeoutError, ConnectionError, OSError):
+            logger.exception('Failed to delete schedule cache keys for event %s', event.pk)
+
+    if keys:
+        transaction.on_commit(_delete_cache_keys)
     bump_schedule_cache_version_on_commit(event.pk)
 
 

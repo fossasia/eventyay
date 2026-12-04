@@ -490,7 +490,11 @@ class QueuedMail(PretalxModel):
                 str(event.settings.get('mail_text_signature') or '')
                 or event.mail_settings.get('signature', '')
             ) or None
+        from eventyay.base.templatetags.rich_text import email_html_to_plain_text, is_tiptap_email_html
+
         text = self.text
+        if is_tiptap_email_html(text):
+            text = email_html_to_plain_text(text)
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:
@@ -534,10 +538,13 @@ class QueuedMail(PretalxModel):
             raise Exception(_('This mail has been sent already. It cannot be sent again.'))
 
         if self.pk:
-            # Another request may have sent this row since this instance was
-            # loaded (e.g. the outbox while a composer is still dispatching).
-            # Lock the row and re-check so it can only be dispatched once.
-            sent = QueuedMail.objects.select_for_update().filter(pk=self.pk).values_list('sent', flat=True).first()
+            # Another request may have sent or deleted this row since this instance
+            # was loaded (e.g. outbox concurrent send or speaker removal deleting an
+            # unsent invitation). Lock the row and abort if deleted or already sent.
+            row = QueuedMail.objects.select_for_update().filter(pk=self.pk).values_list('pk', 'sent').first()
+            if row is None:
+                return
+            _pk, sent = row
             if sent is not None:
                 self.sent = sent
                 return

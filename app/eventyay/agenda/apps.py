@@ -52,14 +52,17 @@ class AgendaConfig(AppConfig):
                 clear_schedule_caches,
             )
 
-            try:
-                clear_featured_speakers_without_active_submissions(sender, submission.speakers.all())
-                clear_schedule_caches(sender, submission=submission)
-            except (RedisError, TimeoutError, ConnectionError, OSError):
-                LOGGER.exception(
-                    'Failed to invalidate schedule caches for submission %s',
-                    submission.code,
-                )
+            for action in (
+                lambda: clear_featured_speakers_without_active_submissions(sender, submission.speakers.all()),
+                lambda: clear_schedule_caches(sender, submission=submission),
+            ):
+                try:
+                    action()
+                except (RedisError, TimeoutError, ConnectionError, OSError):
+                    LOGGER.exception(
+                        'Failed to invalidate schedule caches for submission %s',
+                        submission.code,
+                    )
 
         submission_state_change.connect(
             on_submission_state_change,
