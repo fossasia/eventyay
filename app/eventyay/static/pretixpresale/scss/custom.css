@@ -423,7 +423,6 @@ header .header-row-right {
     height: calc(50% + 2px);
     border-left: 2px solid var(--color-primary);
     border-bottom: 2px solid var(--color-primary);
-    border-bottom-left-radius: 10px;
 }
 
 .product-row.variation-compact:not(:last-child)::after {

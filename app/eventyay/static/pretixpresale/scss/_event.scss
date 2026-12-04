@@ -159,7 +159,6 @@
         height: calc(50% + 2px);
         border-left: 2px solid $brand-primary;
         border-bottom: 2px solid $brand-primary;
-        border-bottom-left-radius: 10px;
     }
 
     &:not(:last-child)::after {
