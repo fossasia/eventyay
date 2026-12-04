@@ -136,7 +136,7 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
 		.actions
@@ -159,7 +159,9 @@ export default {
 	.user-info
 		display: flex
 		flex-direction: column
-		padding: 32px
+		padding: 18px 44px
+		+below('m')
+			padding: 15px
 		.avatar-wrapper
 			display: flex
 			align-items: center
