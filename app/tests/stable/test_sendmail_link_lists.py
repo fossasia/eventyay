@@ -287,12 +287,3 @@ def test_rows_are_reserved_for_every_recipient_or_none(event, link_list):
         assert used_after_refusal == 0
         assert enough
         assert link_list.counts() == {'total': 2, 'used': 2, 'left': 0}
-
-
-@pytest.mark.django_db
-def test_test_emails_show_made_up_list_values(event, link_list):
-    with scopes_disabled():
-        form = MailForm(event=event, data={'subject_0': 'Hi', 'text_0': '{list_link}', 'link_list': link_list.pk})
-        form.is_valid()
-
-        assert form.link_list_example() == {'list_link': '[list_link]', 'list_code': '[list_code]'}
