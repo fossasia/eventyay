@@ -54,27 +54,37 @@ def test_attendees_select2_searches_name_email_order_email_and_code(
             attendee_email='ada@example.org',
         )
         buyer_position = OrderPosition.objects.create(order=order, product=product, price=13)
+        empty_attendee_email_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_email='',
+        )
 
     url = attendees_select2_url(event)
     response = authenticated_client.get(url, {'query': 'ada@example.org'})
     assert response.status_code == 200
-    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org {ABCDE}'}]
+    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org (ABCDE)'}]
 
     response = authenticated_client.get(url, {'query': 'Lovelace'})
     assert [result['id'] for result in response.json()['results']] == [attendee_position.pk]
 
     response = authenticated_client.get(url, {'query': 'buyer@example.org'})
-    assert {result['id'] for result in response.json()['results']} == {attendee_position.pk, buyer_position.pk}
+    assert {result['id'] for result in response.json()['results']} == {
+        buyer_position.pk,
+        empty_attendee_email_position.pk,
+    }
 
     response = authenticated_client.get(url, {'query': 'ABCDE'})
     assert {result['id'] for result in response.json()['results']} == {
         attendee_position.pk,
         buyer_position.pk,
+        empty_attendee_email_position.pk,
     }
 
 
 @pytest.mark.django_db
-def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
+def test_attendees_select2_name_search_returns_each_matching_position(
     authenticated_client, team, event, attendee_mail_order
 ):
     order, product = attendee_mail_order
@@ -92,12 +102,13 @@ def test_attendees_select2_normalizes_and_stabilizes_shared_recipient(
                 )
             )
 
-    expected = [{'id': min(position.pk for position in positions), 'text': 'buyer@example.org {ABCDE}'}]
     url = attendees_select2_url(event)
-    for query in ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4'):
+    for position, query in zip(positions, ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4')):
         response = authenticated_client.get(url, {'query': query})
         assert response.status_code == 200
-        assert response.json()['results'] == expected
+        assert response.json()['results'] == [
+            {'id': position.pk, 'text': 'buyer@example.org (ABCDE)'}
+        ]
 
 
 @pytest.mark.django_db
@@ -108,7 +119,7 @@ def test_attendees_select2_searches_positions_without_any_email(
     with scope(event=event, organizer=event.organizer):
         order.email = None
         order.save(update_fields=['email'])
-        first_position = OrderPosition.objects.create(
+        OrderPosition.objects.create(
             order=order,
             product=product,
             price=13,
@@ -122,11 +133,10 @@ def test_attendees_select2_searches_positions_without_any_email(
         )
 
     url = attendees_select2_url(event)
-    expected = [{'id': first_position.pk, 'text': 'ABCDE {ABCDE}'}]
     for query in ('No Contact Two', 'ABCDE'):
         response = authenticated_client.get(url, {'query': query})
         assert response.status_code == 200
-        assert response.json()['results'] == expected
+        assert response.json()['results'] == []
 
 
 @pytest.mark.django_db

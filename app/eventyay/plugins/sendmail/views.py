@@ -5,7 +5,7 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import CharField, F, Min, Q, Value
+from django.db.models import CharField, Q, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -87,65 +87,40 @@ def attendees_select2(request, **kwargs):
         positions = OrderPosition.objects.filter(
             order__event=request.event,
             canceled=False
-        ).annotate(
-            recipient_email=Coalesce(
-                Lower(NullIf(Trim('attendee_email'), Value(''))),
-                Lower(NullIf(Trim('order__email'), Value(''))),
+        )
+
+        # A buyer email is a fallback recipient only for positions without
+        # their own attendee address.
+        matching_positions = positions.annotate(
+            stripped_attendee_email=Trim('attendee_email'),
+            effective_email=Coalesce(
+                NullIf(Trim('attendee_email'), Value('')),
+                NullIf(Trim('order__email'), Value('')),
                 Value('', output_field=CharField()),
                 output_field=CharField(),
             )
-        )
-
-        matching_positions = positions
+        ).exclude(effective_email='')
         if query:
+            buyer_email_matches = Q(order__email__icontains=query, stripped_attendee_email='')
             matching_positions = matching_positions.filter(
                 Q(attendee_name_cached__icontains=query) |
                 Q(attendee_email__icontains=query) |
-                Q(order__email__icontains=query) |
+                buyer_email_matches |
                 Q(order__code__icontains=query)
             )
-        matching_groups = (
-            matching_positions.order_by()
-            .values('order_id', 'recipient_email')
-            .annotate(order_code=Min('order__code'))
-            .order_by('order_code', 'recipient_email', 'order_id')
+        matching_positions = matching_positions.select_related('order').order_by(
+            'attendee_name_cached', 'order__code', 'pk'
         )
         pagesize = 20
         offset = (page - 1) * pagesize
-        page_groups = list(matching_groups[offset : offset + pagesize + 1])
-        more = len(page_groups) > pagesize
-        page_groups = page_groups[:pagesize]
-
-        group_filter = Q()
-        for group in page_groups:
-            group_filter |= Q(order_id=group['order_id'], recipient_email=group['recipient_email'])
-
-        representatives = {}
-        if page_groups:
-            representative_positions = (
-                positions.filter(group_filter)
-                .annotate(display_name=NullIf(Trim('attendee_name_cached'), Value('')))
-                .order_by(
-                    'order_id',
-                    'recipient_email',
-                    F('display_name').asc(nulls_last=True),
-                    'pk',
-                )
-                .distinct('order_id', 'recipient_email')
-                .select_related('order')
-            )
-            representatives = {
-                (position.order_id, position.recipient_email): position
-                for position in representative_positions
-            }
-
+        page_positions = list(matching_positions[offset : offset + pagesize + 1])
+        more = len(page_positions) > pagesize
         results = []
-        for group in page_groups:
-            op = representatives[(group['order_id'], group['recipient_email'])]
+        for op in page_positions[:pagesize]:
             email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
             results.append({
                 'id': op.pk,
-                'text': f'{email or op.order.code} {{{op.order.code}}}',
+                'text': f'{email or op.order.code} ({op.order.code})',
             })
 
     doc = {
