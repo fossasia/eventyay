@@ -2719,6 +2719,9 @@ def _try_auto_refund(
     if refund_amount <= Decimal('0.00'):
         return
 
+    if refund_as_giftcard and not order.event.allows_refund('giftcard'):
+        order.log_action('eventyay.event.order.refund.requested')
+        return
     if refund_as_giftcard:
         proposals = {}
         can_auto_refund = True
@@ -2811,7 +2814,7 @@ def _try_auto_refund(
                     notify_admin = True
 
     if refund_amount - can_auto_refund_sum > Decimal('0.00'):
-        if manual_refund:
+        if manual_refund and order.event.allows_refund('manual'):
             with transaction.atomic():
                 r = order.refunds.create(
                     source=source,

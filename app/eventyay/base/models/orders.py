@@ -776,11 +776,35 @@ class Order(LockModel, LoggedModel):
 
         return len(positions) == self.count_positions
 
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        """
+        The event's gift card mode, forced to gift card if no payment of this order can be refunded the original way.
+        """
+        mode = self.event.cancellation_gift_card_mode
+        if mode != 'option':
+            return mode
+        allowed = self._original_refund_allowed_per_payment()
+        if allowed and not any(allowed):
+            return 'force'
+        return mode
+
+    @property
+    def original_refund_is_partial(self) -> bool:
+        """
+        Whether at least one confirmed payment may not be refunded the original way.
+        """
+        return not all(self._original_refund_allowed_per_payment())
+
+    def _original_refund_allowed_per_payment(self) -> list[bool]:
+        providers = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).values_list('provider', flat=True)
+        return [self.event.allows_refund(provider, original=True) for provider in providers]
+
     def propose_auto_refunds(self, amount: Decimal, payments: list = None):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
-            if p.payment_provider:
+            if p.payment_provider and self.event.allows_refund(p.provider, original=True):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')

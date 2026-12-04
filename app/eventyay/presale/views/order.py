@@ -1130,8 +1130,8 @@ class OrderPositionCancelDo(OrderProtectedActionMixin, OrderPositionCancelMixin,
             messages.error(request, _('Please select at least one ticket to cancel.'))
             return redirect(self.get_cancel_positions_url())
 
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         comment = gettext('Canceled by customer (partial)')
@@ -1233,8 +1233,8 @@ class OrderCancelDo(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin,
             else:
                 messages.error(request, _('You chose an invalid cancellation fee.'))
                 return redirect(self.get_order_url())
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         if self.request.event.settings.cancel_allow_user_paid_require_approval:

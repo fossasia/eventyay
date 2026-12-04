@@ -70,13 +70,13 @@
         </div>
 
         {% if is_paid_order %}
-            {% if request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' %}
+            {% if order.cancellation_gift_card_mode == 'force' %}
                 <p>
                     <strong>
                         {% trans 'Refunds for canceled tickets will be issued as a gift card for future purchases.' %}
                     </strong>
                 </p>
-            {% elif request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option' %}
+            {% elif order.cancellation_gift_card_mode == 'option' %}
                 <div class="radio">
                     <label>
                         <input type="radio" name="giftcard" value="true" checked id="id_giftcard">
@@ -89,6 +89,14 @@
                         <strong>{% trans 'Send refund to original payment method' %}</strong>
                     </label>
                 </div>
+                {% if order.original_refund_is_partial %}
+                    <p class="help-block">
+                        {% blocktrans trimmed %}
+                            Part of your payment cannot be sent back to its original payment method automatically.
+                            If you choose that option, the event organizer may need to transfer the rest manually.
+                        {% endblocktrans %}
+                    </p>
+                {% endif %}
             {% endif %}
         {% endif %}
 
