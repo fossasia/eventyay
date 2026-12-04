@@ -589,3 +589,17 @@ def test_gift_card_forced_when_original_method_is_not_allowed(paid_order, origin
     event.settings.refund_original_method = original_allowed
     event.settings.refund_methods = ['giftcard']
     assert paid_order.cancellation_gift_card_mode == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('original_allowed,expected', [(True, False), (False, True)])
+@scopes_disabled()
+def test_partial_original_refund_is_detected(paid_order, original_allowed, expected):
+    event = paid_order.event
+    paid_order.payments.create(provider='giftcard', amount=Decimal('1.00'), state='confirmed')
+    event.settings.cancel_allow_user_paid_refund_as_giftcard = 'option'
+    event.settings.refund_original_method = original_allowed
+    event.settings.refund_methods = ['giftcard']
+    assert paid_order.cancellation_gift_card_mode == 'option'
+    assert paid_order.original_refund_is_partial is expected
+
