@@ -135,7 +135,19 @@ Stop the development stack:
 
 .. code-block:: bash
 
-   docker compose down
+   docker compose --profile video down
+
+``docker compose down`` without the profile leaves Janus, Coturn, and Jitsi running. Those services stay off during a normal ``docker compose up``. Set ``VIDEO_SERVER_TEST_MODE`` in ``.env.dev`` and start the stack again:
+
+.. code-block:: bash
+
+   docker compose up -d
+
+Unset and ``0`` both keep video off. ``1`` adds Janus, Coturn, and Jitsi. ``0`` removes those containers and, best-effort, their volumes and images when nothing else still references them. The database volume, Redis volume, and app image stay. The web container updates the admin rows when it starts.
+
+Validate video-server changes by publishing the local services through a Cloudflare Tunnel and pointing the browser at the tunnel hostname instead of raw localhost. That confirms Janus, Coturn, and Jitsi still work when advertised over a public redirect.
+
+A dedicated video host is a different Compose file in ``deployment/video-servers/`` (see ``deployment/video-servers/README.md``). Do not run that file on the same Docker host as this dev stack. Both use the same container names and ports.
 
 The directory ``app/eventyay`` is mounted into the Docker container, so live editing of backend code is supported.
 
@@ -715,11 +727,11 @@ The database in the development Docker setup is stored in the ``eventyay-next_po
 
 You will lose all local configuration, organisers, events, users, tickets, and related database content.
 
-You must stop the stack first so no container is using the volume. Otherwise, ``docker volume rm`` will fail. ``docker compose down`` stops and removes the containers but keeps named volumes by default.
+You must stop the stack first so no container is using the volume. Otherwise, ``docker volume rm`` will fail. ``docker compose --profile video down`` stops and removes the containers, including any video-profile services, but keeps named volumes by default.
 
 .. code-block:: bash
 
-   docker compose down
+   docker compose --profile video down
    docker volume rm eventyay-next_postgres_data_dev
 
 Redis issues in Docker
@@ -733,17 +745,17 @@ You will lose data held in Redis, such as cache or broker state.
 
 .. code-block:: bash
 
-   docker compose down
+   docker compose --profile video down
    docker volume rm eventyay-next_rd
 
 Reset PostgreSQL and Redis together
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To wipe both PostgreSQL and Redis data in one go, you can run ``docker compose down -v`` instead of removing volumes individually. This removes all named volumes declared for this Compose project, including ``eventyay-next_postgres_data_dev`` and ``eventyay-next_rd``.
+To wipe both PostgreSQL and Redis data in one go, you can run ``docker compose --profile video down -v`` instead of removing volumes individually. This removes all named volumes declared for this Compose project, including ``eventyay-next_postgres_data_dev`` and ``eventyay-next_rd``.
 
 .. code-block:: bash
 
-   docker compose down -v
+   docker compose --profile video down -v
 
 After resetting PostgreSQL and/or Redis
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
