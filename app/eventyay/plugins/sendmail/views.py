@@ -92,7 +92,11 @@ def attendees_select2(request, **kwargs):
         # A buyer email is a fallback recipient only for positions without
         # their own attendee address.
         matching_positions = positions.annotate(
-            stripped_attendee_email=Trim('attendee_email'),
+            stripped_attendee_email=Coalesce(
+                Trim('attendee_email'),
+                Value('', output_field=CharField()),
+                output_field=CharField(),
+            ),
             effective_email=Coalesce(
                 NullIf(Trim('attendee_email'), Value('')),
                 NullIf(Trim('order__email'), Value('')),

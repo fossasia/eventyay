@@ -106,8 +106,9 @@ def test_attendees_select2_name_search_returns_each_matching_position(
     for position, query in zip(positions, ('Taylor 1', 'Taylor 2', 'Taylor 3', 'Taylor 4')):
         response = authenticated_client.get(url, {'query': query})
         assert response.status_code == 200
+        email = (position.attendee_email or '').strip() or order.email
         assert response.json()['results'] == [
-            {'id': position.pk, 'text': 'buyer@example.org (ABCDE)'}
+            {'id': position.pk, 'text': f'{email} (ABCDE)'}
         ]
 
 
