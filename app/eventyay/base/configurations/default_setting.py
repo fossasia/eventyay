@@ -542,6 +542,9 @@ DEFAULT_SETTINGS = {
             ),
         ),
     },
+    'refund_original_method': {'default': 'True', 'type': bool},
+    'refund_specific_methods': {'default': 'True', 'type': bool},
+    'refund_methods': {'default': ['stripe', 'giftcard', 'manual'], 'type': list},
     'payment_explanation': {
         'default': '',
         'type': LazyI18nString,
@@ -594,7 +597,7 @@ DEFAULT_SETTINGS = {
             ),
             help_text=_(
                 'The number of days after placing an order the user has to pay to preserve their reservation. If '
-                'you use slow payment methods like bank transfer, we recommend 14 days. If you only use real-time '
+                'you use slow payment methods like manual payments, we recommend 14 days. If you only use real-time '
                 'payment methods, we recommend still setting two or three days to allow people to retry failed '
                 'payments.'
             ),
@@ -1465,7 +1468,7 @@ DEFAULT_SETTINGS = {
         'serializer_class': serializers.DecimalField,
         'serializer_kwargs': dict(max_digits=10, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)]),
         'form_kwargs': dict(
-            label=_('Keep a percentual cancellation fee'),
+            label=_('Keep a percentage cancellation fee'),
             validators=[MinValueValidator(0), MaxValueValidator(100)],
         ),
     },

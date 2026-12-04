@@ -35,6 +35,8 @@ _VARIATION_SERIALIZER_FIELDS = (
     'default_price',
     'price',
     'original_price',
+    'available_from',
+    'available_until',
 ) + ADMISSION_VALIDITY_FIELD_NAMES
 
 
@@ -44,6 +46,17 @@ class InlineProductVariationSerializer(I18nAwareModelSerializer):
     class Meta:
         model = ProductVariation
         fields = _VARIATION_SERIALIZER_FIELDS
+
+    def validate(self, data):
+        data = super().validate(data)
+        full_data = self.to_internal_value(self.to_representation(self.instance)) if self.instance else {}
+        full_data.update(data)
+        event = self.context.get('event')
+        if event is None and self.instance is not None:
+            event = self.instance.product.event
+        Product.clean_available(full_data.get('available_from'), full_data.get('available_until'))
+        Product.clean_admission_validity_data(full_data, event=event)
+        return data
 
 
 class ProductVariationSerializer(I18nAwareModelSerializer):
@@ -60,6 +73,7 @@ class ProductVariationSerializer(I18nAwareModelSerializer):
         event = self.context.get('event')
         if event is None and self.instance is not None:
             event = self.instance.product.event
+        Product.clean_available(full_data.get('available_from'), full_data.get('available_until'))
         Product.clean_admission_validity_data(full_data, event=event)
         return data
 
@@ -206,6 +220,7 @@ class ProductSerializer(I18nAwareModelSerializer):
             'hide_without_voucher',
             'allow_cancel',
             'allow_user_variation_change',
+            'start_next_variation_on_sellout',
             'require_bundling',
             'min_per_order',
             'max_per_order',
@@ -504,7 +519,7 @@ class QuestionSerializer(I18nAwareModelSerializer):
         if full_data.get('ask_during_checkin') and full_data.get('type') in Question.ASK_DURING_CHECKIN_UNSUPPORTED:
             raise ValidationError(_('This type of question cannot be asked during check-in.'))
 
-        Question.clean_products(event, full_data.get('products'))
+        Question.clean_products(event, full_data.get('products') or [])
         return data
 
     def validate_options(self, value):
@@ -524,7 +539,7 @@ class QuestionSerializer(I18nAwareModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         options_data = validated_data.pop('options') if 'options' in validated_data else []
-        products = validated_data.pop('products')
+        products = validated_data.pop('products', None) or []
 
         question = Question.objects.create(**validated_data)
         question.products.set(products)
@@ -555,8 +570,11 @@ class QuotaSerializer(I18nAwareModelSerializer):
         full_data = self.to_internal_value(self.to_representation(self.instance)) if self.instance else {}
         full_data.update(data)
 
-        Quota.clean_variations(full_data.get('products'), full_data.get('variations'))
-        Quota.clean_products(event, full_data.get('products'), full_data.get('variations'))
+        products = full_data.get('products') or []
+        variations = full_data.get('variations') or []
+
+        Quota.clean_variations(products, variations)
+        Quota.clean_products(event, products, variations)
         Quota.clean_subevent(event, full_data.get('subevent'))
 
         return data

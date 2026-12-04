@@ -54,6 +54,7 @@ import {
 	STREAM_TYPE_HLS,
 	STREAM_TYPE_VIMEO,
 	STREAM_TYPE_YOUTUBE,
+	shouldAutoStartStream,
 } from 'lib/stage-streams';
 import { getVimeoEmbedUrl, parseVimeoUrl } from 'lib/vimeo';
 import { isRoomVisibleToAttendee } from 'lib/video-providers';
@@ -183,14 +184,10 @@ const module = computed(() => {
 });
 
 function getEffectiveStreamAutoStart() {
-	const currentStream = props.room?.currentStream;
-	const moduleConfig = module.value?.config || {};
-	const streamConfig = currentStream?.config || {};
-	return (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false;
+	return shouldAutoStartStream(module.value?.config, props.room?.currentStream);
 }
 
-const autoplay = computed(() => store.getters.autoplay);
-const mainPlayerPaused = ref(!(autoplay.value && getEffectiveStreamAutoStart()));
+const mainPlayerPaused = ref(!getEffectiveStreamAutoStart());
 
 const isRoomDisabled = computed(() => {
 	if (!props.room) return false;
@@ -304,14 +301,28 @@ watch(
 	}
 );
 
-watch(module, async (value, oldValue) => {
-	if (isEqual(value, oldValue)) return;
-	resetMainPlayerPaused();
-	destroyIframe();
-	if (shouldUseLivestream.value) return;
-	await initializeIframe(false);
-	await applyInterpretation(activeInterpretation.value);
-});
+watch(
+	() => [
+		module.value?.type,
+		module.value?.config?.prefer_server,
+		module.value?.config?.server,
+		module.value?.config?.mesh_url,
+		module.value?.config?.url,
+		module.value?.config?.ytid,
+	],
+	async (newVal, oldVal) => {
+		if (isEqual(newVal, oldVal)) return;
+		resetMainPlayerPaused();
+		destroyIframe();
+		iframeError.value = null;
+		if (shouldUseLivestream.value) return;
+		// A short pause ensures the browser network stack flushes active XMPP WebSockets
+		await new Promise((r) => setTimeout(r, 150));
+		await initializeIframe(false);
+		await applyInterpretation(activeInterpretation.value);
+	},
+	{ deep: true }
+);
 
 watch(shouldUseLivestream, async (shouldUse, oldShouldUse) => {
 	if (shouldUse === oldShouldUse) return;
@@ -584,7 +595,7 @@ function getVimeoConfig() {
 	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
 	return {
 		...raw,
-		autoStart: (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
 	};
 }
 
@@ -626,7 +637,7 @@ function getYoutubeConfig() {
 	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
 	return youtubePlaybackConfig({
 		...raw,
-		autoStart: (currentStream ? streamConfig.autoStart : moduleConfig.autoStart) !== false,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
 	});
 }
 
@@ -734,7 +745,7 @@ function onMainPlayerPlaybackChanged(isPlaying) {
 }
 
 function resetMainPlayerPaused() {
-	mainPlayerPaused.value = !(autoplay.value && getEffectiveStreamAutoStart());
+	mainPlayerPaused.value = !getEffectiveStreamAutoStart();
 }
 
 function onTranslationIframeLoaded() {
@@ -917,7 +928,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value && config.autoStart !== false);
+				const shouldAutoplay = config.autoStart !== false;
 				iframeUrl = getVimeoEmbedUrl(vimeoUrl, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -961,7 +972,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value && config.autoStart !== false && !config.hideControls);
+				const shouldAutoplay = Boolean(config.autoStart !== false && !config.hideControls);
 				iframeUrl = getYoutubeEmbedUrl(ytid, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -1009,8 +1020,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		}
 		// Set iframe permissions and attributes
 		iframe.allow =
-			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *' +
-			(autoplay.value ? '; autoplay *' : '');
+			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *; autoplay *';
 		iframe.allowFullscreen = true;
 		iframe.setAttribute('allowusermedia', 'true');
 		iframe.setAttribute('allowfullscreen', ''); // iframe.allowfullscreen is not enough in firefox
@@ -1054,11 +1064,24 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 }
 
 function destroyIframe() {
-	iframeEl.value?.remove();
-	iframeEl.value = null;
+	if (iframeEl.value) {
+		try {
+			if (iframeEl.value.contentWindow) {
+				iframeEl.value.contentWindow.postMessage(
+					{ type: 'loungemesh:leave', action: 'leave', source: 'eventyay' },
+					'*'
+				);
+			}
+			// Unload document to immediately terminate all active WebSockets/WebRTC
+			iframeEl.value.src = 'about:blank';
+		} catch (_) {}
+		iframeEl.value.remove();
+		iframeEl.value = null;
+	}
 	languageIframeUrl.value = null;
 	disconnectWhepTranslation();
 	consentBlockedUrl.value = null;
+	iframeInitInProgress = false;
 }
 
 
@@ -1103,7 +1126,7 @@ function getLanguageIframeUrl(languageUrl) {
 	const config = getYoutubeConfig();
 	const videoId = normalizeYoutubeVideoId(languageUrl) || languageUrl;
 	const activeStreamConfig = props.room?.currentStream?.config || module.value?.config || {};
-	const shouldAutoplay = autoplay.value && activeStreamConfig.autoStart !== false && config.autoStart !== false;
+	const shouldAutoplay = activeStreamConfig.autoStart !== false && config.autoStart !== false;
 	return getYoutubeEmbedUrl(videoId, {
 		autoplay: shouldAutoplay,
 		startMuted: Boolean(config.startMuted),
