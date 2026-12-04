@@ -16,12 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # install system dependencies
-# Repo for newer NodeJS
-RUN apt-get update && apt-get install -y wget gnupg
-RUN wget -qO- https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && \
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git build-essential gettext make nodejs
+    apt-get install -y --no-install-recommends git build-essential gettext make
 
 # Build mode: "production" (default) uses locked deps, "dev" refreshes plugins
 ARG BUILD_MODE=production
@@ -64,6 +60,25 @@ RUN echo "=== Installed plugin versions ===" && \
 COPY Makefile Makefile
 
 
+####################
+# FRONTEND BUILDER #
+####################
+
+FROM node:22-slim AS frontend-builder
+WORKDIR /app
+
+# Copy webapp source files for frontend compilation
+COPY eventyay/webapp ./eventyay/webapp
+
+# Build schedule-editor, schedule, and video SPAs into /app/compiled-frontend
+RUN npm ci --prefix=./eventyay/webapp/schedule-editor && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/schedule-editor && \
+    npm ci --prefix=./eventyay/webapp/schedule && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/schedule && \
+    npm ci --prefix=./eventyay/webapp/video && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/video
+
+
 #########
 # FINAL #
 #########
@@ -97,18 +112,9 @@ COPY . $APP_HOME
 RUN sed -i 's/\r$//g'  $APP_HOME/entrypoint.prod.sh
 RUN chmod +x  $APP_HOME/entrypoint.prod.sh
 
-# schedule editor
-COPY eventyay/webapp/schedule-editor eventyay/webapp/schedule-editor
-RUN npm ci --prefix=eventyay/webapp/schedule-editor
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/schedule-editor
-# schedule widget
-COPY eventyay/webapp/schedule eventyay/webapp/schedule
-RUN npm ci --prefix=eventyay/webapp/schedule
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/schedule
-# Video SPA app
-COPY eventyay/webapp/video eventyay/webapp/video
-RUN npm ci --prefix=eventyay/webapp/video
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/video
+# Copy compiled frontend assets from frontend-builder (leaves all node_modules behind)
+COPY --from=frontend-builder /app/compiled-frontend $APP_HOME/eventyay/data/compiled-frontend
+
 # esbuild needed by Django-Compressor
 RUN npm install -g esbuild
 
