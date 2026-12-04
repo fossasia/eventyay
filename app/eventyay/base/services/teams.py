@@ -316,6 +316,8 @@ def send_team_invite(invite, *, locale=None, reminder=False) -> bool:
         'url': invite.invitation_url,
         'expires': _format_invite_expiry(invite),
     }
+    if settings.DEBUG:
+        logger.info('Team invitation URL for %s: %s', invite.email, invite.invitation_url)
     try:
         mail(
             invite.email,

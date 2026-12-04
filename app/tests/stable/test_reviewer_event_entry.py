@@ -93,13 +93,25 @@ def test_review_only_does_not_leak_across_events(organizer, event):
 
 
 @pytest.mark.django_db
-def test_administrator_and_staff_session_open_the_event_dashboard(organizer, event, user):
-    user.is_administrator = True
-    user.save(update_fields=['is_administrator'])
-    Team.objects.create(organizer=organizer, name='Reviewers', all_events=True, is_reviewer=True).members.add(user)
+def test_platform_admin_with_only_reviewer_permission_is_review_only(organizer, event):
+    admin = User.objects.create_user(
+        email='platform-admin@example.com',
+        password='testpass123',
+        fullname='Platform Admin',
+        locale='en',
+        is_staff=True,
+    )
+    admin.is_administrator = True
+    admin.save(update_fields=['is_administrator'])
+    team = Team.objects.create(organizer=organizer, name='Reviewers', all_events=False, is_reviewer=True)
+    team.limit_events.add(event)
+    team.members.add(admin)
 
-    assert review_only_event_ids(user, [event]) == frozenset()
+    assert review_only_event_ids(admin, [event]) == frozenset({event.pk})
 
+
+@pytest.mark.django_db
+def test_staff_session_open_the_event_dashboard(organizer, event):
     staff = User.objects.create_user(
         email='review-staff@example.com',
         password='testpass123',
@@ -116,6 +128,61 @@ def test_administrator_and_staff_session_open_the_event_dashboard(organizer, eve
     StaffSession.objects.create(user=staff, session_key=request.session.session_key, comment='test')
     staff = User.objects.get(pk=staff.pk)
     assert review_only_event_ids(staff, [event], request) == frozenset()
+
+
+@pytest.mark.django_db
+def test_dashboard_event_name_opens_reviews_for_platform_admin_reviewer(client, organizer, event):
+    admin = User.objects.create_user(
+        email='dash-admin-reviewer@example.com',
+        password='testpass123',
+        locale='en',
+    )
+    admin.is_administrator = True
+    admin.save(update_fields=['is_administrator'])
+    team = Team.objects.create(organizer=organizer, name='Admin reviewers', all_events=False, is_reviewer=True)
+    team.limit_events.add(event)
+    team.members.add(admin)
+    client.force_login(admin)
+    reviews_url, dashboard_url = _urls(event)
+
+    response = client.get(reverse('eventyay_common:dashboard'))
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert f'href="{reviews_url}"' in content
+    assert f'href="{dashboard_url}"' not in content
+
+
+@pytest.mark.django_db
+def test_platform_admin_talks_access_follows_admin_mode(client, organizer, event):
+    admin = User.objects.create_user(
+        email='talks-admin@example.com',
+        password='testpass123',
+        locale='en',
+        is_staff=True,
+    )
+    admin.is_administrator = True
+    admin.save(update_fields=['is_administrator'])
+    team = Team.objects.create(organizer=organizer, name='Talks reviewers', all_events=False, is_reviewer=True)
+    team.limit_events.add(event)
+    team.members.add(admin)
+    client.force_login(admin)
+
+    kwargs = {'organizer': organizer.slug, 'event': event.slug}
+    settings_url = reverse('orga:settings.event.view', kwargs=kwargs)
+    reviews_url = reverse('orga:reviews.dashboard', kwargs=kwargs)
+
+    assert client.get(reviews_url).status_code == 200
+    assert client.get(settings_url).status_code == 404
+
+    session = client.session
+    session.save()
+    StaffSession.objects.create(user=admin, session_key=session.session_key, comment='test')
+    admin = User.objects.get(pk=admin.pk)
+    admin.permission_cache.clear()
+    admin.event_permission_cache.clear()
+
+    assert client.get(settings_url).status_code == 200
 
 
 @pytest.mark.django_db

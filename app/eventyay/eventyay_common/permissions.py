@@ -131,7 +131,7 @@ def review_only_event_ids(
     request: HttpRequest | None = None,
 ) -> frozenset[int]:
     event_list = list(events)
-    if not event_list or not user.is_authenticated or user.is_administrator:
+    if not event_list or not user.is_authenticated:
         return frozenset()
     session_key = request.session.session_key if request is not None else None
     if user.has_active_staff_session(session_key):
