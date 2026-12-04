@@ -1,14 +1,14 @@
 <template lang="pug">
 .c-room-manager
+	.manage-room-header
+		.manage-room-title(v-if="room") {{ room.name }}
+		.manage-room-actions
+			router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
+				i.mdi.mdi-cog-outline
+				span {{ $t('Edit Settings') }}
+			organiser-module-nav
 	dashboard-layout
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
-			.manage-room-header
-				.manage-room-title(v-if="room") {{ room.name }}
-				.manage-room-actions
-					router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
-						i.mdi.mdi-cog-outline
-						span {{ $t('Edit Settings') }}
-					organiser-module-nav
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
 				.banner-content
@@ -174,12 +174,12 @@
 				.header-minimized-icon(v-show="isServerStreamPanelMinimized", :title="$t('Management Panel')")
 					i.mdi(:class="serverStreamInfo.icon")
 					span.mini-participant-count(v-if="occupancyCount > 0") {{ occupancyCount }}
-				bunt-icon-button.btn-toggle-minimize(
-					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized",
-					:tooltip="isServerStreamPanelMinimized ? $t('Expand Management Panel') : $t('Minimize Panel')",
-					tooltip-placement="left",
-					:tooltip-fixed="true"
-				) {{ isServerStreamPanelMinimized ? 'chevron-left' : 'chevron-right' }}
+				button.btn-toggle-minimize(
+					type="button",
+					:aria-label="isServerStreamPanelMinimized ? $t('Expand') : $t('Collapse')",
+					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized"
+				)
+					i.mdi(:class="isServerStreamPanelMinimized ? 'mdi-chevron-left' : 'mdi-chevron-right'")
 			.server-stream-body(v-show="!isServerStreamPanelMinimized")
 				.server-stream-notice(v-if="isRoomDisabled")
 					i.mdi.mdi-alert-circle-outline
@@ -1019,15 +1019,21 @@ export default {
 <style lang="stylus">
 .c-room-manager
 	display: flex
+	flex-direction: column
 	min-height: 0
 	min-width: 0
 	max-width: 100%
 	flex: auto
-	overflow-x: hidden
+	height: 100%
+	overflow: hidden
+	background: #ffffff
+
 	.c-dashboard-layout
+		flex: 1 1 0px !important
+		min-height: 0 !important
 		> .column
 			&:has(.media), &.media
-				flex: 2 1 0px !important
+				flex: 3 1 0px !important
 				max-width: none !important
 				min-width: 0 !important
 
@@ -1105,7 +1111,7 @@ export default {
 			.c-media-source-placeholder
 				width: 100%
 				aspect-ratio: 16 / 9
-				max-height: 52vh
+				max-height: 68vh
 				background: #000000
 
 		&.is-call-media
@@ -1525,24 +1531,24 @@ export default {
 					label
 						display: none
 
-	.media .manage-room-header
+	.manage-room-header
+		flex: none
 		display: flex
 		align-items: center
-		min-height: 56px
+		min-height: 44px
 		height: auto
 		box-sizing: border-box
-		padding: 18px 44px 14px 44px
+		padding: 16px 44px 10px 44px
 		gap: 8px
 		border-bottom: none
-		margin-bottom: 8px
 		background-color: $clr-white
 		+below('m')
-			padding: 14px 15px
+			padding: 12px 15px 10px 15px
 		.manage-room-title
-			font-size: 24px
-			font-weight: 600
+			font-size: 26px
+			font-weight: 500
 			color: #1e293b
-			flex: auto
+			flex: 1 1 auto
 			min-width: 0
 			ellipsis()
 		.manage-room-actions
@@ -1550,6 +1556,7 @@ export default {
 			align-items: center
 			gap: 8px
 			margin-left: auto
+			flex-shrink: 0
 		.btn-edit-settings
 			display: inline-flex
 			align-items: center
@@ -1647,7 +1654,25 @@ export default {
 					border-radius: 10px
 
 			.btn-toggle-minimize
+				background: transparent
+				border: 1px solid #e2e8f0
+				border-radius: 4px
+				width: 28px
+				height: 28px
+				display: flex
+				align-items: center
+				justify-content: center
+				cursor: pointer
+				color: #64748b
+				padding: 0
 				margin: 0
+				transition: background-color 0.15s ease, color 0.15s ease
+				&:hover
+					background-color: #f1f5f9
+					color: #1e293b
+				i.mdi
+					font-size: 18px
+					line-height: 1
 
 		.header
 			display: flex
