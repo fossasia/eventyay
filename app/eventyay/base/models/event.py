@@ -1460,7 +1460,7 @@ class Event(
             )
 
         def is_payment_key(k):
-            return k.startswith('payment_') or k.startswith('invoice_')
+            return k.startswith('payment_') or k.startswith('invoice_') or k.startswith('refund_')
 
         if clone_common or clone_payment_settings:
             for s in other.settings._objects.all():
@@ -2113,6 +2113,23 @@ class Event(
             r.save()
             if has_channel:
                 Channel.objects.create(room=r, event=self)
+
+    def allows_refund(self, provider: str, *, original: bool = False) -> bool:
+        if original and self.settings.refund_original_method:
+            return True
+        if not self.settings.refund_specific_methods:
+            return False
+        if provider == 'stripe' or provider.startswith('stripe_'):
+            return original and 'stripe' in self.settings.refund_methods
+        if provider in ('banktransfer', 'offsetting', 'manual'):
+            return 'manual' in self.settings.refund_methods
+        return provider == 'giftcard' and 'giftcard' in self.settings.refund_methods
+
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        if self.allows_refund('giftcard'):
+            return self.settings.cancel_allow_user_paid_refund_as_giftcard
+        return 'off'
 
     def get_payment_providers(self, cached=False) -> dict:
         """

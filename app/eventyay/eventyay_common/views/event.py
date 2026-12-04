@@ -627,19 +627,17 @@ class EventCreateView(TemplateView):
             global_default_plugins = GlobalPluginConfig.get_default_enabled_modules()
 
             ticketing_plugins = [
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.manualpayment',
             ]
 
             installed_apps = {app.name for app in apps.get_app_configs()}
 
-            for plugin_name in ['eventyay_stripe', 'eventyay_paypal']:
-                if plugin_name in installed_apps:
-                    ticketing_plugins.append(plugin_name)
+            if 'eventyay_stripe' in installed_apps:
+                ticketing_plugins.append('eventyay_stripe')
 
             all_plugins = list(dict.fromkeys(default_plugins + global_default_plugins + ticketing_plugins))
             globally_disabled = GlobalPluginConfig.get_disabled_modules()
-            all_plugins = [m for m in all_plugins if m not in globally_disabled]
+            all_plugins = [m for m in all_plugins if m not in globally_disabled and m not in settings.EVENTYAY_PLUGINS_EXCLUDE]
             event.plugins = ','.join(all_plugins)
 
             event.has_subevents = foundation_data['has_subevents']
