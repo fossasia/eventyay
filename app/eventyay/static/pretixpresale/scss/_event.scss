@@ -152,13 +152,15 @@
     border-top-color: transparent;
     color: var(--color-text, #0d0f10);
 
+    // Elbow aims at the variant name (first line), not mid-row — quota text
+    // under the name must not pull the branch into the gap below the name.
     &::before {
         content: '';
         position: absolute;
         top: -2px;
         left: 4px;
         width: 14px;
-        height: calc(50% + 2px);
+        height: 14px;
         border-left: 2px solid $brand-primary;
         border-bottom: 2px solid $brand-primary;
     }
@@ -166,7 +168,7 @@
     &:not(:last-child)::after {
         content: '';
         position: absolute;
-        top: 50%;
+        top: 12px;
         bottom: -2px;
         left: 4px;
         border-left: 2px solid $brand-primary;
@@ -240,15 +242,14 @@
         }
     }
 
-    // "N currently available" — keep a tight step under the name (not Bootstrap's p gap)
-    > .col-md-8 > p,
-    > .col-xs-12 > p {
-        margin: 0.15rem 0 0;
-        line-height: 1.25;
+    // Quota sits inside .variation-heading (full-width flex wrap) — only 0.1rem gap
+    .variation-heading > .quota-left {
+        flex: 0 0 100%;
+        margin: 0;
+        line-height: 1.2;
     }
 
-    > .col-md-8 > p > small,
-    > .col-xs-12 > p > small {
+    .variation-heading > .quota-left > small {
         font-size: 12px;
         color: var(--color-text, #0d0f10);
     }

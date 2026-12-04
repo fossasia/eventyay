@@ -419,13 +419,14 @@ header .header-row-right {
     color: var(--color-text, #0d0f10);
 }
 
+/* Elbow aims at the variant name (first line), not mid-row when quota is shown. */
 .product-row.variation-compact::before {
     content: '';
     position: absolute;
     top: -2px;
     left: 4px;
     width: 14px;
-    height: calc(50% + 2px);
+    height: 14px;
     border-left: 2px solid var(--color-primary);
     border-bottom: 2px solid var(--color-primary);
 }
@@ -433,7 +434,7 @@ header .header-row-right {
 .product-row.variation-compact:not(:last-child)::after {
     content: '';
     position: absolute;
-    top: 50%;
+    top: 12px;
     bottom: -2px;
     left: 4px;
     border-left: 2px solid var(--color-primary);
@@ -458,10 +459,10 @@ header .header-row-right {
     color: inherit;
 }
 
-.product-row.variation-compact > .col-md-8 > p,
-.product-row.variation-compact > .col-xs-12 > p {
-    margin: 0.15rem 0 0;
-    line-height: 1.25;
+.product-row.variation-compact .variation-heading > .quota-left {
+    flex: 0 0 100%;
+    margin: 0;
+    line-height: 1.2;
 }
 
 .product-row.variation-compact.variation-upcoming h5,
@@ -532,8 +533,7 @@ header .header-row-right {
     color: inherit;
 }
 
-.product-row.variation-compact > .col-md-8 > p > small,
-.product-row.variation-compact > .col-xs-12 > p > small {
+.product-row.variation-compact .variation-heading > .quota-left > small {
     font-size: 12px;
     color: var(--color-text, #0d0f10);
 }
