@@ -35,6 +35,7 @@ from eventyay.base.models import (
 )
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
+from eventyay.cfp.views.wizard import proposal_limit_message
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
@@ -459,6 +460,12 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
                 and self.request.method == 'POST'
                 and self.request.POST.get('action', 'submit') == 'dedraft'
             ):
+                if self.request.event.cfp.proposal_limit_reached(self.request.user):
+                    messages.error(
+                        self.request,
+                        proposal_limit_message(self.request.event.cfp.max_proposals_per_speaker),
+                    )
+                    return redirect(self.object.urls.user_base)
                 form.instance.make_submitted(person=self.request.user)
                 form.instance.log_action('eventyay.submission.create', person=self.request.user)
                 messages.success(self.request, _('Your proposal has been submitted.'))

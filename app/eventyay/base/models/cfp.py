@@ -22,6 +22,7 @@ def default_settings():
         'show_deadline': True,
         'hide_after_deadline': False,
         'cfp_enable_gravatar': True,
+        'max_proposals_per_speaker': None,
     }
 
 
@@ -286,6 +287,48 @@ class CfP(PretalxModel):
     def enable_gravatar(self) -> bool:
         """Check if Gravatar is enabled for this event's CfP."""
         return self.settings.get('cfp_enable_gravatar', True)
+
+    @property
+    def max_proposals_per_speaker(self):
+        """How many proposals one speaker may submit through the public CfP.
+
+        ``None`` means there is no limit.
+        """
+        return self.settings.get('max_proposals_per_speaker') or None
+
+    def count_own_proposals(self, user) -> int:
+        """Count the proposals in this event that ``user`` submitted themselves.
+
+        Drafts, withdrawn and deleted proposals are not counted, and neither
+        are proposals the user only joined as co-speaker or that an organizer
+        created for them: only proposals the user created through the CfP have
+        a non-organizer ``create`` log entry by them.
+        """
+        from django.contrib.contenttypes.models import ContentType
+        from django_scopes import scope
+
+        from .log import LogEntry
+        from .submission import Submission, SubmissionStates
+
+        if not getattr(user, 'is_authenticated', False):
+            return 0
+        created_ids = LogEntry.objects.filter(
+            event=self.event,
+            content_type=ContentType.objects.get_for_model(Submission),
+            action_type='eventyay.submission.create',
+            user=user,
+            is_orga_action=False,
+        ).values_list('object_id', flat=True)
+        with scope(event=self.event):
+            return (
+                Submission.objects.filter(event=self.event, speakers=user, pk__in=list(created_ids))
+                .exclude(state=SubmissionStates.WITHDRAWN)
+                .count()
+            )
+
+    def proposal_limit_reached(self, user) -> bool:
+        limit = self.max_proposals_per_speaker
+        return limit is not None and self.count_own_proposals(user) >= limit
 
 
 @receiver(post_save, sender=CfP)
