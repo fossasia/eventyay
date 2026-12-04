@@ -51,10 +51,11 @@ from eventyay.base.meetup import (
     is_meetup_event,
     provision_meetup_event,
 )
-from eventyay.base.models import Event, EventMetaValue, GlobalPluginConfig, Organizer, Quota
+from eventyay.base.models import Event, EventAnonymizationRun, EventMetaValue, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.notifications import notify_organizer_followers
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.models.cfp import default_fields
 from eventyay.consts import DEFAULT_PLUGINS
 from eventyay.base.services import tickets
@@ -618,19 +619,17 @@ class EventCreateView(TemplateView):
             global_default_plugins = GlobalPluginConfig.get_default_enabled_modules()
 
             ticketing_plugins = [
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.manualpayment',
             ]
 
             installed_apps = {app.name for app in apps.get_app_configs()}
 
-            for plugin_name in ['eventyay_stripe', 'eventyay_paypal']:
-                if plugin_name in installed_apps:
-                    ticketing_plugins.append(plugin_name)
+            if 'eventyay_stripe' in installed_apps:
+                ticketing_plugins.append('eventyay_stripe')
 
             all_plugins = list(dict.fromkeys(default_plugins + global_default_plugins + ticketing_plugins))
             globally_disabled = GlobalPluginConfig.get_disabled_modules()
-            all_plugins = [m for m in all_plugins if m not in globally_disabled]
+            all_plugins = [m for m in all_plugins if m not in globally_disabled and m not in settings.EVENTYAY_PLUGINS_EXCLUDE]
             event.plugins = ','.join(all_plugins)
 
             event.has_subevents = foundation_data['has_subevents']
@@ -786,6 +785,18 @@ class EventUpdate(
         context['is_video_enabled'] = is_video_enabled(self.object)
         context['is_meetup_event'] = is_meetup_event(self.object)
         context['is_talk_event_created'] = False
+        can_anonymize_ticketing = (
+            is_event_core_team_member(self.request.user, self.object)
+            or self.request.user.has_active_staff_session(self.request.session.session_key)
+        )
+        context['can_anonymize_ticketing'] = can_anonymize_ticketing
+        if can_anonymize_ticketing:
+            with scope(event=self.object):
+                context['ticketing_anonymization_run'] = EventAnonymizationRun.objects.filter(
+                    event=self.object
+                ).first()
+        else:
+            context['ticketing_anonymization_run'] = None
         from eventyay.base.gmail.models import GmailOAuthCredential
 
         context['gmail_migration_pending'] = not GmailOAuthCredential.is_table_available()

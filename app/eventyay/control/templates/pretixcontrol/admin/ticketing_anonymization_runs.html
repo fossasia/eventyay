@@ -1,0 +1,47 @@
+{% load i18n %}
+
+  <h3>{% trans 'Anonymization runs' %}</h3>
+  <p>{% trans 'Restoring an encrypted copy puts the original buyer and attendee details back into the event.' %}</p>
+  {% if runs %}
+    <div class="table-responsive">
+      <table class="table table-condensed table-hover">
+        <thead>
+          <tr>
+            <th scope="col">{% trans 'Event' %}</th>
+            <th scope="col">{% trans 'Started' %}</th>
+            <th scope="col">{% trans 'Status' %}</th>
+            <th scope="col">{% trans 'Copy expires' %}</th>
+            <th scope="col">{% trans 'Actions' %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for run in runs %}
+            <tr>
+              <th scope="row">{{ run.event.name }} ({{ run.event.organizer.name }})</th>
+              <td>{{ run.started|date:'SHORT_DATETIME_FORMAT' }}</td>
+              <td>
+                {% if run.restored_at %}
+                  {% trans 'Restored' %}
+                {% else %}
+                  {{ run.get_status_display }}
+                {% endif %}
+              </td>
+              <td>{{ run.snapshot_expires|date:'SHORT_DATETIME_FORMAT'|default:'—' }}</td>
+              <td>
+                {% if run.can_restore %}
+                  <button type="submit" class="btn btn-default btn-sm" form="restore-trash-form"
+                          formaction="{% url 'eventyay_admin:admin.events.anonymization.restore' pk=run.pk %}"
+                          aria-label="{% blocktrans trimmed with name=run.event.name %}Restore original ticketing data for {{ name }}{% endblocktrans %}">
+                    {% trans 'Restore' %}
+                  </button>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include 'pretixcontrol/pagination.html' with pagination_hash='tab-data-retention' %}
+  {% else %}
+    <p>{% trans 'There are no anonymization runs.' %}</p>
+  {% endif %}
