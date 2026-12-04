@@ -303,6 +303,11 @@ header .header-row-right {
     width: 100%;
 }
 
+/* Keep the name and "N currently available" packed at the top when the price is two lines. */
+.product-row.variation-compact {
+    align-items: start;
+}
+
 .item-with-variations > .headline {
     text-align: left;
     padding-bottom: 4px;
@@ -453,6 +458,12 @@ header .header-row-right {
     color: inherit;
 }
 
+.product-row.variation-compact > .col-md-8 > p,
+.product-row.variation-compact > .col-xs-12 > p {
+    margin: 0.15rem 0 0;
+    line-height: 1.25;
+}
+
 .product-row.variation-compact.variation-upcoming h5,
 .product-row.variation-compact.variation-expired h5,
 .product-row.variation-compact.variation-upcoming h5 label,
@@ -510,7 +521,7 @@ header .header-row-right {
 }
 
 .product-row.variation-compact .variation-description {
-    margin: 0;
+    margin: 0.15rem 0 0;
     font-size: 14px;
     line-height: 1.3;
     color: #555;
