@@ -59,6 +59,13 @@ export function getStagePlaybackMode(module) {
 	return PLAYBACK_MODE_SCHEDULE_DRIVEN
 }
 
+// The organizer can turn auto start off for the stage or for a scheduled stream.
+// When a stream is active, its own setting decides; otherwise the stage's does.
+export function shouldAutoStartStream(moduleConfig, currentStream) {
+	const autoStart = currentStream ? currentStream.config?.autoStart : moduleConfig?.autoStart
+	return autoStart !== false
+}
+
 export function inferPlaybackModeFromStreams(streams = []) {
 	if (!Array.isArray(streams) || streams.length === 0) return PLAYBACK_MODE_ALWAYS_ON
 	if (streams.length > 1) return PLAYBACK_MODE_SCHEDULE_DRIVEN
