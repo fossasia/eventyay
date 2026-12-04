@@ -482,7 +482,8 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
         follow=True,
     )
     assert b'alert-danger' in resp.content
-    assert b'10.00' in resp.content
+    assert b'The refund amount needs to be positive and less than 10.00.' in resp.content
+    assert b'name="start-partial_amount"' in resp.content
 
 
 @pytest.mark.django_db
@@ -651,3 +652,75 @@ def test_refund_paid_order_concurrent_unconfirmed_payment_rejects_refund(client,
     )
     with scope(event=env[0], organizer=env[0].organizer):
         assert env[2].refunds.count() == 0
+
+
+@pytest.mark.django_db
+def test_create_external_refund_completes_when_pending_sum_reaches_zero(env):
+    """
+    Test that OrderPayment.create_external_refund leaves partial refunds in
+    REFUND_STATE_EXTERNAL and transitions to REFUND_STATE_DONE once order.pending_sum
+    reaches zero (without double-counting REFUND_STATE_EXTERNAL).
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        order = env[2]
+        order.total = Decimal('10.00')
+        order.save(update_fields=['total'])
+        p = order.payments.last()
+        p.confirm()
+        assert order.pending_sum == Decimal('-4.00')
+
+        partial_ext = p.create_external_refund(amount=Decimal('2.00'))
+        partial_ext.refresh_from_db()
+        assert partial_ext.state == OrderRefund.REFUND_STATE_EXTERNAL
+        assert order.pending_sum == Decimal('-2.00')
+
+        exact_ext = p.create_external_refund(amount=Decimal('2.00'))
+        exact_ext.refresh_from_db()
+        assert exact_ext.state == OrderRefund.REFUND_STATE_DONE
+        assert order.pending_sum == Decimal('0.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, env, monkeypatch):
+    """
+    Test that an unexpected non-PaymentException error during execute_refund leaves the
+    refund in REFUND_STATE_CREATED (preserving balance reservation), does not mark the
+    order refunded, and does not expose raw exception text to the user.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        p = env[2].payments.last()
+        p.confirm()
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_refunded',
+        f'refund-{p.pk}': '14.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
+    provider_cls = type(p.payment_provider)
+
+    def mock_execute_refund(self, refund):
+        raise RuntimeError('internal gateway secret traceback')
+
+    monkeypatch.setattr(provider_cls, 'execute_refund', mock_execute_refund)
+
+    resp = client.post(
+        REFUND_URL,
+        post_data,
+        follow=True,
+    )
+    assert resp.status_code == 200
+    assert b'alert-danger' in resp.content
+    assert b'status could not be confirmed' in resp.content
+    assert b'internal gateway secret traceback' not in resp.content
+    with scope(event=env[0], organizer=env[0].organizer):
+        env[2].refresh_from_db()
+        assert env[2].status == Order.STATUS_PAID
+        refund = env[2].refunds.get(payment=p)
+        assert refund.state == OrderRefund.REFUND_STATE_CREATED
+        assert refund.amount == Decimal('14.00')

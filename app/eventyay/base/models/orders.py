@@ -2142,7 +2142,7 @@ class OrderPayment(models.Model):
             },
         )
 
-        if self.order.pending_sum + r.amount == Decimal('0.00'):
+        if self.order.pending_sum == Decimal('0.00'):
             r.done()
 
         return r

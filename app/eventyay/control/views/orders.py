@@ -1178,26 +1178,27 @@ class OrderRefundView(OrderView):
 
     @cached_property
     def available_order_balance(self):
-        order_payments_sum = (
-            self.order.payments.filter(
-                state__in=(
-                    OrderPayment.PAYMENT_STATE_CONFIRMED,
-                    OrderPayment.PAYMENT_STATE_REFUNDED,
-                )
-            ).aggregate(s=Sum('amount'))['s']
-            or Decimal('0.00')
-        )
-        order_refunds_sum = (
-            self.order.refunds.filter(
-                state__in=(
-                    OrderRefund.REFUND_STATE_DONE,
-                    OrderRefund.REFUND_STATE_TRANSIT,
-                    OrderRefund.REFUND_STATE_CREATED,
-                    OrderRefund.REFUND_STATE_EXTERNAL,
-                )
-            ).aggregate(s=Sum('amount'))['s']
-            or Decimal('0.00')
-        )
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            order_payments_sum = (
+                self.order.payments.filter(
+                    state__in=(
+                        OrderPayment.PAYMENT_STATE_CONFIRMED,
+                        OrderPayment.PAYMENT_STATE_REFUNDED,
+                    )
+                ).aggregate(s=Sum('amount'))['s']
+                or Decimal('0.00')
+            )
+            order_refunds_sum = (
+                self.order.refunds.filter(
+                    state__in=(
+                        OrderRefund.REFUND_STATE_DONE,
+                        OrderRefund.REFUND_STATE_TRANSIT,
+                        OrderRefund.REFUND_STATE_CREATED,
+                        OrderRefund.REFUND_STATE_EXTERNAL,
+                    )
+                ).aggregate(s=Sum('amount'))['s']
+                or Decimal('0.00')
+            )
         return max(Decimal('0.00'), order_payments_sum - order_refunds_sum)
 
     @cached_property
@@ -1428,6 +1429,7 @@ class OrderRefundView(OrderView):
 
             any_success = False
             any_failed = False
+            uncertain_refund_ids = set()
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
                 payment_ids = sorted(list({r.payment_id for r in refunds if r.payment_id}))
@@ -1573,7 +1575,7 @@ class OrderRefundView(OrderView):
                             },
                             user=self.request.user,
                         )
-                    except Exception:
+                    except DatabaseError:
                         logger.exception('Failed to log refund creation for refund %s', r.pk)
 
                     if r.provider != 'manual':
@@ -1619,20 +1621,18 @@ class OrderRefundView(OrderView):
                                     'was: {}'
                                 ).format(str(e)),
                             )
-                        except Exception as e:
+                        except Exception:
                             any_failed = True
                             if is_new_giftcard:
                                 r.info = prev_info
-                            logger.exception('Unexpected error executing refund %s: %s', r.pk, e)
-                            r.state = OrderRefund.REFUND_STATE_FAILED
-                            r.save()
+                            uncertain_refund_ids.add(r.pk)
+                            logger.exception('Unexpected error executing refund %s', r.pk)
                             messages.error(
                                 self.request,
                                 _(
-                                    'One of the refunds failed to be processed. You should '
-                                    'retry to refund in a different way. The error message '
-                                    'was: {}'
-                                ).format(str(e)),
+                                    'One of the refunds encountered an unexpected error and its '
+                                    'status could not be confirmed. Check the refund status before retrying.'
+                                ),
                             )
                         else:
                             if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
@@ -1682,7 +1682,8 @@ class OrderRefundView(OrderView):
                 successful_refunds = [
                     r
                     for r in refunds
-                    if r.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
+                    if r.pk not in uncertain_refund_ids
+                    and r.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
                 ]
                 if self.request.POST.get('notify_attendee') and self.order.email and any_success and successful_refunds:
                     with language(self.order.locale, self.order.event.settings.region):
