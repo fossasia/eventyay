@@ -18,6 +18,9 @@ if [ "$EVY_RUNNING_ENVIRONMENT" = "development" ]; then
       [ -d "$dir" ] || continue
       if [ -f "$dir/setup.py" ] || [ -f "$dir/pyproject.toml" ]; then
         plugin_name=$(basename "$dir")
+        case "$plugin_name" in
+          eventyay-paypal|eventyay-bitpay) continue ;;
+        esac
         stamp_file="/tmp/eventyay-plugin-stamps/${plugin_name}.installed"
         
         # Check if stamp file is missing or older than config files
