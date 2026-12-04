@@ -1713,6 +1713,16 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     auth=self.request.auth,
                 )
         except PaymentException as e:
+            # Provider exception text may contain sensitive details, so it is not stored.
+            payment.order.log_action(
+                'eventyay.event.order.payment.canceled.failed',
+                {
+                    'local_id': payment.local_id,
+                    'provider': payment.provider,
+                },
+                user=self.request.user if self.request.user.is_authenticated else None,
+                auth=self.request.auth,
+            )
             return Response(
                 {'detail': 'External error: {}'.format(str(e))},
                 status=status.HTTP_400_BAD_REQUEST,

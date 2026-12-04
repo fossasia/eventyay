@@ -49,6 +49,27 @@ def test_cancel_unavailable_payment_preserves_history(organizer_client, event, s
         assert order.all_logentries().filter(action_type='eventyay.event.order.payment.canceled.failed').exists()
 
 
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_api_cancel_unavailable_payment_is_logged(organizer_client, event):
+    with scope(event=event, organizer=event.organizer):
+        order = Order.objects.create(
+            event=event, code='OPEN', total=10, status=Order.STATUS_PENDING,
+            datetime=now(), expires=now() + timedelta(days=1),
+        )
+        payment = order.payments.create(provider='paypal', amount=10, state=OrderPayment.PAYMENT_STATE_PENDING)
+    response = organizer_client.post(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.pk}'
+        f'/payments/{payment.local_id}/cancel/'
+    )
+    assert response.status_code == 400
+    with scope(event=event, organizer=event.organizer):
+        payment.refresh_from_db()
+        assert payment.state == OrderPayment.PAYMENT_STATE_PENDING
+        entry = order.all_logentries().get(action_type='eventyay.event.order.payment.canceled.failed')
+        assert entry.parsed_data == {'local_id': payment.local_id, 'provider': 'paypal'}
+
+
 def test_retired_plugins_excluded_by_default_but_opt_in_allowed(monkeypatch):
     assert DEFAULT_EXCLUDED_PLUGINS == ('eventyay_paypal', 'eventyay_bitpay')
     assert BaseSettings().plugins_exclude == DEFAULT_EXCLUDED_PLUGINS
