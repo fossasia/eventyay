@@ -663,14 +663,14 @@ onBeforeUnmount(() => {
 				outline: 2px solid var(--clr-primary)
 				outline-offset: -2px
 			&.admin-mode-btn--end
-				background-color: var(--clr-danger, #d32f2f)
-				color: #fff
+				background-color: transparent
+				color: var(--app-bar-text)
 				i.fa
-					color: #fff
-					opacity: 1
+					color: inherit
+					opacity: 0.92
 				&:hover
-					background-color: #b71c1c
-					color: #fff
+					background-color: rgba(0, 0, 0, 0.08)
+					color: var(--app-bar-text)
 				&:focus-visible
 					outline: 2px solid #fff
 					outline-offset: -2px

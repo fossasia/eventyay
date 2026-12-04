@@ -40,7 +40,7 @@ export default {
 <style lang="stylus">
 .navigation-button
 	display: inline-flex
-	flex-wrap: wrap
+	flex-wrap: nowrap
 	align-items: center
 	gap: 8px
 	margin-left: auto
@@ -52,18 +52,19 @@ export default {
 		border: 1px solid var(--color-primary, #2185d0)
 		background-color: #ffffff
 		color: var(--color-primary, #2185d0)
-		font-size: 14px
+		font-size: 15px
 		font-weight: normal
-		border-radius: 4px
-		padding: 6px 10px
+		border-radius: 0 !important
+		padding: 7px 10px
 		box-shadow: none
 		text-decoration: none
-		line-height: 1.42857143
+		line-height: 20px
 		transition: all 0.15s ease
 		white-space: nowrap
 
 		i, .fa
 			font-size: 14px
+			color: inherit
 
 		&:hover, &:focus
 			background-color: var(--color-primary, #2185d0)

@@ -587,19 +587,20 @@ export default {
 		display: flex
 		align-items: center
 		justify-content: space-between
-		padding: 10px 44px
-		border-top: 1px solid #e7e7e7
-		background-color: #ffffff
-		font-size: 13px
-		color: #475569
+		padding: 16px 44px 24px 44px
+		border-top: none
+		background-color: transparent
+		font-size: 14px
+		color: #555555
 		flex: none
 		flex-wrap: wrap
 		gap: 12px
 		+below('m')
-			padding: 10px 15px
+			padding: 14px 15px 20px 15px
 
 		.record-info
-			font-weight: 500
+			font-weight: normal
+			color: #555555
 
 		.pagination-controls
 			display: flex
@@ -613,9 +614,9 @@ export default {
 				gap: 8px
 
 				.label
-					color: #64748b
-					font-size: 12.5px
-					font-weight: 500
+					color: #555555
+					font-size: 14px
+					font-weight: normal
 
 				.select-wrapper
 					position: relative
@@ -626,26 +627,24 @@ export default {
 						appearance: none
 						-webkit-appearance: none
 						-moz-appearance: none
-						height: 28px
-						line-height: 28px
-						padding: 0 26px 0 10px
-						border: 1px solid #cbd5e1
+						height: 32px
+						line-height: 32px
+						padding: 0 24px 0 10px
+						border: 1px solid #ddd
 						border-radius: 4px
 						background-color: #ffffff
-						font-size: 12.5px
-						font-weight: 600
-						color: #334155
+						font-size: 14px
+						font-weight: normal
+						color: #333333
 						cursor: pointer
 						outline: none
-						transition: border-color 0.15s ease, box-shadow 0.15s ease
+						transition: border-color 0.15s ease
 
 						&:hover
-							background-color: #f8fafc
-							border-color: #94a3b8
+							border-color: #adadad
 
 						&:focus
-							border-color: $clr-primary
-							box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.15)
+							border-color: var(--color-primary, #2185d0)
 
 					.select-arrow
 						position: absolute
@@ -654,40 +653,59 @@ export default {
 						color: #64748b
 
 			.nav-buttons
-				display: flex
+				display: inline-flex
 				align-items: center
-				gap: 4px
+				gap: 0
 
 				.btn-nav
-					min-width: 28px
-					height: 28px
+					min-width: 34px
+					height: 34px
 					display: inline-flex
 					align-items: center
 					justify-content: center
-					border: 1px solid #cbd5e1
-					border-radius: 4px
+					border: 1px solid #ddd
+					border-radius: 0
+					margin-left: -1px
 					background: #ffffff
-					color: #334155
-					font-size: 13px
-					font-weight: 600
+					color: #337ab7
+					font-size: 14px
+					font-weight: normal
 					cursor: pointer
 					transition: all 0.15s ease
+					box-sizing: border-box
+
+					&:first-child
+						border-radius: 4px 0 0 4px
+						margin-left: 0
+
+					&:last-child
+						border-radius: 0 4px 4px 0
 
 					&:hover:not(:disabled)
-						background: #f1f5f9
-						border-color: #94a3b8
-						color: #0f172a
+						background: #eeeeee
+						border-color: #ddd
+						color: #23527c
 
 					&:disabled
-						opacity: 0.35
+						color: #777777
 						cursor: not-allowed
+						background: #ffffff
+						border-color: #ddd
+						opacity: 0.6
 
 				.page-indicator
-					font-size: 12.5px
-					font-weight: 500
-					color: #475569
-					padding: 0 4px
+					height: 34px
+					display: inline-flex
+					align-items: center
+					border: 1px solid #ddd
+					background-color: #f5f5f5
+					margin-left: -1px
+					font-size: 14px
+					font-weight: normal
+					color: #333333
+					padding: 0 12px
 					white-space: nowrap
+					box-sizing: border-box
 
 .details-prompt
 	.prompt-wrapper

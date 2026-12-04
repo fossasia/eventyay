@@ -229,25 +229,39 @@ export default {
 				margin-right: 16px
 	.mystery-room
 		display: flex
-		flex-direction: column
-		align-items: flex-start
-		gap: 12px
-		padding: 16px 24px
-		border-bottom: 1px solid $clr-grey-200
+		flex-direction: row
+		align-items: center
+		justify-content: space-between
+		gap: 16px
+		margin: 8px 44px 16px 44px
+		padding: 14px 18px
+		background-color: #f8fafc
+		border: 1px solid #e2e8f0
+		border-radius: 4px
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 15px 16px 15px
+			flex-direction: column
+			align-items: flex-start
 		p
 			margin: 0
-			font-size: 16px
-			color: $clr-secondary-text-light
+			font-size: 14px
+			color: #475569
 	.disabled-provider-alert
 		display: flex
 		align-items: center
 		gap: 12px
-		padding: 12px 20px
+		margin: 8px 44px 16px 44px
+		padding: 12px 18px
 		background-color: #fef2f2
-		border-bottom: 1px solid #fee2e2
+		border: 1px solid #fecaca
+		border-radius: 4px
 		color: #991b1b
 		font-size: 14px
 		line-height: 1.4
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 15px 16px 15px
 		.alert-icon
 			display: flex
 			align-items: center
