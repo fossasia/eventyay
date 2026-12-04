@@ -1665,7 +1665,7 @@ export default defineComponent({
 			gap: 10px
 			.btn-danger
 				themed-button-primary()
-				background-color: $clr-danger !important
+				background-color: $clr-danger
 			.btn-cancel
 				themed-button-secondary()
 

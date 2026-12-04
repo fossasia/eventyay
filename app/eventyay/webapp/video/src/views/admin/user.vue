@@ -231,18 +231,18 @@ export default {
 			margin-left: auto
 
 			.bunt-button
-				border-radius: 0 !important
+				border-radius: 0
 				min-height: 34px
 				padding: 6px 12px
 				font-size: 14px
 
-			.btn-dm, .btn-call, #btn-cancel-edit, #btn-change-avatar
+			.btn-dm.bunt-button, .btn-call.bunt-button, #btn-cancel-edit.bunt-button, #btn-change-avatar.bunt-button
 				button-style(style: clear)
-				border: 1px solid #cccccc !important
-				color: #333333 !important
-				background-color: #ffffff !important
+				border: 1px solid #cccccc
+				color: #333333
+				background-color: #ffffff
 				&:hover
-					background-color: #e6e6e6 !important
+					background-color: #e6e6e6
 
 			.btn-reactivate
 				button-style(color: $clr-success)
@@ -257,13 +257,13 @@ export default {
 				themed-button-primary()
 				border: 1px solid var(--color-primary-hover, #1a69a4)
 
-			#btn-edit
-				border: 1px solid var(--color-primary-hover, #1a69a4) !important
-				background-color: #ffffff !important
-				color: var(--color-primary, #2185d0) !important
+			#btn-edit.bunt-button
+				border: 1px solid var(--color-primary-hover, #1a69a4)
+				background-color: #ffffff
+				color: var(--color-primary, #2185d0)
 				&:hover
-					background-color: var(--color-primary, #2185d0) !important
-					color: #ffffff !important
+					background-color: var(--color-primary, #2185d0)
+					color: #ffffff
 
 		.user-fields
 			display: flex
