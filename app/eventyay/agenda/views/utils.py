@@ -25,6 +25,7 @@ from django.utils.translation import gettext_lazy as _
 from django_context_decorator import context
 from django_scopes import scope
 from i18nfield.utils import I18nJSONEncoder
+from redis.exceptions import RedisError
 
 from eventyay.base.models import SpeakerProfile, SubmissionStates, TalkSlot, User
 from eventyay.base.models.auth import list_avatar_urls, needs_avatar_thumbnails
@@ -1676,7 +1677,10 @@ def clear_schedule_caches(event, submission=None, speaker=None):
                     for code in speaker_codes
                 )
 
-    cache.delete_many(keys)
+    try:
+        cache.delete_many(keys)
+    except (RedisError, TimeoutError, ConnectionError, OSError):
+        logger.exception('Failed to delete schedule cache keys for event %s', event.pk)
     bump_schedule_cache_version_on_commit(event.pk)
 
 

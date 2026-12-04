@@ -5,11 +5,13 @@ import threading
 
 from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, transaction
+from redis.exceptions import RedisError
+
 
 logger = logging.getLogger(__name__)
 
 NONE_SENTINEL = 'none'
-_CACHE_ERRORS = (ConnectionError, TimeoutError, OSError)
+_CACHE_ERRORS = (RedisError, ConnectionError, TimeoutError, OSError)
 _DB_ERRORS = (DatabaseError, OperationalError)
 
 CATALOG_HOT_TTL = 300
@@ -115,6 +117,8 @@ def bump_schedule_cache_version(event_id):
         cache.incr(key)
     except ValueError:
         cache_set(key, 1, None)
+    except _CACHE_ERRORS as exc:
+        logger.warning('Schedule cache version bump failed for event %s: %s', event_id, exc)
 
 
 _bump_on_commit_local = threading.local()

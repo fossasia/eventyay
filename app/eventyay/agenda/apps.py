@@ -3,6 +3,8 @@ from contextlib import suppress
 
 from django.apps import AppConfig
 from django.conf import settings
+from redis.exceptions import RedisError
+
 
 LOGGER = logging.getLogger(__name__)
 
@@ -50,8 +52,14 @@ class AgendaConfig(AppConfig):
                 clear_schedule_caches,
             )
 
-            clear_featured_speakers_without_active_submissions(sender, submission.speakers.all())
-            clear_schedule_caches(sender, submission=submission)
+            try:
+                clear_featured_speakers_without_active_submissions(sender, submission.speakers.all())
+                clear_schedule_caches(sender, submission=submission)
+            except (RedisError, TimeoutError, ConnectionError, OSError):
+                LOGGER.exception(
+                    'Failed to invalidate schedule caches for submission %s',
+                    submission.code,
+                )
 
         submission_state_change.connect(
             on_submission_state_change,

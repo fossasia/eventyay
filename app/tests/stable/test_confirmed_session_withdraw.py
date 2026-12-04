@@ -91,7 +91,7 @@ def test_withdraw_confirmation_page_single_speaker(
     assert submission.title in content
     assert 'Test Room' in content
     assert 'Do you really want to withdraw this session? It will be removed from the program.' in content
-    assert 'name="reason"' in content
+    assert "name='reason'" in content
 
 
 @pytest.mark.django_db
@@ -117,7 +117,7 @@ def test_withdraw_confirmation_page_multi_speaker(
     assert submission.title in content
     assert 'Test Room' in content
     assert 'You will be removed from this session. It stays in the program with Co Speaker.' in content
-    assert 'name="reason"' in content
+    assert "name='reason'" in content
 
 
 @pytest.mark.django_db

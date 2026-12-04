@@ -1187,7 +1187,7 @@ class Submission(GenerateCode, PretalxModel):
             if not invitation.user:
                 invitation.user = speaker
                 invitation.save(update_fields=['user', 'updated'])
-            if not created and (not invitation.is_pending or invitation.is_delivered):
+            if not created and (not invitation.is_pending or invitation.is_delivered or invitation.mail_id is not None):
                 return speaker, invitation
 
             mail = template.to_mail(
@@ -1197,6 +1197,8 @@ class Submission(GenerateCode, PretalxModel):
                 context_kwargs={'user': speaker, 'submission': locked, 'event': self.event},
                 locale=locale or self.event.locale,
             )
+            invitation.mail = mail
+            invitation.save(update_fields=['mail', 'updated'])
         invitation.deliver(mail=mail, send_immediately=send_immediately, requestor=user)
         return speaker, invitation
 
@@ -1223,8 +1225,8 @@ class Submission(GenerateCode, PretalxModel):
                     clear_schedule_caches,
                 )
 
-                clear_featured_speakers_without_active_submissions(locked.event, [speaker])
                 try:
+                    clear_featured_speakers_without_active_submissions(locked.event, [speaker])
                     clear_schedule_caches(locked.event, speaker=speaker)
                     clear_schedule_caches(locked.event, submission=locked)
                 except (RedisError, TimeoutError, ConnectionError, OSError):
