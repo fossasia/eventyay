@@ -30,7 +30,7 @@
                                     </div>
                                 {% elif 'stripe' in provider.identifier %}
                                     <div class="provider-logo bg-stripe">
-                                        <i class="fa fa-cc-stripe icon-lg"></i>
+                                        <img src="{% static 'pretixcontrol/img/stripe-logo.svg' %}" alt="">
                                     </div>
                                 {% elif provider.identifier == 'bitpay' %}
                                     <div class="provider-logo bg-bitpay">
@@ -52,7 +52,7 @@
 
                                 <div class="provider-content">
 
-                                    {# Row 1 — name + ? | badge + settings, all on one line #}
+                                    {# On narrow screens, badges and settings stack below the provider name. #}
                                     <div class="provider-row-title">
                                         <div class="provider-name-group">
                                             <span class="provider-name">{{ provider.verbose_name }}</span>
