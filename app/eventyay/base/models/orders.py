@@ -1654,6 +1654,10 @@ class AbstractPosition(models.Model):
         return '\n'.join(lines).strip()
 
 
+# Removed payment methods that never held a transaction with an external service.
+RETIRED_OFFLINE_PROVIDERS = ('banktransfer',)
+
+
 class OrderPayment(models.Model):
     """
     Represents a payment or payment attempt for an order.
@@ -1746,12 +1750,26 @@ class OrderPayment(models.Model):
         """
         return self.order.event.get_payment_providers(cached=True).get(self.provider)
 
+    @property
+    def abort_pending_allowed(self) -> bool:
+        """Whether this payment may be given up while it is pending."""
+        provider = self.payment_provider
+        if provider:
+            return provider.abort_pending_allowed
+        return self.provider in RETIRED_OFFLINE_PROVIDERS
+
     def cancel(self):
         from eventyay.base.payment import PaymentException
 
-        if self.payment_provider is None:
+        provider = self.payment_provider
+        if provider:
+            provider.cancel_payment(self)
+        elif self.provider in RETIRED_OFFLINE_PROVIDERS:
+            # There is no external transaction to call off.
+            self.state = self.PAYMENT_STATE_CANCELED
+            self.save(update_fields=['state'])
+        else:
             raise PaymentException(_('The payment provider is unavailable. Check the transaction with the provider.'))
-        self.payment_provider.cancel_payment(self)
 
     @transaction.atomic()
     def _mark_paid(self, force, count_waitinglist, user, auth, ignore_date=False, overpaid=False):

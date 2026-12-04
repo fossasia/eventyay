@@ -469,7 +469,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
                 if pp:
                     ctx['last_payment_info'] = pp.payment_pending_render(self.request, lp)
 
-                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and (not pp or not pp.abort_pending_allowed):
+                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not lp.abort_pending_allowed:
                     ctx['can_pay'] = False
 
             ctx['can_pay'] = ctx['can_pay'] and self.order._can_be_paid() is True
@@ -773,8 +773,7 @@ class OrderPayChangeMethod(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             return redirect(self.get_order_url())
 
         if self.open_payment:
-            pp = self.open_payment.payment_provider
-            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and (not pp or not pp.abort_pending_allowed):
+            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not self.open_payment.abort_pending_allowed:
                 messages.error(request, _('A payment is currently pending for this order.'))
                 return redirect(self.get_order_url())
 

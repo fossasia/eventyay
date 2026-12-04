@@ -619,7 +619,6 @@ class EventCreateView(TemplateView):
             global_default_plugins = GlobalPluginConfig.get_default_enabled_modules()
 
             ticketing_plugins = [
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.manualpayment',
             ]
 
