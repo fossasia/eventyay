@@ -427,6 +427,8 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
         """Save speaker edits and their derived schedule timings in one transaction."""
         if self.can_edit:
             with scope(event=self.request.event):
+                if self.request.POST.get('action') == 'dedraft':
+                    self.request.event.cfp.lock_speaker_for_limit(self.request.user)
                 if (
                     {'duration', 'submission_type', 'slot_count'}.intersection(form.changed_data)
                     or self.request.POST.get('action') == 'dedraft'

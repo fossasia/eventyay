@@ -122,10 +122,9 @@ class SubmitWizard(EventPageMixin, View):
 
         # We are done, or at least the data checks out. Time to save results.
         request.event.cfp_flow.steps_dict['user'].done(request)
-        if not draft and request.event.cfp.max_proposals_per_speaker:
-            # Check again now that we know who is submitting, and lock the user
-            # so that parallel submissions from several tabs are counted one by one.
-            type(request.user).objects.select_for_update().filter(pk=request.user.pk).first()
+        if not draft:
+            # Check again now that we know who is submitting.
+            request.event.cfp.lock_speaker_for_limit(request.user)
             if request.event.cfp.proposal_limit_reached(request.user):
                 return self.limit_reached(request)
         for step in valid_steps:

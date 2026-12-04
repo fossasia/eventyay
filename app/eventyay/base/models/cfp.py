@@ -1,11 +1,14 @@
 import datetime as dt
 
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
@@ -13,6 +16,15 @@ from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
 
 from .mixins import PretalxModel
+
+
+# Log actions written when a speaker creates a proposal through the CfP,
+# including the names used by older pretalx data.
+PROPOSAL_CREATE_ACTIONS = (
+    'eventyay.submission.create',
+    'pretalx.submission.create',
+    'pretalx.submission.make_submitted',
+)
 
 
 def default_settings():
@@ -304,9 +316,6 @@ class CfP(PretalxModel):
         created for them: only proposals the user created through the CfP have
         a non-organizer ``create`` log entry by them.
         """
-        from django.contrib.contenttypes.models import ContentType
-        from django_scopes import scope
-
         from .log import LogEntry
         from .submission import Submission, SubmissionStates
 
@@ -315,7 +324,7 @@ class CfP(PretalxModel):
         created_ids = LogEntry.objects.filter(
             event=self.event,
             content_type=ContentType.objects.get_for_model(Submission),
-            action_type='eventyay.submission.create',
+            action_type__in=PROPOSAL_CREATE_ACTIONS,
             user=user,
             is_orga_action=False,
         ).values_list('object_id', flat=True)
@@ -329,6 +338,15 @@ class CfP(PretalxModel):
     def proposal_limit_reached(self, user) -> bool:
         limit = self.max_proposals_per_speaker
         return limit is not None and self.count_own_proposals(user) >= limit
+
+    def lock_speaker_for_limit(self, user):
+        """Lock the speaker's user row so that parallel submissions by them are counted one by one.
+
+        Both CfP submit paths (the wizard and submitting a draft) take this
+        lock before any other row lock, so they cannot deadlock each other.
+        """
+        if self.max_proposals_per_speaker and getattr(user, 'pk', None):
+            get_user_model().objects.select_for_update().filter(pk=user.pk).first()
 
 
 @receiver(post_save, sender=CfP)

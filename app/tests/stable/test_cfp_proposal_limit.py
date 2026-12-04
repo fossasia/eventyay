@@ -169,14 +169,8 @@ def test_limit_checked_after_login_step(client, event, speaker):
         assert not Submission.all_objects.filter(event=event, title='One more talk').exists()
 
 
-@pytest.mark.django_db
-def test_submitting_a_draft_is_blocked_at_the_limit(client, event, speaker):
-    set_limit(event, 1)
-    create_proposal(event, speaker)
-    draft = create_proposal(event, speaker, state=SubmissionStates.DRAFT, title='Draft')
-
-    client.force_login(speaker)
-    client.post(
+def submit_draft(client, event, draft):
+    return client.post(
         draft.urls.user_base,
         data={
             'title': 'Draft',
@@ -185,11 +179,38 @@ def test_submitting_a_draft_is_blocked_at_the_limit(client, event, speaker):
             'description': 'Description',
             'slot_count': 1,
             'submission_type': event.cfp.default_type.pk,
+            'resource-TOTAL_FORMS': 0,
+            'resource-INITIAL_FORMS': 0,
             'action': 'dedraft',
         },
         follow=True,
     )
 
+
+@pytest.mark.django_db
+def test_submitting_a_draft_below_the_limit(client, event, speaker):
+    set_limit(event, 2)
+    create_proposal(event, speaker)
+    draft = create_proposal(event, speaker, state=SubmissionStates.DRAFT, title='Draft')
+
+    client.force_login(speaker)
+    submit_draft(client, event, draft)
+
+    draft.refresh_from_db()
+    assert draft.state == SubmissionStates.SUBMITTED
+    assert own_count(event, speaker) == 2
+
+
+@pytest.mark.django_db
+def test_submitting_a_draft_is_blocked_at_the_limit(client, event, speaker):
+    set_limit(event, 1)
+    create_proposal(event, speaker)
+    draft = create_proposal(event, speaker, state=SubmissionStates.DRAFT, title='Draft')
+
+    client.force_login(speaker)
+    response = submit_draft(client, event, draft)
+
+    assert 'You have already submitted 1 proposal, the maximum for this event.' in response.content.decode()
     draft.refresh_from_db()
     assert draft.state == SubmissionStates.DRAFT
 
@@ -278,3 +299,22 @@ def test_organizer_can_set_the_limit(client, event, orga_user):
     client.post(url, data=data, follow=True)
     event.cfp.refresh_from_db()
     assert event.cfp.max_proposals_per_speaker is None
+
+
+@pytest.mark.django_db
+def test_proposals_logged_with_legacy_action_names_count(event, speaker):
+    set_limit(event, 2)
+    for action in ('pretalx.submission.create', 'pretalx.submission.make_submitted'):
+        with scope(event=event):
+            submission = Submission.all_objects.create(
+                title=action,
+                event=event,
+                submission_type=event.cfp.default_type,
+                content_locale='en',
+                state=SubmissionStates.SUBMITTED,
+            )
+            submission.speakers.add(speaker)
+            submission.log_action(action, person=speaker)
+
+    assert own_count(event, speaker) == 2
+    assert event.cfp.proposal_limit_reached(speaker)
