@@ -120,6 +120,7 @@ FEATURE_FLAGS = [
 def default_feature_flags():
     return {
         'show_schedule': True,
+        'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
         'show_widget_if_not_public': False,
@@ -361,9 +362,12 @@ class EventMixin:
             .annotate(products=GroupConcat('pk', delimiter=','))
             .values('products')
         )
+        # Include sellout candidates (allow_sellout_override=True); best_availability_state
+        # applies ProductVariation.is_available() so future variations whose predecessor
+        # has not sold out do not inflate availability.
         sq_active_variation = (
             ProductVariation.objects.filter(
-                Q(active=True)
+                ProductVariation.filter_available_q(allow_sellout_override=True)
                 & Q(product__active=True)
                 & Q(Q(product__available_from__isnull=True) | Q(product__available_from__lte=now()))
                 & Q(Q(product__available_until__isnull=True) | Q(product__available_until__gte=now()))
@@ -393,6 +397,28 @@ class EventMixin:
                 .select_related('event', 'subevent'),
             )
         )
+
+    def _filter_variation_ids_by_sales_period(self, variation_ids, quota_cache):
+        """Drop variation IDs that fail runtime sales-period / sellout checks."""
+        ids = {int(vid) for vid in variation_ids if vid}
+        if not ids:
+            return set()
+        from .product import ProductVariation
+
+        event = getattr(self, 'event', self)
+        subevent = self if getattr(self, 'event_id', None) else None
+        available = set()
+        # ProductVariation.objects is scoped on organizer=product__event__organizer.
+        with scope(organizer=event.organizer):
+            variations = (
+                ProductVariation.objects.filter(pk__in=ids)
+                .select_related('product', 'product__event')
+                .prefetch_related('product__variations', 'quotas')
+            )
+            for variation in variations:
+                if variation.is_available(subevent=subevent, _quota_cache=quota_cache):
+                    available.add(str(variation.pk))
+        return available
 
     @cached_property
     def best_availability_state(self):
@@ -426,6 +452,16 @@ class EventMixin:
                     products_gone.update(q.active_products.split(','))
                 if q.active_variations:
                     vars_gone.update(q.active_variations.split(','))
+
+        # One eligibility pass so a variation cannot stay in vars_available while
+        # dropping from vars_gone if available_until flips between checks.
+        eligible = self._filter_variation_ids_by_sales_period(
+            vars_available | vars_reserved | vars_gone, r
+        )
+        vars_available &= eligible
+        vars_reserved &= eligible
+        vars_gone &= eligible
+
         if not self.active_quotas:
             return None
         if products_available - products_reserved - products_gone or vars_available - vars_reserved - vars_gone:
@@ -804,6 +840,7 @@ class Event(
         release_schedule = '{schedule}release'
         reset_schedule = '{schedule}reset'
         toggle_schedule = '{schedule}toggle'
+        toggle_show_accepted_publicly = '{schedule}toggle-accepted'
         reviews = '{base}reviews/'
         review_assignments = '{reviews}assign/'
         schedule_api = '{base}schedule/api/'
@@ -2153,6 +2190,22 @@ class Event(
         tsgs = self.ticket_secret_generators
         return tsgs.get(self.settings.ticket_secret_generator, tsgs.get('random'))
 
+    def get_ticketing_anonymizers(self) -> dict:
+        """
+        Returns a dictionary of initialized ticketing anonymizers mapped by their identifiers, in the order
+        they were registered.
+        """
+        from ..signals import register_ticketing_anonymizers
+
+        anonymizers = {}
+        for receiver, response in register_ticketing_anonymizers.send(self):
+            if not isinstance(response, list):
+                response = [response]
+            for cls in response:
+                anonymizer = cls(self)
+                anonymizers[anonymizer.identifier] = anonymizer
+        return anonymizers
+
     def get_data_shredders(self) -> dict:
         """
         Returns a dictionary of initialized data shredders mapped by their identifiers.
@@ -3179,6 +3232,12 @@ class Event(
         """
         if not self.current_schedule:
             return False
+        if self.get_feature_flag('show_accepted_publicly') and not self.private_testmode_talks_enabled:
+            from eventyay.base.models import SubmissionStates
+
+            with scope(event=self):
+                if self.submissions.filter(state__in=SubmissionStates.accepted_states).exists():
+                    return True
         schedule = self.current_schedule
         if schedule.scheduled_talks.exists():
             return True
@@ -3906,3 +3965,60 @@ class EventView(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=['start'])]
+
+
+class EventAnonymizationRun(models.Model):
+    class Trigger(models.TextChoices):
+        MANUAL = 'manual', _('Manual')
+        AUTOMATIC = 'automatic', _('Automatic')
+
+    class Status(models.TextChoices):
+        RUNNING = 'running', _('Running')
+        FAILED = 'failed', _('Failed')
+        COMPLETED = 'completed', _('Completed')
+
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='ticketing_anonymization_run')
+    trigger = models.CharField(max_length=12, choices=Trigger.choices)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RUNNING)
+    counts = models.JSONField(default=dict)
+    last_order_id = models.PositiveBigIntegerField(default=0)
+    keep_trash = models.BooleanField(default=False)
+    snapshot_path = models.CharField(max_length=100, blank=True)
+    snapshot_key = models.CharField(max_length=44, blank=True, editable=False)
+    snapshot_expires = models.DateTimeField(null=True, db_index=True)
+    restored_at = models.DateTimeField(null=True)
+    pending_file_deletions = models.JSONField(default=list)
+    started = models.DateTimeField(auto_now_add=True)
+    finished = models.DateTimeField(null=True)
+    error = models.TextField(blank=True)
+
+    objects = ScopedManager(event='event')
+
+
+class EventAnonymizationSnapshotPart(models.Model):
+    run = models.ForeignKey(EventAnonymizationRun, on_delete=models.CASCADE)
+    # Zero identifies the event-level part. Other parts are identified by order PK.
+    order_id = models.PositiveBigIntegerField()
+
+    objects = ScopedManager(event='run__event')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('run', 'order_id'), name='base_unique_anonymization_snapshot_part'),
+        ]
+
+
+class EventDataRetention(models.Model):
+    event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name='data_retention')
+    enabled = models.BooleanField(default=False)
+    days = models.PositiveIntegerField(default=90)
+    postponed_until = models.DateTimeField(null=True)
+    postponed_days = models.PositiveIntegerField(default=0)
+    warning_for = models.DateTimeField(null=True)
+    final_warning_for = models.DateTimeField(null=True)
+    completion_sent = models.DateTimeField(null=True)
+    email_claimed_until = models.DateTimeField(null=True)
+    keep_trash = models.BooleanField(default=False)
+
+    objects = ScopedManager(event='event')

@@ -1,3 +1,5 @@
+import datetime as dt
+import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -7,8 +9,21 @@ import pytest
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import CartPosition, Product, QueuedMail, SpeakerProfile, Voucher
+from eventyay.base.models import (
+    CartPosition,
+    Event,
+    Product,
+    QueuedMail,
+    SpeakerProfile,
+    Submission,
+    SubmissionType,
+    Team,
+    User,
+    Voucher,
+)
+from eventyay.base.models import Organizer as Organiser
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.base.models.settings import GlobalSettings
 from eventyay.base.models.speaker_voucher import (
     SpeakerVoucher,
     SpeakerVoucherSettings,
@@ -18,6 +33,8 @@ from eventyay.base.models.speaker_voucher import (
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.services.speaker_vouchers import (
     allocate_and_send_vouchers,
+    assignment_needs_replacement,
+    cancel_speaker_voucher,
     eligible_speaker_profiles,
     profiles_needing_voucher,
     send_speaker_vouchers_task,
@@ -25,6 +42,194 @@ from eventyay.base.services.speaker_vouchers import (
     voucher_redeem_url,
 )
 from eventyay.common.exceptions import SendMailException
+
+
+# Local fixtures override tests/stable/conftest.py so these Speakers-list tests
+# get a CfP-capable event without a shared talk conftest under tests/stable.
+
+
+@pytest.fixture
+def instance_identifier():
+    return GlobalSettings().get_instance_identifier()
+
+
+@pytest.fixture
+def organiser(instance_identifier):
+    with scopes_disabled():
+        o = Organiser.objects.create(name='Super Organiser', slug='superorganiser')
+        Team.objects.create(
+            name='Organisers',
+            organizer=o,
+            can_create_events=True,
+            can_change_teams=True,
+            can_change_organizer_settings=True,
+            can_change_event_settings=True,
+            can_change_submissions=True,
+        )
+        Team.objects.create(
+            name='Organisers and reviewers',
+            organizer=o,
+            can_create_events=True,
+            can_change_teams=True,
+            can_change_organizer_settings=True,
+            can_change_event_settings=True,
+            can_change_submissions=True,
+            is_reviewer=True,
+        )
+        Team.objects.create(name='Reviewers', organizer=o, is_reviewer=True)
+    return o
+
+
+@pytest.fixture
+def event(organiser):
+    today = now()
+    with scopes_disabled():
+        event = Event.objects.create(
+            name='Fancy testevent',
+            is_public=True,
+            slug='test',
+            email='orga@orga.org',
+            date_from=today,
+            date_to=today + dt.timedelta(days=3),
+            organizer=organiser,
+        )
+        event.feature_flags['export_html_on_release'] = False
+        event.save()
+        for team in organiser.teams.all():
+            team.limit_events.add(event)
+        event.cfp.fields['biography']['visibility'] = 'optional'
+        event.cfp.save(update_fields=['fields'])
+    return event
+
+
+@pytest.fixture
+def orga_user(event):
+    with scopes_disabled():
+        user = User.objects.create_user(
+            password='orgapassw0rd',
+            email='orgauser@orga.org',
+            fullname='Orga User',
+        )
+        team = event.organiser.teams.filter(
+            can_change_organizer_settings=True, is_reviewer=False
+        ).first()
+        team.members.add(user)
+        team.save()
+    return user
+
+
+@pytest.fixture
+def orga_client(orga_user, client):
+    client.force_login(orga_user)
+    return client
+
+
+@pytest.fixture
+def review_user(organiser, event):
+    with scopes_disabled():
+        user = User.objects.create_user(
+            password='reviewpassw0rd',
+            email='reviewuser@orga.org',
+            fullname='Review User',
+        )
+        if not event.organiser:
+            event.organiser = organiser
+            event.save()
+        team, _ = event.organiser.teams.get_or_create(
+            can_change_organizer_settings=False, is_reviewer=True
+        )
+        team.members.add(user)
+        team.save()
+    return user
+
+
+@pytest.fixture
+def review_client(review_user, client):
+    client.force_login(review_user)
+    return client
+
+
+@pytest.fixture
+def submission_type(event):
+    with scope(event=event):
+        return SubmissionType.objects.create(
+            name='Workshop', event=event, default_duration=60
+        )
+
+
+@pytest.fixture
+def speaker(event):
+    with scopes_disabled():
+        user = User.objects.create_user(
+            password='speakerpwd1!', fullname='Jane Speaker', email='jane@speaker.org'
+        )
+    with scope(event=event):
+        SpeakerProfile.objects.create(
+            user=user, event=event, biography='Best speaker in the world.'
+        )
+    return user
+
+
+@pytest.fixture
+def other_speaker(event):
+    with scopes_disabled():
+        user = User.objects.create_user(
+            email='speaker2@example.com', password='speakerpwd1!', fullname='Krümelmonster'
+        )
+    with scope(event=event):
+        SpeakerProfile.objects.create(user=user, event=event, biography='COOKIIIIES!!')
+    return user
+
+
+@pytest.fixture
+def submission_data(event, submission_type):
+    return {
+        'title': 'Lametta im Wandel der Zeiten',
+        'submission_type': submission_type,
+        'description': 'Früher war es nämlich mehr. Und wir mussten es bügeln.',
+        'abstract': 'Ich habe Quellen!',
+        'notes': 'Und mein Enkel braucht auch noch ein Geschenk.',
+        'internal_notes': 'Ich habe gestern mit dem Redner telefoniert. -- slubby',
+        'content_locale': 'en',
+        'event': event,
+    }
+
+
+@pytest.fixture
+def submission(submission_data, speaker, event):
+    with scope(event=event):
+        sub = Submission.objects.create(**submission_data)
+        sub.save()
+        sub.speakers.add(speaker)
+        return sub
+
+
+@pytest.fixture
+def other_submission(event, other_speaker):
+    with scope(event=event):
+        sub = Submission.objects.create(
+            title='Albrecht Dürer. Sein Leben, seine Zeit',
+            event=event,
+            submission_type=event.cfp.default_type,
+            description='1 guter Talk',
+            abstract='Verstehste?',
+            notes='I like cookies A LOT',
+            content_locale='en',
+        )
+        sub.save()
+        sub.speakers.add(other_speaker)
+        return sub
+
+
+@pytest.fixture
+def confirmed_submission(submission_data, speaker, event):
+    with scope(event=event):
+        sub = Submission.objects.create(**submission_data)
+        sub.save()
+        sub.speakers.add(speaker)
+        sub.accept()
+        sub.confirm()
+        return sub
 
 
 @pytest.fixture
@@ -215,20 +420,35 @@ def test_orga_can_open_speaker_vouchers_page(orga_client, event, speaker_voucher
     response = orga_client.get(event.orga_urls.speaker_vouchers, follow=True)
     assert response.status_code == 200
     assert 'Speaker Vouchers' in response.text
-    assert 'Enable speaker vouchers' in response.text
+    assert 'id="event-nav"' in response.text
+    assert 'Enable speaker vouchers' not in response.text
+    assert 'tag=speaker' in response.text
+
+
+@pytest.mark.django_db
+def test_voucher_bulk_create_prefills_tag_from_query(rf, event):
+    from eventyay.control.views.vouchers import VoucherBulkCreate
+
+    request = rf.get('/vouchers/bulk_add', {'tag': 'speaker'})
+    request.event = event
+    view = VoucherBulkCreate()
+    view.request = request
+    view.object = None
+    kwargs = view.get_form_kwargs()
+    assert kwargs.get('initial', {}).get('tag') == 'speaker'
+    assert kwargs.get('initial', {}).get('use_tag_as_prefix') is True
 
 
 @pytest.mark.django_db
 def test_orga_can_save_speaker_voucher_settings(orga_client, event, speaker_voucher_batch):
     response = orga_client.post(
         event.orga_urls.speaker_vouchers,
-        data={'enabled': 'on', 'voucher_tag': 'speakers'},
+        data={'voucher_tag': 'speakers'},
         follow=True,
     )
     assert response.status_code == 200
     with scope(event=event):
         settings_obj = SpeakerVoucherSettings.objects.get(event=event)
-        assert settings_obj.enabled is True
         assert settings_obj.voucher_tag == 'speakers'
 
 
@@ -542,3 +762,342 @@ def test_user_without_permission_cannot_access_or_send(review_client, event):
 
     response = review_client.post(event.orga_urls.speaker_vouchers_send, follow=True)
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_speakers_list_hides_voucher_column_when_no_batch(
+    orga_client, event, speaker, confirmed_submission
+):
+    response = orga_client.get(event.orga_urls.speakers, follow=True)
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' not in response.text
+
+
+@pytest.mark.django_db
+def test_speakers_list_hides_voucher_column_when_tag_cleared(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings
+):
+    with scope(event=event):
+        speaker_voucher_settings.enabled = True
+        speaker_voucher_settings.voucher_tag = ''
+        speaker_voucher_settings.save(update_fields=['enabled', 'voucher_tag'])
+
+    response = orga_client.get(event.orga_urls.speakers, follow=True)
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' not in response.text
+
+
+@pytest.mark.django_db
+def test_speakers_list_shows_voucher_column_when_batch_selected(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings
+):
+    # Legacy enabled=False must not hide the column once a batch tag is set.
+    with scope(event=event):
+        speaker_voucher_settings.enabled = False
+        speaker_voucher_settings.save(update_fields=['enabled'])
+
+    response = orga_client.get(event.orga_urls.speakers, follow=True)
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' in response.text
+    assert 'Not sent' in response.text
+    assert 'speaker-voucher-badge--default' in response.text
+    assert 'data-action="send"' not in response.text
+    assert 'speaker-checkbox' in response.text
+    assert 'data-voucher-state=' in response.text
+    assert 'select-all-speakers' in response.text
+    assert 'id="speaker-bulk-send-btn"' in response.text
+    assert 'id="speaker-voucher-bulk-confirm"' in response.text
+    assert 'Emails will be sent immediately.' in response.text
+    assert 'checkbox-column' in response.text
+    assert 'form-check' in response.text
+
+
+@pytest.mark.django_db
+def test_orga_bulk_send_selected_speakers_from_list(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    from eventyay.base.models import Event as _Event
+    from eventyay.base.models import SpeakerProfile as _SP
+    from eventyay.base.models import User as _User
+    from eventyay.base.models.speaker_voucher import SpeakerVoucherSettings as _SVS
+    from eventyay.base.services.speaker_vouchers import allocate_and_send_vouchers as _asv
+
+    def _run_sync(args, **kw):
+        ev = _Event.objects.get(pk=args[0])
+        sv_settings = _SVS.objects.get(pk=args[1])
+        profiles = list(_SP.objects.filter(pk__in=args[2]).select_related('user'))
+        user_pk = args[3] if len(args) > 3 else None
+        req = _User.objects.get(pk=user_pk) if user_pk else None
+        with scope(event=ev):
+            _asv(ev, sv_settings, profiles, requestor=req)
+
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+
+    with patch(
+        'eventyay.base.services.speaker_vouchers.send_speaker_vouchers_task.apply_async',
+        side_effect=_run_sync,
+    ):
+        response = orga_client.post(
+            event.orga_urls.speaker_vouchers_send,
+            {
+                'profile_ids': [str(profile.pk)],
+                'next': event.orga_urls.speakers,
+            },
+            follow=True,
+        )
+
+    assert response.status_code == 200
+    assert any(event.orga_urls.speakers in url for url, _status in response.redirect_chain)
+    with scope(event=event):
+        assert SpeakerVoucher.objects.filter(
+            speaker_profile=profile, status=SpeakerVoucherStatus.SENT
+        ).exists()
+
+
+@pytest.mark.django_db
+def test_orga_bulk_send_selected_speakers_can_resend(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    from eventyay.base.models import Event as _Event
+    from eventyay.base.models import SpeakerProfile as _SP
+    from eventyay.base.models import User as _User
+    from eventyay.base.models.speaker_voucher import SpeakerVoucherSettings as _SVS
+    from eventyay.base.services.speaker_vouchers import allocate_and_send_vouchers as _asv
+
+    def _run_sync(args, **kw):
+        ev = _Event.objects.get(pk=args[0])
+        sv_settings = _SVS.objects.get(pk=args[1])
+        profiles = list(_SP.objects.filter(pk__in=args[2]).select_related('user'))
+        user_pk = args[3] if len(args) > 3 else None
+        req = _User.objects.get(pk=user_pk) if user_pk else None
+        with scope(event=ev):
+            return _asv(ev, sv_settings, profiles, requestor=req)
+
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
+        code = assignment.voucher.code
+        mail_count = QueuedMail.objects.filter(event=event).count()
+
+    with patch(
+        'eventyay.base.services.speaker_vouchers.send_speaker_vouchers_task.apply_async',
+        side_effect=_run_sync,
+    ):
+        response = orga_client.post(
+            event.orga_urls.speaker_vouchers_send,
+            {
+                'profile_ids': [str(profile.pk)],
+                'next': event.orga_urls.speakers,
+            },
+            follow=True,
+        )
+
+    assert response.status_code == 200
+    with scope(event=event):
+        assignment.refresh_from_db()
+        assert assignment.voucher.code == code
+        assert QueuedMail.objects.filter(event=event).count() > mail_count
+
+
+@pytest.mark.django_db
+def test_orga_can_cancel_speaker_voucher(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
+        # Withdraw the confirmed session so Cancel is the UI action
+        confirmed_submission.cancel(force=True)
+        assignment.voucher.refresh_from_db()
+        cancel_url = profile.orga_urls.voucher_cancel
+
+    response = orga_client.post(cancel_url, follow=True)
+    assert response.status_code == 200
+    with scope(event=event):
+        assignment = SpeakerVoucher.objects.select_related('voucher', 'speaker_profile').get(
+            speaker_profile=profile
+        )
+        assert assignment.voucher.valid_until is not None
+        assert assignment.logged_actions().filter(action_type='eventyay.speaker.voucher.cancelled').exists()
+        assert speaker_voucher_row_state(assignment.speaker_profile) == 'cancelled'
+
+
+@pytest.mark.django_db
+def test_cancel_refuses_claimed_voucher(
+    event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
+        assignment.voucher.redeemed = 1
+        assignment.voucher.save(update_fields=['redeemed'])
+        with pytest.raises(ValueError, match='claimed'):
+            cancel_speaker_voucher(assignment)
+        assignment.refresh_from_db()
+        assignment.voucher.refresh_from_db()
+        assert assignment.voucher.valid_until is None
+        assert assignment.status == SpeakerVoucherStatus.CLAIMED
+        # Reload like the Speakers list (select_related) so row state sees committed claim data.
+        profile = SpeakerProfile.objects.select_related(
+            'user', 'voucher_assignment', 'voucher_assignment__voucher'
+        ).get(pk=profile.pk)
+        assert speaker_voucher_row_state(profile) == 'claimed'
+
+
+@pytest.mark.django_db
+def test_cancel_raises_when_already_expired(
+    event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
+        assignment.voucher.valid_until = now() - timedelta(seconds=1)
+        assignment.voucher.save(update_fields=['valid_until'])
+        with pytest.raises(ValueError, match='already_expired'):
+            cancel_speaker_voucher(assignment)
+
+
+@pytest.mark.django_db
+def test_assignment_needs_replacement_at_exact_expiry(
+    event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
+        assignment.voucher.valid_until = now()
+        assignment.voucher.save(update_fields=['valid_until'])
+        assert assignment_needs_replacement(assignment) is True
+
+
+@pytest.mark.django_db
+def test_orga_cancel_already_expired_reports_info(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        assignment = SpeakerVoucher.objects.select_related('voucher').get(speaker_profile=profile)
+        assignment.voucher.valid_until = now() - timedelta(seconds=1)
+        assignment.voucher.save(update_fields=['valid_until'])
+        url = profile.orga_urls.voucher_cancel
+
+    response = orga_client.post(url, follow=True)
+    assert response.status_code == 200
+    assert b'already expired' in response.content.lower()
+
+
+@pytest.mark.django_db
+def test_bulk_send_rejects_invalid_profile_ids(
+    orga_client, event, speaker_voucher_settings, speaker_voucher_batch
+):
+    with patch(
+        'eventyay.base.services.speaker_vouchers.send_speaker_vouchers_task.apply_async'
+    ) as apply_async:
+        response = orga_client.post(
+            event.orga_urls.speaker_vouchers_send,
+            {
+                'profile_ids': ['invalid'],
+                'next': event.orga_urls.speakers,
+            },
+            follow=True,
+        )
+
+    assert response.status_code == 200
+    apply_async.assert_not_called()
+    assert b'No valid speakers were selected' in response.content
+
+
+@pytest.mark.django_db
+def test_bulk_send_skips_speakers_without_email_in_preflight(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        speaker.email = ''
+        speaker.save(update_fields=['email'])
+
+    with patch(
+        'eventyay.base.services.speaker_vouchers.send_speaker_vouchers_task.apply_async'
+    ) as apply_async:
+        response = orga_client.post(
+            event.orga_urls.speaker_vouchers_send,
+            {
+                'profile_ids': [str(profile.pk)],
+                'next': event.orga_urls.speakers,
+            },
+            follow=True,
+        )
+
+    assert response.status_code == 200
+    apply_async.assert_not_called()
+    assert b'None of the selected speakers can receive a voucher email' in response.content
+
+
+@pytest.mark.django_db
+def test_reviewer_cannot_cancel_speaker_voucher(
+    review_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+        cancel_url = profile.orga_urls.voucher_cancel
+
+    response = review_client.post(cancel_url, follow=True)
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_voucher_sort_ignored_when_no_batch(
+    orga_client, event, speaker, confirmed_submission
+):
+    response = orga_client.get(f'{event.orga_urls.speakers}?sort=voucher_sort', follow=True)
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' not in response.text
+
+
+@pytest.mark.django_db
+def test_voucher_sort_works_when_batch_selected(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch, other_speaker
+):
+    with scope(event=event):
+        SpeakerProfile.objects.get_or_create(event=event, user=other_speaker)
+        confirmed_submission.speakers.add(other_speaker)
+        sent_profile = speaker.event_profile(event)
+        not_sent_profile = other_speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [sent_profile])
+        assert SpeakerVoucher.objects.get(speaker_profile=sent_profile).status == SpeakerVoucherStatus.SENT
+
+    response = orga_client.get(f'{event.orga_urls.speakers}?sort=voucher_sort', follow=True)
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' in response.text
+    # Display order: Sent before Not sent (raw status strings would put not_sent first).
+    profile_ids = re.findall(r'data-profile-id="(\d+)"', response.text)
+    assert str(sent_profile.pk) in profile_ids
+    assert str(not_sent_profile.pk) in profile_ids
+    assert profile_ids.index(str(sent_profile.pk)) < profile_ids.index(str(not_sent_profile.pk))
+
+
+@pytest.mark.django_db
+def test_speakers_list_voucher_column_query_count_is_bounded(
+    orga_client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with scope(event=event):
+        profile = speaker.event_profile(event)
+        allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = orga_client.get(event.orga_urls.speakers, follow=True)
+
+    assert response.status_code == 200
+    assert 'speaker-voucher-cell' in response.text
+    # Bound avoids per-row refresh_claimed_status / refresh_from_db on the Speakers list.
+    assert len(ctx.captured_queries) < 80
