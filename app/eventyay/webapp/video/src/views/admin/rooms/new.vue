@@ -3,6 +3,8 @@
 	.ui-page-header
 		h1 {{ $t('New room') }}
 			template(v-if="chosenProvider")  : {{ $t(chosenProvider.label) }}
+		.actions
+			organiser-module-nav
 	.provider-disabled-warning(v-if="type && !chosenProvider")
 		i.mdi.mdi-alert-circle-outline
 		h2 {{ $t('Room Type Disabled') }}
@@ -19,9 +21,10 @@ import {
 	getAvailableVideoProviders,
 } from 'lib/video-providers'
 import EditForm from './EditForm'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { EditForm },
+	components: { EditForm, OrganiserModuleNav },
 	data() {
 		return {
 			type: null,

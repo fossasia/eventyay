@@ -8,6 +8,7 @@
 				:to="{name: 'admin:chat:new'}"
 			) {{ $t('Create a new channel') }}
 			bunt-input.search(name="search", :placeholder="$t('Search channels')", icon="search", v-model="search")
+			organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
@@ -35,10 +36,11 @@ import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
 import { mapGetters } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminChat',
-	components: { SlickList, RoomListItem },
+	components: { SlickList, RoomListItem, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,

@@ -5,19 +5,7 @@
 			h1 {{ $t('Video Management') }}
 			.event-subtitle(v-if="world && world.title")
 				span.event-name(v-html="$emojify(world.title)")
-		.navigation-button(v-if="hasModuleNav")
-			a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
-				i.fa.fa-home
-				| {{ $t('Home') }}
-			a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
-				i.fa.fa-ticket
-				| {{ $t('Tickets') }}
-			a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
-				i.fa.fa-group
-				| {{ $t('Talks') }}
-			a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
-				i.fa.fa-video-camera
-				| {{ $t('Videos') }}
+		organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -155,9 +143,11 @@
 import { mapState, mapGetters } from 'vuex'
 import moment from 'lib/timetravelMoment'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
+	components: { OrganiserModuleNav },
 	computed: {
 		...mapState(['world', 'connected', 'rooms', 'roomViewers']),
 		...mapGetters(['hasPermission', 'isAdminMode']),
@@ -329,7 +319,7 @@ export default {
 			gap: 14px
 			padding: 16px 18px
 			background-color: #ffffff
-			border-radius: 8px
+			border-radius: 4px
 			border: 1px solid #e7e7e7
 			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)
 
@@ -339,7 +329,7 @@ export default {
 				justify-content: center
 				width: 44px
 				height: 44px
-				border-radius: 8px
+				border-radius: 4px
 				font-size: 22px
 
 				&.stages
@@ -416,7 +406,7 @@ export default {
 				gap: 12px
 				padding: 14px 16px
 				background-color: #ffffff
-				border-radius: 8px
+				border-radius: 4px
 				border: 1px solid #e7e7e7
 				text-decoration: none
 				transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease
@@ -427,7 +417,7 @@ export default {
 					justify-content: center
 					width: 36px
 					height: 36px
-					border-radius: 6px
+					border-radius: 4px
 					background-color: #f1f5f9
 					color: #334155
 					font-size: 18px
@@ -456,7 +446,7 @@ export default {
 
 	.rooms-table-card, .announcements-card
 		background-color: #ffffff
-		border-radius: 8px
+		border-radius: 4px
 		border: 1px solid #e7e7e7
 		overflow: hidden
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)

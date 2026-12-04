@@ -2,6 +2,8 @@
 .c-mainconfig
 	.ui-page-header
 		h1 {{ $t('Settings') }}
+		.actions
+			organiser-module-nav
 	scrollbars(y)
 		bunt-progress-circular(size="huge", v-if="!loaded && !error")
 		.config-error(v-if="error && !loaded")
@@ -92,6 +94,7 @@ import { useVuelidate } from '@vuelidate/core'
 import api from 'lib/api'
 import i18n from 'i18n'
 import { required, integer, isJson, url } from 'lib/validators'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)
@@ -411,24 +414,33 @@ async function save() {
 			font-weight: 500
 	.config-tabs
 		display: flex
-		border-bottom: 1px solid #e2e8f0
+		flex-wrap: wrap
+		border-bottom: 1px solid #dddddd
 		margin-bottom: 20px
-		gap: 8px
+		gap: 2px
 		.tab-btn
 			background: transparent
-			border: none
-			border-bottom: 2px solid transparent
-			padding: 10px 16px
+			border: 1px solid transparent
+			border-radius: 4px 4px 0 0
+			padding: 10px 15px
 			font-size: 14px
-			font-weight: 600
-			color: #64748b
+			font-weight: normal
+			color: #337ab7
 			cursor: pointer
-			transition: color 0.15s ease, border-bottom-color 0.15s ease
-			&:hover
-				color: #0f172a
+			margin-bottom: -1px
+			transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
+			&:hover, &:focus
+				background-color: #eeeeee
+				border-color: #eeeeee #eeeeee #dddddd
+				color: #23527c
+				text-decoration: none
 			&.active
-				color: var(--color-primary, #2185d0)
-				border-bottom-color: var(--color-primary, #2185d0)
+				color: #555555
+				background-color: #ffffff
+				border: 1px solid #dddddd
+				border-bottom-color: transparent
+				font-weight: 600
+				cursor: default
 	.tab-content
 		display: flex
 		flex-direction: column

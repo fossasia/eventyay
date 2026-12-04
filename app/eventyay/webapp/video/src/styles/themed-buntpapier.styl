@@ -26,6 +26,20 @@ themed-buntpapier()
 	.bunt-button, .bunt-link-button, .bunt-input, .bunt-input input, .bunt-input-outline-container textarea, .bunt-tab-header-item, .room-name, .group-title, .vote-count, .ql-container, input:not([type='button']):not([type='submit']):not([type='reset']), textarea
 		font-family: var(--font-family, $font-stack) !important
 
+	.bunt-button, .bunt-link-button
+		border-radius: 4px !important
+		text-transform: none !important
+		font-weight: normal !important
+		letter-spacing: normal !important
+
+	.bunt-input, .bunt-input-outline-container
+		border-radius: 4px !important
+		&.disabled
+			background-color: #f8fafc !important
+			.outline
+				stroke-dasharray: none !important
+				stroke: #cbd5e1 !important
+
 
 themed-button-primary(size = 'normal')
 	color var(--clr-input-primary-fg)

@@ -4,9 +4,11 @@
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.manage-room-header
 				.manage-room-title(v-if="room") {{ room.name }}
-				router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
-					i.mdi.mdi-cog-outline
-					span {{ $t('Edit Settings') }}
+				.manage-room-actions
+					router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
+						i.mdi.mdi-cog-outline
+						span {{ $t('Edit Settings') }}
+					organiser-module-nav
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
 				.banner-content
@@ -311,12 +313,13 @@ import MenuDropdown from 'components/MenuDropdown'
 import Polls from 'components/Polls'
 import Prompt from 'components/Prompt'
 import Questions from 'components/Questions'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
 import { getRoomOccupancyCount } from 'lib/room-occupancy'
 
 export default {
 	name: 'RoomManager',
-	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions },
+	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions, OrganiserModuleNav },
 	props: {
 		room: Object,
 		modules: Object
@@ -1530,29 +1533,40 @@ export default {
 		box-sizing: border-box
 		padding: 18px 44px 14px 44px
 		gap: 8px
-		border-bottom: 1px solid #e7e7e7
+		border-bottom: none
+		margin-bottom: 8px
 		background-color: $clr-white
 		+below('m')
 			padding: 14px 15px
 		.manage-room-title
-			font-size: 20px
+			font-size: 24px
 			font-weight: 600
+			color: #1e293b
 			flex: auto
 			min-width: 0
 			ellipsis()
-		.btn-edit-settings
+		.manage-room-actions
 			display: flex
+			align-items: center
+			gap: 8px
+			margin-left: auto
+		.btn-edit-settings
+			display: inline-flex
 			align-items: center
 			gap: 6px
 			padding: 6px 12px
 			border-radius: 4px
-			font-size: 13px
-			font-weight: 500
-			color: $clr-primary
+			font-size: 14px
+			font-weight: normal
+			color: #333333
+			background-color: #ffffff
+			border: 1px solid #ccc
 			text-decoration: none
 			white-space: nowrap
 			&:hover
-				background-color: $clr-grey-100
+				background-color: #e6e6e6
+				border-color: #adadad
+				color: #333333
 			.mdi
 				font-size: 16px
 
@@ -1749,9 +1763,9 @@ export default {
 				gap: 8px
 				height: 38px
 				padding: 0 16px
-				border-radius: 6px
-				font-size: 13px
-				font-weight: 700
+				border-radius: 4px
+				font-size: 14px
+				font-weight: normal
 				text-decoration: none
 				cursor: pointer
 				border: none
@@ -1775,7 +1789,7 @@ export default {
 				padding: 8px 10px
 				background: #f8fafc
 				border: 1px solid #e2e8f0
-				border-radius: 6px
+				border-radius: 4px
 
 				.link-card-header
 					display: flex
@@ -1928,10 +1942,10 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						padding: 3px 8px
-						border-radius: 12px
-						font-size: 11px
-						font-weight: 600
+						padding: 4px 10px
+						border-radius: 4px
+						font-size: 12px
+						font-weight: 500
 						cursor: pointer
 						border: 1px solid transparent
 						transition: all 0.15s ease
@@ -1954,8 +1968,8 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						font-weight: 600
-						font-size: 11px
+						font-weight: 500
+						font-size: 12px
 
 						&.val-enabled
 							color: #059669
@@ -1973,7 +1987,7 @@ export default {
 			padding: 8px 10px
 			background: #f0f9ff
 			border: 1px solid #bae6fd
-			border-radius: 6px
+			border-radius: 4px
 			font-size: 11px
 			color: #0369a1
 			line-height: 1.4
