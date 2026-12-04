@@ -1031,50 +1031,51 @@ export default {
 	overflow: hidden
 	background: #ffffff
 
+	// Nested under .c-room-manager so these beat DashboardLayout defaults without !important
 	.c-dashboard-layout
-		flex: 1 1 0px !important
-		min-height: 0 !important
+		flex: 1 1 0px
+		min-height: 0
 		// Match admin page gutters (mystery room / ui-page-header use 44px)
-		padding: 0 44px 24px 44px !important
-		gap: 16px !important
+		padding: 0 44px 24px 44px
+		gap: 16px
 		box-sizing: border-box
 		+below('m')
-			padding: 0 15px 16px 15px !important
-			gap: 10px !important
+			padding: 0 15px 16px 15px
+			gap: 10px
 		> .column
-			border: 1px solid #e7e7e7 !important
+			border: 1px solid #e7e7e7
 			border-radius: 4px
 			overflow: hidden
 			background: #ffffff
 			&:not(:last-child)
-				border-right: 1px solid #e7e7e7 !important
+				border-right: 1px solid #e7e7e7
 
 			&:has(.media), &.media
-				flex: 1 1 0px !important
-				max-width: none !important
-				min-width: 42% !important
+				flex: 1 1 0px
+				max-width: none
+				min-width: 42%
 
 			&:not(:has(.media)):not(.media)
 				&:has(.server-stream), &.server-stream
-					flex: 0 0 320px !important
-					max-width: 340px !important
-					min-width: 280px !important
+					flex: 0 0 320px
+					max-width: 340px
+					min-width: 280px
 					transition: flex 0.2s ease, max-width 0.2s ease, min-width 0.2s ease
 
 					&.is-minimized, &:has(.is-minimized)
-						flex: 0 0 52px !important
-						max-width: 52px !important
-						min-width: 52px !important
+						flex: 0 0 52px
+						max-width: 52px
+						min-width: 52px
 
 				&:has(.stage-tools), &.stage-tools
-					flex: 0 0 300px !important
-					max-width: 320px !important
-					min-width: 260px !important
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
 
 				&:has(.chat), &.chat
-					flex: 0 0 300px !important
-					max-width: 320px !important
-					min-width: 260px !important
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
 
 	.c-dashboard-layout-panel
 		display: flex
@@ -2038,7 +2039,7 @@ export default {
 				flex-shrink: 0
 
 	.url-popup
-		z-index: 1000
+		z-index: 200
 		width: var(--chatbar-width, 360px)
 		max-width: calc(100vw - 32px)
 		.url-popup-content
@@ -2259,6 +2260,6 @@ export default {
 	.c-room-manager
 		flex-direction: column
 		.c-dashboard-layout-panel
-			width: 100% !important
+			width: 100%
 			flex: auto
 </style>

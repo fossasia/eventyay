@@ -433,8 +433,8 @@ export default {
 			min-height: 0
 			height: 0
 			width: 100%
-			overflow-x: hidden !important
-			overflow-y: auto !important
+			overflow-x: hidden
+			overflow-y: auto
 			scrollbar-width: thin
 			scrollbar-color: #c1c1c1 transparent
 
@@ -691,9 +691,9 @@ export default {
 
 .details-prompt
 	.prompt-wrapper
-		width: 640px !important
-		max-width: min(640px, 94vw) !important
-		max-height: calc(100vh - 48px) !important
+		width: 640px
+		max-width: min(640px, 94vw)
+		max-height: calc(100vh - 48px)
 		display: flex
 		flex-direction: column
 		border-radius: 8px
@@ -702,7 +702,7 @@ export default {
 	.content
 		display: flex
 		flex-direction: column
-		padding: 24px 28px !important
+		padding: 24px 28px
 		gap: 16px
 		overflow-y: auto
 		min-height: 0

@@ -500,18 +500,9 @@ export default {
 		.btn-cancel
 			themed-button-secondary()
 		.btn-save
+			// Shared Save chrome/states live in common-ui.styl
 			themed-button-primary()
-			border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
-			border-radius: 4px !important
-			box-shadow: none !important
-			.bunt-icon.error, .bunt-icon.success
-				display: none !important
-			&.loading .bunt-button-content
-				visibility: hidden !important
-			&.error, &.success
-				color: var(--clr-input-primary-fg) !important
-				background-color: var(--clr-input-primary-bg) !important
-				border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
-				.bunt-button-content
-					visibility: visible !important
+			border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0))
+			border-radius: 4px
+			box-shadow: none
 </style>

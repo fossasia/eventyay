@@ -1158,7 +1158,7 @@ defineExpose({ isPlaying });
 		.iframe-consent-gate,
 		.player-load-error
 			&:not(.size-tiny):not(.background)
-				border-radius: 0 !important
+				border-radius: 0
 	&.in-background
 		z-index: 101
 	.background-room
@@ -1201,8 +1201,8 @@ defineExpose({ isPlaying });
 		transform: translate(calc(-1 * var(--chatbar-width)), 52px)
 .c-media-source .c-livestream, .c-media-source .iframe-error, iframe.iframe-media-source
 	position: fixed
-	border: none !important
-	outline: none !important
+	border: none
+	outline: none
 	&.size-tiny, &.background
 		transition: all .3s ease
 		bottom: calc(var(--vh100) - 48px - 51px)
@@ -1241,14 +1241,15 @@ defineExpose({ isPlaying });
 		border-radius: 12px
 		box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22)
 		border: 1px solid #e2e8f0
-		z-index: 9999
+		// Above page chrome, below modal prompts (2000)
+		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
 iframe.iframe-media-source
 	border: none
 	&.jitsi-media-source
 		// Jitsi External API writes inline width/height on the generated iframe.
-		// Force it back into the same measured media placeholder used by BBB/Zoom.
+		// !important is required to beat those inline styles.
 		&:not(.size-tiny):not(.background)
 			top: var(--mediasource-placeholder-top, 104px) !important
 			left: var(--mediasource-placeholder-left, var(--sidebar-width)) !important
@@ -1256,6 +1257,7 @@ iframe.iframe-media-source
 			height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh)) !important
 	&.background
 		pointer-events: none
+		// Inline sizing from providers — keep !important only here
 		height: 48px !important
 		width: 86px !important
 		z-index: 101

@@ -51,17 +51,18 @@
 	text-align: right
 	+below('m')
 		padding: 15px
-	.btn-save
+	.btn-save.bunt-button,
+	.bunt-button.btn-save
 		// Match Tickets Bootstrap `.btn.btn-primary.btn-lg.btn-save`
 		themed-button-primary()
-		display: inline-flex !important
+		display: inline-flex
 		align-items: center
 		justify-content: center
 		position: relative
 		order: 2
 		float: none
 		margin: 0
-		border-radius: 4px !important
+		border-radius: 4px
 		font-size: 18px
 		font-weight: normal
 		line-height: 1.333
@@ -70,10 +71,10 @@
 		min-width: 96px
 		padding: 10px 16px
 		// Same border as fill (Bootstrap primary) — avoid a darker outline
-		border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
-		box-shadow: none !important
+		border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0))
+		box-shadow: none
 		&:hover, &:focus
-			border-color: var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4)) !important
+			border-color: var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4))
 	.errors
 		order: 1
 		margin-right: auto
@@ -84,39 +85,40 @@
 		&:empty
 			display: none
 
-// Kill buntpapier green-check / red-cross states on Save buttons site-wide
+// Keep Save buttons primary (spinner only) — no green check / red cross tiles
+.ui-form-actions .bunt-button.btn-save,
 .bunt-button.btn-save,
-.ui-form-actions .btn-save,
-#btn-save
+button.bunt-button#btn-save,
+#btn-save.bunt-button
 	.bunt-icon.error,
 	.bunt-icon.success,
 	.bunt-icon.mdi-check,
 	.bunt-icon.mdi-replay,
 	i.mdi-check,
 	i.mdi-replay
-		display: none !important
-		visibility: hidden !important
-		width: 0 !important
-		height: 0 !important
-		opacity: 0 !important
-	&.loading, &.bunt-button.loading
-		color: var(--clr-input-primary-fg) !important
-		background-color: var(--clr-input-primary-bg) !important
-		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+		display: none
+		visibility: hidden
+		width: 0
+		height: 0
+		opacity: 0
+	&.loading
+		color: var(--clr-input-primary-fg)
+		background-color: var(--clr-input-primary-bg)
+		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0))
 		.bunt-button-content
-			visibility: hidden !important
+			visibility: hidden
 		.bunt-progress-circular
 			opacity: 1
 		.bunt-progress-circular svg circle
-			stroke: var(--clr-input-primary-fg, #ffffff) !important
-	&.error, &.bunt-button.error,
-	&.success, &.bunt-button.success
-		color: var(--clr-input-primary-fg) !important
-		background-color: var(--clr-input-primary-bg) !important
-		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0)) !important
+			stroke: var(--clr-input-primary-fg, #ffffff)
+	&.error,
+	&.success
+		color: var(--clr-input-primary-fg)
+		background-color: var(--clr-input-primary-bg)
+		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0))
 		.bunt-button-content
-			visibility: visible !important
-			opacity: 1 !important
+			visibility: visible
+			opacity: 1
 
 // Shared compact search field for organiser list headers
 .ui-page-header
@@ -163,7 +165,7 @@
 				color: #999999
 	.bunt-input.search
 		input-style(size: compact)
-		border-radius: 4px !important
+		border-radius: 4px
 		.bunt-input-icon-container,
 		.bunt-input-outline-container
 			min-height: 37px
@@ -212,7 +214,8 @@
 	left: 0
 	width: 100vw
 	height: var(--vh100)
-	z-index: 800
+	// Above page chrome (~160), below modal prompts (2000)
+	z-index: 400
 
 .ui-radio-options
 	display: flex

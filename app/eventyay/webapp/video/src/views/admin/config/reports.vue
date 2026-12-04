@@ -920,12 +920,13 @@ export default {
 	left: 0
 	width: 100vw
 	height: 100vh
-	z-index: 1290
+	// Above page chrome (~160), below modal prompts (2000)
+	z-index: 250
 	background: transparent
 
 .date-range-popover
 	position: fixed
-	z-index: 1300
+	z-index: 260
 	background: $clr-white
 	border-radius: 4px
 	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.08)

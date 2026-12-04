@@ -163,7 +163,7 @@ export default {
 	background-color: $clr-white
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15)
 	cursor: grabbing
-	z-index: 9999
+	z-index: 200
 	> *
 		padding: 0 24px
 </style>
