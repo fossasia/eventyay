@@ -1250,7 +1250,7 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
             ia = None
 
         lockfn = self.context['event'].lock
-        if simulate:
+        if simulate or self.context.get('event_locked'):
             lockfn = NoLockManager
         with lockfn() as now_dt:
             free_seats = set()
@@ -1772,6 +1772,15 @@ class OrderRefundCreateSerializer(I18nAwareModelSerializer):
         else:
             p = None
 
+        provider = validated_data['provider']
+        is_recorded_refund = (
+            validated_data.get('state') == OrderRefund.REFUND_STATE_DONE
+            or validated_data.get('source') == OrderRefund.REFUND_SOURCE_EXTERNAL
+        )
+        if not is_recorded_refund and not self.context['order'].event.allows_refund(
+            provider, original=bool(p and p.provider == provider)
+        ):
+            raise ValidationError({'provider': 'Refund method unavailable.'})
         order = OrderRefund(order=self.context['order'], payment=p, **validated_data)
         order.save()
         return order

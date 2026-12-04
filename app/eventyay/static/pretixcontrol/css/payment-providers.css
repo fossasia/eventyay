@@ -51,7 +51,6 @@
 .provider-logo i.icon-lg { font-size: 32px; }
 
 /* Per-provider colours */
-.bg-banktransfer { background-color: #e0f2fe; color: #0284c7; }
 .bg-bitpay        { background-color: #fef3c7; color: #b45309; }
 .bg-giftcard      { background-color: #f3e8ff; color: #7c3aed; }
 .bg-manual        { background-color: #ffedd5; color: #c2410c; }
