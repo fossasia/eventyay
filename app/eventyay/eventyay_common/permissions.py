@@ -145,7 +145,7 @@ def review_only_event_ids(
         .prefetch_related(
             Prefetch(
                 'limit_events',
-                queryset=Event.objects.filter(pk__in=event_ids).only('pk'),
+                queryset=Event.objects.filter(pk__in=event_ids).only('pk', 'organizer_id'),
             )
         )
     )
@@ -161,6 +161,8 @@ def review_only_event_ids(
                 permissions_by_event[event.pk].update(granted)
             continue
         for limited_event in team.limit_events.all():
+            if limited_event.organizer_id != team.organizer_id:
+                continue
             bucket = permissions_by_event.get(limited_event.pk)
             if bucket is not None:
                 bucket.update(granted)

@@ -235,6 +235,22 @@ def test_team_invite_url_is_not_logged_in_production(invitation_organizer, user,
 
 @pytest.mark.django_db
 @override_settings(DEBUG=True)
+def test_invite_to_team_logs_url_before_email_send(
+    helpers_team, django_capture_on_commit_callbacks, caplog
+):
+    teams_logger = logging.getLogger('eventyay.base.services.teams')
+    teams_logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger='eventyay.base.services.teams'):
+            with django_capture_on_commit_callbacks(execute=False):
+                invite = invite_to_team(helpers_team, 'pending-log@example.org')
+    finally:
+        teams_logger.removeHandler(caplog.handler)
+    assert invite.invitation_url in caplog.text
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=True)
 def test_team_invite_url_is_logged_in_debug(invitation_organizer, user, caplog):
     djmail.outbox = []
     team = Team.objects.create(organizer=invitation_organizer, name='Log Team', all_events=True)

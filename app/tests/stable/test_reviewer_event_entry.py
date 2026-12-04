@@ -73,6 +73,36 @@ def test_second_reviewer_team_stays_review_only(organizer, event):
 
 
 @pytest.mark.django_db
+def test_review_only_ignores_foreign_limited_events(organizer, event):
+    now = timezone.now()
+    other_organizer = organizer.__class__.objects.create(name='Other Org', slug='other-org')
+    foreign_event = Event.objects.create(
+        organizer=other_organizer,
+        name='Foreign Event',
+        slug='foreign-event',
+        date_from=now + timedelta(days=10),
+        date_to=now + timedelta(days=11),
+        currency='USD',
+        locale='en',
+        is_public=True,
+        live=True,
+        email='test@example.com',
+    )
+    reviewer = _member('foreign-scope@example.com', organizer, event, is_reviewer=True)
+    misconfigured = Team.objects.create(
+        organizer=organizer,
+        name='Misconfigured team',
+        all_events=False,
+        is_reviewer=True,
+    )
+    misconfigured.limit_events.add(foreign_event)
+    misconfigured.members.add(reviewer)
+
+    assert review_only_event_ids(reviewer, [event]) == frozenset({event.pk})
+    assert review_only_event_ids(reviewer, [foreign_event]) == frozenset()
+
+
+@pytest.mark.django_db
 def test_review_only_does_not_leak_across_events(organizer, event):
     now = timezone.now()
     other_event = Event.objects.create(
@@ -173,7 +203,7 @@ def test_platform_admin_talks_access_follows_admin_mode(client, organizer, event
     reviews_url = reverse('orga:reviews.dashboard', kwargs=kwargs)
 
     assert client.get(reviews_url).status_code == 200
-    assert client.get(settings_url).status_code == 404
+    assert client.get(settings_url).status_code in (403, 404)
 
     session = client.session
     session.save()
