@@ -8,6 +8,7 @@ import string
 from collections import Counter
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import Any, Dict, List, Union
 
 import dateutil
@@ -212,6 +213,7 @@ class Order(LockModel, LoggedModel):
     require_approval = models.BooleanField(default=False)
     sales_channel = models.CharField(max_length=190, default='web')
     email_known_to_work = models.BooleanField(default=False, verbose_name=_('E-mail address verified'))
+    is_anonymized = models.BooleanField(default=False)
 
     objects = ScopedManager(SecureOrderQuerySet.as_manager().__class__, organizer='event__organizer')
 
@@ -774,11 +776,35 @@ class Order(LockModel, LoggedModel):
 
         return len(positions) == self.count_positions
 
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        """
+        The event's gift card mode, forced to gift card if no payment of this order can be refunded the original way.
+        """
+        mode = self.event.cancellation_gift_card_mode
+        if mode != 'option':
+            return mode
+        allowed = self._original_refund_allowed_per_payment()
+        if allowed and not any(allowed):
+            return 'force'
+        return mode
+
+    @property
+    def original_refund_is_partial(self) -> bool:
+        """
+        Whether at least one confirmed payment may not be refunded the original way.
+        """
+        return not all(self._original_refund_allowed_per_payment())
+
+    def _original_refund_allowed_per_payment(self) -> list[bool]:
+        providers = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).values_list('provider', flat=True)
+        return [self.event.allows_refund(provider, original=True) for provider in providers]
+
     def propose_auto_refunds(self, amount: Decimal, payments: list = None):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
-            if p.payment_provider:
+            if p.payment_provider and self.event.allows_refund(p.provider, original=True):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')
@@ -948,7 +974,7 @@ class Order(LockModel, LoggedModel):
         Returns True if a user with this email is allowed to modify the order,
         based on the event's 'allow_modifications' setting.
         """
-        if not self.can_modify_answers or not email:
+        if self.is_anonymized or not self.can_modify_answers or not email:
             return False
 
         setting = self.event.settings.allow_modifications
@@ -1628,6 +1654,10 @@ class AbstractPosition(models.Model):
         return '\n'.join(lines).strip()
 
 
+# Removed payment methods that never held a transaction with an external service.
+RETIRED_OFFLINE_PROVIDERS = ('banktransfer',)
+
+
 class OrderPayment(models.Model):
     """
     Represents a payment or payment attempt for an order.
@@ -1719,6 +1749,27 @@ class OrderPayment(models.Model):
         Cached access to an instance of the payment provider in use.
         """
         return self.order.event.get_payment_providers(cached=True).get(self.provider)
+
+    @property
+    def abort_pending_allowed(self) -> bool:
+        """Whether this payment may be given up while it is pending."""
+        provider = self.payment_provider
+        if provider:
+            return provider.abort_pending_allowed
+        return self.provider in RETIRED_OFFLINE_PROVIDERS
+
+    def cancel(self):
+        from eventyay.base.payment import PaymentException
+
+        provider = self.payment_provider
+        if provider:
+            provider.cancel_payment(self)
+        elif self.provider in RETIRED_OFFLINE_PROVIDERS:
+            # There is no external transaction to call off.
+            self.state = self.PAYMENT_STATE_CANCELED
+            self.save(update_fields=['state'])
+        else:
+            raise PaymentException(_('The payment provider is unavailable. Check the transaction with the provider.'))
 
     @transaction.atomic()
     def _mark_paid(self, force, count_waitinglist, user, auth, ignore_date=False, overpaid=False):
@@ -2902,17 +2953,10 @@ class RevokedTicketSecret(models.Model):
 
 
 @receiver(post_delete, sender=CachedTicket)
-def cachedticket_delete(sender, instance, **kwargs):
-    if instance.file:
-        # Pass false so FileField doesn't save the model.
-        instance.file.delete(False)
-
-
 @receiver(post_delete, sender=CachedCombinedTicket)
-def cachedcombinedticket_delete(sender, instance, **kwargs):
+def delete_cached_ticket_file(sender, instance, **kwargs):
     if instance.file:
-        # Pass false so FileField doesn't save the model.
-        instance.file.delete(False)
+        transaction.on_commit(partial(instance.file.delete, save=False), robust=True)
 
 
 @receiver(post_delete, sender=QuestionAnswer)
