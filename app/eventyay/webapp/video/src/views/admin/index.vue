@@ -256,10 +256,10 @@ export default {
 	min-height: 0
 	height: 100%
 	box-sizing: border-box
-	padding: 24px 28px
+	padding: 18px 44px
 
 	+below('m')
-		padding: 16px
+		padding: 15px
 
 	.overview-header
 		display: flex
@@ -471,19 +471,19 @@ export default {
 		text-align: left
 
 		th
-			padding: 12px 16px
-			font-size: 11.5px
+			padding: 10px 16px
+			font-size: 14px
 			font-weight: 700
-			text-transform: uppercase
-			letter-spacing: 0.5px
-			color: #64748b
-			background-color: #f8fafc
-			border-bottom: 1px solid #e7e7e7
+			text-transform: none
+			letter-spacing: normal
+			color: #333333
+			background-color: #ffffff
+			border-bottom: 2px solid #e7e7e7
 
 		td
 			padding: 12px 16px
-			font-size: 13.5px
-			color: #334155
+			font-size: 14px
+			color: #333333
 			border-bottom: 1px solid #e7e7e7
 			vertical-align: middle
 

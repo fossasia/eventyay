@@ -469,8 +469,11 @@ export default {
 			box-sizing: border-box
 
 		.header
-			background-color: $clr-grey-50
-			border-bottom: 1px solid #e2e8f0
+			background-color: #ffffff
+			border-bottom: 2px solid #e7e7e7
+			font-weight: 700
+			font-size: 14px
+			color: #333333
 
 		.tbody
 			flex: 1 1 0
@@ -582,14 +585,16 @@ export default {
 		display: flex
 		align-items: center
 		justify-content: space-between
-		padding: 6px 16px
-		border-top: 1px solid #e2e8f0
-		background-color: #f8fafc
-		font-size: 12.5px
+		padding: 10px 44px
+		border-top: 1px solid #e7e7e7
+		background-color: #ffffff
+		font-size: 13px
 		color: #475569
 		flex: none
 		flex-wrap: wrap
 		gap: 12px
+		+below('m')
+			padding: 10px 15px
 
 		.record-info
 			font-weight: 500
