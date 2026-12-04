@@ -49,6 +49,7 @@ from eventyay.base.meetup import (
     is_meetup_event,
 )
 from eventyay.control.forms.global_settings import StripeKeyValidator
+from eventyay.control.forms.ticketing_retention import KEEP_TRASH_LABEL
 from eventyay.consts import SizeKey
 from eventyay.base.models import Event, Organizer, TaxRule, Team
 from eventyay.base.models.event import EventMetaValue, SubEvent
@@ -1853,7 +1854,9 @@ class QuickSetupForm(I18nForm):
         self.locales = self.obj.settings.get('locales') if self.obj else kwargs.pop('locales', None)
         kwargs['locales'] = self.locales
         super().__init__(*args, **kwargs)
-        
+        if 'currency' in self.fields:
+            apply_searchable_select_attrs(self.fields['currency'])
+
         plugins_available = {
             p.module for p in get_all_plugins(self.obj)
             if getattr(p, 'visible', True) and not p.name.startswith('.')
@@ -2201,3 +2204,55 @@ class MeetupEventWizardBasicsForm(EventWizardBasicsForm):
         cleaned_data['privacy_type'] = cleaned_data.get('privacy_type') or PRIVACY_PUBLIC
 
         return cleaned_data
+
+
+class AnonymizationExportForm(forms.Form):
+    categories = forms.MultipleChoiceField(
+        label=_('Data to download'),
+        widget=forms.CheckboxSelectMultiple,
+        choices=(
+            ('contacts', _('Order and attendee contact details')),
+            ('billing', _('Billing addresses')),
+            ('invoice_pdfs', _('Invoice PDFs')),
+            ('invoice_spreadsheet', _('Invoice spreadsheet')),
+            ('waiting_list', _('Waiting list')),
+        ),
+        error_messages={'required': _('Select at least one category to download.')},
+    )
+
+
+def can_change_run_keep_trash(run) -> bool:
+    return (
+        run.last_order_id == 0
+        and not run.counts
+        and not run.pending_file_deletions
+        and not run.eventanonymizationsnapshotpart_set.exists()
+    )
+
+
+class EventAnonymizeForm(EventDeleteForm):
+    keep_trash = forms.BooleanField(
+        required=False,
+        help_text=_('Only a platform administrator can restore the original identity data during this period.'),
+    )
+    invoices_downloaded = forms.BooleanField(
+        label=_('I have downloaded the invoices I need'),
+        error_messages={'required': _('Please confirm that you have downloaded the invoices you need.')},
+    )
+
+    def __init__(self, *args, run=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        platform_settings = GlobalSettingsObject().settings
+        if not platform_settings.ticketing_retention_allow_trash:
+            self.fields.pop('keep_trash')
+        else:
+            self.fields['keep_trash'].label = KEEP_TRASH_LABEL % {
+                'days': platform_settings.ticketing_retention_trash_days
+            }
+            if run is not None:
+                self.fields['keep_trash'].initial = run.keep_trash
+                if not can_change_run_keep_trash(run):
+                    self.fields['keep_trash'].disabled = True
+                    self.fields['keep_trash'].help_text = _(
+                        'This choice cannot be changed after anonymization has already made progress.'
+                    )
