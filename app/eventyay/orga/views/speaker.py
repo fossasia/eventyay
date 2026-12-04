@@ -5,7 +5,7 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -23,14 +23,22 @@ from eventyay.base.models import Answer, SpeakerProfile, User, Voucher
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
 from eventyay.base.models.mail import MailTemplateRoles
-from eventyay.base.models.speaker_voucher import SpeakerVoucher, SpeakerVoucherSettings
+from eventyay.base.models.speaker_voucher import (
+    SpeakerVoucher,
+    SpeakerVoucherSettings,
+    SpeakerVoucherStatus,
+)
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
     assignment_needs_replacement,
+    cancel_speaker_voucher,
     profiles_needing_voucher,
     send_speaker_vouchers_task,
+    speaker_has_email,
     speaker_summary_counts,
+    speaker_voucher_needs_new_code,
+    speaker_voucher_row_state,
     voucher_redeem_url,
 )
 from eventyay.base.services.talkimport import import_speakers
@@ -91,9 +99,20 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         'is_featured': ('position', 'user__fullname'),
         'accepted_submission_count': ('user__fullname',),
         'submission_count': ('user__fullname',),
+        'voucher_sort': ('user__fullname',),
         'has_arrived': ('user__fullname',),
     }
     permission_required = 'base.orga_list_speakerprofile'
+
+    @context
+    @cached_property
+    def speaker_vouchers_enabled(self) -> bool:
+        """On when a voucher batch (tag) is selected; ignore legacy enabled flag."""
+        try:
+            with scope(event=self.request.event):
+                return bool(self.request.event.speaker_voucher_settings.voucher_tag)
+        except SpeakerVoucherSettings.DoesNotExist:
+            return False
 
     def _speaker_list_ordering(self, *, descending=False):
         direction = (
@@ -104,6 +123,9 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         return (direction, 'user__fullname', 'pk')
 
     def sort_queryset(self, qs):
+        # Only allow voucher sorting when the feature is enabled and annotated.
+        if self.speaker_vouchers_enabled:
+            self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
         sort_key = self.request.GET.get('sort') or ''
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
@@ -115,6 +137,13 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
     @context
     def is_manual_order(self) -> bool:
         return self.current_sort() in ('', 'default', 'position')
+
+    @context
+    def dragsort_url(self) -> str:
+        url = str(self.request.event.orga_urls.speakers)
+        if self.request.GET.get('readiness') == 'featured':
+            return f'{url}?{urlencode({"readiness": "featured"})}'
+        return url
 
     def get_filter_form(self):
         with scope(event=self.request.event):
@@ -139,8 +168,46 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                         & Q(user__submissions__state__in=SubmissionStates.accepted_states),
                         distinct=True,
                     ),
+                    confirmed_submission_count=Count(
+                        'user__submissions',
+                        filter=Q(user__submissions__event=self.request.event)
+                        & Q(user__submissions__state=SubmissionStates.CONFIRMED),
+                        distinct=True,
+                    ),
                 )
             )
+            if self.speaker_vouchers_enabled:
+                # Sort by display state, not the raw status string (which puts
+                # "not_sent" between "claimed" and "sending" alphabetically).
+                qs = qs.select_related('voucher_assignment', 'voucher_assignment__voucher').annotate(
+                    voucher_sort=Case(
+                        When(
+                            Q(voucher_assignment__status=SpeakerVoucherStatus.CLAIMED)
+                            | Q(voucher_assignment__voucher__redeemed__gt=0),
+                            then=Value(0),
+                        ),
+                        When(
+                            voucher_assignment__status=SpeakerVoucherStatus.SENT,
+                            then=Value(1),
+                        ),
+                        When(
+                            voucher_assignment__status=SpeakerVoucherStatus.SENDING,
+                            then=Value(2),
+                        ),
+                        When(
+                            voucher_assignment__status=SpeakerVoucherStatus.NOT_SENT,
+                            then=Value(3),
+                        ),
+                        When(
+                            voucher_assignment__isnull=True,
+                            confirmed_submission_count__gt=0,
+                            then=Value(3),
+                        ),
+                        When(voucher_assignment__isnull=False, then=Value(4)),
+                        default=Value(5),
+                        output_field=IntegerField(),
+                    ),
+                )
 
             qs = self.filter_queryset(qs)
 
@@ -174,6 +241,23 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 )
             )
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if self.speaker_vouchers_enabled:
+            for profile in context.get('speakers') or []:
+                profile.voucher_row_state = speaker_voucher_row_state(profile)
+                profile.voucher_needs_new_code = speaker_voucher_needs_new_code(profile)
+            with scope(event=self.request.event):
+                try:
+                    settings_obj = self.request.event.speaker_voucher_settings
+                except SpeakerVoucherSettings.DoesNotExist:
+                    settings_obj = None
+                context['voucher_batch_tag'] = settings_obj.voucher_tag if settings_obj else ''
+                context['voucher_batch_remaining'] = (
+                    settings_obj.batch_remaining_count() if settings_obj and settings_obj.voucher_tag else 0
+                )
+        return context
+
     def _speaker_sessions_queryset(self):
         qs = (
             self.request.event.submissions.exclude(
@@ -191,7 +275,12 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         order = request.POST.get('order')
         if not order:
             return HttpResponse(status=400)
-        if not self._save_speaker_order(order):
+        save_order = (
+            self._save_featured_speaker_order
+            if request.GET.get('readiness') == 'featured'
+            else self._save_speaker_order
+        )
+        if not save_order(order):
             return HttpResponse(status=400)
         return HttpResponse(status=204)
 
@@ -237,6 +326,67 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 clear_schedule_caches(self.request.event)
 
         return True
+
+    def _save_featured_speaker_order(self, order: str) -> bool:
+        """Reorder featured speakers without moving anyone else.
+
+        Speakers who already have distinct positions trade those values. Speakers
+        who still have no position, or who share one, receive distinct positions
+        in the posted order. Other speakers keep the positions they have.
+        """
+        try:
+            requested_ids = [int(pk) for pk in order.split(',') if pk]
+        except ValueError:
+            return False
+        if not requested_ids or len(requested_ids) != len(set(requested_ids)):
+            return False
+
+        with transaction.atomic(), scope(event=self.request.event):
+            featured = speaker_profiles_for_user(self.request.event, self.request.user).filter(
+                is_featured=True,
+                pk__in=requested_ids,
+            )
+            profile_by_id = {profile.pk: profile for profile in featured}
+            requested = [profile_by_id[pk] for pk in requested_ids if pk in profile_by_id]
+            if not requested:
+                return False
+
+            occupied = set(
+                SpeakerProfile.objects.filter(event=self.request.event)
+                .exclude(pk__in=[profile.pk for profile in requested])
+                .exclude(position__isnull=True)
+                .values_list('position', flat=True)
+            )
+            position_slots = self._featured_position_slots(requested, occupied)
+            updates = []
+            for profile, position in zip(requested, position_slots, strict=True):
+                if profile.position != position:
+                    profile.position = position
+                    updates.append(profile)
+
+            if updates:
+                SpeakerProfile.objects.bulk_update(updates, ['position'])
+                from eventyay.agenda.views.utils import clear_schedule_caches
+
+                clear_schedule_caches(self.request.event)
+
+        return True
+
+    @staticmethod
+    def _featured_position_slots(requested, occupied) -> list[int]:
+        owned = [profile.position for profile in requested if profile.position is not None]
+        unique_owned = sorted(set(owned))
+        if len(owned) == len(requested) and len(unique_owned) == len(requested):
+            return unique_owned
+
+        slots = list(unique_owned)
+        blocked = set(occupied)
+        cursor = max([*blocked, *unique_owned], default=-1) + 1
+        while len(slots) < len(requested):
+            if cursor not in blocked:
+                slots.append(cursor)
+            cursor += 1
+        return sorted(slots)
 
 
 class SpeakerViewMixin(PermissionRequired):
@@ -803,7 +953,6 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
     def get_initial(self):
         settings_obj = self._get_settings()
         return {
-            'enabled': settings_obj.enabled,
             'voucher_tag': settings_obj.voucher_tag,
         }
 
@@ -824,10 +973,8 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         return len(recipients), new_needed, remaining, max(remaining - new_needed, 0)
 
     def _send_blocker(self, settings_obj):
-        if not settings_obj.enabled:
-            return _('Enable speaker vouchers and save before sending.')
         if not settings_obj.voucher_tag:
-            return _('Select a voucher batch first.')
+            return _('Select a voucher batch and save before sending.')
         recipient_count, new_needed, remaining, _remaining_after = self._pending_send_counts(settings_obj)
         if not recipient_count:
             return _('Every eligible speaker already has a voucher.')
@@ -880,12 +1027,17 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         recipient_count, vouchers_to_use, _remaining, remaining_after = self._pending_send_counts(
             settings_obj
         )
-        create_batch_url = reverse(
-            'control:event.vouchers.bulk',
-            kwargs={
-                'organizer': self.request.event.organizer.slug,
-                'event': self.request.event.slug,
-            },
+        batch_tag = (settings_obj.voucher_tag or 'speaker').strip() or 'speaker'
+        create_batch_url = (
+            reverse(
+                'control:event.vouchers.bulk',
+                kwargs={
+                    'organizer': self.request.event.organizer.slug,
+                    'event': self.request.event.slug,
+                },
+            )
+            + '?'
+            + urlencode({'tag': batch_tag})
         )
         context.update(
             {
@@ -904,14 +1056,20 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
 
     def form_valid(self, form):
         settings_obj = self._get_settings()
-        settings_obj.enabled = form.cleaned_data['enabled']
+        # Legacy ``enabled`` is ignored; selecting a batch turns the feature on.
         settings_obj.voucher_tag = form.cleaned_data['voucher_tag'] or ''
-        settings_obj.save(update_fields=['enabled', 'voucher_tag'])
+        settings_obj.save(update_fields=['voucher_tag'])
         messages.success(self.request, _('Voucher settings saved.'))
         return super().form_valid(form)
 
 
 class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
+
+    def _redirect_after_send(self, request, event):
+        next_url = request.POST.get('next')
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts=None):
+            return redirect(next_url)
+        return redirect(event.orga_urls.speaker_vouchers)
 
     def post(self, request, *args, **kwargs):
         event = request.event
@@ -921,28 +1079,64 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
             except SpeakerVoucherSettings.DoesNotExist:
                 settings_obj = None
 
-            if not settings_obj or not settings_obj.enabled or not settings_obj.voucher_tag:
+            if not settings_obj or not settings_obj.voucher_tag:
                 messages.error(request, _('Configure a voucher batch first.'))
-                return redirect(event.orga_urls.speaker_vouchers)
+                return self._redirect_after_send(request, event)
 
-            profiles = list(profiles_needing_voucher(event))
+            raw_profile_ids = request.POST.getlist('profile_ids')
+            selected_ids = [
+                int(value)
+                for value in raw_profile_ids
+                if str(value).isdigit()
+            ]
+            # Speakers list always posts profile_ids. Reject invalid selections instead of
+            # falling through to the settings-page "send everyone eligible" path.
+            from_speakers_list = bool(raw_profile_ids)
+            if from_speakers_list and not selected_ids:
+                messages.warning(request, _('No valid speakers were selected.'))
+                return self._redirect_after_send(request, event)
+            if selected_ids:
+                # Speakers list bulk send: include resends for already-sent codes.
+                profiles = list(
+                    SpeakerProfile.objects.filter(event=event, pk__in=selected_ids)
+                    .select_related('user', 'voucher_assignment', 'voucher_assignment__voucher')
+                )
+            else:
+                profiles = list(profiles_needing_voucher(event))
             if not profiles:
-                messages.info(request, _('Every eligible speaker already has a voucher.'))
-                return redirect(event.orga_urls.speaker_vouchers)
+                if from_speakers_list:
+                    messages.info(
+                        request,
+                        _('None of the selected speakers can receive a voucher email.'),
+                    )
+                else:
+                    messages.info(request, _('Every eligible speaker already has a voucher.'))
+                return self._redirect_after_send(request, event)
 
             # Preflight: check that there are enough vouchers before dispatching the
             # background task, so we can surface an actionable error immediately.
             # Only count speakers who actually need a new voucher code from the batch
             # (i.e. no assignment, or assignment has an expired/cancelled voucher).
+            # Resends of an already-usable code do not consume a new batch slot.
+            # Speakers without email are skipped here — allocation would reject them too.
             needed = 0
+            recipients = []
             for profile in profiles:
-                try:
-                    assignment = profile.voucher_assignment
-                except SpeakerVoucher.DoesNotExist:
-                    needed += 1
+                if not speaker_has_email(profile):
                     continue
-                if assignment_needs_replacement(assignment):
+                state = speaker_voucher_row_state(profile)
+                if state not in ('not_sent', 'sent'):
+                    continue
+                recipients.append(profile)
+                if speaker_voucher_needs_new_code(profile):
                     needed += 1
+
+            if from_speakers_list and not recipients:
+                messages.info(
+                    request,
+                    _('None of the selected speakers can receive a voucher email.'),
+                )
+                return self._redirect_after_send(request, event)
 
             available = settings_obj.batch_remaining_count()
             if needed > available:
@@ -953,9 +1147,11 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                         'Needed {needed}, but only {available} remain. Nothing was sent.'
                     ).format(needed=needed, available=available),
                 )
-                return redirect(event.orga_urls.speaker_vouchers)
+                return self._redirect_after_send(request, event)
 
-        profile_pks = [p.pk for p in profiles]
+            profile_pks = [p.pk for p in recipients] if from_speakers_list else [p.pk for p in profiles]
+            send_count = len(recipients) if from_speakers_list else len(profile_pks)
+
         user_pk = request.user.pk if request.user and request.user.is_authenticated else None
         send_speaker_vouchers_task.apply_async(
             args=[event.pk, settings_obj.pk, profile_pks, user_pk],
@@ -967,9 +1163,56 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                 'the email will appear in Mails → Sent shortly.',
                 'Sending vouchers to {count} speakers — '
                 'emails will appear in Mails → Sent as they go out.',
-                len(profile_pks),
-            ).format(count=len(profile_pks)),
+                send_count,
+            ).format(count=send_count),
         )
-        return redirect(event.orga_urls.speaker_vouchers)
+        return self._redirect_after_send(request, event)
 
 
+class SpeakerVoucherCancelView(SpeakerViewMixin, View):
+    permission_required = 'base.update_speakerprofile'
+    write_permission_required = 'base.update_speakerprofile'
+
+    def get_permission_object(self):
+        return self.request.event
+
+    def _redirect_speakers(self):
+        next_url = self.request.GET.get('next') or self.request.POST.get('next')
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts=None):
+            return redirect(next_url)
+        return redirect(self.request.event.orga_urls.speakers)
+
+    def post(self, request, *args, **kwargs):
+        event = request.event
+        try:
+            settings_obj = event.speaker_voucher_settings
+        except SpeakerVoucherSettings.DoesNotExist:
+            settings_obj = None
+        if not settings_obj or not settings_obj.voucher_tag:
+            messages.error(request, _('Configure a voucher batch first.'))
+            return self._redirect_speakers()
+
+        profile = self.profile
+        with scope(event=event):
+            try:
+                assignment = profile.voucher_assignment
+            except SpeakerVoucher.DoesNotExist:
+                assignment = None
+            if assignment is None:
+                messages.warning(request, _('This speaker has no voucher to cancel.'))
+                return self._redirect_speakers()
+            try:
+                cancel_speaker_voucher(assignment, requestor=request.user)
+            except ValueError as exc:
+                if str(exc) == 'claimed':
+                    messages.warning(
+                        request,
+                        _('This voucher has already been claimed and cannot be cancelled.'),
+                    )
+                elif str(exc) == 'already_expired':
+                    messages.info(request, _('This voucher is already expired.'))
+                else:
+                    raise
+                return self._redirect_speakers()
+        messages.success(request, _('Speaker voucher cancelled.'))
+        return self._redirect_speakers()
