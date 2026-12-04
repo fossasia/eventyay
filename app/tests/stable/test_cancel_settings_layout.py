@@ -7,21 +7,56 @@ from django_scopes import scopes_disabled
 
 
 def _assert_reldatetime_widget_dom(container, input_prefix):
-    widgets = container.select('.reldatetime')
-    assert widgets, f'Expected .reldatetime widget inside {input_prefix}'
-    for widget in widgets:
-        radios = widget.select('.radio')
-        assert radios, 'Expected .radio options inside .reldatetime'
-        controls = widget.select('.reldatetime-controls')
-        assert controls, 'Expected .reldatetime-controls wrapper inside .reldatetime'
-        inline_groups = widget.select('.reldatetime-inline-group')
-        assert inline_groups, 'Expected .reldatetime-inline-group inside .reldatetime'
-        text_spans = widget.select('.reldatetime-text')
-        assert text_spans, 'Expected .reldatetime-text spans inside .reldatetime'
+    field = container.select_one(f'[name^="{input_prefix}"]')
+    assert field is not None, f'Missing {input_prefix} inside container'
+    widget = field.find_parent(class_='reldatetime')
+    assert widget is not None, f'Expected .reldatetime widget for {input_prefix}'
+
+    radios = widget.select('.radio')
+    assert radios, f'Expected .radio options inside .reldatetime for {input_prefix}'
+
+    options_by_value = {}
+    for radio in radios:
+        radio_input = radio.select_one('input[type="radio"]')
+        assert radio_input is not None, f'Expected radio input inside .radio for {input_prefix}'
+        value = radio_input.get('value')
+        assert value, f'Expected non-empty value on radio input for {input_prefix}'
+        options_by_value[value] = radio
+
+    for required_option in ('absolute', 'relative', 'relative_minutes'):
+        assert required_option in options_by_value, (
+            f'Missing {required_option!r} radio option inside .reldatetime for {input_prefix}'
+        )
+
+    for value, radio in options_by_value.items():
+        if value == 'unset':
+            continue
+        controls = radio.select('.reldatetime-controls')
+        assert len(controls) == 1, (
+            f'Expected .reldatetime-controls wrapper for {value!r} option in {input_prefix}'
+        )
+        if value == 'relative':
+            assert controls[0].select('.reldatetime-inline-group'), (
+                f'Expected .reldatetime-inline-group for {value!r} option in {input_prefix}'
+            )
+            assert controls[0].select('.reldatetime-text'), (
+                f'Expected .reldatetime-text for {value!r} option in {input_prefix}'
+            )
+        elif value == 'relative_minutes':
+            assert controls[0].select('.reldatetime-text'), (
+                f'Expected .reldatetime-text for {value!r} option in {input_prefix}'
+            )
+            assert not controls[0].select('.reldatetime-inline-group'), (
+                f'Did not expect .reldatetime-inline-group for {value!r} option in {input_prefix}'
+            )
+        elif value == 'absolute':
+            assert not controls[0].select('.reldatetime-inline-group'), (
+                f'Did not expect .reldatetime-inline-group for {value!r} option in {input_prefix}'
+            )
 
 
 @pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver')
+@override_settings(SITE_URL='https://testserver', COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
 def test_cancel_settings_tabs_and_dom_structure(organizer_client, organizer, event):
     url = reverse(
         'control:event.settings.cancel',
@@ -32,13 +67,15 @@ def test_cancel_settings_tabs_and_dom_structure(organizer_client, organizer, eve
     doc = BeautifulSoup(response.content.decode(), 'html.parser')
 
     # Static assets from both PR and upstream/dev must be present
-    html = str(doc)
     head_html = str(doc.select_one('head'))
     assert 'pretixcontrol/css/cancel-settings.css' in head_html
     assert 'pretixcontrol/css/settings-mobile.css' in head_html
     assert 'pretixcontrol/js/refund-settings.js' in head_html
     assert finders.find('pretixcontrol/js/ui/tabs.js') is not None
-    assert 'pretixcontrol/js/ui/tabs.js' in html or '/static/CACHE/js/' in html
+    script_srcs = [script.get('src', '') for script in doc.select('script[src]')]
+    assert any(src.endswith('/pretixcontrol/js/ui/tabs.js') for src in script_srcs), (
+        f'Expected script src ending with /pretixcontrol/js/ui/tabs.js, got {script_srcs}'
+    )
 
     # Form and direct-child .tabbed-form structure expected by tabs.js and cancel-settings.css
     form = doc.select_one('form.form-horizontal.cancel-settings-form')
@@ -103,13 +140,7 @@ def test_event_general_settings_order_modification_reldatetime(organizer_client,
     assert response.status_code == 200
     doc = BeautifulSoup(response.content.decode(), 'html.parser')
 
-    mod_field = doc.select_one('[name^="settings-last_order_modification_date"]')
-    assert mod_field is not None
-    reldatetime = mod_field.find_parent(class_='reldatetime')
-    assert reldatetime is not None
-    assert reldatetime.select_one('.reldatetime-controls') is not None
-    assert reldatetime.select_one('.reldatetime-inline-group') is not None
-    assert reldatetime.select_one('.reldatetime-text') is not None
+    _assert_reldatetime_widget_dom(doc, 'settings-last_order_modification_date')
 
 
 @pytest.mark.django_db
@@ -128,10 +159,4 @@ def test_subevent_bulk_add_timeline_reldatetime(organizer_client, organizer, eve
     doc = BeautifulSoup(response.content.decode(), 'html.parser')
 
     for field_name in ('rel_presale_start', 'rel_presale_end'):
-        field = doc.select_one(f'[name^="{field_name}"]')
-        assert field is not None, f'Missing {field_name} in subevent bulk add'
-        reldatetime = field.find_parent(class_='reldatetime')
-        assert reldatetime is not None
-        assert reldatetime.select_one('.reldatetime-controls') is not None
-        assert reldatetime.select_one('.reldatetime-inline-group') is not None
-        assert reldatetime.select_one('.reldatetime-text') is not None
+        _assert_reldatetime_widget_dom(doc, field_name)
