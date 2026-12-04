@@ -4,7 +4,7 @@
 {% block inside %}
     {% trans "Cancellation settings" as header_title %}
     {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
-    <form action="" method="post" class="form-horizontal" enctype="multipart/form-data">
+    <form action="" method="post" class="form-horizontal cancellation-settings" enctype="multipart/form-data">
         {% csrf_token %}
         {% bootstrap_form_errors form %}
         <div class="tabbed-form">
@@ -48,7 +48,7 @@
                 {% bootstrap_field form.change_allow_user_until layout="control" %}
             </fieldset>
         </div>
-        <div class="form-group submit-group">
+        <div class="cancellation-settings-actions">
             <button type="submit" class="btn btn-primary btn-save">
                 {% trans "Save" %}
             </button>
