@@ -1567,18 +1567,25 @@ class OrderRefundView(OrderView):
         for p in payments:
             if p.payment_provider:
                 p.html_info = (p.payment_provider.payment_control_render_short(p) or '').strip()
+            # A payment can take part of this refund only while its provider can refund what is left of it.
+            # A full-only provider refunds the whole payment or nothing, so the payment must be untouched
+            # and fit within the refund total.
+            p.refund_selectable = p.available_amount > 0 and (
+                p.partial_refund_possible
+                or (p.full_refund_possible and p.available_amount == p.amount and p.amount <= full_refund)
+            )
+            if p.refund_selectable:
+                p.refund_unavailable_reason = ''
+            elif not (p.partial_refund_possible or p.full_refund_possible):
+                p.refund_unavailable_reason = _('This payment method does not support automatic refunds.')
+            elif p.available_amount <= 0:
+                p.refund_unavailable_reason = _('This payment has already been refunded in full.')
+            else:
+                p.refund_unavailable_reason = _('This payment can only be refunded automatically for its full amount.')
 
-        # A payment can take part of this refund only while its provider can refund what is left of it:
-        # nothing is left once it was refunded in full, and a full-only provider cannot refund a remainder.
-        refundable_payments = [
-            p
-            for p in payments
-            if p.available_amount > 0
-            and (p.partial_refund_possible or (p.full_refund_possible and p.available_amount == p.amount))
-        ]
         # Manual refunds come with "Transfer to other order", so they add two methods.
         refund_method_count = (
-            len(refundable_payments)
+            sum(1 for p in payments if p.refund_selectable)
             + len(new_refunds)
             + (1 if allow_giftcard else 0)
             + (2 if allow_manual else 0)
