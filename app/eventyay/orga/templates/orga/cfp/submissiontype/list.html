@@ -71,11 +71,10 @@
                         <td class="numeric" data-label="{% translate 'Default duration' %}">{{ type.default_duration }}</td>
                         <td class="text-right" data-label="{% translate 'Settings' %}">
                             {% if can_reorder %}
-                                <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button"
-                                        title="{% translate "Move item" %}"
-                                        aria-label="{% translate "Move session type" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% translate 'Move session type' as move_label %}
+                                {% include 'orga/includes/drag_handle.html' with label=move_label %}
+                            {% else %}
+                                {% include 'orga/includes/drag_handle.html' with disabled=True %}
                             {% endif %}
                             {% if request.event.cfp.default_type == type %}
                                 <form method="post" action="{{ type.urls.default }}" class="d-inline">
