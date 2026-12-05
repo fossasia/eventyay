@@ -73,6 +73,7 @@ const initSubmissionTags = () => {
     let assignedTagIds = new Set()
     let currentQuery = ''
     let requestInFlight = false
+    let startedCreatingTag = false
 
     tagsDisplayContainer.querySelectorAll('.badge[data-tag-id]').forEach((badge) => {
         const id = Number.parseInt(badge.getAttribute('data-tag-id'), 10)
@@ -277,6 +278,7 @@ const initSubmissionTags = () => {
         const newTagName = (createTagName.textContent || tagsSearchInput.value || '').trim()
         if (!newTagName || requestInFlight) return
 
+        startedCreatingTag = true
         createTagBtn.disabled = true
         requestInFlight = true
         showError('')
@@ -351,11 +353,18 @@ const initSubmissionTags = () => {
         })
         .then((data) => {
             const fetched = Array.isArray(data.results) ? data.results : Array.isArray(data) ? data : []
-            if (fetched.length || allTags.length === 0) {
-                allTags = fetched.map((tag) => ({ ...tag, id: Number(tag.id) }))
-                allTags.sort((a, b) => a.tag.localeCompare(b.tag))
-                filterAndRender()
+            if (!fetched.length && allTags.length !== 0) return
+            const fetchedTags = fetched.map((tag) => ({ ...tag, id: Number(tag.id) }))
+            // A tag created after this request started may be missing from its
+            // response, so keep any local tag that response doesn't account for.
+            if (startedCreatingTag) {
+                const fetchedIds = new Set(fetchedTags.map((tag) => tag.id))
+                allTags = fetchedTags.concat(allTags.filter((tag) => !fetchedIds.has(tag.id)))
+            } else {
+                allTags = fetchedTags
             }
+            allTags.sort((a, b) => a.tag.localeCompare(b.tag))
+            filterAndRender()
         })
         .catch((error) => {
             console.error('Error fetching tags:', error)
