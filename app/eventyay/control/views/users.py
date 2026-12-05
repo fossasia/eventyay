@@ -40,6 +40,7 @@ from eventyay.base.services.organizer_creation import (
 )
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.control.forms.filter import UserFilterForm
+from eventyay.plugins.socialauth.oidc import active_social_providers, social_provider_label
 from eventyay.base.services.user import (
     admin_users_list_q,
     platform_user_video_display_name,
@@ -455,10 +456,7 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
 
         gs = GlobalSettingsObject()
         login_providers = gs.settings.get('login_providers', as_type=dict) or {}
-        active_providers = {
-            key for key, cfg in login_providers.items()
-            if isinstance(cfg, dict) and cfg.get('state') and cfg.get('client_id') and cfg.get('secret')
-        }
+        active_providers = active_social_providers(login_providers)
         ctx['sso_providers_active'] = bool(active_providers)
 
         provider_labels = dict(providers.registry.as_choices())
@@ -468,7 +466,7 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
             extra = sa.extra_data or {}
             connected_accounts.append({
                 'provider': sa.provider,
-                'provider_label': provider_labels.get(sa.provider, sa.provider),
+                'provider_label': social_provider_label(sa.provider, provider_labels),
                 'uid': sa.uid,
                 'username': extra.get('username', ''),
                 'email': extra.get('email', ''),

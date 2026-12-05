@@ -1,5 +1,6 @@
 from django import template
 from django.conf import settings
+from django.utils.text import capfirst
 
 from eventyay.base.auth import get_auth_backends
 from eventyay.base.settings import GlobalSettingsObject, global_settings_object
@@ -7,6 +8,7 @@ from eventyay.eventyay_common.services.auth_providers import (
     get_preferred_provider,
     order_login_providers,
 )
+from eventyay.plugins.socialauth.oidc import OIDC, OIDC_LABEL
 
 register = template.Library()
 
@@ -23,10 +25,11 @@ def get_login_context(context):
     raw_providers = gs.settings.get('login_providers', as_type=dict) or {}
     ordered = order_login_providers(raw_providers)
     enabled_providers = [
-        (key, cfg)
+        (key, {**cfg, 'display_name': (cfg.get('label') or OIDC_LABEL) if key == OIDC else capfirst(key)})
         for key, cfg in ordered.items()
         if isinstance(cfg, dict) and cfg.get('state')
     ]
+    display_names = {key: cfg['display_name'] for key, cfg in enabled_providers}
     preferred_provider = get_preferred_provider(raw_providers)
     if preferred_provider and not any(k == preferred_provider for k, _ in enabled_providers):
         preferred_provider = None
@@ -49,6 +52,7 @@ def get_login_context(context):
         'request': request,
         'enabled_providers': enabled_providers,
         'preferred_provider': preferred_provider,
+        'preferred_label': display_names.get(preferred_provider, ''),
         'can_reset': can_reset,
         'can_register': can_register,
         'show_login_form': show_login_form,

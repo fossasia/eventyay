@@ -100,4 +100,12 @@
             {% trans "Once approved, other users can log in to your Eventyay instance using their MediaWiki account." %}
         </p>
     </section>
+
+    <section>
+        <h4><strong>{% trans "IV. OpenID Connect Provider (Keycloak, Authentik, Zitadel, ...)" %}</strong></h4>
+        <ul>
+            <li>{% trans "Create a confidential client (authorization code flow; scopes openid, email, profile), save its issuer URL, client ID and secret above, then register the redirect URI shown there." %}</li>
+            <li>{% trans "All provider endpoints must use HTTPS without redirects. Existing accounts are linked only by email addresses the provider reports as verified." %}</li>
+        </ul>
+    </section>
 </div>

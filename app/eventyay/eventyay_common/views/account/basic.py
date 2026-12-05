@@ -30,6 +30,7 @@ from eventyay.common.utils.language import (
     strict_match_language,
 )
 from eventyay.helpers.cookies import set_cookie_without_samesite
+from eventyay.plugins.socialauth.oidc import social_provider_label
 
 from ...navigation import get_account_navigation
 from .common import AccountMenuMixIn
@@ -52,7 +53,7 @@ def get_social_account_provider_label(user: User) -> str:
     if not provider_id:
         return ''
     # Get the first matching provider name from django-allauth's registry.
-    return next((name for pid, name in providers.registry.as_choices() if pid == provider_id), provider_id)
+    return social_provider_label(provider_id, dict(providers.registry.as_choices()))
 
 
 # Copied from src/pretix/control/views/user.py and modified.

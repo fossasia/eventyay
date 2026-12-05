@@ -15,6 +15,8 @@
     </nav>
     <form action="" method="post" class="form-horizontal form-plugins">
         {% csrf_token %}
+        {# Implicit submission (Enter) uses the first submit button: make it Save, not a provider toggle. #}
+        <button type="submit" class="sr-only" name="save_credentials" value="credentials" tabindex="-1" aria-hidden="true"></button>
         {% if "success" in request.GET %}
             <div class="alert alert-success">
                 {% trans "Your changes have been saved." %}
@@ -28,10 +30,15 @@
                         {% for provider, settings in login_providers.items %}
                             <tr class="{% if settings.state %}success{% else %}default{% endif %}">
                                 <td>
+                                    {% if provider == 'openid_connect' %}
+                                        <strong>OpenID Connect</strong>
+                                        <p>{% trans "Let users sign in with your identity provider." %}</p>
+                                    {% else %}
                                     {% with provider|capfirst as provider_capitalized %}
                                         <strong>{% trans provider_capitalized %}</strong>
                                         <p>{% blocktrans %}Login with {{ provider_capitalized }}{% endblocktrans %}</p>
                                     {% endwith %}
+                                    {% endif %}
                                 </td>
                                 <td class="text-right flip" width="20%">
                                     {% if settings.state %}
@@ -59,7 +66,56 @@
                                     {% endif %}
                                 </td>
                             </tr>
-                            {% if settings.state %}
+                            {% if provider == 'openid_connect' %}
+                            <tr>
+                                <td colspan="3">
+                                    <details id="oidc-configuration"{% if settings.state %} open{% endif %}>
+                                        <summary>{% trans "OpenID Connect settings" %} <i class="fa fa-angle-down collapse-indicator" aria-hidden="true"></i></summary>
+                                        <p class="help-block">
+                                            {% if settings.state %}
+                                                {% trans "Disable OpenID Connect to change the issuer URL or client ID." %}
+                                            {% else %}
+                                                {% trans "Save your provider settings before enabling OpenID Connect." %}
+                                            {% endif %}
+                                        </p>
+                                        <div class="form-group">
+                                            <label class="col-sm-3 control-label" for="oidc-issuer">{% trans "Issuer URL" %}</label>
+                                            <div class="col-sm-9">
+                                                <input type="url" class="form-control" id="oidc-issuer" aria-describedby="oidc-issuer-help" name="openid_connect_issuer" value="{{ settings.issuer }}" placeholder="https://id.example.com/realms/eventyay" {% if settings.state %}readonly{% endif %}>
+                                                <p id="oidc-issuer-help" class="help-block">{% trans "Copy the issuer URL from your identity provider." %}</p>
+                                            </div>
+                                        </div>
+                                        <div class="form-group">
+                                            <label class="col-sm-3 control-label" for="oidc-client-id">{% trans "Client ID" %}</label>
+                                            <div class="col-sm-9">
+                                                <input type="text" class="form-control" id="oidc-client-id" name="openid_connect_client_id" value="{{ settings.client_id }}" {% if settings.state %}readonly{% endif %}>
+                                            </div>
+                                        </div>
+                                        <div class="form-group">
+                                            <label class="col-sm-3 control-label" for="oidc-secret">{% trans "Secret" %}</label>
+                                            <div class="col-sm-9">
+                                                <input type="password" class="form-control" id="oidc-secret" name="openid_connect_secret" autocomplete="new-password" {% if settings.secret %}placeholder="{% trans 'Leave empty to keep the saved secret' %}"{% endif %}>
+                                            </div>
+                                        </div>
+                                        <div class="form-group">
+                                            <label class="col-sm-3 control-label" for="oidc-label">{% trans "Button label" %}</label>
+                                            <div class="col-sm-9">
+                                                <input type="text" class="form-control" id="oidc-label" name="openid_connect_label" value="{{ settings.label }}" maxlength="40" placeholder="OpenID Connect">
+                                            </div>
+                                        </div>
+                                        {% if oidc_callback_url %}
+                                            <p class="help-block">{% trans "Redirect URI to register with the provider:" %} <code>{{ oidc_callback_url }}</code></p>
+                                        {% endif %}
+                                        <details>
+                                            <summary>{% trans "How account linking works" %} <i class="fa fa-angle-down collapse-indicator" aria-hidden="true"></i></summary>
+                                            <p class="help-block">
+                                                {% trans "Eventyay can link a sign-in to an existing account when the provider verifies the same email address. Each issuer has its own sign-in links. If you switch back to a previous issuer, Eventyay can reuse those links." %}
+                                            </p>
+                                        </details>
+                                    </details>
+                                </td>
+                            </tr>
+                            {% elif settings.state %}
                             <tr>
                                 <td colspan="3">
                                     <div class="form-group">

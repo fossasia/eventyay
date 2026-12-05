@@ -1,11 +1,14 @@
+import json
 import logging
 from enum import StrEnum
 from urllib.parse import parse_qs, urljoin, urlparse
 
 from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.models import SocialApp
+from allauth.utils import build_absolute_uri
 from django.conf import settings
 from django.contrib import messages
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -15,12 +18,14 @@ from django.views.generic import TemplateView, View
 from pydantic import ValidationError
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
-from eventyay.base.settings import GlobalSettingsObject
+from eventyay.base.settings import GlobalSettingsObject, GlobalSettingsObject_SettingsStore
 from eventyay.common.consts import KEY_SOCIAL_KEEP_LOGGED_IN
 from eventyay.control.permissions import AdministratorPermissionRequiredMixin
 
+from .oidc import OIDC, is_valid_issuer, oidc_app_defaults, oidc_provider_id
 from .schemas.login_providers import LoginProviders
 from .schemas.oauth2_params import OAuth2Params
+
 
 logger = logging.getLogger(__name__)
 
@@ -89,59 +94,57 @@ class SocialLoginView(AdministratorPermissionRequiredMixin, TemplateView):
         DISABLED = 'disabled'
         CREDENTIALS = 'credentials'
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.gs = GlobalSettingsObject()
-        self.set_initial_state()
-
-    def set_initial_state(self):
-        """
-        Validate and normalize the login providers stored in global settings.
-
-        Pydantic fills in defaults for missing keys (e.g. an empty ``{}``
-        becomes the full three-provider schema). When the normalised result
-        differs from what is stored, it is written back so that
-        ``get_context_data`` and the template see the complete provider list.
-
-        On a ``ValidationError`` we log and leave the existing DB row
-        unchanged rather than silently overwriting with all-disabled defaults,
-        which would wipe out the admin's configuration.
-        """
-        raw = self.gs.settings.get('login_providers', as_type=dict)
+    @staticmethod
+    def set_initial_state(raw):
+        """Fill in provider defaults without writing to the settings store."""
         try:
-            validated = LoginProviders.model_validate(raw or {})
-        except ValidationError as e:
-            logger.error(
-                'login_providers settings failed validation (not overwriting): %s', e
-            )
-            return
-        normalized = validated.model_dump()
-        if raw != normalized:
-            self.gs.settings.set('login_providers', normalized)
+            return LoginProviders.model_validate(raw or {}).model_dump()
+        except ValidationError:
+            logger.error('login_providers settings failed validation (not overwriting)')
+            return None
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        login_providers = self.gs.settings.get('login_providers', as_type=dict)
+        raw = GlobalSettingsObject().settings.get('login_providers', as_type=dict)
+        login_providers = self.set_initial_state(raw) or raw or {}
         context['login_providers'] = login_providers
         context['any_preferred'] = any(
             p.get('state', False) and p.get('is_preferred', False) for p in login_providers.values()
         )
         context['tickets_domain'] = urljoin(settings.SITE_URL, settings.BASE_PATH).rstrip('/')
+        if issuer := (login_providers.get(OIDC) or {}).get('issuer'):
+            callback = reverse('openid_connect_callback', kwargs={'provider_id': oidc_provider_id(issuer)})
+            context['oidc_callback_url'] = build_absolute_uri(self.request, callback)
         return context
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        login_providers = self.gs.settings.get('login_providers', as_type=dict)
+        # The unique key also serializes initial creation. Read the locked row directly
+        # so a prior cached settings read cannot hide a concurrent administrator's save.
+        row, _created = GlobalSettingsObject_SettingsStore.objects.select_for_update().get_or_create(
+            key='login_providers', defaults={'value': '{}'},
+        )
+        stored = json.loads(row.value)
+        login_providers = self.set_initial_state(stored)
+        if login_providers is None:
+            messages.error(request, _('The saved login provider settings are invalid.'))
+            return redirect(self.get_success_url())
         setting_state = request.POST.get('save_credentials', '').lower()
 
         self._apply_preferred_provider(request, login_providers)
 
         for provider in LoginProviders.model_fields.keys():
-            if setting_state == self.SettingState.CREDENTIALS:
+            if provider == OIDC:
+                self.update_oidc(request, login_providers.setdefault(OIDC, {}), setting_state)
+            elif setting_state == self.SettingState.CREDENTIALS:
                 self.update_credentials(request, provider, login_providers)
             else:
                 self.update_provider_state(request, provider, login_providers)
 
-        self.gs.settings.set('login_providers', login_providers)
+        if login_providers != stored:
+            row.value = json.dumps(login_providers)
+            row.save(update_fields=['value'])
+            transaction.on_commit(GlobalSettingsObject().settings.flush)
         return redirect(self.get_success_url())
 
     def _apply_preferred_provider(self, request, login_providers):
@@ -213,6 +216,39 @@ class SocialLoginView(AdministratorPermissionRequiredMixin, TemplateView):
                             'secret': secret,
                         },
                     )
+
+    def update_oidc(self, request, config, setting_state):
+        """An active SocialApp exists only while enabled with a complete, valid configuration."""
+        action = request.POST.get(f'{OIDC}_login', '').lower()
+        if action == self.SettingState.DISABLED:
+            config.update(state=False, is_preferred=False)
+            SocialApp.objects.filter(provider=OIDC).delete()  # account links are kept
+            return
+        previous_app = oidc_app_defaults(config) if config.get('state') else None
+        if setting_state == self.SettingState.CREDENTIALS:
+            issuer = request.POST.get(f'{OIDC}_issuer', config.get('issuer', ''))
+            client_id = request.POST.get(f'{OIDC}_client_id', config.get('client_id', ''))
+            registration_changed = (issuer, client_id) != (config['issuer'], config['client_id'])
+            if config.get('state') and registration_changed:
+                messages.error(request, _('Disable OpenID Connect before changing the issuer or client ID.'))
+                return
+            if issuer and not is_valid_issuer(issuer):
+                messages.error(request, _('Enter an HTTPS issuer URL without query or fragment.'))
+                return
+            config.update(issuer=issuer, client_id=client_id)
+            config['label'] = request.POST.get(f'{OIDC}_label', config.get('label', '')).strip()[:40]
+            config['secret'] = request.POST.get(f'{OIDC}_secret') or ('' if registration_changed else config['secret'])
+        elif action == self.SettingState.ENABLED:
+            if not (is_valid_issuer(config.get('issuer', '')) and config.get('client_id') and config.get('secret')):
+                messages.error(request, _('Save the issuer URL, client ID and secret before enabling OpenID Connect.'))
+                return
+            config['state'] = True
+        else:
+            return
+        if config.get('state'):
+            app = oidc_app_defaults(config)
+            if action == self.SettingState.ENABLED or app != previous_app:
+                SocialApp.objects.update_or_create(provider=OIDC, defaults=app)
 
     def get_success_url(self) -> str:
         return reverse('plugins:socialauth:admin.global.social.auth.settings')
