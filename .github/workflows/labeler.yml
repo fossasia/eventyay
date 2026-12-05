@@ -64,6 +64,10 @@ jobs:
                 core.setFailed('Could not resolve pull request for workflow_run.');
                 return;
               }
+              if (resolved.pr.state !== 'open') {
+                core.info(`PR #${resolved.pr.number} is ${resolved.pr.state}, skipping.`);
+                return;
+              }
               if (!['dev', 'main'].includes(resolved.pr.base?.ref)) {
                 core.info(`PR #${resolved.pr.number} targets ${resolved.pr.base?.ref}, skipping.`);
                 return;

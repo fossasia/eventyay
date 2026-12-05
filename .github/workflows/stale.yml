@@ -11,6 +11,7 @@ jobs:
   stale:
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       issues: write
       pull-requests: write
 
@@ -27,8 +28,9 @@ jobs:
           days-before-close: 7
 
           # --- TARGETING ---
-          # Only handle pull requests (set days-before-issue-stale to -1 to ignore issues)
-          days-before-issue-stale: -1 
+          # Only handle pull requests (set days-before-issue-* to -1 to ignore issues)
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
           stale-pr-label: 'stale'
           
           # --- MESSAGES ---
