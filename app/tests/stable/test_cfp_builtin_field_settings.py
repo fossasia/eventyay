@@ -7,6 +7,7 @@ from django.utils.translation import override
 from django_scopes import scopes_disabled
 
 from eventyay.base.models.cfp import default_fields
+from eventyay.common.session_video import ensure_session_video_question
 from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
 from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm, CfPSettingsForm
 from eventyay.submission.forms.submission import InfoForm
@@ -19,14 +20,15 @@ def _disable_scopes():
 
 
 def test_field_step_map_and_defaults_coverage():
-    """Verify all 22 built-in fields are mapped and have defaults."""
-    assert len(FIELD_STEP_MAP) == 22
+    """Verify all 23 built-in fields are mapped and have defaults."""
+    assert len(FIELD_STEP_MAP) == 23
     fields_without_help_text = {
         'title',
         'submission_type',
         'track',
         'content_locale',
         'slides',
+        'session_videos',
         'do_not_record',
         'fullname',
         'avatar',
@@ -125,6 +127,37 @@ def test_builtin_field_settings_form_save_and_editor_sync(event):
     assert editor_org['label'].data['en'] == 'Organization / Company'
     assert editor_org['help_text'].data['en'] == 'Which company do you represent?'
 
+def test_session_videos_settings_survive_flow_editor_save(event):
+    """Verify flow editor saves do not discard Session videos customizations."""
+    event.cfp.settings['flow'] = {
+        'steps': {
+            'info': {
+                'fields': [
+                    {
+                        'key': 'session_videos',
+                        'label': {'en': 'Custom Video Label'},
+                        'help_text': {'en': 'Add your session recording links.'},
+                    },
+                ],
+            },
+        },
+    }
+    event.cfp.save(update_fields=['settings'])
+
+    flow = CfPFlow(event)
+    editor_config = flow.get_editor_config()
+    flow.save_config(editor_config)
+
+    event.cfp.refresh_from_db()
+    fields = event.cfp.settings['flow']['steps']['info']['fields']
+    video_field = next(
+        (field for field in fields if field.get('key') == 'session_videos'),
+        None,
+    )
+
+    assert video_field is not None
+    assert video_field['label']['en'] == 'Custom Video Label'
+    assert video_field['help_text']['en'] == 'Add your session recording links.'
 
 def test_builtin_field_settings_view_get_and_post(organizer_client, event):
     """Verify CfPBuiltinFieldSettings view handles GET, POST save, and 404 for unknown fields."""
@@ -483,7 +516,7 @@ def test_builtin_field_settings_avatar_gravatar_atomic_save(event, monkeypatch):
     def failing_save(*args, **kwargs):
         raise RuntimeError('Simulated database write failure')
 
-    monkeypatch.setattr(event.cfp, 'save', failing_save)
+    monkeypatch.setattr(type(event.cfp), 'save', failing_save)
     with pytest.raises(RuntimeError):
         form.save()
 
@@ -862,6 +895,30 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
 
 
+def test_session_videos_reset_deactivates_question(organizer_client, event):
+    """Verify resetting Session videos also deactivates its associated question."""
+    question = ensure_session_video_question(event)
+    question.active = True
+    question.is_public = True
+    question.save(update_fields=['active', 'is_public'])
 
+    url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={
+            'organizer': event.organizer.slug,
+            'event': event.slug,
+            'field': 'session_videos',
+        },
+    )
+
+    response = organizer_client.post(url, {'action': 'reset'})
+    assert response.status_code == 302
+
+    question.refresh_from_db()
+    assert question.active is False
+    assert question.is_public is False
+
+    event.cfp.refresh_from_db()
+    assert event.cfp.fields['session_videos'] == default_fields()['session_videos']
 
 

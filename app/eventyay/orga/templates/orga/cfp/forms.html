@@ -667,6 +667,9 @@
                                         </span>
                                     </span>
                                 </span>
+                                <div class="small text-muted font-weight-normal mt-1">
+                                    {{ field_labels.session_videos|default:_('Session videos') }}
+                                </div>
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -687,13 +690,19 @@
                             <td></td>
                             <td></td>
                             <td class="text-right">
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
+                                <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='session_videos' %}"
+                                    class="btn btn-sm btn-default"
+                                    title="{% translate 'Settings' %}"
+                                    aria-label="{% translate 'Settings for Session videos' %}">
+                                    <i class="fa fa-cog"></i>
+                                </a>
+                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button"
+                                    title="{% translate 'Move item' %}">
                                     <i class="fa fa-arrows"></i>
                                 </button>
                             </td>
                         </tr>
                         {% endwith %}
-
                         {# Do not record #}
                         {% with field=sform.cfp_ask_do_not_record %}
                         <tr dragsort-id="do_not_record">

@@ -42,7 +42,10 @@ from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_fl
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
 from eventyay.common.sanitizers import sanitize_rich_text
-from eventyay.common.session_video import exclude_session_video_from_cfp_questions
+from eventyay.common.session_video import (
+    exclude_session_video_from_cfp_questions,
+    get_session_video_question,
+)
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.serialize import I18nStrJSONEncoder
 from eventyay.common.views.generic import OrgaCRUDView
@@ -1084,6 +1087,14 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()
                 event.cfp.fields[field_key] = copy.deepcopy(default_fields()[field_key])
+
+            if field_key == 'session_videos':
+                question = get_session_video_question(event, create=False)
+                if question:
+                    question.active = False
+                    question.is_public = False
+                    question.save(update_fields=['active', 'is_public'])
+
             event.cfp.settings['flow'] = config
             event.cfp.save(update_fields=['settings', 'fields'])
             event.__dict__.pop('cfp_flow', None)

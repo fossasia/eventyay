@@ -64,6 +64,7 @@ from eventyay.common.session_video import (
     set_submission_video_urls,
     video_urls_from_prefetched_submission,
 )
+from eventyay.cfp.flow import get_field_default, get_flow_field_entry
 from eventyay.common.video_embed import describe_video_link, parse_video_urls
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views.generic import CreateOrUpdateView, OrgaCRUDView
@@ -825,6 +826,38 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
     def session_videos_enabled(self):
         """Return whether session video links are enabled for the current event."""
         return event_session_videos_enabled(self.request.event)
+
+
+    def _session_videos_field_value(self, attr):
+        _, field_entry = get_flow_field_entry(
+            self.request.event,
+            'session_videos',
+        )
+        value = field_entry.get(attr) if field_entry else None
+        locale = self.request.LANGUAGE_CODE
+
+        if value is not None:
+            if hasattr(value, 'localize'):
+                value = value.localize(locale)
+            elif isinstance(value, dict):
+                value = value.get(locale) or value.get('en', '')
+            else:
+                value = str(value)
+
+        if value is None or (attr == 'label' and not value):
+            value = get_field_default('session_videos', attr, locale)
+
+        return value
+
+    @context
+    @cached_property
+    def session_videos_label(self):
+        return self._session_videos_field_value('label')
+
+    @context
+    @cached_property
+    def session_videos_help_text(self):
+        return self._session_videos_field_value('help_text')
 
     @context
     @cached_property
