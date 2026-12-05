@@ -235,6 +235,18 @@ class EventList(PaginationMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['filter_form'] = self.filter_form
+        ctx['cloneable_event_ids'] = frozenset(
+            self.request.user.get_events_with_permission(
+                'can_change_event_settings', request=self.request
+            )
+            .filter(
+                organizer__in=self.request.user.get_organizers_with_permission(
+                    'can_create_events', request=self.request
+                ),
+                pk__in=[event.pk for event in ctx['events']],
+            )
+            .values_list('pk', flat=True)
+        )
 
         quotas = []
         for s in ctx['events']:

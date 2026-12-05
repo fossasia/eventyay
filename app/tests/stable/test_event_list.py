@@ -139,3 +139,55 @@ def test_events_empty_state_when_no_events_exist(client):
     tab_content = response_tab.content.decode()
     assert 'No events yet' not in tab_content
     assert 'No events found.' in tab_content
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('can_create_events', 'can_change_event_settings', 'clone_visible'),
+    [
+        (True, True, True),
+        (False, True, False),
+        (True, False, False),
+    ],
+)
+def test_clone_event_action_requires_both_permissions(
+    client, can_create_events, can_change_event_settings, clone_visible
+):
+    with scopes_disabled():
+        user = User.objects.create_user('cloneuser@eventyay.com', 'testpassword')
+        organizer = Organizer.objects.create(name='FOSSASIA', slug='clone-test')
+        team = Team.objects.create(
+            organizer=organizer,
+            name='Test Team',
+            all_events=True,
+            can_create_events=can_create_events,
+            can_change_event_settings=can_change_event_settings,
+        )
+        team.members.add(user)
+
+        now = timezone.now()
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Clone Test Event',
+            slug='clone-test-event',
+            date_from=now + timedelta(days=30),
+            date_to=now + timedelta(days=32),
+            currency='USD',
+            locale='en',
+            live=True,
+        )
+
+    client.login(email='cloneuser@eventyay.com', password='testpassword')
+    response = client.get(reverse('eventyay_common:events'))
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    clone_link = soup.find('a', title='Clone event')
+
+    assert (clone_link is not None) == clone_visible
+
+    if clone_visible:
+        assert clone_link['href'] == reverse(
+            'eventyay_common:event.clone',
+            kwargs={'organizer': organizer.slug, 'event': event.slug},
+        )
+

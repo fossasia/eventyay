@@ -255,6 +255,13 @@
                                data-toggle="tooltip">
                                 <span class="fa fa-video-camera"></span>
                             </a>
+                            {% if e.pk in cloneable_event_ids %}
+                                <a href="{% url 'eventyay_common:event.clone' organizer=e.organizer.slug event=e.slug %}"
+                                   class="btn btn-sm btn-default"
+                                   title="{% trans 'Clone event' %}" data-toggle="tooltip">
+                                    <span class="fa fa-copy"></span>
+                                </a>
+                            {% endif %}
                             <a href='{% url "eventyay_common:event.update" organizer=e.organizer.slug event=e.slug %}'
                                class="btn btn-sm btn-default" title="{% trans "Edit" %}"
                                data-toggle="tooltip">
