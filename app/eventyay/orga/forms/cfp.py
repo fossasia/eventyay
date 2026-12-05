@@ -80,6 +80,12 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         help_text=_('Allow speakers to use Gravatar for their speaker photo.'),
         required=False,
     )
+    max_proposals_per_speaker = forms.IntegerField(
+        label=_('Maximum proposals per speaker'),
+        help_text=_('How many proposals one speaker can submit to this event. Leave empty for no limit.'),
+        required=False,
+        min_value=1,
+    )
 
     def __init__(self, *args, obj, **kwargs):
         kwargs.pop('read_only')  # added in ActionFromUrl view mixin, but not needed here.
@@ -87,6 +93,7 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         super().__init__(*args, **kwargs)
         self.initial['count_length_in'] = obj.cfp.settings.get('count_length_in', 'chars')
         self.initial['cfp_enable_gravatar'] = obj.cfp.enable_gravatar
+        self.initial['max_proposals_per_speaker'] = obj.cfp.max_proposals_per_speaker
 
     def save(self, *args, **kwargs):
         persist_cfp = kwargs.pop('persist_cfp', True)
@@ -99,6 +106,9 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
             else:
                 new_count_length_in = current_count_length_in
             self.instance.cfp.settings['count_length_in'] = new_count_length_in
+
+        if 'max_proposals_per_speaker' in self.fields:
+            self.instance.cfp.settings['max_proposals_per_speaker'] = self.cleaned_data.get('max_proposals_per_speaker')
 
         if persist_cfp:
             self.instance.cfp.save(update_fields=['settings'])
@@ -130,6 +140,7 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
     def __init__(self, *args, obj, **kwargs):
         super().__init__(*args, obj=obj, **kwargs)
         self.fields.pop('cfp_enable_gravatar', None)
+        self.fields.pop('max_proposals_per_speaker', None)
         self.length_fields = [
             'title',
             'abstract',
