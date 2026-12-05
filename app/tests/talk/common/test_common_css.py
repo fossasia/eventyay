@@ -260,3 +260,77 @@ def test_organizer_dashboard_kpi_responsive_layout():
     )
     assert mobile_match is not None
     assert re.search(r'(?:^|;)\s*grid-template-columns:\s*1fr\s*(?:;|$)', mobile_match.group(1)) is not None
+
+
+def test_talks_dashboard_attention_layout_and_responsive_rules():
+    css_path = finders.find('eventyay-common/css/common_dashboard.css')
+    assert css_path is not None
+    css_content = Path(css_path).read_text(encoding='utf-8')
+
+    def extract_rule(selector_pattern, source):
+        match = re.search(rf'{selector_pattern}\s*\{{([^}}]+)\}}', source)
+        assert match is not None, f'Missing CSS rule for {selector_pattern}'
+        return match.group(1)
+
+    def extract_media_block(max_width):
+        match = re.search(
+            rf'@media\s*\(\s*max-width:\s*{max_width}\s*\)\s*\{{((?:[^{{}}]*\{{[^{{}}]*\}})*\s*)\}}',
+            css_content,
+        )
+        assert match is not None, f'Missing @media (max-width:{max_width}) block'
+        return match.group(1)
+
+    # Desktop: .td-attention-layout is a flex container with inline-size containment
+    attention_rules = extract_rule(r'\.td-attention-layout', css_content)
+    assert re.search(r'display:\s*flex', attention_rules)
+    assert re.search(r'align-items:\s*stretch', attention_rules)
+    assert re.search(r'container-type:\s*inline-size', attention_rules)
+
+    # Desktop: .td-action-grid shrinks to its rendered cards instead of flex-growing across the row
+    action_grid_rules = extract_rule(r'\.td-action-grid', css_content)
+    assert re.search(r'flex:\s*0\s+1\s+auto', action_grid_rules)
+    assert not re.search(r'flex:\s*1\b', action_grid_rules)
+    assert re.search(r'display:\s*grid', action_grid_rules)
+    assert re.search(r'grid-auto-flow:\s*column', action_grid_rules)
+    assert re.search(
+        r'grid-auto-columns:\s*minmax\(\s*0\s*,\s*calc\(\s*\(\s*100cqi\s*-\s*220px\s*-\s*4\s*\*\s*var\(--td-card-gap,\s*12px\)\s*\)\s*/\s*4\s*\)\s*\)',
+        action_grid_rules,
+    )
+
+    # Empty action grid is hidden and .td-upcoming-card expands to full desktop width
+    empty_grid_rules = extract_rule(r'\.td-action-grid:not\(:has\(>\s*\.td-action-card\)\)', css_content)
+    assert re.search(r'display:\s*none', empty_grid_rules)
+
+    upcoming_rules = extract_rule(r'\.td-upcoming-card', css_content)
+    assert re.search(r'flex:\s*0\s+1\s+220px', upcoming_rules)
+    assert re.search(r'min-width:\s*200px', upcoming_rules)
+    assert re.search(r'box-sizing:\s*border-box', upcoming_rules)
+
+    upcoming_expanded_rules = extract_rule(
+        r'\.td-attention-layout:not\(:has\(\.td-action-card\)\)\s+\.td-upcoming-card',
+        css_content,
+    )
+    assert re.search(r'flex:\s*1\s+1\s+auto', upcoming_expanded_rules)
+    assert re.search(r'min-width:\s*0', upcoming_expanded_rules)
+
+    # Breakpoint 1200px: 2-column action grid and full-width stacked Upcoming card
+    tablet_block = extract_media_block('1200px')
+    tablet_grid_rules = extract_rule(r'\.td-action-grid', tablet_block)
+    assert re.search(r'flex:\s*none', tablet_grid_rules)
+    assert re.search(r'grid-auto-flow:\s*row', tablet_grid_rules)
+    assert re.search(r'grid-auto-columns:\s*unset', tablet_grid_rules)
+    assert re.search(r'grid-template-columns:\s*repeat\(\s*2\s*,\s*minmax\(\s*0\s*,\s*1fr\s*\)\s*\)', tablet_grid_rules)
+
+    tablet_attention_rules = extract_rule(r'\.td-attention-layout', tablet_block)
+    assert re.search(r'display:\s*grid', tablet_attention_rules)
+    assert re.search(r'grid-template-columns:\s*1fr', tablet_attention_rules)
+
+    tablet_upcoming_rules = extract_rule(r'\.td-upcoming-card', tablet_block)
+    assert re.search(r'flex:\s*none', tablet_upcoming_rules)
+    assert re.search(r'min-width:\s*0', tablet_upcoming_rules)
+
+    # Mobile 767px: 1-column stacked action grid
+    mobile_block = extract_media_block('767px')
+    mobile_grid_match = re.search(r'\.td-action-grid[^{]*\{([^}]+)\}', mobile_block)
+    assert mobile_grid_match is not None
+    assert re.search(r'grid-template-columns:\s*1fr', mobile_grid_match.group(1))
