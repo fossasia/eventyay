@@ -20,9 +20,7 @@ on:
 # These correspond to the git-based dependencies in pyproject.toml.
 env:
   PLUGINS: >-
-    eventyay-paypal
     eventyay-stripe
-    eventyay-bitpay
     eventyay-socialmedia
     exhibition
     eventyay-teamshifts
