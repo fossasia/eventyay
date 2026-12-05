@@ -47,6 +47,7 @@ from eventyay.person.forms import (
 )
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.forms import InfoForm
+from eventyay.submission.forms.submission import allowed_choice
 
 
 logger = logging.getLogger(__name__)
@@ -754,19 +755,26 @@ class InfoStep(GenericFlowStep, FormFlowStep):
         if not getattr(form, 'draft_save', False) or not form.is_bound:
             return form
 
-        access_code = getattr(self.request, 'access_code', None)
         form_data = copy.deepcopy(form.data)
         if not form_data.get('title'):
             # Use an internal, language-independent sentinel for empty draft titles.
             form_data['title'] = AUTO_DRAFT_TITLE
 
         if 'submission_type' in form.fields and not form_data.get('submission_type'):
-            default_submission_type = (
-                form.default_values.get('submission_type')
-                or getattr(access_code, 'submission_type', None)
-                or self.event.cfp.default_type
-                or form.fields['submission_type'].queryset.first()
-            )
+            # The singular access-code FK is gone. Fill a type the field already
+            # offers, so a code that allows several types cannot be given
+            # cfp.default_type when that type is not one of them.
+            choices = list(form.fields['submission_type'].queryset)
+            default_submission_type = None
+            if choices:
+                default_submission_type = (
+                    allowed_choice(
+                        choices,
+                        form.default_values.get('submission_type'),
+                        getattr(getattr(self.event, 'cfp', None), 'default_type', None),
+                    )
+                    or choices[0]
+                )
             if default_submission_type:
                 form_data['submission_type'] = str(default_submission_type.pk)
 
