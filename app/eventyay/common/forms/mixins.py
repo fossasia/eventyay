@@ -206,6 +206,8 @@ class QuestionFieldsMixin:
         review=None,
         track=None,
         submission_type=None,
+        allowed_tracks=None,
+        allowed_submission_types=None,
         readonly=False,
         for_reviewers=False,
     ):
@@ -223,11 +225,19 @@ class QuestionFieldsMixin:
         questions = self.get_question_queryset(target, event)
         if for_reviewers:
             questions = questions.filter(is_visible_to_reviewers=True)
-        # Apply filters based on submission context
+        # Apply filters based on submission context. A single selected track or
+        # session type wins. Otherwise an access code's allowed set still drops
+        # questions that only apply to a track or type the code does not allow.
         if track:
             questions = questions.filter(Q(tracks__in=[track]) | Q(tracks__isnull=True))
+        elif allowed_tracks is not None:
+            questions = questions.filter(Q(tracks__in=allowed_tracks) | Q(tracks__isnull=True))
         if submission_type:
             questions = questions.filter(Q(submission_types__in=[submission_type]) | Q(submission_types__isnull=True))
+        elif allowed_submission_types is not None:
+            questions = questions.filter(
+                Q(submission_types__in=allowed_submission_types) | Q(submission_types__isnull=True)
+            )
 
         # Pre-fetch existing answers
         target_object = None
