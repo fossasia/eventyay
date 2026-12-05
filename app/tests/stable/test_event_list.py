@@ -191,3 +191,54 @@ def test_clone_event_action_requires_both_permissions(
             kwargs={'organizer': organizer.slug, 'event': event.slug},
         )
 
+@pytest.mark.django_db
+def test_clone_event_action_with_permissions_from_separate_teams(client):
+    with scopes_disabled():
+        user = User.objects.create_user(
+            'separate-teams@eventyay.com', 'testpassword'
+        )
+        organizer = Organizer.objects.create(
+            name='FOSSASIA', slug='separate-teams'
+        )
+
+        create_team = Team.objects.create(
+            organizer=organizer,
+            name='Event Creators',
+            all_events=True,
+            can_create_events=True,
+        )
+        settings_team = Team.objects.create(
+            organizer=organizer,
+            name='Event Settings',
+            all_events=True,
+            can_change_event_settings=True,
+        )
+        create_team.members.add(user)
+        settings_team.members.add(user)
+
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Separate Teams Event',
+            slug='separate-teams-event',
+            date_from=timezone.now() + timedelta(days=30),
+            date_to=timezone.now() + timedelta(days=32),
+            currency='USD',
+            locale='en',
+            live=True,
+        )
+
+    client.login(email='separate-teams@eventyay.com', password='testpassword')
+    response = client.get(reverse('eventyay_common:events'))
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    clone_link = soup.find('a', title='Clone event')
+
+    assert clone_link is not None
+    assert clone_link['href'] == reverse(
+        'eventyay_common:event.clone',
+        kwargs={'organizer': organizer.slug, 'event': event.slug},
+    )
+    assert clone_link['aria-label'] == 'Clone event'
+    assert clone_link.find('span')['aria-hidden'] == 'true'
+
