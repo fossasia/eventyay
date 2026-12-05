@@ -806,6 +806,12 @@ def test_speakers_list_shows_voucher_column_when_batch_selected(
     actions = doc.select_one('#event-nav + .talk-list-page-actions')
     assert actions is not None
     assert actions.find('a', href=str(event.orga_urls.new_speaker)) is not None
+    title = doc.select_one('#event-nav .navigation-title h2')
+    assert title is not None
+    count = response.context['page_obj'].paginator.count
+    title_text = title.get_text(' ', strip=True)
+    assert title_text.startswith(f'{count} ')
+    assert title_text[len(str(count)) :].strip()
     assert doc.select_one('#speaker-list-toolbar[hidden] #clear-speaker-selection') is not None
     assert doc.select_one('#speaker-list-toolbar[hidden] #speaker-bulk-send-btn') is not None
     assert 'data-action="send"' not in response.text

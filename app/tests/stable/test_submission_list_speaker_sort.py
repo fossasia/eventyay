@@ -70,7 +70,12 @@ class TestSessionListSpeakerSort:
         doc = BeautifulSoup(response.content, 'html.parser')
         actions = doc.select_one('#event-nav + [data-ajax-sync="submission-actions"]')
         assert actions is not None
-        assert doc.select_one('#event-nav [data-ajax-sync="submission-count"]') is not None
+        title = doc.select_one('#event-nav [data-ajax-sync="submission-count"]')
+        assert title is not None
+        count = response.context['page_obj'].paginator.count
+        title_text = title.get_text(' ', strip=True)
+        assert title_text.startswith(f'{count} ')
+        assert title_text[len(str(count)) :].strip()
         assert actions.find('a', href=str(event.orga_urls.new_submission)) is not None
         assert actions.find('a', href=str(event.orga_urls.submission_feed)) is not None
 

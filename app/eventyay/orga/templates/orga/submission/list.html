@@ -37,12 +37,14 @@
     {% has_event_perm "base.state_change_submission" request.user request request.event as can_change_submission %}
     {% has_event_perm "base.orga_list_speakerprofile" request.user request request.event as can_view_speakers %}
     {% has_event_perm "base.send_queuedmail" request.user request request.event as can_send_mails %}
-    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_title %}
-        {{ count }} session
+    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_label %}
+        session
     {% plural %}
-        {{ count }} sessions
+        sessions
     {% endblocktranslate %}
-    {% include 'common/includes/header_nav.html' with header_title=header_title header_title_sync='submission-count' %}
+    {% with header_title=page_obj.paginator.count|stringformat:'d'|add:' '|add:header_label %}
+        {% include 'common/includes/header_nav.html' with header_title=header_title header_title_sync='submission-count' %}
+    {% endwith %}
     <div class="talk-list-page-actions" data-ajax-sync="submission-actions">
         {% if can_send_mails %}
             <a class="btn btn-outline-info" href="{{ request.event.orga_urls.compose_mails_sessions }}{% querystring page='' %}">

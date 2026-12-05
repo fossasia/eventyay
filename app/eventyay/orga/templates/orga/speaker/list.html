@@ -21,12 +21,14 @@
 {% endblock scripts %}
 
 {% block content %}
-    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_title %}
-        {{ count }} submitter
+    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_label %}
+        submitter
     {% plural %}
-        {{ count }} submitters
+        submitters
     {% endblocktranslate %}
-    {% include 'common/includes/header_nav.html' with header_title=header_title %}
+    {% with header_title=page_obj.paginator.count|stringformat:'d'|add:' '|add:header_label %}
+        {% include 'common/includes/header_nav.html' with header_title=header_title %}
+    {% endwith %}
     {% has_event_perm 'base.update_speakerprofile' request.user request request.event as can_update_speaker %}
     {% if can_update_speaker %}
         <div class="talk-list-page-actions">
