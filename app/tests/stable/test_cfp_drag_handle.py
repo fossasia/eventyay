@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from django_scopes import scope, scopes_disabled
 
@@ -8,6 +10,8 @@ from eventyay.base.models.question import TalkQuestionTarget, TalkQuestionVarian
 HANDLE = 'class="dragsort-handle dragsort-button"'
 DISABLED_HANDLE = 'class="dragsort-handle disabled"'
 OLD_CONTROL = 'fa-arrows'
+TBODY_RE = re.compile(r'<tbody dragsort-url="([^"]*)">(.*?)</tbody>', re.S)
+ROW_RE = re.compile(r'<tr dragsort-id="([^"]+)">(.*?)</tr>', re.S)
 
 
 @pytest.fixture
@@ -107,11 +111,30 @@ def test_track_order_still_persists(orga_client, event, tracks):
 
 
 @pytest.mark.django_db
-def test_cfp_forms_page_uses_drag_handle(orga_client, event):
-    body = orga_client.get(event.cfp.urls.questions).content.decode()
+def test_cfp_forms_page_every_field_row_has_drag_handle(orga_client, event):
+    with scope(event=event):
+        custom_ids = {
+            target: str(
+                TalkQuestion.objects.create(
+                    event=event, question=f'{target} field', variant=TalkQuestionVariant.STRING, target=target
+                ).pk
+            )
+            for target in (TalkQuestionTarget.SUBMISSION, TalkQuestionTarget.SPEAKER, TalkQuestionTarget.REVIEWER)
+        }
 
-    assert 'dragsort-url' in body
-    assert HANDLE in body
+    body = orga_client.get(event.cfp.urls.questions).content.decode()
+    tables = TBODY_RE.findall(body)
+
+    # Proposal, speaker and reviewer field order, all posting to the CfP forms view.
+    assert [url for url, _ in tables] == [event.cfp.urls.questions] * 3
+    rows = [dict(ROW_RE.findall(table)) for _, table in tables]
+    proposal_rows, speaker_rows, reviewer_rows = rows
+    assert {'title', 'abstract', 'session_videos', custom_ids[TalkQuestionTarget.SUBMISSION]} <= proposal_rows.keys()
+    assert {'fullname', 'biography', custom_ids[TalkQuestionTarget.SPEAKER]} <= speaker_rows.keys()
+    assert reviewer_rows.keys() == {custom_ids[TalkQuestionTarget.REVIEWER]}
+    for table_rows in rows:
+        for row_id, row in table_rows.items():
+            assert HANDLE in row, f'row {row_id!r} has no drag handle'
     assert OLD_CONTROL not in body
 
 
