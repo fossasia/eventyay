@@ -74,6 +74,7 @@ IS_TESTING = active_environment == RunningEnvironment.TESTING
 IS_PRODUCTION = active_environment == RunningEnvironment.PRODUCTION
 
 DEFAULT_AUTH_BACKENDS = ('eventyay.base.auth.NativeAuthBackend',)
+DEFAULT_EXCLUDED_PLUGINS = ('eventyay_paypal', 'eventyay_bitpay')
 
 
 class BaseSettings(_BaseSettings):
@@ -137,7 +138,7 @@ class BaseSettings(_BaseSettings):
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
-    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=tuple)]
+    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
