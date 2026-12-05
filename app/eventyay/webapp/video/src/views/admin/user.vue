@@ -23,12 +23,12 @@
 						template(v-if="user.id !== ownUser.id && hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted")
 							bunt-button.btn-dm(@click="openDM") {{ $t('Message') }}
 							bunt-button.btn-call(@click="startCall") {{ $t('Call') }}
-						bunt-button#btn-change-avatar(v-if="edit", @click="showChangeAvatar = true") {{ $t('change avatar') }}
-						bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", :success-after-loading="false", @click="save") {{ $t('Save') }}
-						bunt-button#btn-cancel-edit(v-if="edit", @click="cancelEdit") {{ $t('Cancel') }}
+						bunt-button#btn-change-avatar(v-if="edit", :disabled="saving", @click="showChangeAvatar = true") {{ $t('change avatar') }}
+						bunt-button#btn-save(v-if="edit", :disabled="saving || (v$.$invalid && v$.$dirty)", :loading="saving", :success-after-loading="false", @click="save") {{ $t('Save') }}
+						bunt-button#btn-cancel-edit(v-if="edit", :disabled="saving", @click="cancelEdit") {{ $t('Cancel') }}
 						bunt-button#btn-edit(v-if="!user.deleted && !edit", @click="edit=true") {{ $t('Edit') }}
 				.user-fields
-					bunt-input.display-name(v-if="edit", name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name")
+					bunt-input.display-name(v-if="edit", name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name", :disabled="saving")
 					.field-row(v-else)
 						.field-label {{ $t('Display name') }}
 						.field-value {{ (user.profile && user.profile.display_name) || '–' }}
@@ -152,11 +152,15 @@ export default {
 		async save() {
 			this.v$.$touch()
 			if (this.v$.$invalid) return
+			const submittedName = this.user?.profile?.display_name || null
 			this.saving = true
-			await this.$store.dispatch('adminUpdateUser', { profile: this.user.profile, id: this.user.id })
-			this.saving = false
-			this.edit = false
-			this.originalDisplayName = this.user?.profile?.display_name || null
+			try {
+				await this.$store.dispatch('adminUpdateUser', { profile: this.user.profile, id: this.user.id })
+				this.originalDisplayName = submittedName
+				this.edit = false
+			} finally {
+				this.saving = false
+			}
 		}
 	}
 }

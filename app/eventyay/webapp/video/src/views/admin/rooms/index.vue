@@ -150,9 +150,12 @@ export default {
 	.ui-page-header
 		.actions
 			display: flex
+			flex-wrap: wrap
 			align-items: center
+			justify-content: flex-end
 			gap: 8px
 			margin-left: auto
+			min-width: 0
 			.btn-create
 				themed-button-primary()
 			.c-video-provider-dropdown
