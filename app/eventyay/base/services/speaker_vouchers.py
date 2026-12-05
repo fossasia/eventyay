@@ -183,13 +183,18 @@ def speaker_voucher_create_valid_until(template: Voucher):
     return template.valid_until
 
 
-def validate_batch_voucher_creation(event: Event, template: Voucher, count: int) -> None:
+def validate_batch_voucher_creation(
+    event: Event,
+    template: Voucher,
+    count: int,
+    *,
+    valid_until=None,
+) -> None:
     """Raise ``ValidationError`` when ``count`` new codes cannot be created."""
     if count <= 0:
         return
-    with scope(organizer=event.organizer, event=event):
-        limit_products = list(template.limit_products.all())
-        limit_variations = list(template.limit_variations.all())
+    if valid_until is None:
+        valid_until = speaker_voucher_create_valid_until(template)
     prefix = batch_code_prefix(event, template.tag)
     suffix_len = django_settings.ENTROPY['voucher_code']
     if prefix and len(prefix) + suffix_len > 255:
@@ -199,24 +204,29 @@ def validate_batch_voucher_creation(event: Event, template: Voucher, count: int)
                 'Shorten the tag or turn off “Use tag as voucher code prefix” on the batch.'
             )
         )
-    quota_data = {
-        'block_quota': template.block_quota,
-        'valid_until': speaker_voucher_create_valid_until(template),
-        'subevent': template.subevent,
-        'allow_ignore_quota': template.allow_ignore_quota,
-    }
-    if Voucher.clean_quota_needs_checking(quota_data, None, product_changed=False, creating=True):
-        Voucher.clean_quota_check(
-            quota_data,
-            count,
-            None,
-            event,
-            template.quota,
-            template.product,
-            template.variation,
-            limit_products=limit_products,
-            limit_variations=limit_variations,
-        )
+    # Quota / product managers are organizer-scoped; keep the whole check in
+    # that scope so Celery workers running under event-only scope succeed.
+    with scope(organizer=event.organizer, event=event):
+        limit_products = list(template.limit_products.all())
+        limit_variations = list(template.limit_variations.all())
+        quota_data = {
+            'block_quota': template.block_quota,
+            'valid_until': valid_until,
+            'subevent': template.subevent,
+            'allow_ignore_quota': template.allow_ignore_quota,
+        }
+        if Voucher.clean_quota_needs_checking(quota_data, None, product_changed=False, creating=True):
+            Voucher.clean_quota_check(
+                quota_data,
+                count,
+                None,
+                event,
+                template.quota,
+                template.product,
+                template.variation,
+                limit_products=limit_products,
+                limit_variations=limit_variations,
+            )
 
 
 def create_batch_vouchers_from_template(
@@ -225,6 +235,7 @@ def create_batch_vouchers_from_template(
     count: int,
     *,
     requestor=None,
+    valid_until=None,
 ) -> list[Voucher]:
     """Create ``count`` unused vouchers that match ``template``.
 
@@ -239,6 +250,9 @@ def create_batch_vouchers_from_template(
     if count <= 0:
         return []
 
+    if valid_until is None:
+        valid_until = speaker_voucher_create_valid_until(template)
+
     with scope(organizer=event.organizer, event=event):
         limit_products = list(template.limit_products.all())
         limit_variations = list(template.limit_variations.all())
@@ -246,7 +260,8 @@ def create_batch_vouchers_from_template(
     prefix = batch_code_prefix(event, template.tag)
     # Caller should hold event.lock() through commit when these codes reserve
     # quota, so concurrent sends cannot overbook the same remaining capacity.
-    validate_batch_voucher_creation(event, template, count)
+    # Reuse the same valid_until for quota validation and every new code.
+    validate_batch_voucher_creation(event, template, count, valid_until=valid_until)
     created: list[Voucher] = []
     for _ in range(count):
         voucher = modelcopy(template)
@@ -257,7 +272,7 @@ def create_batch_vouchers_from_template(
         # voucher in the batch is multi-use.
         voucher.max_usages = 1
         voucher.redeemed = 0
-        voucher.valid_until = speaker_voucher_create_valid_until(template)
+        voucher.valid_until = valid_until
         # Seats are unique; never attach the template seat to a new code.
         voucher.seat = None
         voucher.event = event
@@ -482,11 +497,13 @@ def allocate_and_send_vouchers(
     newly_allocated: list[tuple[SpeakerProfile, SpeakerVoucher]] = []
     if new_recipients or needs_replacement:
         needs_quota_lock = False
+        create_valid_until = None
         if missing and template is not None:
+            create_valid_until = speaker_voucher_create_valid_until(template)
             needs_quota_lock = Voucher.clean_quota_needs_checking(
                 {
                     'block_quota': template.block_quota,
-                    'valid_until': speaker_voucher_create_valid_until(template),
+                    'valid_until': create_valid_until,
                     'subevent': template.subevent,
                     'allow_ignore_quota': template.allow_ignore_quota,
                 },
@@ -503,7 +520,13 @@ def allocate_and_send_vouchers(
                     # Create the shortfall before claiming so the same transaction
                     # either allocates every needed code or rolls back entirely.
                     try:
-                        created = create_batch_vouchers_from_template(event, template, missing, requestor=requestor)
+                        created = create_batch_vouchers_from_template(
+                            event,
+                            template,
+                            missing,
+                            requestor=requestor,
+                            valid_until=create_valid_until,
+                        )
                     except ValidationError as exc:
                         logger.warning(
                             'Could not auto-create speaker vouchers for event %s (needed %s, available %s): %s',

@@ -562,9 +562,9 @@ def test_allocate_creates_missing_codes_with_template_settings(
         assert created.show_hidden_products is False
         assert created.valid_until == template.valid_until
         assert list(created.limit_products.all()) == [product]
-        log = created.logged_actions().filter(action_type='eventyay.voucher.added').first()
+        log = created.all_logentries().filter(action_type='eventyay.voucher.added').first()
         assert log is not None
-        assert log.data.get('source') == 'speaker_voucher_auto_create'
+        assert log.parsed_data.get('source') == 'speaker_voucher_auto_create'
 
 
 @pytest.mark.django_db
