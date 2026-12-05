@@ -154,7 +154,8 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
     with scopes_disabled():
         assert cloned_event.tax_rules.filter(rate=Decimal('19.00')).count() == 1
         assert cloned_event.products.filter(name='Early-bird ticket').count() == 1
-        # SplitDateTimeField uses from_current_timezone(); tests run in UTC.
+        # Clone parses SplitDateTimeField in the source event timezone (middleware),
+        # not the timezone field on the form. The stable event fixture is UTC.
         assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=datetime.UTC)
 
 
