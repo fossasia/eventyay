@@ -234,7 +234,8 @@ def confirmed_submission(submission_data, speaker, event):
 
 @pytest.fixture
 def speaker_voucher_batch(event):
-    with scope(event=event):
+    # Voucher is organizer-scoped; include organizer so filter/M2M queries work too.
+    with scope(organizer=event.organizer, event=event):
         vouchers = [
             Voucher.objects.create(
                 event=event,
@@ -472,7 +473,7 @@ def test_multi_use_only_batch_seeds_single_use_codes(event, speaker, confirmed_s
 def test_allocate_does_not_create_codes_when_batch_has_enough(
     event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
 ):
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         profile = speaker.event_profile(event)
         total_before = Voucher.objects.filter(event=event, tag='speakers').count()
         result = allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
@@ -485,7 +486,7 @@ def test_allocate_does_not_create_codes_when_batch_has_enough(
 @pytest.mark.django_db
 def test_auto_created_codes_preserve_batch_prefix_casing(event, speaker, confirmed_submission):
     """Auto-created codes keep the same prefix casing as Tickets → Vouchers bulk codes."""
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         # bulk_create skips Voucher.save()'s .upper(), matching the control bulk path.
         Voucher.objects.bulk_create(
             [
@@ -522,7 +523,7 @@ def test_auto_created_codes_preserve_batch_prefix_casing(event, speaker, confirm
 def test_allocate_creates_missing_codes_with_template_settings(
     event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch, other_speaker
 ):
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         product = Product.objects.create(event=event, name='Speaker ticket', default_price=0, admission=True)
         template = speaker_voucher_batch[0]
         template.product = product
