@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
@@ -32,6 +33,7 @@ from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
     assignment_needs_replacement,
+    batch_template_voucher,
     cancel_speaker_voucher,
     profiles_needing_voucher,
     send_speaker_vouchers_task,
@@ -39,6 +41,7 @@ from eventyay.base.services.speaker_vouchers import (
     speaker_summary_counts,
     speaker_voucher_needs_new_code,
     speaker_voucher_row_state,
+    validate_batch_voucher_creation,
     voucher_redeem_url,
 )
 from eventyay.base.services.talkimport import import_speakers
@@ -255,6 +258,9 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 context['voucher_batch_tag'] = settings_obj.voucher_tag if settings_obj else ''
                 context['voucher_batch_remaining'] = (
                     settings_obj.batch_remaining_count() if settings_obj and settings_obj.voucher_tag else 0
+                )
+                context['voucher_batch_total'] = (
+                    settings_obj.batch_total_count() if settings_obj and settings_obj.voucher_tag else 0
                 )
         return context
 
@@ -957,7 +963,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         }
 
     def _pending_send_counts(self, settings_obj):
-        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after)."""
+        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after, codes_to_create)."""
         with scope(event=self.request.event):
             recipients = list(profiles_needing_voucher(self.request.event))
             new_needed = 0
@@ -970,16 +976,32 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 if assignment_needs_replacement(assignment):
                     new_needed += 1
             remaining = settings_obj.batch_remaining_count() if settings_obj.voucher_tag else 0
-        return len(recipients), new_needed, remaining, max(remaining - new_needed, 0)
+            batch_total = settings_obj.batch_total_count() if settings_obj.voucher_tag else 0
+        # Empty batches cannot seed new codes — do not promise a create count.
+        codes_to_create = max(new_needed - remaining, 0) if batch_total else 0
+        # After send, unused leftovers are only possible when the batch already had enough codes.
+        remaining_after = max(remaining - new_needed, 0)
+        return len(recipients), new_needed, remaining, remaining_after, codes_to_create
 
     def _send_blocker(self, settings_obj):
         if not settings_obj.voucher_tag:
             return _('Select a voucher batch and save before sending.')
-        recipient_count, new_needed, remaining, _remaining_after = self._pending_send_counts(settings_obj)
+        recipient_count, new_needed, remaining, _remaining_after, codes_to_create = self._pending_send_counts(
+            settings_obj
+        )
         if not recipient_count:
             return _('Every eligible speaker already has a voucher.')
-        if new_needed and remaining < new_needed:
-            return _('All codes in this batch have been used. Add more codes in Tickets → Vouchers.')
+        # A batch with no voucher at all cannot be a template for auto-created codes.
+        if new_needed and settings_obj.batch_total_count() == 0:
+            return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
+        if codes_to_create:
+            template = batch_template_voucher(self.request.event, settings_obj.voucher_tag)
+            if template is None:
+                return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
+            try:
+                validate_batch_voucher_creation(self.request.event, template, codes_to_create)
+            except ValidationError as exc:
+                return '; '.join(exc.messages)
         return None
 
     def _email_preview(self, settings_obj):
@@ -1024,8 +1046,8 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
             )
         with scope(event=self.request.event):
             summary = speaker_summary_counts(self.request.event, settings_obj)
-        recipient_count, vouchers_to_use, _remaining, remaining_after = self._pending_send_counts(
-            settings_obj
+        recipient_count, vouchers_to_use, _remaining, remaining_after, codes_to_create = (
+            self._pending_send_counts(settings_obj)
         )
         batch_tag = (settings_obj.voucher_tag or 'speaker').strip() or 'speaker'
         create_batch_url = (
@@ -1050,6 +1072,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 'pending_recipient_count': recipient_count,
                 'vouchers_to_use': vouchers_to_use,
                 'vouchers_remaining_after': remaining_after,
+                'vouchers_to_create': codes_to_create,
             }
         )
         return context
@@ -1139,15 +1162,32 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                 return self._redirect_after_send(request, event)
 
             available = settings_obj.batch_remaining_count()
-            if needed > available:
+            missing = max(needed - available, 0)
+            if missing and settings_obj.batch_total_count() == 0:
                 messages.error(
                     request,
                     _(
-                        'Not enough unused vouchers in this batch. '
-                        'Needed {needed}, but only {available} remain. Nothing was sent.'
-                    ).format(needed=needed, available=available),
+                        'This batch has no voucher yet. Create at least one code in '
+                        'Tickets → Vouchers before sending.'
+                    ),
                 )
                 return self._redirect_after_send(request, event)
+            if missing:
+                template = batch_template_voucher(event, settings_obj.voucher_tag)
+                if template is None:
+                    messages.error(
+                        request,
+                        _(
+                            'This batch has no voucher yet. Create at least one code in '
+                            'Tickets → Vouchers before sending.'
+                        ),
+                    )
+                    return self._redirect_after_send(request, event)
+                try:
+                    validate_batch_voucher_creation(event, template, missing)
+                except ValidationError as exc:
+                    messages.error(request, '; '.join(exc.messages))
+                    return self._redirect_after_send(request, event)
 
             profile_pks = [p.pk for p in recipients] if from_speakers_list else [p.pk for p in profiles]
             send_count = len(recipients) if from_speakers_list else len(profile_pks)
