@@ -29,10 +29,15 @@ def test_stripe_provider_card_shows_stripe_wordmark(event, authenticated_client)
 @pytest.mark.usefixtures('team')
 @override_settings(DEBUG=True)
 @pytest.mark.parametrize(
-    ('connect_user_id', 'expected_badge'),
-    [('acct_test', 'badge-connected'), (None, 'badge-not-connected')],
+    ('connect_user_id', 'expected_badge', 'unexpected_badge'),
+    [
+        ('acct_test', 'badge-connected', 'badge-not-connected'),
+        (None, 'badge-not-connected', 'badge-connected'),
+    ],
 )
-def test_stripe_provider_card_shows_connect_status(event, authenticated_client, connect_user_id, expected_badge):
+def test_stripe_provider_card_shows_connect_status(
+    event, authenticated_client, connect_user_id, expected_badge, unexpected_badge
+):
     event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
     event.settings.set('payment_stripe_connect_client_id', 'ca_test')
     event.settings.set('payment_stripe_connect_secret_key', 'sk_test_platform')
@@ -46,4 +51,6 @@ def test_stripe_provider_card_shows_connect_status(event, authenticated_client, 
     response = authenticated_client.get(url)
 
     assert response.status_code == 200
-    assert f'provider-badge {expected_badge}' in response.content.decode()
+    page = response.content.decode()
+    assert f'provider-badge {expected_badge}' in page
+    assert f'provider-badge {unexpected_badge}' not in page
