@@ -359,10 +359,8 @@ def test_empty_batch_sends_nothing(
 
 
 @pytest.mark.django_db
-def test_expired_and_used_vouchers_still_seed_auto_created_codes(
-    event, speaker, confirmed_submission
-):
-    """Used/expired codes are not allocated, but they still act as the batch template."""
+def test_expired_only_voucher_still_seeds_auto_created_codes(event, speaker, confirmed_submission):
+    """An expired single-use code still seeds settings; new codes are not left expired."""
     with scope(event=event):
         settings_obj = SpeakerVoucherSettings.objects.create(
             event=event,
@@ -382,12 +380,41 @@ def test_expired_and_used_vouchers_still_seed_auto_created_codes(
             allow_ignore_quota=True,
             show_hidden_products=False,
         )
+        assert settings_obj.batch_remaining_count() == 0
+        profile = speaker.event_profile(event)
+        result = allocate_and_send_vouchers(event, settings_obj, [profile])
+        assert result['aborted_insufficient'] is False
+        assert result['created'] == 1
+        assert result['sent'] == 1
+        assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
+        assert assignment.voucher.tag == 'speakers'
+        assert assignment.voucher.price_mode == 'set'
+        assert assignment.voucher.value == Decimal('0.00')
+        assert assignment.voucher.block_quota is True
+        assert assignment.voucher.allow_ignore_quota is True
+        assert assignment.voucher.show_hidden_products is False
+        assert assignment.voucher.max_usages == 1
+        assert assignment.voucher.valid_until is None
+        assert assignment.voucher.code.upper().startswith('SPEAKERS')
+        assert assignment.voucher.code != 'speakersEXPIRED1'
+
+
+@pytest.mark.django_db
+def test_used_only_voucher_still_seeds_auto_created_codes(event, speaker, confirmed_submission):
+    """A redeemed but still-valid single-use code seeds settings for new codes."""
+    with scope(event=event):
+        settings_obj = SpeakerVoucherSettings.objects.create(
+            event=event,
+            enabled=True,
+            voucher_tag='speakers',
+        )
         Voucher.objects.create(
             event=event,
             code='speakersUSED1',
             tag='speakers',
             max_usages=1,
             redeemed=1,
+            valid_until=now() + timedelta(days=14),
             price_mode='set',
             value=Decimal('0.00'),
             block_quota=True,
@@ -402,13 +429,35 @@ def test_expired_and_used_vouchers_still_seed_auto_created_codes(
         assert result['sent'] == 1
         assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
         assert assignment.voucher.tag == 'speakers'
-        assert assignment.voucher.price_mode == 'set'
-        assert assignment.voucher.value == Decimal('0.00')
-        assert assignment.voucher.block_quota is True
-        assert assignment.voucher.allow_ignore_quota is True
-        assert assignment.voucher.show_hidden_products is False
-        assert assignment.voucher.code.upper().startswith('SPEAKERS')
-        assert assignment.voucher.code not in {'speakersEXPIRED1', 'speakersUSED1'}
+        assert assignment.voucher.valid_until is not None
+        assert assignment.voucher.valid_until > now()
+        assert assignment.voucher.code != 'speakersUSED1'
+
+
+@pytest.mark.django_db
+def test_multi_use_only_batch_does_not_auto_create(event, speaker, confirmed_submission):
+    """Speaker allocation only claims single-use codes, so multi-use batches cannot seed."""
+    with scope(event=event):
+        settings_obj = SpeakerVoucherSettings.objects.create(
+            event=event,
+            enabled=True,
+            voucher_tag='speakers',
+        )
+        Voucher.objects.create(
+            event=event,
+            code='speakersMULTI1',
+            tag='speakers',
+            max_usages=5,
+            redeemed=0,
+            price_mode='set',
+            value=Decimal('0.00'),
+        )
+        profile = speaker.event_profile(event)
+        result = allocate_and_send_vouchers(event, settings_obj, [profile])
+        assert result['aborted_insufficient'] is True
+        assert result['created'] == 0
+        assert result['sent'] == 0
+        assert SpeakerVoucher.objects.filter(event=event).count() == 0
 
 
 @pytest.mark.django_db

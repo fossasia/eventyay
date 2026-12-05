@@ -1,13 +1,16 @@
 import logging
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import TypedDict
 from urllib.parse import urlencode
 
+from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils.timezone import now
+from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Event, QueuedMail, SpeakerProfile, SubmissionStates, User, Voucher
@@ -123,14 +126,22 @@ def speaker_summary_counts(event: Event, settings: SpeakerVoucherSettings) -> Sp
 
 
 def batch_template_voucher(event: Event, voucher_tag: str) -> Voucher | None:
-    """Return any voucher in the batch to copy settings from.
+    """Return a single-use voucher in the batch to copy settings from.
 
-    Used codes and expired codes still work as templates: only their settings matter.
+    Prefer a still-valid template so copied codes stay claimable. Used and
+    expired single-use codes still seed settings when nothing valid remains;
+    ``create_batch_vouchers_from_template`` clears a past ``valid_until`` on
+    new codes so they can be allocated. Multi-use vouchers are skipped because
+    speaker sends only claim ``max_usages=1`` codes.
     """
     if not voucher_tag:
         return None
-    with scopes_disabled():
-        return Voucher.objects.filter(event=event, tag=voucher_tag).order_by('pk').first()
+    with scope(event=event):
+        qs = Voucher.objects.filter(event=event, tag=voucher_tag, max_usages=1).order_by('pk')
+        live = qs.filter(Q(valid_until__isnull=True) | Q(valid_until__gte=now())).first()
+        if live is not None:
+            return live
+        return qs.first()
 
 
 def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
@@ -140,7 +151,7 @@ def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
     """
     if not voucher_tag:
         return None
-    with scopes_disabled():
+    with scope(event=event):
         codes = list(Voucher.objects.filter(event=event, tag=voucher_tag).values_list('code', flat=True))
     if not codes:
         return None
@@ -150,29 +161,36 @@ def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
     return None
 
 
-def create_batch_vouchers_from_template(
-    event: Event,
-    template: Voucher,
-    count: int,
-    *,
-    requestor=None,
-) -> list[Voucher]:
-    """Create ``count`` unused vouchers that match ``template``.
+def speaker_voucher_create_valid_until(template: Voucher):
+    """Validity to copy onto new speaker codes.
 
-    Copies product/variation/quota limits, price effect, validity, usage and
-    quota flags, tag, and related settings (same idea as voucher bulk copy-from).
-    Must run inside ``transaction.atomic()``. Raises ``ValidationError`` when
-    ``block_quota`` is set and the quota cannot cover the new codes.
+    Past dates would make every new code unclaimable; clear those so an expired
+    template can still seed product/price settings.
     """
-    if count <= 0:
-        return []
+    if template.valid_until is not None and template.valid_until <= now():
+        return None
+    return template.valid_until
 
-    with scopes_disabled():
+
+def validate_batch_voucher_creation(event: Event, template: Voucher, count: int) -> None:
+    """Raise ``ValidationError`` when ``count`` new codes cannot be created."""
+    if count <= 0:
+        return
+    with scope(event=event):
         limit_products = list(template.limit_products.all())
         limit_variations = list(template.limit_variations.all())
+    prefix = batch_code_prefix(event, template.tag)
+    suffix_len = django_settings.ENTROPY['voucher_code']
+    if prefix and len(prefix) + suffix_len > 255:
+        raise ValidationError(
+            _(
+                'The voucher tag is too long to use as a code prefix. '
+                'Shorten the tag or turn off “Use tag as voucher code prefix” on the batch.'
+            )
+        )
     quota_data = {
         'block_quota': template.block_quota,
-        'valid_until': template.valid_until,
+        'valid_until': speaker_voucher_create_valid_until(template),
         'subevent': template.subevent,
         'allow_ignore_quota': template.allow_ignore_quota,
     }
@@ -189,17 +207,45 @@ def create_batch_vouchers_from_template(
             limit_variations=limit_variations,
         )
 
+
+def create_batch_vouchers_from_template(
+    event: Event,
+    template: Voucher,
+    count: int,
+    *,
+    requestor=None,
+) -> list[Voucher]:
+    """Create ``count`` unused vouchers that match ``template``.
+
+    Copies product/variation/quota limits, price effect, validity (when still
+    usable), quota flags, tag, and related settings. New codes are always
+    single-use and unredeemed so they match speaker allocation. Must run inside
+    ``transaction.atomic()``. Raises ``ValidationError`` when ``block_quota`` is
+    set and the quota cannot cover the new codes, or when the tag prefix is too long.
+    """
+    if count <= 0:
+        return []
+
+    with scope(event=event):
+        limit_products = list(template.limit_products.all())
+        limit_variations = list(template.limit_variations.all())
+
     prefix = batch_code_prefix(event, template.tag)
+    # Caller should hold event.lock() through commit when these codes reserve
+    # quota, so concurrent sends cannot overbook the same remaining capacity.
+    validate_batch_voucher_creation(event, template, count)
     created: list[Voucher] = []
     for _ in range(count):
         voucher = modelcopy(template)
         voucher.pk = None
         voucher.code = generate_code(prefix=prefix)
+        voucher.max_usages = 1
         voucher.redeemed = 0
+        voucher.valid_until = speaker_voucher_create_valid_until(template)
         # Seats are unique; never attach the template seat to a new code.
         voucher.seat = None
         voucher.event = event
-        with scopes_disabled():
+        with scope(event=event):
             voucher.save()
             if limit_products:
                 voucher.limit_products.set(limit_products)
@@ -413,8 +459,24 @@ def allocate_and_send_vouchers(
 
     newly_allocated: list[tuple[SpeakerProfile, SpeakerVoucher]] = []
     if new_recipients or needs_replacement:
+        needs_quota_lock = False
+        if missing and template is not None:
+            needs_quota_lock = Voucher.clean_quota_needs_checking(
+                {
+                    'block_quota': template.block_quota,
+                    'valid_until': speaker_voucher_create_valid_until(template),
+                    'subevent': template.subevent,
+                    'allow_ignore_quota': template.allow_ignore_quota,
+                },
+                None,
+                product_changed=False,
+                creating=True,
+            )
+        # Hold the booking lock until this transaction commits so quota reserved
+        # by newly created codes is visible to other writers before they check again.
+        lock_cm = event.lock() if needs_quota_lock else nullcontext()
         try:
-            with scope(event=event), transaction.atomic():
+            with scope(event=event), lock_cm, transaction.atomic():
                 if missing and template is not None:
                     # Create the shortfall before claiming so the same transaction
                     # either allocates every needed code or rolls back entirely.
