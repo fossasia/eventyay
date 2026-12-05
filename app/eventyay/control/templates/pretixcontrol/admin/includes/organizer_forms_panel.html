@@ -42,15 +42,20 @@
         <tbody dragsort-url="{% url 'eventyay_admin:admin.organizer_forms.order' %}">
           {% for row in field_rows %}
             <tr dragsort-id="{{ row.sort_id }}" data-sort-id="{{ row.sort_id }}" {% if row.toggle_url %}data-organiser-field data-url="{{ row.toggle_url }}"{% endif %}>
-              <th>
-                {% if row.is_custom %}
-                  <a href="{{ row.edit_url }}">{{ row.label }}</a>
-                {% else %}
-                  <div class="font-weight-bold">{{ row.label }}</div>
-                  {% if row.help_text %}
-                    <div class="small text-muted font-weight-normal">{{ row.help_text }}</div>
-                  {% endif %}
-                {% endif %}
+              <th scope="row">
+                <div class="organizer-field-heading">
+                  {% include 'orga/includes/dragsort_handle.html' with label=row.label only %}
+                  <div>
+                    {% if row.is_custom %}
+                      <a href="{{ row.edit_url }}">{{ row.label }}</a>
+                    {% else %}
+                      <div class="font-weight-bold">{{ row.label }}</div>
+                      {% if row.help_text %}
+                        <div class="small text-muted font-weight-normal">{{ row.help_text }}</div>
+                      {% endif %}
+                    {% endif %}
+                  </div>
+                </div>
               </th>
               <td class="text-center" data-label="{% trans 'Active' %}">
                 {% if row.locked %}
@@ -73,19 +78,18 @@
                   </select>
                 </div>
               </td>
-              <td class="text-right" data-label="{% trans 'Settings' %}">
-                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% trans 'Move item' %}" aria-label="{% blocktrans with label=row.label %}Move {{ label }}{% endblocktrans %}">
-                  <i class="fa fa-arrows" aria-hidden="true"></i>
-                </button>
-                {% if row.edit_url %}
+              {% if row.edit_url %}
+                <td class="text-right" data-label="{% trans 'Settings' %}">
                   <a href="{{ row.edit_url }}" class="btn btn-sm btn-info" title="{% trans 'Edit' %}" aria-label="{% trans 'Edit question' %}">
                     <i class="fa fa-edit" aria-hidden="true"></i>
                   </a>
                   <a href="{{ row.delete_url }}" class="btn btn-sm btn-danger" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete question' %}">
                     <i class="fa fa-trash" aria-hidden="true"></i>
                   </a>
-                {% endif %}
-              </td>
+                </td>
+              {% else %}
+                <td></td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>

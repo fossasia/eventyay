@@ -44,3 +44,18 @@ thead.drag-indicator.insert-after {
 .dragging {
   cursor: grabbing !important;
 }
+
+.dragsort-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  padding: 0.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-lighter);
+}
+.dragsort-handle:hover,
+.dragsort-handle:focus-visible {
+  color: var(--color-text);
+}
