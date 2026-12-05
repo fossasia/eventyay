@@ -3,8 +3,6 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
-
 import pytest
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -156,7 +154,8 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
     with scopes_disabled():
         assert cloned_event.tax_rules.filter(rate=Decimal('19.00')).count() == 1
         assert cloned_event.products.filter(name='Early-bird ticket').count() == 1
-        assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=ZoneInfo('Europe/Berlin'))
+        # SplitDateTimeField uses from_current_timezone(); tests run in UTC.
+        assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=datetime.UTC)
 
 
 @pytest.mark.django_db
