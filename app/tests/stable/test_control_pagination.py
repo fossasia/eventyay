@@ -9,6 +9,7 @@ from django.template.loader import render_to_string
 from django.test import RequestFactory
 
 from eventyay.common.views.mixins import PaginationMixin
+from eventyay.control.views import PaginationMixin as ControlPaginationMixin
 
 
 @pytest.mark.parametrize(
@@ -46,17 +47,20 @@ def test_pagination_navigation_preserves_page_size(
         assert query == {'page': [page], 'status': ['paid', 'pending'], 'search': ['a&b']}
 
 
-def test_older_navigation_link_does_not_change_saved_page_size() -> None:
+@pytest.mark.parametrize('mixin_class', [PaginationMixin, ControlPaginationMixin], ids=['common', 'control'])
+def test_older_navigation_link_does_not_change_saved_page_size(
+    mixin_class: type[PaginationMixin] | type[ControlPaginationMixin],
+) -> None:
     factory = RequestFactory()
     session_key = 'stored_page_size_orders'
     session = {session_key: 20}
-    mixin = PaginationMixin()
+    mixin = mixin_class()
 
     def request_size(path: str) -> int:
         mixin.request = factory.get(path)
         mixin.request.session = session
         mixin.request.resolver_match = SimpleNamespace(url_name='orders')
-        return mixin.get_paginate_by()
+        return mixin.get_paginate_by(None)
 
     def render(size: int) -> list[str]:
         return [
