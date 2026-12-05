@@ -1,0 +1,7 @@
+{% load i18n %}
+{% comment %}
+  Drag handle for rows in a [data-dnd-url] list (see pretixcontrol/js/ui/dragndroplist.js),
+  styled like the Video -> Rooms & Stages handle (mdi-drag-vertical). Hidden from assistive
+  technology so it does not end up in the accessible name of controls labelled by the row header.
+{% endcomment %}
+<span class="dnd-sort-handle" title="{% translate 'Drag to reorder' %}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M9 3h2v2H9zm4 0h2v2h-2zM9 7h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2z"/></svg></span>

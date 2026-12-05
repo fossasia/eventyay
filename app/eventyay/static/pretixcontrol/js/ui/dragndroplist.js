@@ -1,32 +1,35 @@
-/*global $, Sortable*/
-$(function () {
-    $("[data-dnd-url]").each(function(){
-        var container = $(this),
-            url = container.data("dnd-url"),
-            handle = $('<span class="btn btn-default btn-sm dnd-sort-handle"><i class="fa fa-arrows"></i></span>');
+/* global Sortable */
 
-        console.log(container, container.find(".dnd-container"));
-        container.find(".dnd-container").append(handle);
+function getCsrfToken() {
+    return document.querySelector('input[name=csrfmiddlewaretoken]')?.value ?? ''
+}
 
-        Sortable.create(container.get(0), {
-            handle: ".dnd-sort-handle",
-            onSort: function (evt){
-                var container = $(evt.to),
-                    ids = container.find("[data-dnd-id]").toArray().map(function (e) { return e.dataset.dndId; });
+async function saveOrder(container) {
+    const url = container.dataset.dndUrl
+    const ids = Array.from(container.querySelectorAll('[data-dnd-id]'), (row) => row.dataset.dndId)
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken(),
+            },
+            body: JSON.stringify({ ids }),
+        })
+        if (!response.ok) {
+            console.error(`Saving the new order to ${url} failed with HTTP ${response.status}`)
+        }
+    } catch (error) {
+        console.error(`Saving the new order to ${url} failed`, error)
+    }
+}
 
-                $.ajax(
-                    {
-                        'type': 'POST',
-                        'url': url,
-                        'headers': {'X-CSRFToken': $("input[name=csrfmiddlewaretoken]").val()},
-                        'data': JSON.stringify({
-                            ids: ids
-                        }),
-                        'contentType': "application/json",
-                        'timeout': 30000
-                    }
-                );
-            }
-        });
-    });
-});
+document.querySelectorAll('[data-dnd-url]').forEach((container) => {
+    Sortable.create(container, {
+        handle: '.dnd-sort-handle',
+        animation: 150,
+        ghostClass: 'dnd-sort-ghost',
+        onSort: () => saveOrder(container),
+    })
+})
