@@ -69,6 +69,7 @@ from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.helpers.compat import date_fromisocalendar
+from eventyay.helpers.daterange import format_variation_sales_date
 from eventyay.helpers.formats.en.formats import WEEK_FORMAT
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.ical import get_ical
@@ -114,6 +115,22 @@ def product_group_by_category(products):
         if (group[0] is not None and group[0].id is not None)
         else (0, 0),
     )
+
+
+def _product_is_free(product):
+    """Return True if every current offer on the product is free.
+
+    Ignore ended/upcoming phases only. Sold-out variants still count (same as
+    classic ticket pages) so they do not flip Register/Order via ``all([])``.
+    """
+    if not product.has_variations:
+        return product.display_price.gross == Decimal('0.00')
+    current = [
+        v
+        for v in product.available_variations
+        if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
+    ]
+    return bool(current) and all(v.display_price.gross == Decimal('0.00') for v in current)
 
 
 def get_grouped_products(
@@ -182,6 +199,9 @@ def get_grouped_products(
             Prefetch(
                 'variations',
                 to_attr='available_variations',
+                # Include upcoming/ended active variations so the ticket page can
+                # show them as compact non-buyable rows (#7674). Buyability is
+                # decided later via sales_state / order_max.
                 queryset=ProductVariation.objects.using(settings.DATABASE_REPLICA)
                 .annotate(
                     subevent_disabled=Exists(
@@ -192,7 +212,7 @@ def get_grouped_products(
                         )
                     ),
                 )
-                .filter(ProductVariation.filter_available_q(), quotas__isnull=False, subevent_disabled=False)
+                .filter(active=True, quotas__isnull=False, subevent_disabled=False)
                 .prefetch_related(
                     Prefetch(
                         'quotas',
@@ -363,11 +383,24 @@ def get_grouped_products(
             if product.limit_one_per_user and product.min_per_order and product.min_per_order > 1:
                 product.min_per_order = 1
 
+            now_dt = now()
+            # Event.timezone is the Talk CharField (often UTC); ticket sales use settings.
+            event_tz = ZoneInfo(key=event.settings.timezone)
             for var in product.available_variations:
                 var.description = str(var.description)
                 for recv, resp in product_description.send(sender=event, product=product, variation=var):
                     if resp:
                         var.description += ('<br/>' if var.description else '') + resp
+
+                if var.available_until and var.available_until < now_dt:
+                    var.sales_state = 'expired'
+                elif var.available_from and var.available_from > now_dt:
+                    if var._opened_early_by_sellout(subevent=subevent, _quota_cache=quota_cache):
+                        var.sales_state = 'active'
+                    else:
+                        var.sales_state = 'upcoming'
+                else:
+                    var.sales_state = 'active'
 
                 if voucher and (voucher.allow_ignore_quota or voucher.block_quota):
                     var.cached_availability = (
@@ -379,15 +412,37 @@ def get_grouped_products(
                         var.check_quotas(subevent=subevent, _cache=quota_cache, include_bundled=True)
                     )
 
-                var.order_max = min(
-                    var.cached_availability[1] if var.cached_availability[1] is not None else sys.maxsize,
-                    max_per_order,
-                )
+                if var.sales_state != 'active':
+                    var.order_max = 0
+                else:
+                    var.order_max = min(
+                        var.cached_availability[1] if var.cached_availability[1] is not None else sys.maxsize,
+                        max_per_order,
+                    )
 
                 if product.limit_one_per_user:
                     var.order_max = min(var.order_max, 1)
                     if hasattr(var, 'min_per_order') and var.min_per_order and var.min_per_order > 1:
                         var.min_per_order = 1
+
+                if (
+                    var.sales_state == 'active'
+                    and var.cached_availability[0] < Quota.AVAILABILITY_RESERVED
+                ):
+                    var.sales_state = 'sold_out'
+                    var.order_max = 0
+
+                if var.sales_state == 'active' and var.available_until:
+                    var.sales_date_display = format_variation_sales_date(
+                        var.available_until, event_tz, until=True
+                    )
+                elif var.sales_state == 'upcoming' and var.available_from:
+                    var.sales_date_display = format_variation_sales_date(
+                        var.available_from, event_tz, until=False
+                    )
+                else:
+                    # Expired shows plain "Ended" (no date); sold out has none
+                    var.sales_date_display = None
 
                 original_price = var_price_override.get(var.pk, var.price)
                 if voucher:
@@ -431,30 +486,35 @@ def get_grouped_products(
                 for v in product.available_variations
                 if v._subevent_quotas
                 and (not voucher or not voucher.quota_id or v in restrict_vars)
-                and v.is_available(subevent=subevent, _quota_cache=quota_cache)
             ]
 
             if event.settings.hide_sold_out:
                 product.available_variations = [
-                    v for v in product.available_variations if v.cached_availability[0] >= Quota.AVAILABILITY_RESERVED
+                    v
+                    for v in product.available_variations
+                    if v.cached_availability[0] >= Quota.AVAILABILITY_RESERVED
                 ]
 
             if voucher and voucher.variation_id:
                 product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
 
             if len(product.available_variations) > 0:
-                product.min_price = min(
-                    [
-                        v.display_price.net if event.settings.display_net_prices else v.display_price.gross
-                        for v in product.available_variations
-                    ]
-                )
-                product.max_price = max(
-                    [
-                        v.display_price.net if event.settings.display_net_prices else v.display_price.gross
-                        for v in product.available_variations
-                    ]
-                )
+                # Headline range uses current offers (active + sold out), not
+                # ended/upcoming phases, so an expired Early Bird cannot widen
+                # the range while sold-out prices still count like on classic pages.
+                price_vars = [
+                    v
+                    for v in product.available_variations
+                    if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
+                ]
+                if not price_vars:
+                    price_vars = product.available_variations
+                price_values = [
+                    v.display_price.net if event.settings.display_net_prices else v.display_price.gross
+                    for v in price_vars
+                ]
+                product.min_price = min(price_values)
+                product.max_price = max(price_values)
 
             product._remove = not bool(product.available_variations)
 
@@ -807,13 +867,10 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
                 channel=self.request.sales_channel.identifier,
             )
             context['productnum'] = len(products)
-            context['allfree'] = all(
-                product.display_price.gross == Decimal('0.00') for product in products if not product.has_variations
-            ) and all(
-                all(var.display_price.gross == Decimal('0.00') for var in product.available_variations)
-                for product in products
-                if product.has_variations
-            )
+            # allfree drives "Register" vs "Order now". Only purchasable
+            # variations count so an expired paid phase does not flip the CTA
+            # when every buyable variation is free.
+            context['allfree'] = bool(products) and all(_product_is_free(p) for p in products)
 
             # Regroup those by category
             context['products_by_category'] = product_group_by_category(products)
