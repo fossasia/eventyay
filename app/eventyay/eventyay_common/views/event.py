@@ -80,6 +80,7 @@ from eventyay.control.views import PaginationMixin, UpdateView
 from eventyay.control.views.event import DecoupleMixin, EventSettingsViewMixin, EventPlugins as ControlEventPlugins
 from eventyay.control.views.product import MetaDataEditorMixin
 from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
+from eventyay.eventyay_common.permissions import get_cloneable_event_ids
 from eventyay.eventyay_common.utils import (
     EventCreatedFor,
     check_create_permission,
@@ -258,6 +259,7 @@ class EventList(PaginationMixin, ListView):
                 
         from eventyay.base.services.stats import attach_dashboard_stats
         ctx['events'] = attach_dashboard_stats(ctx['events'])
+        ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx['events'])
 
         ctx['event_series_creation_enabled'] = is_event_series_creation_enabled(self.request)
         ctx['meetup_creation_enabled'] = is_meetup_creation_enabled(self.request)
