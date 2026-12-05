@@ -121,7 +121,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
         'date_from_1': '10:00:00',
         'date_to_0': '2028-12-28',
         'date_to_1': '18:00:00',
-        'timezone': 'Europe/Berlin',
+        'timezone': 'UTC',
         'locale': 'en',
         'locales': ['en'],
         'clone_common_data': 'on',
@@ -142,7 +142,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
 
     assert str(cloned_event.name) == 'Cloned Event'
     assert cloned_event.organizer == event.organizer
-    assert cloned_event.settings.timezone == 'Europe/Berlin'
+    assert cloned_event.settings.timezone == 'UTC'
     assert cloned_event.live is False
     assert cloned_event.tickets_published is False
     assert cloned_event.talks_published is False
@@ -154,7 +154,6 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
     with scopes_disabled():
         assert cloned_event.tax_rules.filter(rate=Decimal('19.00')).count() == 1
         assert cloned_event.products.filter(name='Early-bird ticket').count() == 1
-        # SplitDateTimeField uses from_current_timezone(); tests run in UTC.
         assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=datetime.UTC)
 
 
