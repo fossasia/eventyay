@@ -482,7 +482,7 @@ paths:
         name: q
         schema:
           type: string
-        description: A search term, searching in `"role"`,`"subject"`.
+        description: A search term, searching in `"role"`,`"subject"`,`"internal_name"`.
       tags:
       - mail-templates
       responses:
@@ -4014,6 +4014,11 @@ components:
         role:
           nullable: true
           $ref: '#/components/schemas/RoleEnum'
+        internal_name:
+          type: string
+          title: Name
+          description: Only visible to organizers. Not sent in the email.
+          maxLength: 200
         subject:
           $ref: '#/components/schemas/Multi-language string'
         text:
@@ -4045,6 +4050,11 @@ components:
         to the locale in question – relying on either a view or a middleware
         to apply the locale manager.
       properties:
+        internal_name:
+          type: string
+          title: Name
+          description: Only visible to organizers. Not sent in the email.
+          maxLength: 200
         subject:
           $ref: '#/components/schemas/Multi-language string'
         text:
