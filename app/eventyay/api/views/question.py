@@ -139,6 +139,12 @@ class AnswerOptionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         return self.serializer_class
 
     def perform_destroy(self, instance):
+        # The option link is a many-to-many, so deleting it does not raise
+        # ProtectedError. The endpoint documents that a used option cannot be deleted.
+        if instance.answers.exists():
+            raise exceptions.ValidationError(
+                "You cannot delete an option object that has been used in answers."
+            )
         try:
             with transaction.atomic():
                 instance.logged_actions().delete()
