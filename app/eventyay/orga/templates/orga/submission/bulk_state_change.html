@@ -21,15 +21,15 @@
   <p>
     {% if is_delete %}
       {% blocktranslate trimmed count counter=count %}
-        Please confirm that you really want to delete this proposal.
+        Please confirm that you really want to delete this session.
       {% plural %}
-        Please confirm that you really want to delete these {{ counter }} proposals.
+        Please confirm that you really want to delete these {{ counter }} sessions.
       {% endblocktranslate %}
     {% else %}
       {% blocktranslate trimmed count counter=count %}
-        Please confirm that you really want to change the state of this proposal.
+        Please confirm that you really want to change the status of this session.
       {% plural %}
-        Please confirm that you really want to change the state of these {{ counter }} proposals.
+        Please confirm that you really want to change the status of these {{ counter }} sessions.
       {% endblocktranslate %}
     {% endif %}
   </p>

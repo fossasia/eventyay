@@ -36,6 +36,7 @@ BULK_STATUS_STATES = (
 )
 
 SKIP_NAME_LIMIT = 20
+_REASON_SEP = '\x1f'
 
 ACTION_CHANGE = 'change'
 ACTION_DELETE = 'delete'
@@ -155,8 +156,9 @@ def format_suggestions(states: Sequence[str]) -> str:
 
 def already_messages(submission: Submission) -> tuple[str, str]:
     state = quoted_state(submission.state)
-    detail = _('This session is already {state}.').format(state=state)
-    confirmation = _('Will be skipped: this session is already {state}.').format(state=state)
+    # The result sentence is built later, once we know how many titles share it.
+    detail = f'already{_REASON_SEP}{submission.state}'
+    confirmation = _('Will be skipped. This session is already {state}.').format(state=state)
     return detail, confirmation
 
 
@@ -164,15 +166,16 @@ def illegal_messages(submission: Submission, target: str) -> tuple[str, str]:
     current = quoted_state(submission.state)
     wanted = quoted_state(target)
     suggestion = format_suggestions(suggested_states(submission.state, target))
+    detail = _REASON_SEP.join(('illegal', submission.state, target, suggestion))
     if suggestion:
-        detail = _('{current} sessions cannot be changed to {target}. Use {suggestion} instead.').format(
-            current=current,
-            target=wanted,
-            suggestion=suggestion,
-        )
+        confirmation = _(
+            'Will be skipped. This session is {current}, so it cannot be changed to {target}. '
+            'Use {suggestion} instead.'
+        ).format(current=current, target=wanted, suggestion=suggestion)
     else:
-        detail = _('{current} sessions cannot be changed to {target}.').format(current=current, target=wanted)
-    confirmation = _('Will be skipped: {detail}').format(detail=detail)
+        confirmation = _(
+            'Will be skipped. This session is {current}, so it cannot be changed to {target}.'
+        ).format(current=current, target=wanted)
     return detail, confirmation
 
 
@@ -276,20 +279,20 @@ def changed_message(
 ) -> str:
     if delete and not pending:
         sentence = ngettext(
-            '%(count)s session was deleted.',
-            '%(count)s sessions were deleted.',
+            'Deleted %(count)s session.',
+            'Deleted %(count)s sessions.',
             count,
         ) % {'count': count}
     elif pending:
         sentence = ngettext(
-            '%(count)s session was marked pending %(state)s.',
-            '%(count)s sessions were marked pending %(state)s.',
+            'Marked %(count)s session as pending %(state)s.',
+            'Marked %(count)s sessions as pending %(state)s.',
             count,
         ) % {'count': count, 'state': quoted_state(target)}
     else:
         sentence = ngettext(
-            '%(count)s session was changed to %(state)s.',
-            '%(count)s sessions were changed to %(state)s.',
+            'Changed %(count)s session to %(state)s.',
+            'Changed %(count)s sessions to %(state)s.',
             count,
         ) % {'count': count, 'state': quoted_state(target)}
     return sentence_with_names(sentence, titles)
@@ -310,18 +313,54 @@ def format_skip_names(titles: Sequence[str]) -> str:
 
 
 def skip_sentences(groups: dict[str, list[str]]) -> list[str]:
+    """Name the skipped sessions, then say why in the same breath."""
     sentences = []
     for reason, titles in groups.items():
-        count = len(titles)
-        names = format_skip_names(titles)
-        if reason.endswith('.'):
-            one = '%(count)s session could not be changed: %(names)s. %(reason)s'
-            many = '%(count)s sessions could not be changed: %(names)s. %(reason)s'
-        else:
-            one = '%(count)s session could not be changed: %(names)s (%(reason)s).'
-            many = '%(count)s sessions could not be changed: %(names)s (%(reason)s).'
-        sentences.append(ngettext(one, many, count) % {'count': count, 'names': names, 'reason': reason})
+        sentences.append(_skip_sentence(reason, titles))
     return sentences
+
+
+def _skip_sentence(reason: str, titles: Sequence[str]) -> str:
+    count = len(titles)
+    values = {'count': count, 'names': format_skip_names(titles)}
+    kind, _sep, rest = reason.partition(_REASON_SEP)
+    if kind == 'already' and rest:
+        values['state'] = quoted_state(rest)
+        return ngettext(
+            'Skipped %(names)s. It is already %(state)s.',
+            'Skipped %(count)s sessions: %(names)s. They are already %(state)s.',
+            count,
+        ) % values
+    if kind == 'illegal':
+        current, target, suggestion = (rest.split(_REASON_SEP, 2) + ['', ''])[:3]
+        values['current'] = quoted_state(current)
+        values['target'] = quoted_state(target)
+        values['suggestion'] = suggestion
+        if suggestion:
+            return ngettext(
+                'Skipped %(names)s. It is %(current)s and cannot be changed to %(target)s. '
+                'Use %(suggestion)s instead.',
+                'Skipped %(count)s sessions: %(names)s. They are %(current)s and cannot be changed to %(target)s. '
+                'Use %(suggestion)s instead.',
+                count,
+            ) % values
+        return ngettext(
+            'Skipped %(names)s. It is %(current)s and cannot be changed to %(target)s.',
+            'Skipped %(count)s sessions: %(names)s. They are %(current)s and cannot be changed to %(target)s.',
+            count,
+        ) % values
+    values['reason'] = reason
+    if reason.endswith('.'):
+        return ngettext(
+            'Skipped %(names)s. %(reason)s',
+            'Skipped %(count)s sessions: %(names)s. %(reason)s',
+            count,
+        ) % values
+    return ngettext(
+        'Skipped %(names)s: %(reason)s.',
+        'Skipped %(count)s sessions (%(names)s): %(reason)s.',
+        count,
+    ) % values
 
 
 def confirmation_heading(count: int, *, delete: bool) -> str:
@@ -339,7 +378,10 @@ def confirmation_heading(count: int, *, delete: bool) -> str:
 
 
 def stale_mail_warning() -> str:
-    return _('There may be pending emails for this proposal that are now incorrect or outdated.')
+    return _(
+        'Some speakers may still have an unsent email for the previous status. '
+        'Check the outbox before those emails go out.'
+    )
 
 
 def unprocessed_message(request: HttpRequest, codes: Sequence[str]) -> str:
@@ -352,18 +394,16 @@ def unprocessed_message(request: HttpRequest, codes: Sequence[str]) -> str:
     titles = [found[code] for code in codes if code in found]
     count = len(codes)
     sentence = ngettext(
-        '%(count)s session was not processed.',
-        '%(count)s sessions were not processed.',
+        'Left %(count)s session unchanged because the update stopped.',
+        'Left %(count)s sessions unchanged because the update stopped.',
         count,
     ) % {'count': count}
-    if not titles:
-        return sentence
-    return f'{sentence} {format_skip_names(titles)}'
+    return sentence_with_names(sentence, titles)
 
 
 def unavailable_message(count: int) -> str:
     return ngettext(
-        '%(count)s session is no longer available and was not changed.',
-        '%(count)s sessions are no longer available and were not changed.',
+        'Left %(count)s session unchanged. It is no longer available.',
+        'Left %(count)s sessions unchanged. They are no longer available.',
         count,
     ) % {'count': count}

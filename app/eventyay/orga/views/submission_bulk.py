@@ -146,7 +146,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
         else:
             target = request.POST.get('target') or ''
             if action != ACTION_CHANGE or target not in BULK_STATUS_STATES:
-                messages.error(request, _('Choose a status to change these sessions to.'))
+                messages.error(request, _('Choose a status, then try again.'))
                 return redirect(submissions_list_url(request.event, request.GET.urlencode()))
 
         if request.POST.get('select_all') == '1':
@@ -175,14 +175,14 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         if self.snapshot is None:
             messages.error(
                 request,
-                _('This bulk change has already been applied or is no longer available.'),
+                _('This change was already applied, or it is no longer available.'),
             )
             return redirect(request.event.orga_urls.submissions)
         self.rows = preview_rows(request, self.snapshot.codes, self.snapshot.target)
         if not self.rows:
             messages.error(
                 request,
-                _('This bulk change has already been applied or is no longer available.'),
+                _('This change was already applied, or it is no longer available.'),
             )
             return redirect(request.event.orga_urls.submissions)
         # Confirm applies this snapshot. Drop codes the preview did not list so a
@@ -219,19 +219,19 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         if snapshot is None:
             messages.error(
                 request,
-                _('This bulk change has already been applied or is no longer available.'),
+                _('This change was already applied, or it is no longer available.'),
             )
             return redirect(request.event.orga_urls.submissions)
         if posted_token != snapshot.token:
             messages.error(
                 request,
-                _('This confirmation does not match the bulk change that is waiting. Nothing was changed.'),
+                _('This confirmation is out of date. Nothing was changed.'),
             )
             return redirect(request.event.orga_urls.submissions)
 
         form = self.get_form()
         if not form.is_valid():
-            messages.error(request, _('This bulk change could not be applied.'))
+            messages.error(request, _('This change could not be applied. Nothing was changed.'))
             return redirect(request.event.orga_urls.submissions)
 
         request.session.pop(SESSION_KEY, None)
