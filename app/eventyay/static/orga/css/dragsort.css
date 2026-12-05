@@ -15,7 +15,7 @@ tr[dragsort-id] {
     background-color: var(--color-grey-lighter);
   }
 }
-.dragging .dragsort-button {
+.dragging .dragsort-button:not(.dragsort-handle) {
   transform: translate(-9999px);
 }
 .dragsort-button:not(:disabled) {
@@ -43,4 +43,50 @@ thead.drag-indicator.insert-after {
 }
 .dragging {
   cursor: grabbing !important;
+}
+
+/* Vertical dot handle, matching the Video admin Rooms & Stages list. */
+.dragsort-handle-column {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.dragsort-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  line-height: 1;
+  vertical-align: middle;
+  user-select: none;
+  &:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
+.dragsort-handle.dragsort-button:not(:disabled) {
+  &,
+  &:active {
+    cursor: row-resize;
+  }
+}
+.dragsort-handle--disabled {
+  color: var(--color-grey-light);
+  cursor: auto;
+}
+.dragsort-handle-icon {
+  display: block;
+  flex: none;
+  width: 24px;
+  max-width: none;
+  height: 24px;
+}
+@media (max-width: 768px) {
+  .table-flip tbody td.dragsort-handle-column {
+    justify-content: flex-start;
+  }
 }
