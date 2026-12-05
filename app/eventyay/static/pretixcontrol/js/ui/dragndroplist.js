@@ -25,11 +25,19 @@ async function saveOrder(container) {
     }
 }
 
-document.querySelectorAll('[data-dnd-url]').forEach((container) => {
-    Sortable.create(container, {
-        handle: '.dnd-sort-handle',
-        animation: 150,
-        ghostClass: 'dnd-sort-ghost',
-        onSort: () => saveOrder(container),
+function initDragAndDropLists() {
+    document.querySelectorAll('[data-dnd-url]').forEach((container) => {
+        Sortable.create(container, {
+            handle: '.dnd-sort-handle',
+            animation: 150,
+            ghostClass: 'dnd-sort-ghost',
+            onSort: () => saveOrder(container),
+        })
     })
-})
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initDragAndDropLists)
+} else {
+    initDragAndDropLists()
+}
