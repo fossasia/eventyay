@@ -225,12 +225,14 @@ export default {
 			margin: 1px 16px 0 0
 			ellipsis()
 		.actions
-			display: flex
-			flex: none
+			+above('m')
+				display: flex
+				flex: none
 			.bunt-button:not(:last-child)
 				margin-right: 16px
 			.btn-delete-kiosk
 				button-style(color: $clr-danger)
+
 	.scroll-wrapper
 		flex: auto
 		display: flex

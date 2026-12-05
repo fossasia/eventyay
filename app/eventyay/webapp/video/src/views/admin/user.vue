@@ -3,8 +3,7 @@
 	template(v-if="user")
 		.ui-page-header
 			h1 {{ $t('User') }} {{ (user.profile && user.profile.display_name) || user.id }}
-			.actions
-				organiser-module-nav
+			organiser-module-nav
 		scrollbars.user-info(y)
 			.user-panel
 				.panel-toolbar
@@ -233,12 +232,23 @@ export default {
 			justify-content: flex-end
 			gap: 8px
 			margin-left: auto
+			min-width: 0
+			+below('m')
+				flex: 1 1 100%
+				width: 100%
+				margin-left: 0
+				justify-content: flex-start
 
 			.bunt-button
 				border-radius: 0
 				min-height: 34px
 				padding: 6px 12px
 				font-size: 14px
+				+below('m')
+					flex: 1 1 auto
+					min-width: calc(50% - 8px)
+					justify-content: center
+
 
 			.btn-dm.bunt-button, .btn-call.bunt-button, #btn-cancel-edit.bunt-button, #btn-change-avatar.bunt-button
 				button-style(style: clear)

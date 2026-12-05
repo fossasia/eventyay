@@ -10,8 +10,7 @@
 				:aria-label="$t('Edit Settings')"
 			)
 				i.mdi.mdi-cog-outline
-		.manage-room-actions
-			organiser-module-nav
+		organiser-module-nav
 	// 400px keeps three columns only when media + two ~300px side panels fit without clipping
 	dashboard-layout(:column-min-width="400")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
@@ -28,7 +27,8 @@
 				bunt-button.btn-retry(@click="retryRoom") {{ $t('Retry') }}
 			.media-stage-wrapper(v-else)
 				.player-viewport
-					media-source-placeholder
+					#room-manage-player.room-manage-stage
+						media-source-placeholder
 				.stream-info-panel(v-if="isLivestreamRoom")
 					.stream-meta-bar
 						.source-badge(:class="`badge-${livestreamInfo.type}`")
@@ -1031,6 +1031,11 @@ export default {
 	height: 100%
 	overflow: hidden
 	background: #ffffff
+	// Mobile: page scrolls instead of packing every panel into the viewport
+	+below('m')
+		overflow-x: hidden
+		overflow-y: auto
+		-webkit-overflow-scrolling: touch
 
 	// Nested under .c-room-manager so these beat DashboardLayout defaults without !important
 	.c-dashboard-layout
@@ -1041,13 +1046,26 @@ export default {
 		gap: 16px
 		box-sizing: border-box
 		+below('m')
-			padding: 0 15px 16px 15px
-			gap: 10px
+			flex: none
+			align-items: flex-start
+			min-height: auto
+			height: auto
+			overflow: visible
+			padding: 0 16px 24px 16px
+			gap: 12px
 		> .column
 			border: 1px solid #e7e7e7
 			border-radius: 4px
 			overflow: hidden
 			background: #ffffff
+			+below('m')
+				flex: none
+				min-height: auto
+				height: auto
+				overflow: visible
+				border: none
+				background: transparent
+				gap: 12px
 			&:not(:last-child)
 				border-right: 1px solid #e7e7e7
 
@@ -1055,6 +1073,10 @@ export default {
 				flex: 1 1 0px
 				max-width: none
 				min-width: 42%
+				+below('m')
+					flex: none
+					min-width: 0
+					width: 100%
 
 			&:not(:has(.media)):not(.media)
 				&:has(.server-stream), &.server-stream
@@ -1062,27 +1084,50 @@ export default {
 					max-width: 340px
 					min-width: 280px
 					transition: flex 0.2s ease, max-width 0.2s ease, min-width 0.2s ease
+					+below('m')
+						flex: none
+						max-width: none
+						min-width: 0
+						width: 100%
 
 					&.is-minimized, &:has(.is-minimized)
 						flex: 0 0 52px
 						max-width: 52px
 						min-width: 52px
+						+below('m')
+							flex: none
+							max-width: none
+							min-width: 0
+							width: 100%
 
 				&:has(.stage-tools), &.stage-tools
 					flex: 0 0 300px
 					max-width: 320px
 					min-width: 260px
+					+below('m')
+						flex: none
+						max-width: none
+						min-width: 0
+						width: 100%
 
 				&:has(.chat), &.chat
 					flex: 0 0 300px
 					max-width: 320px
 					min-width: 260px
+					+below('m')
+						flex: none
+						max-width: none
+						min-width: 0
+						width: 100%
 
 	.c-dashboard-layout-panel
 		display: flex
 		flex-direction: column
 		min-height: 0
 		flex: 1 1 0px
+		+below('m')
+			flex: none
+			min-height: auto
 		.header
 			display: flex
 			justify-content: space-between
@@ -1106,6 +1151,11 @@ export default {
 		min-height: 0
 		flex: 1 1 0px
 		overflow: hidden
+		+below('m')
+			flex: none
+			min-height: auto
+			overflow: visible
+			background: transparent
 
 		.manage-room-header
 			flex: none
@@ -1119,21 +1169,48 @@ export default {
 			min-height: 0
 			overflow-y: auto
 			background: #ffffff
+			+below('m')
+				flex: none
+				min-height: auto
+				overflow: visible
+				background: transparent
+				gap: 12px
 
 		.player-viewport
 			flex: none
+			align-self: flex-start
 			width: 100%
-			background: #000000
-			display: flex
-			justify-content: center
-			align-items: center
-			// Square clip so fixed stream/call overlays don't leave black corner notches
+			height: auto
+			background: transparent
+			display: block
+			position: relative
 			border-radius: 0
 			overflow: hidden
+		.room-manage-stage
+			position: relative
+			display: block
+			width: 100%
+			height: auto
+			aspect-ratio: 16 / 9
+			flex: none
+			align-self: flex-start
+			overflow: hidden
+			background: #000000
+			border-radius: 0
+			box-sizing: border-box
+			+below('m')
+				border: 1px solid #e7e7e7
+				border-radius: 4px
 			.c-media-source-placeholder
-				width: 100%
-				aspect-ratio: 16 / 9
-				max-height: 68vh
+				position: absolute
+				top: 0
+				right: 0
+				bottom: 0
+				left: 0
+				width: auto
+				height: auto
+				max-height: none
+				aspect-ratio: auto
 				background: #000000
 				border-radius: 0
 				overflow: hidden
@@ -1141,16 +1218,25 @@ export default {
 		&.is-call-media
 			.media-stage-wrapper
 				overflow: hidden
+				+below('m')
+					overflow: visible
 			.player-viewport
 				flex: 1 1 0px
 				height: 100%
 				min-height: 0
 				border-radius: 0
+				+below('m')
+					flex: none
+					height: auto
+					min-height: 220px
 				.c-media-source-placeholder
 					height: 100%
 					aspect-ratio: unset
 					max-height: none
 					border-radius: 0
+					+below('m')
+						aspect-ratio: 16 / 9
+						height: auto
 
 		.stream-info-panel
 			display: flex
@@ -1162,6 +1248,8 @@ export default {
 			box-sizing: border-box
 			+below('m')
 				padding: 12px
+				border: 1px solid #e7e7e7
+				border-radius: 4px
 
 			.stream-meta-bar
 				display: flex
@@ -1442,6 +1530,12 @@ export default {
 		flex: 1 1 0px
 		overflow: hidden
 		background: #ffffff
+		+below('m')
+			flex: none
+			min-height: auto
+			overflow: visible
+			border: 1px solid #e7e7e7
+			border-radius: 4px
 
 		.room-schedule-section
 			flex: none
@@ -1455,6 +1549,10 @@ export default {
 			display: flex
 			flex-direction: column
 			overflow: hidden
+			+below('m')
+				flex: none
+				min-height: auto
+				overflow: visible
 
 			& + .split-section
 				border-top: 1px solid #e2e8f0
@@ -1496,6 +1594,11 @@ export default {
 				display: flex
 				flex-direction: column
 				overflow-y: auto
+				+below('m')
+					flex: none
+					min-height: 120px
+					max-height: 280px
+					overflow-y: auto
 
 				.polls, .questions
 					flex: 1 1 0px
@@ -1560,6 +1663,7 @@ export default {
 	.manage-room-header
 		flex: none
 		display: flex
+		flex-wrap: wrap
 		align-items: center
 		min-height: 44px
 		height: auto
@@ -1568,20 +1672,28 @@ export default {
 		gap: 8px
 		border-bottom: none
 		background-color: $clr-white
-		+below('m')
-			padding: 12px 15px
 		.manage-room-title
 			display: flex
-			align-items: center
+			align-items: flex-start
 			gap: 8px
 			flex: 1 1 auto
 			min-width: 0
 			font-size: 26px
 			font-weight: 500
 			color: #1e293b
+			line-height: 1.25
 			.room-name
+				flex: 1 1 auto
 				min-width: 0
-				ellipsis()
+				// Wrap to a second line, then ellipsis
+				white-space: normal
+				overflow: hidden
+				word-break: break-word
+				overflow-wrap: anywhere
+				display: -webkit-box
+				-webkit-box-orient: vertical
+				-webkit-line-clamp: 2
+				line-clamp: 2
 			.btn-room-settings
 				display: inline-flex
 				align-items: center
@@ -1589,6 +1701,7 @@ export default {
 				flex: none
 				width: 32px
 				height: 32px
+				margin-top: 2px
 				border-radius: 4px
 				color: #64748b
 				text-decoration: none
@@ -1601,12 +1714,26 @@ export default {
 				.mdi
 					font-size: 22px
 					line-height: 1
-		.manage-room-actions
-			display: flex
-			align-items: center
-			gap: 8px
-			margin-left: auto
-			flex-shrink: 0
+		+below('m')
+			flex-direction: column
+			flex-wrap: nowrap
+			align-items: stretch
+			padding: 12px 16px 8px 16px
+			gap: 14px
+			.navigation-button,
+			.c-organiser-module-nav
+				order: 1
+				flex: none
+				width: 100%
+				max-width: 100%
+				margin: 0
+				align-self: stretch
+			.manage-room-title
+				order: 2
+				flex: none
+				width: 100%
+				font-size: 20px
+				line-height: 1.3
 
 	.no-modules
 		align-items: center
@@ -2110,6 +2237,20 @@ export default {
 			justify-content: flex-end
 
 
+.c-room-manager .c-dashboard-layout-panel.chat
+	+below('m')
+		flex: none
+		min-height: 360px
+		height: 420px
+		max-height: 60vh
+		overflow: hidden
+		border: 1px solid #e7e7e7
+		border-radius: 4px
+		background: #ffffff
+		.c-chat
+			min-height: 0
+			flex: 1 1 auto
+
 .c-room-manager .c-dashboard-layout-panel.chat > .header.chat-manage-header
 	display: flex
 	flex-direction: row
@@ -2120,6 +2261,12 @@ export default {
 	height: 56px
 	min-height: 56px
 	box-sizing: border-box
+	+below('m')
+		flex-wrap: wrap
+		height: auto
+		min-height: 56px
+		padding: 10px 12px
+		gap: 8px
 	h3
 		flex: none
 		margin: 0
@@ -2133,6 +2280,13 @@ export default {
 		gap: 14px
 		margin-left: auto
 		height: 32px
+		+below('m')
+			flex-wrap: wrap
+			height: auto
+			gap: 10px
+			margin-left: 0
+			width: 100%
+			justify-content: flex-start
 		> *
 			display: inline-flex
 			align-items: center
@@ -2263,5 +2417,5 @@ export default {
 		flex-direction: column
 		.c-dashboard-layout-panel
 			width: 100%
-			flex: auto
+			flex: none
 </style>

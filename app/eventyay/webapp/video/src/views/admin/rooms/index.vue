@@ -1,13 +1,14 @@
 <template lang="pug">
 .c-admin-rooms
 	.ui-page-header
-		h2 {{ $t('Rooms & Stages') }}
-		.actions
+		.title-row
+			h2 {{ $t('Rooms & Stages') }}
 			VideoProviderDropdown(
 				:label="$t('Create Room')",
 				:show-empty-message="true",
 				@select="createRoomWithProvider"
 			)
+		.actions
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
 			organiser-module-nav
 	.error(v-if="error")
@@ -146,31 +147,35 @@ export default {
 	display: flex
 	flex-direction: column
 	min-height: 0
+	min-width: 0
+	overflow-x: hidden
 	background-color: $clr-white
 	.ui-page-header
-		.actions
-			display: flex
-			flex-wrap: wrap
-			align-items: center
-			justify-content: flex-end
-			gap: 8px
-			margin-left: auto
-			min-width: 0
-			.btn-create
-				themed-button-primary()
+		.title-row
 			.c-video-provider-dropdown
 				margin-right: 0
+				align-items: flex-end
+		.actions
+			.btn-create
+				themed-button-primary()
 	.rooms-list
 		flex-table()
+		min-width: 0
 		.room
 			display: flex
 			align-items: center
 			color: $clr-primary-text-light
 		.drag
 			width: 24px
+			flex: none
 		.name
 			flex: auto
+			min-width: 0
 			ellipsis()
+		.table-row
+			min-width: 0
+			> *
+				min-width: 0
 
 .sorting-helper
 	height: 48px

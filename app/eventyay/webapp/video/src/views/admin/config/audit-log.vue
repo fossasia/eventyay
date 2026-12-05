@@ -14,21 +14,21 @@
 					autocomplete="off",
 					:aria-label="$t('Search log')"
 				)
-				.scope-toggle
-					button.btn-scope(
-						type="button",
-						:class="{active: searchScope === 'all'}",
-						:aria-pressed="searchScope === 'all'",
-						:title="$t('Search across all records on the server')",
-						@click="setSearchScope('all')"
-					) {{ $t('All records') }}
-					button.btn-scope(
-						type="button",
-						:class="{active: searchScope === 'page'}",
-						:aria-pressed="searchScope === 'page'",
-						:title="$t('Filter only records on current page')",
-						@click="setSearchScope('page')"
-					) {{ $t('Current page') }}
+			.scope-toggle
+				button.btn-scope(
+					type="button",
+					:class="{active: searchScope === 'all'}",
+					:aria-pressed="searchScope === 'all'",
+					:title="$t('Search across all records on the server')",
+					@click="setSearchScope('all')"
+				) {{ $t('All records') }}
+				button.btn-scope(
+					type="button",
+					:class="{active: searchScope === 'page'}",
+					:aria-pressed="searchScope === 'page'",
+					:title="$t('Filter only records on current page')",
+					@click="setSearchScope('page')"
+				) {{ $t('Current page') }}
 			organiser-module-nav
 	.auditlog-list
 		.header
@@ -328,93 +328,88 @@ export default {
 			font-weight: 600
 			color: #0f172a
 			margin: 0
-			flex: 0 0 auto
+			flex: 1 1 auto
+			min-width: 0
 
 		.actions
-			display: flex
-			align-items: center
-			margin-left: auto
-			flex-wrap: nowrap
-			gap: 8px
-
 			.search-bar
-				width: 420px
 				max-width: 100%
-				gap: 6px
+				+above('m')
+					width: 320px
+				+below('m')
+					width: 100%
+					order: 3
 
-				.scope-toggle
+			.scope-toggle
+				display: inline-flex
+				align-items: center
+				background-color: #f1f5f9
+				padding: 2px
+				border-radius: 4px
+				flex: none
+				height: 37px
+				box-sizing: border-box
+				+below('m')
+					order: 4
+					width: 100%
+					justify-content: stretch
+					.btn-scope
+						flex: 1 1 0
+
+				.btn-scope
+					border: none
+					background: transparent
+					padding: 0 10px
+					font-size: 12px
+					font-weight: 500
+					color: #666666
+					cursor: pointer
+					border-radius: 3px
+					transition: background-color 0.15s ease, color 0.15s ease
+					white-space: nowrap
+					line-height: 18px
 					display: inline-flex
 					align-items: center
-					background-color: #f1f5f9
-					padding: 2px
-					border-radius: 3px
-					flex: none
-					height: 28px
-					box-sizing: border-box
-					margin-left: 2px
+					justify-content: center
+					height: 100%
+					min-width: 0
 
-					.btn-scope
-						border: none
-						background: transparent
-						padding: 2px 8px
-						font-size: 12px
-						font-weight: 500
-						color: #666666
-						cursor: pointer
-						border-radius: 2px
-						transition: background-color 0.15s ease, color 0.15s ease
-						white-space: nowrap
-						line-height: 18px
-						display: inline-flex
-						align-items: center
-						justify-content: center
-						height: 100%
+					&:hover:not(.active)
+						color: #333333
+						background-color: rgba(0, 0, 0, 0.04)
 
-						&:hover:not(.active)
-							color: #333333
-							background-color: rgba(0, 0, 0, 0.04)
-
-						&.active
-							background: #ffffff
-							color: var(--color-primary, #2185d0)
-							font-weight: 600
-							box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
-
-	@media (max-width: 560px)
-		.ui-page-header
-			height: auto
-			min-height: 56px
-			flex-wrap: wrap
-			padding-top: 8px
-			padding-bottom: 8px
-
-			.actions
-				flex: 1 1 100%
-				min-width: 0
-				margin-left: 0
-				flex-wrap: wrap
-
-				.search-bar
-					width: 100%
+					&.active
+						background: #ffffff
+						color: var(--color-primary, #2185d0)
+						font-weight: 600
+						box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
 
 	.auditlog-list
 		flex-table()
 		position: relative
 		min-height: 0
 		flex: 1 1 0
-		// Keep page chrome fixed; only the tbody scrolls
-		overflow-x: hidden
+		overflow-x: auto
 		overflow-y: hidden
+		-webkit-overflow-scrolling: touch
 		font-size: 12.5px
+		+below('m')
+			padding-left: 16px
+			padding-right: 16px
 
 		> .header, .tbody .table-row
 			height: 38px
 			line-height: 38px
 			width: 100%
+			min-width: 720px
 			box-sizing: border-box
+			+below('m')
+				height: 44px
+				line-height: 44px
+				min-width: 640px
 
 		> .header > *, .tbody .table-row > *
-			padding: 0 10px
+			padding: 0 12px
 			box-sizing: border-box
 
 		.header
@@ -425,25 +420,21 @@ export default {
 			color: #333333
 			flex: none
 
-		// height: 0 + flex-grow forces a definite viewport so RecycleScroller can scroll
 		.tbody.vue-recycle-scroller,
 		.tbody
 			flex: 1 1 0
 			min-height: 0
 			height: 0
-			width: 100%
+			min-width: 720px
 			overflow-x: hidden
 			overflow-y: auto
 			scrollbar-width: thin
 			scrollbar-color: #c1c1c1 transparent
+			+below('m')
+				min-width: 640px
 
-			// Vertical scrollbar only — no horizontal bar under the list
 			&::-webkit-scrollbar
 				width: 8px
-				height: 0
-			&::-webkit-scrollbar:horizontal
-				display: none
-				height: 0
 			&::-webkit-scrollbar-track
 				background: transparent
 			&::-webkit-scrollbar-thumb
@@ -458,7 +449,7 @@ export default {
 				width: 100%
 			.logentry.table-row
 				width: 100%
-				max-width: 100%
+				max-width: none
 				box-sizing: border-box
 				min-width: 0
 
@@ -479,10 +470,10 @@ export default {
 				user-select: none
 				display: flex
 				align-items: center
-				gap: 4px
+				gap: 6px
 				background: transparent
 				border: none
-				padding: 0 10px
+				padding: 0 12px
 				font-size: inherit
 				font-family: inherit
 				font-weight: inherit
@@ -499,21 +490,24 @@ export default {
 				.sort-indicator
 					font-size: 10px
 					opacity: 0.8
+					flex: none
 
 		.user
 			width: 170px
 			flex: 0 0 170px
 			display: flex
 			align-items: center
+			gap: 8px
 
 			.avatar
 				width: 22px
 				height: 22px
 				flex-shrink: 0
-				margin: 0 6px 0 0
+				margin: 0
 
 			.name
 				flex: auto
+				min-width: 0
 				ellipsis()
 
 				&.empty-user
@@ -529,7 +523,7 @@ export default {
 
 		.data
 			flex: 1 1 auto
-			min-width: 0
+			min-width: 160px
 			ellipsis()
 			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace
 			font-size: 12px
@@ -563,7 +557,8 @@ export default {
 		background-color: transparent
 		border-top: none
 		+below('m')
-			padding: 12px 15px 16px 15px
+			padding: 12px 16px 16px 16px
+
 
 		.pagination-container
 			display: flex

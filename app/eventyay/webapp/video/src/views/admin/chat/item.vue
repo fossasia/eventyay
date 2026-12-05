@@ -170,10 +170,13 @@ export default {
 					&.needs-space
 						margin-right: 8px
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			flex: none
+			+above('m')
+				display: flex
+				align-items: center
+				gap: 8px
+				flex: none
+			+below('m')
+				display: contents
 			.btn-edit-settings
 				display: flex
 				align-items: center
@@ -182,6 +185,7 @@ export default {
 				font-weight: 500
 				.mdi
 					font-size: 16px
+
 	.main-chat
 		flex: auto
 		display: flex
