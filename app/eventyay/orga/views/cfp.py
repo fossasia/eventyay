@@ -932,7 +932,11 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
     path_converter = 'str'
 
     def get_queryset(self):
-        return self.request.event.submitter_access_codes.all().order_by('valid_until')
+        return (
+            self.request.event.submitter_access_codes.all()
+            .prefetch_related('tracks', 'submission_types')
+            .order_by('valid_until')
+        )
 
     def get_generic_title(self, instance=None):
         if instance:
@@ -946,7 +950,7 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
         if track := self.request.GET.get('track'):
             if track := self.request.event.tracks.filter(pk=track).first():
                 kwargs['initial'] = kwargs.get('initial', {})
-                kwargs['initial']['track'] = track
+                kwargs['initial']['tracks'] = [track]
         return kwargs
 
     def delete_handler(self, request, *args, **kwargs):
