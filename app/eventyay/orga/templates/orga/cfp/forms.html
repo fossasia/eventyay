@@ -168,9 +168,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='title' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Title' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
 
@@ -208,9 +206,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='submission_type' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session type' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
 
@@ -255,9 +251,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='abstract' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Abstract' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -303,9 +297,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='description' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Description' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -345,9 +337,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='notes' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Notes' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -392,9 +382,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='track' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Track' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -439,9 +427,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='duration' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Duration' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -481,9 +467,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='slot_count' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Slot Count' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -546,9 +530,7 @@
                                 <button type="button" class="btn btn-sm btn-default content-locale-settings-btn {% if field.value == 'do_not_ask' %}hidden{% endif %}" title="{% translate 'Languages' %}" aria-label="{% translate 'Content Locale languages' %}">
                                     <i class="fa fa-globe"></i>
                                 </button>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endif %}
@@ -595,9 +577,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='image' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session image' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -643,9 +623,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='slides' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Slides' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -687,9 +665,7 @@
                             <td></td>
                             <td></td>
                             <td class="text-right">
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -729,9 +705,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='do_not_record' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Don’t record this session.' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -781,9 +755,7 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
+                                    {% include 'orga/includes/drag_handle.html' %}
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>
@@ -871,9 +843,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='fullname' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Full name' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -920,9 +890,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='biography' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Biography' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -968,9 +936,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='job_title' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Job title/role' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1016,9 +982,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='organization' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Organization' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1065,9 +1029,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1107,9 +1069,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_source' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo source' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1149,9 +1109,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_license' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo license' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1191,9 +1149,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='availabilities' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Availability' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1233,9 +1189,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='additional_speaker' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Additional speakers' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1281,9 +1235,7 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='social_links' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Social Media' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                                {% include 'orga/includes/drag_handle.html' %}
                             </td>
                         </tr>
                         {% endwith %}
@@ -1333,9 +1285,7 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
+                                    {% include 'orga/includes/drag_handle.html' %}
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>
@@ -1421,9 +1371,7 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
+                                    {% include 'orga/includes/drag_handle.html' %}
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>
