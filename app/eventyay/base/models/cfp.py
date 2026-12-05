@@ -33,7 +33,6 @@ def default_settings():
         'count_length_in': 'chars',
         'show_deadline': True,
         'hide_after_deadline': False,
-        'cfp_enable_gravatar': True,
         'max_proposals_per_speaker': None,
     }
 
@@ -296,11 +295,6 @@ class CfP(PretalxModel):
         return max(deadlines) if deadlines else None
 
     @property
-    def enable_gravatar(self) -> bool:
-        """Check if Gravatar is enabled for this event's CfP."""
-        return self.settings.get('cfp_enable_gravatar', True)
-
-    @property
     def max_proposals_per_speaker(self):
         """How many proposals one speaker may submit through the public CfP.
 
@@ -352,7 +346,6 @@ class CfP(PretalxModel):
         """
         if self.max_proposals_per_speaker and getattr(user, 'pk', None):
             get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first()
-
 
 @receiver(post_save, sender=CfP)
 def invalidate_schedule_cache_on_cfp_fields_change(sender, instance, **kwargs):

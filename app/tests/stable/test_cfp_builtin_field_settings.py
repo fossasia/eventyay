@@ -65,26 +65,20 @@ def test_builtin_field_settings_form_initial_defaults(event):
     assert form.initial['help_text'].data['en'] == default_en_help
 
 
-def test_builtin_field_settings_form_avatar_gravatar(event):
-    """Verify avatar field exposes enable_gravatar and saves it correctly."""
-    event.cfp.settings['cfp_enable_gravatar'] = False
-    event.cfp.save(update_fields=['settings'])
-
+def test_builtin_field_settings_form_avatar_has_only_photo_configuration(event):
     form = CfPBuiltinFieldSettingsForm(event=event, field_key='avatar')
-    assert 'enable_gravatar' in form.fields
-    assert form.initial['enable_gravatar'] is False
+    assert set(form.fields) == {'label', 'help_text'}
 
     post_data = {
         'label_0': 'Speaker Photo',
         'help_text_0': 'Please upload your photo.',
-        'enable_gravatar': True,
     }
     bound_form = CfPBuiltinFieldSettingsForm(event=event, field_key='avatar', data=post_data)
     assert bound_form.is_valid(), bound_form.errors
     bound_form.save()
 
     event.cfp.refresh_from_db()
-    assert event.cfp.enable_gravatar is True
+    assert event.cfp.settings.get('flow')
 
 
 def test_builtin_field_settings_form_save_and_editor_sync(event):
@@ -232,8 +226,8 @@ def test_forms_overview_renders_settings_links_and_custom_labels(organizer_clien
     assert 'Only organizers will see these notes.' in settings_response.content.decode()
 
 
-def test_cfp_settings_form_does_not_clear_gravatar_when_saved(event):
-    """Verify saving CfPSettingsForm without the removed popover does not clear cfp_enable_gravatar."""
+def test_cfp_settings_form_ignores_legacy_gravatar_setting(event):
+    """Saving unrelated CFP settings leaves legacy JSON untouched and inert."""
     event.cfp.settings['cfp_enable_gravatar'] = True
     event.cfp.save(update_fields=['settings'])
     init_form = CfPSettingsForm(read_only=False, locales=event.locales, obj=event, prefix='settings')
@@ -258,7 +252,7 @@ def test_cfp_settings_form_does_not_clear_gravatar_when_saved(event):
     assert sform.is_valid(), sform.errors
     sform.save()
     event.cfp.refresh_from_db()
-    assert event.cfp.enable_gravatar is True
+    assert event.cfp.settings['cfp_enable_gravatar'] is True
 
 
 def test_profile_step_social_links_context(event, rf):
@@ -467,15 +461,11 @@ def test_builtin_field_settings_identical_translations_preserved(event):
     assert track_field['help_text']['de'] == 'Choose your track'
 
 
-def test_builtin_field_settings_avatar_gravatar_atomic_save(event, monkeypatch):
-    """Verify avatar flow config and gravatar setting are committed atomically."""
-    event.cfp.settings['cfp_enable_gravatar'] = False
-    event.cfp.save(update_fields=['settings'])
-
+def test_builtin_field_settings_avatar_atomic_save(event, monkeypatch):
+    """Verify speaker photo field settings are committed atomically."""
     post_data = {
         'label_0': 'My Avatar',
         'help_text_0': 'Upload avatar',
-        'enable_gravatar': True,
     }
     form = CfPBuiltinFieldSettingsForm(event=event, field_key='avatar', data=post_data)
     assert form.is_valid()
@@ -488,7 +478,7 @@ def test_builtin_field_settings_avatar_gravatar_atomic_save(event, monkeypatch):
         form.save()
 
     event.cfp.refresh_from_db()
-    assert event.cfp.enable_gravatar is False
+    assert not event.cfp.settings.get('flow')
 
 
 def test_builtin_field_settings_reset_to_default_without_active_lang(organizer_client, event):
@@ -677,11 +667,10 @@ def test_builtin_field_settings_catalog_string_identical_translations_preserved(
     assert reopened_form.initial['label'].data['de'] == 'Notes'
 
 
-def test_builtin_field_settings_reset_avatar_restores_gravatar(organizer_client, event):
-    """Verify resetting avatar settings restores cfp_enable_gravatar to True."""
+def test_builtin_field_settings_reset_avatar_preserves_legacy_setting(organizer_client, event):
+    """Resetting the avatar field does not rewrite unrelated legacy JSON."""
     event.cfp.settings['cfp_enable_gravatar'] = False
     event.cfp.save(update_fields=['settings'])
-    assert event.cfp.enable_gravatar is False
 
     url = reverse(
         'orga:cfp.field.settings',
@@ -690,15 +679,13 @@ def test_builtin_field_settings_reset_avatar_restores_gravatar(organizer_client,
     # Save a custom label first
     organizer_client.post(url, {'label_0': 'Custom Photo', 'help_text_0': ''})
     event.cfp.refresh_from_db()
-    assert event.cfp.enable_gravatar is False
 
     # Now reset
     response = organizer_client.post(url, {'action': 'reset'})
     assert response.status_code == 302
 
     event.cfp.refresh_from_db()
-    assert event.cfp.enable_gravatar is True
-    assert event.cfp.settings.get('cfp_enable_gravatar') is True
+    assert event.cfp.settings.get('cfp_enable_gravatar') is False
 
 
 def test_builtin_field_settings_unrelated_steps_not_rewritten(event):
@@ -808,7 +795,6 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     # Modify original field configuration in event.cfp.fields
     event.cfp.fields['title']['visibility'] = 'optional'
     event.cfp.fields['avatar']['visibility'] = 'required'
-    event.cfp.settings['cfp_enable_gravatar'] = False
     # Set custom keys in flow
     event.cfp.settings['flow'] = {
         'steps': {
@@ -857,7 +843,6 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert 'help_text' not in avatar_field
     assert 'required' not in avatar_field
     assert 'request' not in avatar_field
-    assert event.cfp.enable_gravatar is True
     assert event.cfp.fields['avatar'] == default_fields()['avatar']
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
 

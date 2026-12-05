@@ -2,6 +2,7 @@ import random
 import pytest
 from io import BytesIO
 from PIL import Image
+from django.core.exceptions import FieldDoesNotExist
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils.datastructures import MultiValueDict
 from django_scopes import scope
@@ -86,7 +87,7 @@ def test_info_form_clean_image_without_new_upload(event):
         assert cleaned_image == submission.image
 
 @pytest.mark.django_db
-def test_speaker_profile_form_clean_avatar_with_new_upload(user, event, settings):
+def test_speaker_profile_form_saves_optimized_avatar_upload(user, event, settings):
     settings.IMAGE_DEFAULT_MAX_WIDTH = 1000
     settings.IMAGE_DEFAULT_MAX_HEIGHT = 1000
     
@@ -98,16 +99,28 @@ def test_speaker_profile_form_clean_avatar_with_new_upload(user, event, settings
             user=user,
             event=event,
             instance=profile,
-            data={'name': 'Test User', 'email': user.email},
+            data={
+                'fullname': user.fullname,
+                'email': user.email,
+                'biography': 'Test biography',
+            },
             files=MultiValueDict({'avatar': [upload]})
         )
         
-        form.is_valid()
+        assert form.is_valid(), form.errors
+        assert 'get_gravatar' not in form.fields
         
         cleaned_avatar = form.cleaned_data.get('avatar')
         assert cleaned_avatar is not None
         assert cleaned_avatar.name.endswith('.webp')
         assert cleaned_avatar.content_type == 'image/webp'
+
+        form.save()
+        user.refresh_from_db()
+
+        assert user.avatar
+        assert user.avatar.storage.exists(user.avatar.name)
+        assert user.avatar.name.endswith('.webp')
 
 
 @pytest.mark.django_db
@@ -145,6 +158,82 @@ def test_speaker_profile_form_clean_avatar_without_new_upload(user, event):
         cleaned_avatar = form.cleaned_data.get('avatar')
 
         assert cleaned_avatar == profile.avatar
+
+
+@pytest.mark.django_db
+def test_speaker_profile_form_save_preserves_existing_avatar(user, event):
+    with scope(event=event):
+        profile, _ = SpeakerProfile.objects.get_or_create(user=user, event=event)
+        user.avatar.save('existing-speaker-photo.png', _create_test_image(), save=True)
+        original_avatar_name = user.avatar.name
+        with user.avatar.storage.open(original_avatar_name, 'rb') as stored_avatar:
+            original_avatar_contents = stored_avatar.read()
+
+        form = SpeakerProfileForm(
+            user=user,
+            event=event,
+            instance=profile,
+            data={
+                'fullname': user.fullname,
+                'email': user.email,
+                'biography': 'Test biography',
+            },
+            files=MultiValueDict({}),
+        )
+
+        assert form.is_valid(), form.errors
+        form.save()
+        user.refresh_from_db()
+
+        assert user.avatar.name == original_avatar_name
+        assert user.avatar.storage.exists(user.avatar.name)
+        with user.avatar.storage.open(user.avatar.name, 'rb') as stored_avatar:
+            assert stored_avatar.read() == original_avatar_contents
+
+
+@pytest.mark.django_db
+def test_existing_local_speaker_avatar_is_preserved_by_unrelated_user_save(user):
+    user.avatar.save('previously-fetched.png', _create_test_image(), save=True)
+    user.profile_picture.save('account-photo.png', _create_test_image(color='blue'), save=True)
+    avatar_name = user.avatar.name
+    profile_picture_name = user.profile_picture.name
+    assert user.avatar.storage.exists(avatar_name)
+    assert user.profile_picture.storage.exists(profile_picture_name)
+    user.fullname = 'Updated Name'
+    user.save(update_fields=['fullname'])
+    user.refresh_from_db()
+
+    assert user.avatar.name == avatar_name
+    assert user.avatar.storage.exists(avatar_name)
+    assert user.profile_picture.name == profile_picture_name
+    assert user.profile_picture.storage.exists(profile_picture_name)
+
+
+@pytest.mark.django_db
+def test_user_image_fields_remain_and_gravatar_preference_field_is_removed():
+    assert User._meta.get_field('avatar').upload_to
+    assert User._meta.get_field('profile_picture').upload_to
+    with pytest.raises(FieldDoesNotExist):
+        User._meta.get_field('get_gravatar')
+
+
+@pytest.mark.django_db
+def test_required_speaker_photo_still_requires_direct_upload(user, event):
+    with scope(event=event):
+        profile, _ = SpeakerProfile.objects.get_or_create(user=user, event=event)
+        event.cfp.fields['avatar']['visibility'] = 'required'
+        event.cfp.save(update_fields=['fields'])
+
+        form = SpeakerProfileForm(
+            data={'fullname': user.fullname, 'email': user.email},
+            event=event,
+            user=user,
+            instance=profile,
+        )
+
+        assert not form.is_valid()
+        assert 'avatar' in form.errors
+        assert 'Please provide a speaker photo!' in str(form.errors['avatar'])
 
 
 def _create_truncated_jpeg():

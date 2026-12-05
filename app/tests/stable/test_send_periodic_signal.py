@@ -17,6 +17,7 @@ from eventyay.common.signals import periodic_task as common_periodic_task
 from eventyay.common.tasks import send_periodic_signal
 from eventyay.core.management.commands.runperiodic import Command as RunPeriodicCommand
 from eventyay.person import tasks as person_tasks  # noqa: F401
+from eventyay.celery_app import app as celery_app
 
 
 EXPECTED_CORE_RECEIVERS = frozenset({
@@ -40,7 +41,6 @@ EXPECTED_CORE_RECEIVERS = frozenset({
     'eventyay.common.signals.process_scheduled_emails',
     'eventyay.event.services.clean_cached_files',
     'eventyay.event.services.periodic_event_services',
-    'eventyay.person.tasks.refetch_gravatars',
     'eventyay.person.tasks.run_update_check',
 })
 
@@ -122,6 +122,11 @@ def test_core_receivers_are_registered_once_on_the_canonical_signal():
 
     for name in EXPECTED_CORE_RECEIVERS:
         assert names.count(name) == 1, f'{name} was registered {names.count(name)} times'
+
+
+def test_gravatar_retrieval_task_and_receiver_are_not_registered():
+    assert 'eventyay.person.gravatar_cache' not in celery_app.tasks
+    assert 'eventyay.person.tasks.refetch_gravatars' not in connected_receiver_names(base_periodic_task)
 
 
 def test_common_alias_exposes_the_same_receivers():

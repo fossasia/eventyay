@@ -236,7 +236,6 @@ Other Utilities
 ^^^^^^^^^^^^^^^
 
 - ``src/lib/emoji.js`` - Emoji utilities and rendering
-- ``src/lib/gravatar.js`` - Gravatar image URLs
 - ``src/lib/identicon.js`` - Generated identicon images
 - ``src/lib/validators.js`` - Form validation
 - ``src/lib/profile.js`` - User profile helpers

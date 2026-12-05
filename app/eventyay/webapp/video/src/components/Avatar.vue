@@ -5,7 +5,7 @@
 </template>
 <script>
 import Identicon from 'components/Identicon'
-import { getAvatarUrl } from 'lib/gravatar'
+import { getUploadedAvatarUrl } from 'lib/avatar'
 
 export default {
 	components: { Identicon },
@@ -14,12 +14,8 @@ export default {
 		size: Number
 	},
 	computed: {
-		gravatarAvatarUrl() {
-			if (!this.user.profile?.gravatar_hash) return
-			return getAvatarUrl(this.user.profile.gravatar_hash, this.size)
-		},
 		imageUrl() {
-			return this.user.profile?.avatar?.url ?? this.gravatarAvatarUrl
+			return getUploadedAvatarUrl(this.user.profile)
 		}
 	}
 }
