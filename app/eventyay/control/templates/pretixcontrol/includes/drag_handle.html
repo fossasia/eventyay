@@ -1,7 +1,9 @@
 {% load i18n %}
 {% comment %}
   Drag handle for rows in a [data-dnd-url] list (see pretixcontrol/js/ui/dragndroplist.js),
-  styled like the Video -> Rooms & Stages handle (mdi-drag-vertical). Hidden from assistive
-  technology so it does not end up in the accessible name of controls labelled by the row header.
+  matching the Video -> Rooms & Stages handle. The path is the Material Design Icons
+  "drag-vertical" glyph (mdi-drag-vertical, U+F01DD in @mdi/font), inlined because the control
+  pages do not load the MDI font. Hidden from assistive technology so it does not end up in the
+  accessible name of controls labelled by the row header.
 {% endcomment %}
-<span class="dnd-sort-handle" title="{% translate 'Drag to reorder' %}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M9 3h2v2H9zm4 0h2v2h-2zM9 7h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2zm-4 4h2v2H9zm4 0h2v2h-2z"/></svg></span>
+<span class="dnd-sort-handle" title="{% translate 'Drag to reorder' %}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15M9,19H11V21H9V19M13,19H15V21H13V19Z"/></svg></span>
