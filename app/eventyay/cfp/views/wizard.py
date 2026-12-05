@@ -11,6 +11,7 @@ from django.utils.translation import ngettext
 from django.views import View
 from django_scopes import scope
 
+from eventyay.base.models import SubmissionStates
 from eventyay.cfp.views.event import EventPageMixin
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.text.phrases import phrases
@@ -20,23 +21,36 @@ logger = logging.getLogger(__name__)
 
 def proposal_limit_message(cfp, user):
     limit = cfp.max_proposals_per_speaker
-    count = cfp.count_own_proposals(user)
+    states = cfp.own_proposal_states(user)
+    count = len(states)
+    withdrawable = sum(
+        SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(state, ()) for state in states
+    )
     if count > limit:
         # The organizer lowered the limit after the speaker had submitted more.
-        return ngettext(
-            'You have already submitted {count} proposal. The maximum for this event is {limit}. '
-            'To submit a new one, withdraw proposals until you have fewer than {limit}.',
-            'You have already submitted {count} proposals. The maximum for this event is {limit}. '
-            'To submit a new one, withdraw proposals until you have fewer than {limit}.',
+        status = ngettext(
+            'You have already submitted {count} proposal. The maximum for this event is {limit}.',
+            'You have already submitted {count} proposals. The maximum for this event is {limit}.',
             count,
         ).format(count=count, limit=limit)
-    return ngettext(
-        'You have already submitted {count} proposal, the maximum for this event. '
-        'To submit a new one, withdraw your existing proposal first.',
-        'You have already submitted {count} proposals, the maximum for this event. '
-        'To submit a new one, withdraw one of your existing proposals first.',
-        limit,
-    ).format(count=limit)
+    else:
+        status = ngettext(
+            'You have already submitted {count} proposal, the maximum for this event.',
+            'You have already submitted {count} proposals, the maximum for this event.',
+            count,
+        ).format(count=count)
+    if withdrawable < count - limit + 1:
+        # Rejected, confirmed and canceled proposals cannot be withdrawn by the speaker.
+        advice = _('To submit a new one, please contact the organizers.')
+    elif count > limit:
+        advice = _('To submit a new one, withdraw proposals until you have fewer than {limit}.').format(limit=limit)
+    else:
+        advice = ngettext(
+            'To submit a new one, withdraw your existing proposal first.',
+            'To submit a new one, withdraw one of your existing proposals first.',
+            count,
+        )
+    return f'{status} {advice}'
 
 
 class SubmitStartView(EventPageMixin, View):

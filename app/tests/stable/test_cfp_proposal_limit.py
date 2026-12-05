@@ -151,6 +151,38 @@ def test_message_when_limit_is_lowered_below_existing_proposals(client, event, s
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('state', [SubmissionStates.REJECTED, SubmissionStates.CONFIRMED, SubmissionStates.CANCELED])
+def test_message_when_proposals_cannot_be_withdrawn(client, event, speaker, state):
+    set_limit(event, 1)
+    create_proposal(event, speaker, state=state)
+
+    client.force_login(speaker)
+    content = start_wizard(client, event).content.decode()
+
+    assert (
+        'You have already submitted 1 proposal, the maximum for this event. '
+        'To submit a new one, please contact the organizers.'
+    ) in content
+    assert 'withdraw' not in content.lower()
+
+
+@pytest.mark.django_db
+def test_message_when_too_few_proposals_can_be_withdrawn(client, event, speaker):
+    create_proposal(event, speaker, title='Talk 1')
+    create_proposal(event, speaker, state=SubmissionStates.REJECTED, title='Talk 2')
+    create_proposal(event, speaker, state=SubmissionStates.REJECTED, title='Talk 3')
+    set_limit(event, 2)
+
+    client.force_login(speaker)
+    content = start_wizard(client, event).content.decode()
+
+    assert (
+        'You have already submitted 3 proposals. The maximum for this event is 2. '
+        'To submit a new one, please contact the organizers.'
+    ) in content
+
+
+@pytest.mark.django_db
 def test_limit_checked_again_at_final_submit(client, event, speaker):
     set_limit(event, 1)
     client.force_login(speaker)

@@ -308,11 +308,11 @@ class CfP(PretalxModel):
         """
         return self.settings.get('max_proposals_per_speaker') or None
 
-    def count_own_proposals(self, user) -> int:
-        """Count the proposals in this event that ``user`` submitted themselves.
+    def own_proposal_states(self, user) -> list[str]:
+        """Return the states of the proposals in this event that ``user`` submitted themselves.
 
-        Drafts, withdrawn and deleted proposals are not counted, and neither
-        are proposals the user only joined as co-speaker or that an organizer
+        Drafts, withdrawn and deleted proposals are left out, and so are
+        proposals the user only joined as co-speaker or that an organizer
         created for them: only proposals the user created through the CfP have
         a non-organizer ``create`` log entry by them.
         """
@@ -320,7 +320,7 @@ class CfP(PretalxModel):
         from .submission import Submission, SubmissionStates
 
         if not getattr(user, 'is_authenticated', False):
-            return 0
+            return []
         created_ids = LogEntry.objects.filter(
             event=self.event,
             content_type=ContentType.objects.get_for_model(Submission),
@@ -329,11 +329,14 @@ class CfP(PretalxModel):
             is_orga_action=False,
         ).values_list('object_id', flat=True)
         with scope(event=self.event):
-            return (
+            return list(
                 Submission.objects.filter(event=self.event, speakers=user, pk__in=list(created_ids))
                 .exclude(state=SubmissionStates.WITHDRAWN)
-                .count()
+                .values_list('state', flat=True)
             )
+
+    def count_own_proposals(self, user) -> int:
+        return len(self.own_proposal_states(user))
 
     def proposal_limit_reached(self, user) -> bool:
         limit = self.max_proposals_per_speaker
