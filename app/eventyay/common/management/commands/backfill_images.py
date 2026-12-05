@@ -37,7 +37,12 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.signals import register_image_backfill_targets
-from eventyay.common.image import invalidate_speaker_avatar_caches, is_svg_filename, process_image
+from eventyay.common.image import (
+    get_thumbnail_field_names,
+    invalidate_speaker_avatar_caches,
+    is_svg_filename,
+    process_image,
+)
 from eventyay.helpers.image_optimize import QUESTION_IMAGE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
@@ -74,6 +79,10 @@ def get_image_targets():
             )
             continue
         for name, target in response.items():
+            if not isinstance(name, str):
+                # argparse hands --model values over as strings, so such a target could never be selected.
+                logger.warning('Ignoring image backfill target %r from %r: the name is not a string', name, receiver)
+                continue
             if name in targets or name == 'settings':
                 logger.warning('Ignoring image backfill target %r from %r: the name is already taken', name, receiver)
                 continue
@@ -112,7 +121,8 @@ def _parent_link_path(model, ancestor):
     parents has to be walked. Returns None when ``ancestor`` isn't above ``model``.
     """
     parts = []
-    current = model
+    # A proxy has no parent links of its own; the concrete model it stands for does.
+    current = model._meta.concrete_model
     # Every hop moves one level up a finite inheritance chain, so the walk terminates.
     while current is not ancestor:
         link = current._meta.get_ancestor_link(ancestor)
@@ -140,6 +150,15 @@ def _plugin_target_problem(target):
         return f'{model.__name__} has no field {field_name!r}'
     if not isinstance(field, FileField):
         return f'{model.__name__}.{field_name} is not a file field'
+    if target[2]:
+        # Thumbnails are written to companion fields named after the image field.
+        for name in get_thumbnail_field_names(field_name):
+            try:
+                thumbnail_field = model._meta.get_field(name)
+            except FieldDoesNotExist:
+                return f'{model.__name__} has no {name!r} field to store thumbnails in'
+            if not isinstance(thumbnail_field, FileField):
+                return f'{model.__name__}.{name} is not a file field'
     return None
 
 
@@ -271,19 +290,22 @@ class Command(BaseCommand):
                                 pk,
                             )
                         else:
-                            parent_pk = model._default_manager.filter(pk=pk).values_list(link_path, flat=True).first()
-                            if parent_pk is None:
-                                # The child row is gone, so there is nothing left to compress.
-                                stats['skipped'] += 1
-                                return
-                            list(
-                                declaring_model._default_manager.select_for_update(of=('self',))
+                            parent_pk = model._base_manager.filter(pk=pk).values_list(link_path, flat=True).first()
+                            # exists() would drop the FOR UPDATE clause, so the row itself is fetched.
+                            parent_locked = parent_pk is not None and list(
+                                declaring_model._base_manager.select_for_update(of=('self',))
                                 .filter(pk=parent_pk)
                                 .values_list('pk', flat=True)
                             )
+                            if not parent_locked:
+                                # The row holding the file is gone, so there is nothing left to compress.
+                                stats['skipped'] += 1
+                                return
                     # Lock only this row: a model's default ordering can join nullable relations
                     # (Product orders by category__position), which FOR UPDATE can't lock.
-                    instance = model._default_manager.select_for_update(of=('self',)).filter(pk=pk).first()
+                    # The base manager is used here and in the scan below because a plugin's default
+                    # manager may hide rows whose files still need compressing.
+                    instance = model._base_manager.select_for_update(of=('self',)).filter(pk=pk).first()
                     if not instance:
                         stats['skipped'] += 1
                         return
@@ -356,7 +378,7 @@ class Command(BaseCommand):
                     continue
                 model, field_name, generate_thumbnail, *target_options = target
                 raster_only = bool(target_options and target_options[0])
-                queryset = model._default_manager.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
+                queryset = model._base_manager.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
                 for instance in queryset.iterator(chunk_size=200):
                     image = getattr(instance, field_name)
                     success = process_image_field(

@@ -2,8 +2,9 @@ from io import BytesIO, StringIO
 
 import pytest
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.management import call_command
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.test.utils import CaptureQueriesContext, isolate_apps
 from django.utils.timezone import now
 from django_scopes import scope
@@ -11,6 +12,7 @@ from PIL import Image
 
 from eventyay.base.models import Event, Organizer, Product, Room
 from eventyay.base.signals import register_image_backfill_targets
+from eventyay.common.image import create_thumbnail, process_image
 from eventyay.common.management.commands.backfill_images import IMAGE_TARGETS, Command, get_image_targets
 
 
@@ -312,3 +314,224 @@ def test_an_inherited_field_locks_the_parent_row_when_the_keys_differ(
     assert parent_locks, 'the parent row holding the picture was never locked'
     # The parent is reached through the inheritance link, so the lock names Room's own key.
     assert any(str(room_with_picture.pk) in sql for sql in parent_locks)
+
+
+class VisibleUploadManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(hidden=False)
+
+
+def create_tables(*model_classes):
+    with connection.schema_editor() as editor:
+        for model_class in model_classes:
+            editor.create_model(model_class)
+
+
+def test_a_target_with_a_non_string_name_is_ignored(plugin_targets, extra_receiver):
+    def numbered_receiver(sender, **kwargs):
+        return {1: (Room, 'picture', False)}
+
+    extra_receiver(numbered_receiver)
+    targets = get_image_targets()
+
+    assert 1 not in targets
+    assert 'plugin_room_picture' in targets
+
+
+@isolate_apps('eventyay.base')
+def test_a_thumbnail_target_needs_thumbnail_fields(plugin_targets, extra_receiver):
+    class ThumbnailedUpload(models.Model):
+        picture = models.FileField()
+        picture_thumbnail = models.FileField(null=True)
+        picture_thumbnail_tiny = models.FileField(null=True)
+
+        class Meta:
+            app_label = 'base'
+
+    def thumbnail_receiver(sender, **kwargs):
+        return {
+            # Room has no picture_thumbnail fields, so thumbnail generation would crash the run.
+            'plugin_room_thumbnails': (Room, 'name', True),
+            'plugin_room_picture_thumbnails': (Room, 'picture', True),
+            'plugin_thumbnailed_upload': (ThumbnailedUpload, 'picture', True),
+        }
+
+    extra_receiver(thumbnail_receiver)
+    targets = get_image_targets()
+
+    assert 'plugin_room_picture_thumbnails' not in targets
+    assert 'plugin_room_thumbnails' not in targets
+    assert targets['plugin_thumbnailed_upload'] == (ThumbnailedUpload, 'picture', True)
+
+
+@isolate_apps('eventyay.base')
+def test_rows_hidden_by_the_default_manager_are_processed(db, extra_receiver):
+    class HiddenUpload(models.Model):
+        picture = models.FileField()
+        hidden = models.BooleanField(default=False)
+
+        objects = VisibleUploadManager()
+
+        class Meta:
+            app_label = 'base'
+
+    create_tables(HiddenUpload)
+    upload = HiddenUpload(hidden=True)
+    upload.picture.save('hidden.png', png_file('red'), save=True)
+
+    def hidden_receiver(sender, **kwargs):
+        return {'plugin_hidden_upload': (HiddenUpload, 'picture', False)}
+
+    extra_receiver(hidden_receiver)
+    output = dry_run('--model', 'plugin_hidden_upload')
+
+    assert f'WOULD compress HiddenUpload pk={upload.pk}' in output
+
+
+@isolate_apps('eventyay.base')
+def test_a_parent_row_hidden_by_its_default_manager_is_still_locked(db, extra_receiver):
+    class HiddenParent(models.Model):
+        picture = models.FileField()
+        hidden = models.BooleanField(default=False)
+
+        objects = VisibleUploadManager()
+
+        class Meta:
+            app_label = 'base'
+
+    class VisibleChild(HiddenParent):
+        objects = models.Manager()
+
+        class Meta:
+            app_label = 'base'
+
+    create_tables(HiddenParent, VisibleChild)
+    child = VisibleChild(hidden=True)
+    child.picture.save('child.png', png_file('red'), save=True)
+
+    def child_receiver(sender, **kwargs):
+        return {'plugin_visible_child': (VisibleChild, 'picture', False)}
+
+    extra_receiver(child_receiver)
+    with CaptureQueriesContext(connection) as queries:
+        output = dry_run('--model', 'plugin_visible_child')
+
+    assert f'WOULD compress VisibleChild pk={child.pk}' in output
+    parent_table = connection.ops.quote_name(HiddenParent._meta.db_table)
+    assert any(f'FOR UPDATE OF {parent_table}' in q['sql'] for q in queries.captured_queries)
+
+
+@isolate_apps('eventyay.base')
+def test_a_field_inherited_through_two_levels_locks_the_row_that_stores_it(
+    without_core_room_target, extra_receiver, room_with_picture
+):
+    class StageRoom(Room):
+        class Meta:
+            app_label = 'base'
+
+    class MainStageRoom(StageRoom):
+        class Meta:
+            app_label = 'base'
+
+    create_tables(StageRoom, MainStageRoom)
+    stage = StageRoom(room_ptr=room_with_picture)
+    stage.save_base(raw=True)
+    main_stage = MainStageRoom(stageroom_ptr=stage)
+    main_stage.save_base(raw=True)
+
+    def child_receiver(sender, **kwargs):
+        return {'plugin_main_stage_picture': (MainStageRoom, 'picture', False)}
+
+    extra_receiver(child_receiver)
+    with CaptureQueriesContext(connection) as queries:
+        output = dry_run('--model', 'plugin_main_stage_picture')
+
+    assert f'WOULD compress MainStageRoom pk={room_with_picture.pk}' in output
+    room_table = connection.ops.quote_name(Room._meta.db_table)
+    assert any(f'FOR UPDATE OF {room_table}' in q['sql'] for q in queries.captured_queries)
+
+
+@isolate_apps('eventyay.base')
+def test_a_proxy_of_a_child_model_locks_the_row_that_stores_the_field(
+    without_core_room_target, extra_receiver, room_with_picture
+):
+    class StageRoom(Room):
+        class Meta:
+            app_label = 'base'
+
+    class StageRoomProxy(StageRoom):
+        class Meta:
+            app_label = 'base'
+            proxy = True
+
+    create_tables(StageRoom)
+    stage = StageRoom(room_ptr=room_with_picture)
+    stage.save_base(raw=True)
+
+    def proxy_receiver(sender, **kwargs):
+        return {'plugin_stage_proxy_picture': (StageRoomProxy, 'picture', False)}
+
+    extra_receiver(proxy_receiver)
+    with CaptureQueriesContext(connection) as queries:
+        output = dry_run('--model', 'plugin_stage_proxy_picture')
+
+    assert f'WOULD compress StageRoomProxy pk={room_with_picture.pk}' in output
+    room_table = connection.ops.quote_name(Room._meta.db_table)
+    assert any(f'FOR UPDATE OF {room_table}' in q['sql'] for q in queries.captured_queries)
+
+
+def test_a_converted_original_is_kept_until_the_new_name_is_committed(
+    room_with_picture, django_capture_on_commit_callbacks
+):
+    original_name = room_with_picture.picture.name
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        assert process_image(image=room_with_picture.picture)
+
+    assert room_with_picture.picture.name != original_name
+    # Until the transaction commits, the original is still on disk.
+    assert default_storage.exists(original_name)
+    # Saving a Room also queues an unrelated cache callback that needs Redis, so run only the delete.
+    deletes = [callback for callback in callbacks if callback.__qualname__.startswith('_delete_after_commit')]
+    assert len(deletes) == 1
+    deletes[0]()
+    assert not default_storage.exists(original_name)
+    assert default_storage.exists(room_with_picture.picture.name)
+
+
+def test_a_rolled_back_conversion_keeps_the_original(room_with_picture, django_capture_on_commit_callbacks):
+    original_name = room_with_picture.picture.name
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with pytest.raises(RuntimeError), transaction.atomic():
+            assert process_image(image=room_with_picture.picture)
+            raise RuntimeError('commit failed')
+
+    assert callbacks == []
+    room_with_picture.refresh_from_db()
+    assert room_with_picture.picture.name == original_name
+    assert default_storage.exists(original_name)
+
+
+@isolate_apps('eventyay.base')
+def test_regenerating_a_thumbnail_removes_the_previous_file(db, django_capture_on_commit_callbacks):
+    class ThumbnailedUpload(models.Model):
+        picture = models.FileField()
+        picture_thumbnail = models.FileField(null=True)
+        picture_thumbnail_tiny = models.FileField(null=True)
+
+        class Meta:
+            app_label = 'base'
+
+    create_tables(ThumbnailedUpload)
+    upload = ThumbnailedUpload()
+    upload.picture.save('poster.png', png_file('blue'), save=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        first = create_thumbnail(upload.picture, 'tiny').name
+    with django_capture_on_commit_callbacks(execute=True):
+        second = create_thumbnail(upload.picture, 'tiny').name
+
+    assert first != second
+    assert not default_storage.exists(first)
+    assert default_storage.exists(second)
