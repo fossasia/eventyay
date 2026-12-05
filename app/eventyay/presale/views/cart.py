@@ -31,6 +31,7 @@ from eventyay.base.models import (
     SubEvent,
     Voucher,
 )
+from eventyay.base.models.product import LIMIT_ONE_PER_USER_ENABLED_VALUES
 from eventyay.base.services.cart import (
     CartError,
     add_products_to_cart,
@@ -547,23 +548,17 @@ class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
                 if product_ids:
                     exists = OrderPosition.objects.filter(
                         order__event=self.request.event,
-                        order__email=email,
+                        order__email__iexact=email,
                         order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID],
                         product_id__in=product_ids,
+                        product__meta_values__property__name='limit_one_per_user',
+                        product__meta_values__value__in=LIMIT_ONE_PER_USER_ENABLED_VALUES,
                     ).exists()
                     if exists:
-                        if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
-                            return JsonResponse(
-                                {
-                                    'redirect': self.get_error_url(),
-                                    'success': False,
-                                    'message': _('Only one ticket per user is allowed for this product. You already have a ticket.'),
-                                }
-                            )
-                        else:
-                            messages.error(self.request, _('Only one ticket per user is allowed for this product. You already have a ticket.'))
-                            return redirect(self.get_error_url())
-            
+                        return self.error(CartError(
+                            _('Only one ticket per user is allowed for this product. You already have a ticket.')
+                        ))
+
             return self.do(
                 self.request.event.id,
                 products,

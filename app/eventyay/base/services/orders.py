@@ -65,7 +65,7 @@ from eventyay.base.models.orders import (
     generate_secret,
 )
 from eventyay.base.models.organizer import TeamAPIToken
-from eventyay.base.models.product import ProductBundle, ProductMetaValue
+from eventyay.base.models.product import LIMIT_ONE_PER_USER_ENABLED_VALUES, ProductBundle, ProductMetaValue
 from eventyay.base.models.tax import TaxRule
 from eventyay.base.payment import BasePaymentProvider, PaymentException
 from eventyay.base.reldate import RelativeDateWrapper
@@ -1207,6 +1207,7 @@ def _perform_order(
                 ProductMetaValue.objects.filter(
                     product_id__in=product_ids,
                     property__name='limit_one_per_user',
+                    value__in=LIMIT_ONE_PER_USER_ENABLED_VALUES,
                 ).values_list('product_id', flat=True)
             )
 

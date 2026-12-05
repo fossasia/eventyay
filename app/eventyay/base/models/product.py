@@ -31,6 +31,9 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from .event import Event, SubEvent
 
 
+LIMIT_ONE_PER_USER_ENABLED_VALUES = ('1', 'True', 'true')
+
+
 class ProductCategory(LoggedModel):
     """
     Products can be sorted into these categories.

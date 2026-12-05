@@ -32,7 +32,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.event import SubEvent
 from eventyay.base.models.orders import OrderFee, OrderPosition
-from eventyay.base.models.product import ProductMetaValue
+from eventyay.base.models.product import LIMIT_ONE_PER_USER_ENABLED_VALUES, ProductMetaValue
 from eventyay.base.models.tax import TAXED_ZERO, TaxedPrice, TaxRule
 from eventyay.base.reldate import RelativeDateWrapper
 from eventyay.base.services.checkin import _save_answers
@@ -1233,6 +1233,7 @@ class CartManager:
             ProductMetaValue.objects.filter(
                 product_id__in=affected_product_ids,
                 property__name='limit_one_per_user',
+                value__in=LIMIT_ONE_PER_USER_ENABLED_VALUES,
             ).values_list('product_id', flat=True)
         )
 
