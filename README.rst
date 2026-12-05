@@ -113,6 +113,12 @@ Steps:
 
    docker compose up -d --build
 
+Wait for ``eventyay-next-web`` to finish initializing PostgreSQL and running startup migrations (check ``docker compose logs -f web`` until the server is listening). If you need to run migrations manually later (for example, after pulling new changes):
+
+.. code-block:: bash
+
+   docker exec -ti eventyay-next-web python manage.py migrate
+
 Create an admin user:
 
 .. code-block:: bash
@@ -472,8 +478,6 @@ Available plugin extensions include:
 
 Available payment plugins are:
 
-- `eventyay-bitpay <https://github.com/fossasia/eventyay-bitpay>`_: BitPay crypto payment integration
-- `eventyay-paypal <https://github.com/fossasia/eventyay-paypal>`_: PayPal payment integration
 - `eventyay-stripe <https://github.com/fossasia/eventyay-stripe>`_: Stripe payment integration
 
 To create a new Eventyay plugin, use the `eventyay plugin cookiecutter template <https://github.com/fossasia/eventyay-plugin-cookiecutter>`_.
