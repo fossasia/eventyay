@@ -449,8 +449,11 @@ class QueuedMail(PretalxModel):
     @property
     def body_source(self) -> str:
         # Older versions and integrations can still edit text directly.
-        if self.outbox_body and self.outbox_body['text'] == self.text:
-            return self.outbox_body['source']
+        if isinstance(self.outbox_body, dict):
+            text = self.outbox_body.get('text')
+            source = self.outbox_body.get('source')
+            if isinstance(text, str) and isinstance(source, str) and text == self.text:
+                return source
         return self.text
 
     def make_html(self):
