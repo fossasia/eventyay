@@ -1,8 +1,6 @@
-/* global Sortable */
+/* global Sortable, gettext */
 
-function gettextSafe(msgid) {
-    return typeof gettext === 'function' ? gettext(msgid) : msgid
-}
+const SAVE_TIMEOUT_MS = 30000
 
 function getCsrfToken() {
     return document.querySelector('input[name=csrfmiddlewaretoken]')?.value ?? ''
@@ -21,6 +19,7 @@ async function postOrder(url, ids) {
                 'X-CSRFToken': getCsrfToken(),
             },
             body: JSON.stringify({ ids }),
+            signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
         })
         if (!response.ok) {
             console.error(`Saving the new order to ${url} failed with HTTP ${response.status}`)
@@ -33,32 +32,37 @@ async function postOrder(url, ids) {
 }
 
 /**
- * Saves one request at a time, always sending the list's current order, so an older request
- * can never overwrite a newer one. If a save fails, the rows go back to the last saved order.
+ * Saves one request at a time, sending the order captured at the latest drop, so an older
+ * request can never overwrite a newer one. If a save fails, the rows go back to the last
+ * saved order.
  */
 function createOrderSaver(url, sortable) {
     let savedOrder = sortable.toArray()
+    let pendingOrder = null
     let saving = false
-    let dirty = false
 
     return async function save() {
-        dirty = true
+        // Snapshot now: the DOM read after an await may include a drag that is still in progress.
+        pendingOrder = sortable.toArray()
         if (saving) {
             return
         }
         saving = true
-        while (dirty) {
-            dirty = false
-            const order = sortable.toArray()
-            if (await postOrder(url, order)) {
-                savedOrder = order
-            } else {
-                dirty = false
-                sortable.sort(savedOrder)
-                alert(gettextSafe('The new order could not be saved. Please try again.'))
+        try {
+            while (pendingOrder) {
+                const order = pendingOrder
+                pendingOrder = null
+                if (await postOrder(url, order)) {
+                    savedOrder = order
+                } else {
+                    pendingOrder = null
+                    sortable.sort(savedOrder)
+                    alert(gettext('The new order could not be saved. Please try again.'))
+                }
             }
+        } finally {
+            saving = false
         }
-        saving = false
     }
 }
 
@@ -79,3 +83,5 @@ if (document.readyState === 'loading') {
 } else {
     initDragAndDropLists()
 }
+
+export { createOrderSaver }
