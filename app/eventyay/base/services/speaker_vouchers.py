@@ -136,7 +136,8 @@ def batch_template_voucher(event: Event, voucher_tag: str) -> Voucher | None:
     """
     if not voucher_tag:
         return None
-    with scope(event=event):
+    # Voucher is organizer-scoped (event__organizer), not event-scoped.
+    with scope(organizer=event.organizer, event=event):
         qs = Voucher.objects.filter(event=event, tag=voucher_tag).order_by('pk')
         live_single = (
             qs.filter(max_usages=1)
@@ -158,7 +159,7 @@ def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
     """
     if not voucher_tag:
         return None
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         codes = list(Voucher.objects.filter(event=event, tag=voucher_tag).values_list('code', flat=True))
     if not codes:
         return None
@@ -183,7 +184,7 @@ def validate_batch_voucher_creation(event: Event, template: Voucher, count: int)
     """Raise ``ValidationError`` when ``count`` new codes cannot be created."""
     if count <= 0:
         return
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         limit_products = list(template.limit_products.all())
         limit_variations = list(template.limit_variations.all())
     prefix = batch_code_prefix(event, template.tag)
@@ -235,7 +236,7 @@ def create_batch_vouchers_from_template(
     if count <= 0:
         return []
 
-    with scope(event=event):
+    with scope(organizer=event.organizer, event=event):
         limit_products = list(template.limit_products.all())
         limit_variations = list(template.limit_variations.all())
 
@@ -256,7 +257,7 @@ def create_batch_vouchers_from_template(
         # Seats are unique; never attach the template seat to a new code.
         voucher.seat = None
         voucher.event = event
-        with scope(event=event):
+        with scope(organizer=event.organizer, event=event):
             voucher.save()
             if limit_products:
                 voucher.limit_products.set(limit_products)
