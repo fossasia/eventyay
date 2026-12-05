@@ -83,7 +83,16 @@
                         {{ sent }} sent · {{ claimed }} claimed · {{ pending }} eligible speakers not sent yet
                       {% endblocktranslate %}
                     </p>
-                    {% if summary.total %}
+                    {% if vouchers_to_create %}
+                      <p class="speaker-voucher-help mb-0">
+                        <strong>{{ vouchers_to_create }}</strong>
+                        {% blocktranslate trimmed count count=vouchers_to_create %}
+                          new code will be created when you send
+                        {% plural %}
+                          new codes will be created when you send
+                        {% endblocktranslate %}
+                      </p>
+                    {% elif summary.total %}
                       <p class="text-muted speaker-voucher-help mb-0">
                         {% translate "Missing codes are created automatically with the same settings as this batch." %}
                       </p>
@@ -218,11 +227,14 @@
       {% if vouchers_to_create %}
         <dt>{% translate "New codes to create" %}</dt>
         <dd>
-          {% blocktranslate trimmed count count=vouchers_to_create %}
-            {{ count }} new code will be created
-          {% plural %}
-            {{ count }} new codes will be created
-          {% endblocktranslate %}
+          <strong>{{ vouchers_to_create }}</strong>
+          <span class="text-muted">
+            {% blocktranslate trimmed count count=vouchers_to_create %}
+              — new code will be created in Tickets → Vouchers
+            {% plural %}
+              — new codes will be created in Tickets → Vouchers
+            {% endblocktranslate %}
+          </span>
         </dd>
       {% endif %}
       <dt>{% translate "Vouchers remaining after send" %}</dt>

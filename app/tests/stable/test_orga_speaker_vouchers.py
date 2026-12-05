@@ -560,7 +560,9 @@ def test_speaker_vouchers_page_shows_create_count_when_short(
     response = orga_client.get(event.orga_urls.speaker_vouchers, follow=True)
     assert response.status_code == 200
     assert 'New codes to create' in response.text
-    assert '2 new codes will be created' in response.text
+    assert '2' in response.text
+    assert 'new codes will be created when you send' in response.text
+    assert 'new codes will be created in Tickets → Vouchers' in response.text
 
 
 @pytest.mark.django_db
