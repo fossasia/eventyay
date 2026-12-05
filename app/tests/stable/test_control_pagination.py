@@ -1,11 +1,14 @@
 from html import unescape
 from re import findall
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.core.paginator import Paginator
 from django.template.loader import render_to_string
 from django.test import RequestFactory
+
+from eventyay.common.views.mixins import PaginationMixin
 
 
 @pytest.mark.parametrize(
@@ -39,4 +42,45 @@ def test_pagination_navigation_preserves_page_size(
         query = parse_qs(url.query)
         assert url.fragment == 'orders'
         assert query.pop('page_size', None) == expected_page_size
+        assert query.pop('page_size_source', None) == (['navigation'] if effective_page_size else None)
         assert query == {'page': [page], 'status': ['paid', 'pending'], 'search': ['a&b']}
+
+
+def test_older_navigation_link_does_not_change_saved_page_size() -> None:
+    factory = RequestFactory()
+    session_key = 'stored_page_size_orders'
+    session = {session_key: 20}
+    mixin = PaginationMixin()
+
+    def request_size(path: str) -> int:
+        mixin.request = factory.get(path)
+        mixin.request.session = session
+        mixin.request.resolver_match = SimpleNamespace(url_name='orders')
+        return mixin.get_paginate_by()
+
+    def render(size: int) -> list[str]:
+        return [
+            unescape(link)
+            for link in findall(
+                'href="([^"]+)"',
+                render_to_string(
+                    'pretixcontrol/pagination.html',
+                    {
+                        'request': mixin.request,
+                        'page_obj': Paginator(range(80), size).page(int(mixin.request.GET.get('page', 1))),
+                        'is_paginated': True,
+                        'page_size': size,
+                    },
+                ),
+            )
+        ]
+
+    old_next = render(request_size('/orders/?page=2'))[1]
+    assert request_size('/orders/?page_size=100&page=1') == 100
+    assert request_size(f'/orders/{old_next}') == 20
+    assert session[session_key] == 100
+
+    size_links = render(20)[2:]
+    assert all('page_size_source' not in parse_qs(urlsplit(link).query) for link in size_links)
+    assert request_size(f'/orders/{size_links[1]}') == 50
+    assert session[session_key] == 50
