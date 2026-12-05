@@ -10,7 +10,7 @@
 				:title="$t('Interpretation channels')"
 				:entries="pluginLanguageStreamEntries"
 				:roomId="roomId"
-				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 				:fallbackEntries="pluginLanguageStreamEntries"
 				:interpreter="currentInterpreter"
 				:autoPopulateWhep="currentInterpreter === 'voxbento'"
@@ -62,7 +62,7 @@
 					.form-error(v-if="saveError")
 						| {{ saveError }}
 					.form-actions
-						bunt-button.btn-save(type="submit", :loading="saving") {{ editingSchedule ? $t('Save') : $t('Create') }}
+						bunt-button.btn-save(type="submit", :loading="saving", :success-after-loading="false") {{ editingSchedule ? $t('Save') : $t('Create') }}
 						bunt-button.btn-cancel(@click="closeForm") {{ $t('Cancel') }}
 </template>
 <script>
@@ -570,13 +570,14 @@ export default {
 		line-height: 18px
 		color: $clr-secondary-text-light
 
-.c-stream-schedule-prompt
-	.content
+// Beat Prompt.vue `.c-prompt .prompt-wrapper > .content { overflow: hidden }` without !important
+.c-prompt.c-stream-schedule-prompt
+	.prompt-wrapper > .content
 		display: flex
 		flex-direction: column
 		padding: 32px
 		position: relative
-		overflow-y: auto !important
+		overflow-y: auto
 		h1
 			margin: 0 0 24px 0
 			font-size: 20px

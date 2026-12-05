@@ -34,7 +34,7 @@ aside.c-organiser-sidebar(
 
 				//- 2. Rooms & Stages (collapsible)
 				li.nav-fold(v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode")
-					.has-children
+					.has-children(:class="{active: isRoomsActive}")
 						router-link.nav-link.nav-link-inner(:to="{name: 'admin:rooms:index'}", :class="{active: isRoomsActive}", @click="onNavClick")
 							span.fa.mdi.mdi-door-open(aria-hidden="true")
 							span.sidebar-text {{ $t('Rooms & Stages') }}
@@ -48,7 +48,7 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span {{ $t('All Rooms') }}
-							router-link.nav-sub-link.nav-sub-link--nested(
+							router-link.nav-sub-link(
 								v-for="room of individualRooms",
 								:key="room.id",
 								:to="getRoomTargetRoute(room)",
@@ -58,7 +58,7 @@ aside.c-organiser-sidebar(
 								span.room-name(v-html="$emojify(room.name)")
 								span.room-disabled-icon(v-if="isRoomDisabled(room)", :title="$t('This feature is no longer available')", :aria-label="$t('Disabled')")
 									i.mdi.mdi-cancel(aria-hidden="true")
-							router-link.nav-sub-link.nav-sub-link--add.nav-sub-link--nested(:to="{name: 'admin:rooms:new'}", @click="onNavClick")
+							router-link.nav-sub-link.nav-sub-link--add(:to="{name: 'admin:rooms:new'}", @click="onNavClick")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Room') }}
 
@@ -70,7 +70,7 @@ aside.c-organiser-sidebar(
 
 				//- 3. Chat rooms (collapsible, hidden if chat_rooms is disabled)
 				li.nav-fold(v-if="(hasPermission('room:update') || hasPermission('world:rooms.create.chat') || isAdminMode) && liveFeatures.chat_rooms")
-					.has-children
+					.has-children(:class="{active: isChatActive}")
 						router-link.nav-link.nav-link-inner(:to="{name: 'admin:chat:index'}", :class="{active: isChatActive}", @click="onNavClick")
 							span.fa.mdi.mdi-chat-processing-outline(aria-hidden="true")
 							span.sidebar-text {{ $t('Chat rooms') }}
@@ -84,7 +84,7 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span {{ $t('All Channels') }}
-							router-link.nav-sub-link.nav-sub-link--nested(
+							router-link.nav-sub-link(
 								v-for="channel of individualChannels",
 								:key="channel.id",
 								:to="{name: 'admin:chat:item', params: {roomId: channel.id}}",
@@ -92,13 +92,13 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span.room-name(v-html="$emojify(channel.name)")
-							router-link.nav-sub-link.nav-sub-link--add.nav-sub-link--nested(:to="{name: 'admin:chat:new'}", @click="onNavClick")
+							router-link.nav-sub-link.nav-sub-link--add(:to="{name: 'admin:chat:new'}", @click="onNavClick")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Channel') }}
 
 				//- 4. Kiosks (collapsible, hidden if kiosks is disabled)
 				li.nav-fold(v-if="(hasPermission('world:kiosks.manage') || isAdminMode) && liveFeatures.kiosks")
-					.has-children
+					.has-children(:class="{active: isKiosksActive}")
 						router-link.nav-link.nav-link-inner(:to="{name: 'admin:kiosks:index'}", :class="{active: isKiosksActive}", @click="onNavClick")
 							span.fa.mdi.mdi-monitor-dashboard(aria-hidden="true")
 							span.sidebar-text {{ $t('Kiosks') }}
@@ -112,7 +112,7 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span {{ $t('All Kiosks') }}
-							router-link.nav-sub-link.nav-sub-link--nested(
+							router-link.nav-sub-link(
 								v-for="kiosk of individualKiosks",
 								:key="kiosk.id",
 								:to="{name: 'admin:kiosks:item', params: {kioskId: kiosk.id}}",
@@ -120,7 +120,7 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span(v-html="$emojify(kiosk.profile?.display_name || kiosk.profile?.name || kiosk.id)")
-							router-link.nav-sub-link.nav-sub-link--add.nav-sub-link--nested(:to="{name: 'admin:kiosks:new'}", @click="onNavClick")
+							router-link.nav-sub-link.nav-sub-link--add(:to="{name: 'admin:kiosks:new'}", @click="onNavClick")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Kiosk') }}
 
@@ -188,7 +188,6 @@ import theme from 'theme'
 import api from 'lib/api'
 import { inferRoomType, isChatManagedRoom } from 'lib/room-types'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
-import { getRoomOccupancyCount, usesParticipantOccupancy } from 'lib/room-occupancy'
 import CreateDmPrompt from 'components/CreateDmPrompt'
 
 export default {
@@ -347,21 +346,6 @@ export default {
 			}
 			return { name: 'admin:rooms:item', params: { roomId: room.id } }
 		},
-		getOccupancyCount(room) {
-			return getRoomOccupancyCount(room, {
-				rooms: this.rooms,
-				activeRoomId: this.$store.state.activeRoom?.id,
-				routeRoomId: this.$route.params.roomId,
-				roomViewers: this.$store.state.roomViewers,
-			})
-		},
-		getOccupancyTitle(room) {
-			const count = this.getOccupancyCount(room)
-			if (usesParticipantOccupancy(room)) {
-				return `${count} ${count === 1 ? this.$t('participant') : this.$t('participants')}`
-			}
-			return `${count} ${count === 1 ? this.$t('active viewer') : this.$t('active viewers')}`
-		},
 		async fetchKiosks() {
 			if (!this.liveFeatures.kiosks) return
 			if (!this.hasPermission('world:kiosks.manage') && !this.isAdminMode) return
@@ -446,19 +430,23 @@ export default {
 		box-shadow: none
 
 		&.sidebar-collapsed:not(:hover)
-			width: 45px !important
+			width: 45px
 
 			.startpage-sidebar-context
 				.context-indicator
-					display: none !important
+					display: none
 				.context-icon-badge
-					margin-right: 0 !important
+					margin-right: 0
 
-			.sidebar-text,
-			.arrow-btn,
-			.notifications,
-			.nav-sub-list
-				display: none !important
+			// Nest under nav fold so these beat later base `.nav-sub-list` / `.arrow-btn` rules
+			.startpage-sidebar-nav
+				.sidebar-text,
+				.notifications
+					display: none
+				.nav-fold
+					.arrow-btn,
+					.nav-sub-list
+						display: none
 
 		&.sidebar-collapsed:hover
 			width: 250px
@@ -635,6 +623,24 @@ export default {
 				flex-direction: row
 				align-items: stretch
 				width: 100%
+				transition: background-color 0.15s ease, color 0.15s ease
+
+				&:hover
+					background-color: #eeeeee
+					.nav-link-inner, .arrow-btn
+						background-color: #eeeeee
+						color: #23527c
+						.fa, .mdi
+							color: #23527c
+
+				&.active
+					background-color: #eeeeee
+					.nav-link-inner, .arrow-btn
+						background-color: #eeeeee
+						color: #23527c
+						font-weight: 600
+						.fa, .mdi
+							color: #23527c
 
 				.nav-link-inner
 					flex: 1 1 auto
@@ -668,7 +674,7 @@ export default {
 					&[aria-expanded="true"] i, &[aria-expanded="true"] .fa
 						transform: rotate(0)
 
-					&:hover, &:focus
+					&:focus-visible
 						color: #23527c
 						background-color: #eeeeee
 
@@ -703,26 +709,6 @@ export default {
 						flex: auto
 						min-width: 0
 
-					.viewer-count-badge
-						display: inline-flex
-						align-items: center
-						gap: 3px
-						padding: 1px 6px
-						background-color: rgba(0, 0, 0, 0.06)
-						border-radius: 10px
-						font-size: 11px
-						font-weight: 600
-						color: #555555
-						margin-left: auto
-						margin-right: 0
-						flex-shrink: 0
-						span
-							padding: 0 !important
-							flex: none !important
-						i
-							font-size: 12px
-							color: $clr-primary
-
 					.room-disabled-icon
 						display: inline-flex
 						align-items: center
@@ -739,29 +725,15 @@ export default {
 							font-size: 14px
 							line-height: 1
 
-					&.nav-sub-link--nested
-						> .room-name, > span:first-child
-							padding-left: 2.4em
-
 					&.nav-sub-link--add, &.nav-sub-link--action
 						font-style: italic
 						color: #337ab7
-						gap: 6px
-
-						> span:first-child
-							padding-left: 0 !important
-							flex: none !important
 
 						.mdi
 							font-size: 14px
 							margin-left: 1.6em
-							flex: none !important
-
-						&.nav-sub-link--nested
-							> span:first-child
-								padding-left: 0 !important
-							.mdi
-								margin-left: 2.4em
+							margin-right: 6px
+							flex: none
 
 						> span:last-child
 							flex: auto

@@ -4,6 +4,7 @@
 		h2 {{ $t('Users') }}
 		.actions
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
+			organiser-module-nav
 	.users-list
 		.header
 			.avatar
@@ -85,11 +86,12 @@ import { mapState, mapGetters } from 'vuex'
 import api from 'lib/api'
 import Avatar from 'components/Avatar'
 import UserActionPrompt from 'components/UserActionPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AdminUsers',
-	components: { Avatar, UserActionPrompt },
+	components: { Avatar, UserActionPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			users: null,
@@ -218,12 +220,14 @@ export default {
 	min-height: 0
 	background-color: $clr-white
 	.ui-page-header
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
+		.actions
+			display: flex
+			flex-wrap: wrap
+			align-items: center
+			justify-content: flex-end
+			gap: 8px
+			margin-left: auto
+			min-width: 0
 	.users-list
 		flex-table()
 		font-size: 12px

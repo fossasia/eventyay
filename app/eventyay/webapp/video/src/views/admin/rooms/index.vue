@@ -9,6 +9,7 @@
 				@select="createRoomWithProvider"
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
+			organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
@@ -36,11 +37,12 @@ import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
 import { mapGetters } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import RoomListItem from './RoomListItem'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
@@ -148,19 +150,16 @@ export default {
 	.ui-page-header
 		.actions
 			display: flex
+			flex-wrap: wrap
 			align-items: center
+			justify-content: flex-end
 			gap: 8px
 			margin-left: auto
+			min-width: 0
 			.btn-create
 				themed-button-primary()
 			.c-video-provider-dropdown
 				margin-right: 0
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.rooms-list
 		flex-table()
 		.room
@@ -179,7 +178,7 @@ export default {
 	background-color: $clr-white
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15)
 	cursor: grabbing
-	z-index: 9999
+	z-index: 200
 	> *
 		padding: 0 24px
 </style>

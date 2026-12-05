@@ -1,12 +1,20 @@
 <template lang="pug">
 .c-room-manager
-	dashboard-layout
+	.manage-room-header
+		.manage-room-title(v-if="room")
+			span.room-name {{ room.name }}
+			router-link.btn-room-settings(
+				v-if="hasPermission('room:update')",
+				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
+				:title="$t('Edit Settings')",
+				:aria-label="$t('Edit Settings')"
+			)
+				i.mdi.mdi-cog-outline
+		.manage-room-actions
+			organiser-module-nav
+	// 400px keeps three columns only when media + two ~300px side panels fit without clipping
+	dashboard-layout(:column-min-width="400")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
-			.manage-room-header
-				.manage-room-title(v-if="room") {{ room.name }}
-				router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
-					i.mdi.mdi-cog-outline
-					span {{ $t('Edit Settings') }}
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
 				.banner-content
@@ -169,14 +177,12 @@
 					.participant-badge(v-if="occupancyCount > 0", :title="`${occupancyCount} ${occupancyCount === 1 ? $t('participant') : $t('participants')}`")
 						i.mdi.mdi-account-group-outline
 						span {{ occupancyCount }}
-				.header-minimized-icon(v-show="isServerStreamPanelMinimized", :title="$t('Management Panel')")
+				.header-minimized-icon(v-show="isServerStreamPanelMinimized")
 					i.mdi(:class="serverStreamInfo.icon")
 					span.mini-participant-count(v-if="occupancyCount > 0") {{ occupancyCount }}
 				bunt-icon-button.btn-toggle-minimize(
-					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized",
-					:tooltip="isServerStreamPanelMinimized ? $t('Expand Management Panel') : $t('Minimize Panel')",
-					tooltip-placement="left",
-					:tooltip-fixed="true"
+					:aria-label="isServerStreamPanelMinimized ? $t('Expand') : $t('Collapse')",
+					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized"
 				) {{ isServerStreamPanelMinimized ? 'chevron-left' : 'chevron-right' }}
 			.server-stream-body(v-show="!isServerStreamPanelMinimized")
 				.server-stream-notice(v-if="isRoomDisabled")
@@ -311,12 +317,13 @@ import MenuDropdown from 'components/MenuDropdown'
 import Polls from 'components/Polls'
 import Prompt from 'components/Prompt'
 import Questions from 'components/Questions'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
 import { getRoomOccupancyCount } from 'lib/room-occupancy'
 
 export default {
 	name: 'RoomManager',
-	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions },
+	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions, OrganiserModuleNav },
 	props: {
 		room: Object,
 		modules: Object
@@ -341,7 +348,7 @@ export default {
 			moderationReady: false,
 			copiedLink: false,
 			copiedStreamUrl: false,
-			isServerStreamPanelMinimized: false,
+			isServerStreamPanelMinimized: true,
 			isSavingConfig: false,
 			savingKey: null,
 			configSaveSuccess: false
@@ -1016,23 +1023,44 @@ export default {
 <style lang="stylus">
 .c-room-manager
 	display: flex
+	flex-direction: column
 	min-height: 0
 	min-width: 0
 	max-width: 100%
 	flex: auto
-	overflow-x: hidden
+	height: 100%
+	overflow: hidden
+	background: #ffffff
+
+	// Nested under .c-room-manager so these beat DashboardLayout defaults without !important
 	.c-dashboard-layout
+		flex: 1 1 0px
+		min-height: 0
+		// Match admin page gutters (mystery room / ui-page-header use 44px)
+		padding: 0 44px 24px 44px
+		gap: 16px
+		box-sizing: border-box
+		+below('m')
+			padding: 0 15px 16px 15px
+			gap: 10px
 		> .column
+			border: 1px solid #e7e7e7
+			border-radius: 4px
+			overflow: hidden
+			background: #ffffff
+			&:not(:last-child)
+				border-right: 1px solid #e7e7e7
+
 			&:has(.media), &.media
-				flex: 2 1 0px !important
-				max-width: none !important
-				min-width: 0 !important
+				flex: 1 1 0px
+				max-width: none
+				min-width: 42%
 
 			&:not(:has(.media)):not(.media)
 				&:has(.server-stream), &.server-stream
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
+					flex: 0 0 320px
+					max-width: 340px
+					min-width: 280px
 					transition: flex 0.2s ease, max-width 0.2s ease, min-width 0.2s ease
 
 					&.is-minimized, &:has(.is-minimized)
@@ -1041,14 +1069,14 @@ export default {
 						min-width: 52px
 
 				&:has(.stage-tools), &.stage-tools
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
 
 				&:has(.chat), &.chat
-					flex: 0 0 360px
-					max-width: 400px
-					min-width: 300px
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
 
 	.c-dashboard-layout-panel
 		display: flex
@@ -1099,11 +1127,16 @@ export default {
 			display: flex
 			justify-content: center
 			align-items: center
+			// Square clip so fixed stream/call overlays don't leave black corner notches
+			border-radius: 0
+			overflow: hidden
 			.c-media-source-placeholder
 				width: 100%
 				aspect-ratio: 16 / 9
-				max-height: 52vh
+				max-height: 68vh
 				background: #000000
+				border-radius: 0
+				overflow: hidden
 
 		&.is-call-media
 			.media-stage-wrapper
@@ -1112,18 +1145,23 @@ export default {
 				flex: 1 1 0px
 				height: 100%
 				min-height: 0
+				border-radius: 0
 				.c-media-source-placeholder
 					height: 100%
 					aspect-ratio: unset
 					max-height: none
+					border-radius: 0
 
 		.stream-info-panel
 			display: flex
 			flex-direction: column
-			padding: 16px 20px 32px
+			padding: 16px
 			background: #ffffff
 			gap: 16px
 			color: #1e293b
+			box-sizing: border-box
+			+below('m')
+				padding: 12px
 
 			.stream-meta-bar
 				display: flex
@@ -1519,37 +1557,56 @@ export default {
 					label
 						display: none
 
-	.media .manage-room-header
+	.manage-room-header
+		flex: none
 		display: flex
 		align-items: center
-		height: 56px
-		min-height: 56px
+		min-height: 44px
+		height: auto
 		box-sizing: border-box
-		padding: 0 16px
+		padding: 16px 44px 12px 44px
 		gap: 8px
-		border-bottom: border-separator()
+		border-bottom: none
 		background-color: $clr-white
+		+below('m')
+			padding: 12px 15px
 		.manage-room-title
-			font-size: 20px
-			font-weight: 600
-			flex: auto
-			min-width: 0
-			ellipsis()
-		.btn-edit-settings
 			display: flex
 			align-items: center
-			gap: 6px
-			padding: 6px 12px
-			border-radius: 4px
-			font-size: 13px
+			gap: 8px
+			flex: 1 1 auto
+			min-width: 0
+			font-size: 26px
 			font-weight: 500
-			color: $clr-primary
-			text-decoration: none
-			white-space: nowrap
-			&:hover
-				background-color: $clr-grey-100
-			.mdi
-				font-size: 16px
+			color: #1e293b
+			.room-name
+				min-width: 0
+				ellipsis()
+			.btn-room-settings
+				display: inline-flex
+				align-items: center
+				justify-content: center
+				flex: none
+				width: 32px
+				height: 32px
+				border-radius: 4px
+				color: #64748b
+				text-decoration: none
+				opacity: 1
+				visibility: visible
+				&:hover, &:focus-visible
+					color: var(--color-primary, #2185d0)
+					background-color: rgba(33, 133, 208, 0.08)
+					text-decoration: none
+				.mdi
+					font-size: 22px
+					line-height: 1
+		.manage-room-actions
+			display: flex
+			align-items: center
+			gap: 8px
+			margin-left: auto
+			flex-shrink: 0
 
 	.no-modules
 		align-items: center
@@ -1628,7 +1685,9 @@ export default {
 					border-radius: 10px
 
 			.btn-toggle-minimize
-				margin: 0
+				flex-shrink: 0
+				icon-button-style(style: clear)
+				color: #64748b
 
 		.header
 			display: flex
@@ -1636,10 +1695,11 @@ export default {
 			align-items: center
 			height: 56px
 			min-height: 56px
-			padding: 0 16px
+			padding: 0 8px 0 16px
 			border-bottom: 1px solid #e2e8f0
 			background: #ffffff
 			box-sizing: border-box
+			gap: 8px
 
 			.header-title-group
 				display: flex
@@ -1691,8 +1751,10 @@ export default {
 						font-size: 13px
 
 			.btn-toggle-minimize
-				icon-button-style(style: clear)
 				flex-shrink: 0
+				margin-left: 4px
+				icon-button-style(style: clear)
+				color: #64748b
 
 		.server-stream-body
 			display: flex
@@ -1744,9 +1806,9 @@ export default {
 				gap: 8px
 				height: 38px
 				padding: 0 16px
-				border-radius: 6px
-				font-size: 13px
-				font-weight: 700
+				border-radius: 4px
+				font-size: 14px
+				font-weight: normal
 				text-decoration: none
 				cursor: pointer
 				border: none
@@ -1770,7 +1832,7 @@ export default {
 				padding: 8px 10px
 				background: #f8fafc
 				border: 1px solid #e2e8f0
-				border-radius: 6px
+				border-radius: 4px
 
 				.link-card-header
 					display: flex
@@ -1923,10 +1985,10 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						padding: 3px 8px
-						border-radius: 12px
-						font-size: 11px
-						font-weight: 600
+						padding: 4px 10px
+						border-radius: 4px
+						font-size: 12px
+						font-weight: 500
 						cursor: pointer
 						border: 1px solid transparent
 						transition: all 0.15s ease
@@ -1949,8 +2011,8 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						font-weight: 600
-						font-size: 11px
+						font-weight: 500
+						font-size: 12px
 
 						&.val-enabled
 							color: #059669
@@ -1968,7 +2030,7 @@ export default {
 			padding: 8px 10px
 			background: #f0f9ff
 			border: 1px solid #bae6fd
-			border-radius: 6px
+			border-radius: 4px
 			font-size: 11px
 			color: #0369a1
 			line-height: 1.4
@@ -1978,7 +2040,8 @@ export default {
 				flex-shrink: 0
 
 	.url-popup
-		z-index: 1000
+		// Above .ui-background-blocker (400) so popup controls remain clickable
+		z-index: 410
 		width: var(--chatbar-width, 360px)
 		max-width: calc(100vw - 32px)
 		.url-popup-content
@@ -2199,6 +2262,6 @@ export default {
 	.c-room-manager
 		flex-direction: column
 		.c-dashboard-layout-panel
-			width: 100% !important
+			width: 100%
 			flex: auto
 </style>
