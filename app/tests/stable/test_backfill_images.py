@@ -327,14 +327,26 @@ def create_tables(*model_classes):
             editor.create_model(model_class)
 
 
-def test_a_target_with_a_non_string_name_is_ignored(plugin_targets, extra_receiver):
-    def numbered_receiver(sender, **kwargs):
-        return {1: (Room, 'picture', False)}
+@pytest.mark.parametrize('name', [1, ''])
+def test_a_target_whose_name_cannot_be_selected_is_ignored(without_core_room_target, extra_receiver, name):
+    def unnamed_receiver(sender, **kwargs):
+        return {name: (Room, 'picture', False)}
 
-    extra_receiver(numbered_receiver)
+    extra_receiver(unnamed_receiver)
     targets = get_image_targets()
 
-    assert 1 not in targets
+    assert name not in targets
+
+
+def test_a_target_on_the_base_model_class_is_ignored(plugin_targets, extra_receiver):
+    def base_model_receiver(sender, **kwargs):
+        # Model itself has no _meta, so reading it would abort the whole command.
+        return {'plugin_base_model': (models.Model, 'picture', False)}
+
+    extra_receiver(base_model_receiver)
+    targets = get_image_targets()
+
+    assert 'plugin_base_model' not in targets
     assert 'plugin_room_picture' in targets
 
 

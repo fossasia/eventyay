@@ -79,9 +79,11 @@ def get_image_targets():
             )
             continue
         for name, target in response.items():
-            if not isinstance(name, str):
+            if not isinstance(name, str) or not name:
                 # argparse hands --model values over as strings, so such a target could never be selected.
-                logger.warning('Ignoring image backfill target %r from %r: the name is not a string', name, receiver)
+                logger.warning(
+                    'Ignoring image backfill target %r from %r: the name is not a non-empty string', name, receiver
+                )
                 continue
             if name in targets or name == 'settings':
                 logger.warning('Ignoring image backfill target %r from %r: the name is already taken', name, receiver)
@@ -138,7 +140,8 @@ def _plugin_target_problem(target):
     if not isinstance(target, tuple) or len(target) not in (3, 4):
         return 'expected a (model, field_name, generate_thumbnail[, raster_only]) tuple'
     model, field_name = target[:2]
-    if not isinstance(model, type) or not issubclass(model, Model):
+    # Model itself passes issubclass() but has no _meta, so it's rejected along with non-models.
+    if not isinstance(model, type) or not issubclass(model, Model) or model is Model:
         return f'{model!r} is not a model'
     if model._meta.abstract:
         return f'{model.__name__} is abstract'
