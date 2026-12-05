@@ -1,5 +1,6 @@
 {% extends "cfp/event/base.html" %}
 
+{% load datetimerange %}
 {% load i18n %}
 
 {% load presale_locale %}
@@ -11,12 +12,36 @@
 
     <form method="post">
         {% csrf_token %}
-        <h3>{% translate "Withdraw proposal" %}</h3>
-        <div class="alert alert-danger">
-            {% blocktranslate trimmed %}
-                Do you really want to withdraw your proposal?
-            {% endblocktranslate %}
-        </div>
+        {% if submission.state == "confirmed" %}
+            {% if withdrawal_slots %}
+                <p>
+                    <strong>{% translate "Schedule slot" %}</strong>:
+                    {% for talk in withdrawal_slots %}
+                        {{ talk.start|datetimerange:talk.end }}{% if talk.room %}, {{ talk.room.name|event_localize }}{% endif %}
+                        {% if not forloop.last %}·{% endif %}
+                    {% endfor %}
+                </p>
+            {% endif %}
+            <h3>{% translate "Withdraw from this session" %}</h3>
+            <div class="alert alert-danger">
+                {% if other_speaker_names %}
+                    {% blocktranslate trimmed with speakers=other_speaker_names %}
+                        You will be removed from this session. It stays in the program with {{ speakers }}.
+                    {% endblocktranslate %}
+                {% else %}
+                    {% blocktranslate trimmed %}
+                        Do you really want to withdraw from this session? The organizers will be informed.
+                    {% endblocktranslate %}
+                {% endif %}
+            </div>
+        {% else %}
+            <h3>{% translate "Withdraw proposal" %}</h3>
+            <div class="alert alert-danger">
+                {% blocktranslate trimmed %}
+                    Do you really want to withdraw your proposal?
+                {% endblocktranslate %}
+            </div>
+        {% endif %}
         <p>
             <button type="submit"
                     class="btn float-right btn-danger">

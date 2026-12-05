@@ -2,6 +2,7 @@ import logging
 import textwrap
 import urllib
 
+from celery.exceptions import CeleryError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -10,9 +11,10 @@ from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.decorators import method_decorator
+from django.utils.formats import date_format
 from django.utils.functional import cached_property
+from django.utils.translation import gettext, override
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 from django.views.generic import (
     DetailView,
     FormView,
@@ -23,8 +25,10 @@ from django.views.generic import (
 )
 from django_context_decorator import context
 from django_scopes import scope
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.models import (
+    QueuedMail,
     Resource,
     ResourceKind,
     SpeakerInvitation,
@@ -35,11 +39,13 @@ from eventyay.base.models import (
 )
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
+from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.helpers.database import OF_SELF
 from eventyay.person.forms import SpeakerProfileForm
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
@@ -192,8 +198,26 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def get_permission_object(self):
         return self.get_object()
 
+    @context
+    def other_speaker_names(self):
+        return speaker_names(speaker for speaker in self.object.speakers.all() if speaker != self.request.user)
+
+    @context
+    def withdrawal_slots(self):
+        # The page header lists slots only when the schedule is public.
+        if self.object.state != SubmissionStates.CONFIRMED or self.object.public_slots:
+            return []
+        return get_withdrawal_slots(self.object)[0]
+
+    def redirect_to_submissions(self):
+        return redirect(
+            'cfp:event.user.submissions', organizer=self.request.event.organizer.slug, event=self.request.event.slug
+        )
+
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
+        if obj.state == SubmissionStates.CONFIRMED:
+            return self.withdraw_confirmed(obj)
         if self.request.user.has_perm('base.withdraw_submission', obj):
             if obj.state == SubmissionStates.ACCEPTED and hasattr(obj.event, 'send_orga_mail'):
                 with override(obj.event.locale):
@@ -226,6 +250,215 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
         return redirect(
             'cfp:event.user.submissions', organizer=self.request.event.organizer.slug, event=self.request.event.slug
         )
+
+    def withdraw_confirmed(self, obj):
+        """Withdraw a speaker from a confirmed session.
+
+        With other speakers on the session, only this speaker is removed and
+        the session stays confirmed. Otherwise the whole session is withdrawn.
+        Either way the organisers and the speaker are told by email.
+        """
+        user = self.request.user
+
+        with transaction.atomic():
+            # Take the event lock that a schedule release holds first, so a
+            # release in progress finishes before the slots and their
+            # publication are read, and the two cannot deadlock on the slots.
+            type(self.request.event).objects.select_for_update(no_key=True).get(pk=self.request.event.pk)
+            # Lock the session so that co-speakers withdrawing at the same time,
+            # or an organiser changing it, are handled one after the other. The
+            # state, speakers and slots are read again under the lock.
+            obj = type(obj).all_objects.select_for_update(no_key=True).get(pk=obj.pk)
+            # Organisers remove speakers without the session lock. Locking the
+            # speaker rows makes such a removal finish first, so the last
+            # speaker withdraws the session, or wait until this one is done.
+            list(obj.speaker_roles.select_for_update(of=OF_SELF).values_list('pk', flat=True))
+            speakers = list(obj.speakers.all())
+            if obj.state != SubmissionStates.CONFIRMED or user not in speakers:
+                messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                return self.redirect_to_submissions()
+            remaining_speakers = [speaker for speaker in speakers if speaker != user]
+            # Read the slots before changing anything: withdrawing removes the
+            # session's WIP slots.
+            slots, is_published = get_withdrawal_slots(obj)
+
+            if remaining_speakers:
+                obj.remove_speaker(user, orga=False, user=user)
+            elif user.has_perm('base.withdraw_submission', obj):
+                obj.withdraw(person=user)
+            else:
+                messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                return redirect(obj.urls.user_base)
+
+            # The emails are saved with the withdrawal, so a failed dispatch
+            # leaves them in the organisers' outbox to be sent again.
+            mails = queue_confirmed_withdrawal_mails(
+                submission=obj,
+                user=user,
+                remaining_speakers=remaining_speakers,
+                slots=slots,
+                is_published=is_published,
+            )
+
+        for mail in mails:
+            try:
+                mail.send(requestor=user, orga=False)
+            except (BrokerOperationalError, CeleryError, SendMailException):
+                logger.exception('Could not send withdrawal email %s for proposal %s', mail.pk, obj.code)
+        if remaining_speakers:
+            messages.success(self.request, _('You have been removed from this session.'))
+        else:
+            messages.success(self.request, phrases.cfp.submission_withdrawn)
+        # The speaker list just changed, so check access again, not from cache.
+        user.permission_cache.clear()
+        if not user.has_perm('base.view_event', self.request.event):
+            # Removed from their only session while talk pages are unpublished:
+            # the speaker area of this event is no longer open to them.
+            return redirect('eventyay_common:dashboard')
+        return self.redirect_to_submissions()
+
+
+def get_withdrawal_slots(submission):
+    """Return the session's scheduled slots and whether they are published.
+
+    Slots in the released schedule win, also when they have no room:
+    releasing a schedule makes every slot with a start time visible. If the
+    session is only in the unreleased (WIP) schedule, those slots are
+    returned instead.
+    """
+    # ``format_slot`` reads ``slot.event``, which goes through the submission.
+    current_slots = submission.current_slots
+    released = list(current_slots.select_related('submission__event')) if current_slots is not None else []
+    if released:
+        return [slot for slot in released if slot.start], True
+    wip_slots = submission.event.wip_schedule.talks.filter(
+        submission=submission, start__isnull=False
+    ).select_related('room', 'submission__event')
+    return list(wip_slots), False
+
+
+def speaker_names(speakers):
+    return ', '.join(speaker.get_display_name() for speaker in speakers)
+
+
+def create_withdrawal_mail(submission, *, subject, lines, locale, to=None, user=None):
+    mail = QueuedMail.objects.create(
+        event=submission.event,
+        subject=bounded_subject(subject),
+        text='\n'.join(lines),
+        to=to,
+        locale=locale,
+    )
+    if user:
+        mail.to_users.add(user)
+    mail.submissions.add(submission)
+    return mail
+
+
+def bounded_subject(subject):
+    """Shorten a subject that would not fit into ``QueuedMail.subject``."""
+    max_length = QueuedMail._meta.get_field('subject').max_length
+    if len(subject) <= max_length:
+        return subject
+    return subject[: max_length - 1] + '…'
+
+
+def format_slot(slot):
+    start = slot.local_start
+    end = slot.local_end
+    slot_text = (
+        f'{date_format(start, "DATE_FORMAT")}, {date_format(start, "TIME_FORMAT")}–{date_format(end, "TIME_FORMAT")}'
+        f' ({slot.event.tz})'
+    )
+    if slot.room:
+        return f'{slot_text}, {slot.room.name}'
+    return slot_text
+
+
+def queue_confirmed_withdrawal_mails(*, submission, user, remaining_speakers, slots, is_published):
+    """Save the organiser and speaker emails for a confirmed withdrawal.
+
+    Returns the saved, not yet sent, emails.
+    """
+    event = submission.event
+    remaining_names = speaker_names(remaining_speakers)
+    orga_email = event.email or event.organizer.settings.get('contact_mail')
+    mails = []
+
+    if orga_email:
+        with override(event.locale):
+            # Formatted here so that dates and room names follow the event
+            # language, not the language of the speaker's request.
+            slot_text = '; '.join(format_slot(slot) for slot in slots)
+            # The body is rendered as Markdown for the HTML part, so the fields
+            # are list items: plain lines would run into one paragraph.
+            details = [
+                gettext('Session: {title}').format(title=submission.title),
+                gettext('Withdrawn by: {user}').format(user=user.get_display_name()),
+            ]
+            if remaining_speakers:
+                details.append(gettext('Remaining speakers: {speakers}').format(speakers=remaining_names))
+            if slot_text:
+                details.append(gettext('Schedule slot: {slot}').format(slot=slot_text))
+            details.append(gettext('Details: {url}').format(url=submission.orga_urls.edit.full()))
+            lines = [
+                gettext('Hi,'),
+                '',
+                (
+                    gettext('{user} withdrew from the confirmed session “{title}”.')
+                    if remaining_speakers
+                    else gettext('{user} withdrew the confirmed session “{title}”.')
+                ).format(user=user.get_display_name(), title=submission.title),
+                '',
+                *(f'- {detail}' for detail in details),
+            ]
+            if is_published:
+                lines += [
+                    '',
+                    gettext(
+                        'This session is in the published schedule. '
+                        'Release a new schedule version to bring the public schedule up to date.'
+                    ),
+                ]
+            lines += ['', gettext('Best regards,'), 'eventyay']
+            mails.append(
+                create_withdrawal_mail(
+                    submission,
+                    subject=gettext('Speaker withdrew from “{title}”').format(title=submission.title),
+                    lines=lines,
+                    locale=event.locale,
+                    to=orga_email,
+                )
+            )
+
+    if user.email:
+        locale = submission.get_email_locale(user.locale)
+        with override(locale):
+            if remaining_speakers:
+                body = gettext(
+                    'you have withdrawn from the session “{title}” at {event}. '
+                    'The session stays in the program with {speakers}.'
+                ).format(title=submission.title, event=event.name, speakers=remaining_names)
+            else:
+                body = gettext('you have withdrawn your session “{title}” at {event}.').format(
+                    title=submission.title, event=event.name
+                )
+            lines = [gettext('Hi {name},').format(name=user.get_display_name()), '', body]
+            if orga_email:
+                lines.append(gettext('The organizers have been informed.'))
+            lines += ['', gettext('Best regards,'), gettext('The {event} team').format(event=event.name)]
+            # Addressed to the account, not the bare address, so the speaker
+            # finds it under their emails and in the organisers' speaker view.
+            mails.append(
+                create_withdrawal_mail(
+                    submission,
+                    subject=gettext('You withdrew from “{title}”').format(title=submission.title),
+                    lines=lines,
+                    locale=locale,
+                    user=user,
+                )
+            )
+    return mails
 
 
 class SubmissionConfirmView(LoggedInEventPageMixin, SubmissionViewMixin, FormView):
