@@ -333,6 +333,7 @@ class Order(LockModel, LoggedModel):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return payment_sum - refund_sum
@@ -354,6 +355,7 @@ class Order(LockModel, LoggedModel):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return total - payment_sum + refund_sum
@@ -379,6 +381,7 @@ class Order(LockModel, LoggedModel):
                     OrderRefund.REFUND_STATE_DONE,
                     OrderRefund.REFUND_STATE_TRANSIT,
                     OrderRefund.REFUND_STATE_CREATED,
+                    OrderRefund.REFUND_STATE_EXTERNAL,
                 ),
                 order=OuterRef('pk'),
             )
@@ -2081,7 +2084,7 @@ class OrderPayment(models.Model):
     @property
     def refunded_amount(self):
         """
-        The sum of all refund amounts in ``done``, ``transit``, or ``created`` states associated
+        The sum of all refund amounts in ``done``, ``transit``, ``created``, or ``external`` states associated
         with this payment.
         """
         return self.refunds.filter(
@@ -2089,6 +2092,7 @@ class OrderPayment(models.Model):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
 
@@ -2138,7 +2142,7 @@ class OrderPayment(models.Model):
             },
         )
 
-        if self.order.pending_sum + r.amount == Decimal('0.00'):
+        if self.order.pending_sum == Decimal('0.00'):
             r.done()
 
         return r
