@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const MESSAGE = 'The new order could not be saved. Please try again.'
+const UNCONFIRMED = 'The new order could not be confirmed. Reload the page to see the saved order.'
+const timeout = () => new DOMException('The operation timed out.', 'TimeoutError')
 const URL_ = '/control/event/org/ev/questions/reorder'
 
 const alerts = []
@@ -151,21 +153,99 @@ test('a failure drops orders queued behind it instead of sending them', { timeou
     assert.deepEqual(alerts, [MESSAGE])
 })
 
-test('a timed-out or network-failed request takes the failure path', { timeout: 5000 }, async () => {
+test('a save the server stored but answered too late for keeps the new order on screen', { timeout: 5000 }, async () => {
     const sortable = fakeSortable(['a', 'b'])
     const save = createOrderSaver(URL_, sortable)
+    let serverOrder = ['a', 'b']
 
     const done = drop(sortable, save, ['b', 'a'])
     await settle()
-    requests[0].reject(new DOMException('The operation timed out.', 'TimeoutError'))
+    // reorder_questions commits, then the response misses the client's deadline.
+    serverOrder = requests[0].ids
+    requests[0].reject(timeout())
     await done
 
-    assert.deepEqual(sortable.order, ['a', 'b'])
-    assert.deepEqual(alerts, [MESSAGE])
+    assert.deepEqual(sortable.sorted, [], 'no rollback when the outcome is unknown')
+    assert.deepEqual(sortable.order, serverOrder)
+    assert.deepEqual(alerts, [UNCONFIRMED])
 
-    const retry = drop(sortable, save, ['b', 'a'])
+    const retry = drop(sortable, save, ['a', 'b'])
     await settle()
     assert.equal(requests.length, 2, 'the saver is released after a timeout')
     requests[1].resolve({ ok: true, status: 200 })
     await retry
+})
+
+test('network errors and gateway errors are unknown outcomes, Django errors are rejections', { timeout: 5000 }, async () => {
+    const outcomes = [
+        [(request) => request.reject(new TypeError('Failed to fetch')), UNCONFIRMED, false],
+        [(request) => request.resolve({ ok: false, status: 504 }), UNCONFIRMED, false],
+        [(request) => request.resolve({ ok: false, status: 502 }), UNCONFIRMED, false],
+        [(request) => request.resolve({ ok: false, status: 500 }), MESSAGE, true],
+        [(request) => request.resolve({ ok: false, status: 403 }), MESSAGE, true],
+    ]
+    for (const [answer, message, rolledBack] of outcomes) {
+        requests = []
+        alerts.length = 0
+        const sortable = fakeSortable(['a', 'b'])
+        const save = createOrderSaver(URL_, sortable)
+
+        const done = drop(sortable, save, ['b', 'a'])
+        await settle()
+        answer(requests[0])
+        await done
+
+        assert.deepEqual(alerts, [message])
+        assert.deepEqual(sortable.order, rolledBack ? ['a', 'b'] : ['b', 'a'])
+    }
+})
+
+test('after an unknown outcome a queued drop is still sent and reconciles the server', { timeout: 5000 }, async () => {
+    const sortable = fakeSortable(['a', 'b', 'c'])
+    const save = createOrderSaver(URL_, sortable)
+
+    const done = drop(sortable, save, ['b', 'a', 'c'])
+    await settle()
+    drop(sortable, save, ['c', 'b', 'a'])
+    requests[0].reject(timeout())
+    await settle()
+
+    assert.equal(requests.length, 2)
+    assert.deepEqual(requests[1].ids, ['c', 'b', 'a'], 'the full current order is sent')
+    requests[1].resolve({ ok: true, status: 200 })
+    await done
+
+    assert.deepEqual(alerts, [], 'nothing to report once the server is back in line')
+    assert.deepEqual(sortable.sorted, [])
+})
+
+test('a rejection after an unknown outcome does not roll back to a guessed order', { timeout: 5000 }, async () => {
+    const sortable = fakeSortable(['a', 'b', 'c'])
+    const save = createOrderSaver(URL_, sortable)
+
+    const first = drop(sortable, save, ['b', 'a', 'c'])
+    await settle()
+    requests[0].reject(timeout())
+    await first
+
+    const second = drop(sortable, save, ['c', 'b', 'a'])
+    await settle()
+    requests[1].resolve({ ok: false, status: 404 })
+    await second
+
+    assert.deepEqual(sortable.sorted, [])
+    assert.deepEqual(sortable.order, ['c', 'b', 'a'])
+    assert.deepEqual(alerts, [UNCONFIRMED, UNCONFIRMED])
+
+    // A later confirmed save makes rollbacks possible again.
+    const third = drop(sortable, save, ['a', 'b', 'c'])
+    await settle()
+    requests[2].resolve({ ok: true, status: 200 })
+    await third
+    const fourth = drop(sortable, save, ['c', 'a', 'b'])
+    await settle()
+    requests[3].resolve({ ok: false, status: 400 })
+    await fourth
+    assert.deepEqual(sortable.order, ['a', 'b', 'c'])
+    assert.deepEqual(alerts.at(-1), MESSAGE)
 })
