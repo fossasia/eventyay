@@ -412,3 +412,13 @@
     gap: 0.75rem;
 }
 
+/* Help texts shown below the field labels on the CfP Forms overview */
+.cfp-field-help-text p,
+.cfp-field-help-text ul,
+.cfp-field-help-text ol {
+    margin-bottom: 0;
+}
+
+.cfp-field-help-text .markdown-hint {
+    opacity: 1;
+}

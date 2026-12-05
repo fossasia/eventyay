@@ -19,6 +19,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import FormView, TemplateView, UpdateView, View
 from django_context_decorator import context
+from i18nfield.strings import LazyI18nString
 
 from eventyay.base.models import (
     BUILTIN_FIELD_KEYS,
@@ -41,7 +42,6 @@ from eventyay.base.models.cfp import default_fields
 from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
-from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.session_video import exclude_session_video_from_cfp_questions
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.serialize import I18nStrJSONEncoder
@@ -269,51 +269,58 @@ class CfPForms(EventPermissionRequired, TemplateView):
             'social_links': social_links_count,
         }
 
-        field_labels = {}
-        field_help_texts = {}
-        for key in FIELD_STEP_MAP:
-            field_labels[key] = get_field_default(key, 'label', self.request.LANGUAGE_CODE)
-            field_help_texts[key] = get_field_default(key, 'help_text', self.request.LANGUAGE_CODE)
-
-        try:
-            if event.cfp_flow:
-                config = event.cfp_flow.config
-                if isinstance(config, dict) and 'steps' in config:
-                    for step_data in config['steps'].values():
-                        if isinstance(step_data, dict) and 'fields' in step_data:
-                            fields_data = step_data['fields']
-                            items = fields_data if isinstance(fields_data, list) else fields_data.values()
-                            for field_data in items:
-                                if isinstance(field_data, dict) and 'key' in field_data:
-                                    f_key = field_data['key']
-                                    if 'label' in field_data and field_data['label']:
-                                        lbl = field_data['label']
-                                        if hasattr(lbl, 'localize'):
-                                            val = lbl.localize(self.request.LANGUAGE_CODE)
-                                        elif isinstance(lbl, dict):
-                                            val = lbl.get(self.request.LANGUAGE_CODE)
-                                        else:
-                                            val = str(lbl)
-                                        if val:
-                                            field_labels[f_key] = val
-                                    if 'help_text' in field_data and field_data['help_text'] is not None:
-                                        ht = field_data['help_text']
-                                        if hasattr(ht, 'localize'):
-                                            val = ht.localize(self.request.LANGUAGE_CODE)
-                                        elif isinstance(ht, dict):
-                                            val = ht.get(self.request.LANGUAGE_CODE)
-                                        else:
-                                            val = str(ht)
-                                        if val is not None:
-                                            field_help_texts[f_key] = sanitize_rich_text(str(val))
-        except (KeyError, AttributeError, TypeError, ValueError, json.JSONDecodeError) as e:
-            logger.warning('Failed to parse cfp_flow config for event %s: %s', event.id, e)
-
+        field_labels, field_help_texts = self._get_builtin_field_texts(self.request.LANGUAGE_CODE)
         context['field_labels'] = field_labels
         context['question_texts'] = field_labels
         context['field_help_texts'] = field_help_texts
 
         return context
+
+    @staticmethod
+    def _localize_flow_text(value, locale):
+        """Return the text of a flow config value in ``locale``.
+
+        Uses the regular i18n fallback (similar locale, default language, first
+        filled-in language) when there is no text for ``locale`` itself.
+        """
+        if value is None:
+            return None
+        if isinstance(value, dict):
+            value = LazyI18nString(value)
+        if isinstance(value, LazyI18nString):
+            return value.localize(locale)
+        return str(value)
+
+    def _get_builtin_field_texts(self, locale):
+        """Return the labels and help texts of all built-in fields as shown on the CfP.
+
+        Values configured on the field settings page or in the CfP editor override
+        the defaults. A help text that was explicitly cleared stays empty.
+        """
+        event = self.request.event
+        field_labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
+        field_help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
+
+        try:
+            steps = (event.cfp_flow.config or {}).get('steps') or {}
+            for step_data in steps.values():
+                if not isinstance(step_data, dict):
+                    continue
+                fields_data = step_data.get('fields') or []
+                for field_data in fields_data if isinstance(fields_data, list) else fields_data.values():
+                    if not isinstance(field_data, dict) or field_data.get('key') not in FIELD_STEP_MAP:
+                        continue
+                    key = field_data['key']
+                    label = self._localize_flow_text(field_data.get('label'), locale)
+                    if label:
+                        field_labels[key] = label
+                    help_text = self._localize_flow_text(field_data.get('help_text'), locale)
+                    if help_text is not None:
+                        field_help_texts[key] = help_text
+        except (KeyError, AttributeError, TypeError, ValueError, json.JSONDecodeError) as e:
+            logger.warning('Failed to parse cfp_flow config for event %s: %s', event.id, e)
+
+        return field_labels, field_help_texts
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
