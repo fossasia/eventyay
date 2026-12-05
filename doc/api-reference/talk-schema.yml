@@ -482,7 +482,7 @@ paths:
         name: q
         schema:
           type: string
-        description: A search term, searching in `"role"`,`"subject"`.
+        description: A search term, searching in `"role"`,`"subject"`,`"internal_name"`.
       tags:
       - mail-templates
       responses:

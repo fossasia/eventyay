@@ -339,3 +339,29 @@ def test_the_serializer_drops_a_name_on_a_role_template(event):
 
         role_template.refresh_from_db()
         assert role_template.internal_name == ''
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('allow_all_entitlements')
+def test_the_api_search_finds_a_template_by_its_name(client, event, custom_template):
+    """``?q=`` on the mail-templates endpoint must match the internal name.
+
+    The subject is written for speakers and rarely says what a template is
+    for, so the name is the term an organiser would actually search with.
+    """
+    with scope(event=event):
+        custom_template.internal_name = 'Visa letter'
+        custom_template.save()
+        other = MailTemplate.objects.create(event=event, subject='Something else', text='Hi there!')
+    with scopes_disabled():
+        team = Team.objects.create(organizer=event.organizer, name='Program', can_change_submissions=True)
+        team.limit_events.add(event)
+        token = team.tokens.create(name='Program')
+
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/mail-templates/'
+    response = client.get(url, {'q': 'visa'}, HTTP_AUTHORIZATION=f'Token {token.token}')
+
+    assert response.status_code == 200, response.content
+    ids = {result['id'] for result in response.json()['results']}
+    assert custom_template.pk in ids
+    assert other.pk not in ids
