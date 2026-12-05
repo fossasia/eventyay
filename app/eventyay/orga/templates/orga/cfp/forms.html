@@ -134,6 +134,8 @@
                             <th class="text-right">{% translate "Settings" %}</th>
                         </tr>
                     </thead>
+                    {% translate "Proposal information" as proposal_section_name %}
+                    {% include "orga/cfp/includes/intro_text_row.html" with intro=intro_texts.info step="info" section_name=proposal_section_name %}
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
                         <tr dragsort-id="title">
                             <th>
@@ -832,6 +834,8 @@
                             <th class="text-right">{% translate "Settings" %}</th>
                         </tr>
                     </thead>
+                    {% translate "Speaker Information" as speaker_section_name %}
+                    {% include "orga/cfp/includes/intro_text_row.html" with intro=intro_texts.profile step="profile" section_name=speaker_section_name %}
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
                         {# Full name #}
                         {% with field=sform.cfp_ask_fullname %}

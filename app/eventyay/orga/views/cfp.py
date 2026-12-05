@@ -38,7 +38,14 @@ from eventyay.base.models import (
     normalize_field_order,
 )
 from eventyay.base.models.cfp import default_fields
-from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry
+from eventyay.cfp.flow import (
+    FIELD_STEP_MAP,
+    INTRO_TEXT_DEFAULTS,
+    CfPFlow,
+    get_field_default,
+    get_flow_field_entry,
+    get_flow_step_entry,
+)
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
 from eventyay.common.sanitizers import sanitize_rich_text
@@ -59,6 +66,7 @@ from eventyay.orga.forms.cfp import (
     AnswerOptionForm,
     CfPBuiltinFieldSettingsForm,
     CfPGeneralSettingsForm,
+    CfPIntroTextSettingsForm,
     CfPSettingsForm,
     QuestionFilterForm,
     ReminderFilterForm,
@@ -312,8 +320,28 @@ class CfPForms(EventPermissionRequired, TemplateView):
         context['field_labels'] = field_labels
         context['question_texts'] = field_labels
         context['field_help_texts'] = field_help_texts
+        context['intro_texts'] = self.get_intro_texts()
 
         return context
+
+    def get_intro_texts(self):
+        """Heading and text shown at the top of the proposal and speaker steps."""
+        event = self.request.event
+        flow = CfPFlow(event)
+        intro_texts = {}
+        for step_id in INTRO_TEXT_DEFAULTS:
+            step = flow.steps_dict.get(step_id)
+            if not step:
+                continue
+            intro_texts[step_id] = {
+                'title': str(step.title),
+                'text': str(step.text),
+                'url': reverse(
+                    'orga:cfp.intro.settings',
+                    kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': step_id},
+                ),
+            }
+        return intro_texts
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
@@ -1109,3 +1137,72 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
         messages.success(self.request, phrases.base.saved)
         return redirect(self.request.path)
 
+
+class CfPIntroTextSettings(EventPermissionRequired, FormView):
+    """Settings page for the introductory text of a CfP step on the Forms page."""
+
+    template_name = 'orga/cfp/intro_text_settings.html'
+    permission_required = 'base.update_event'
+    form_class = CfPIntroTextSettingsForm
+    section_names = {
+        'info': _('Proposal information'),
+        'profile': _('Speaker Information'),
+    }
+
+    def dispatch(self, request, *args, **kwargs):
+        if self.kwargs.get('step') not in INTRO_TEXT_DEFAULTS:
+            raise Http404(_('The requested introductory text does not exist.'))
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['event'] = self.request.event
+        kwargs['step_id'] = self.kwargs['step']
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        event = self.request.event
+        context['section_name'] = self.section_names[self.kwargs['step']]
+        context['page_title'] = _('Introductory text: {section}').format(section=context['section_name'])
+        context['back_url'] = reverse(
+            'orga:cfp.questions.view',
+            kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+        )
+        context['editor_url'] = event.cfp.urls.editor
+        return context
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get('action') == 'reset':
+            return self.reset_to_default(request)
+        return super().post(request, *args, **kwargs)
+
+    def reset_to_default(self, request):
+        step_id = self.kwargs['step']
+        event = request.event
+        config, step_data = get_flow_step_entry(event, step_id)
+        step_data.pop('title', None)
+        step_data.pop('text', None)
+        with transaction.atomic():
+            event.cfp.settings['flow'] = config
+            event.cfp.save(update_fields=['settings'])
+            event.__dict__.pop('cfp_flow', None)
+        event.cfp.log_action(
+            'eventyay.cfp.update',
+            person=request.user,
+            orga=True,
+            data={'intro_text': step_id, 'action': 'reset'},
+        )
+        messages.success(request, _('Reset to default values.'))
+        return redirect(request.path)
+
+    def form_valid(self, form):
+        form.save()
+        self.request.event.cfp.log_action(
+            'eventyay.cfp.update',
+            person=self.request.user,
+            orga=True,
+            data={'intro_text': self.kwargs['step']},
+        )
+        messages.success(self.request, phrases.base.saved)
+        return redirect(self.request.path)
