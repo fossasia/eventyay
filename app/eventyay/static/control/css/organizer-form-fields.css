@@ -4,6 +4,13 @@
   margin-bottom: 12px;
 }
 
+.organiser-form-fields .organizer-field-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-align: start;
+}
+
 .organiser-form-fields .cfp-option-table thead th {
   line-height: 1;
   vertical-align: middle;
