@@ -153,9 +153,11 @@ def batch_template_voucher(event: Event, voucher_tag: str) -> Voucher | None:
 
 
 def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
-    """Return ``voucher_tag`` when every code in the batch starts with it.
+    """Return the tag prefix casing used by codes in the batch.
 
     Matches the Tickets → Vouchers "Use tag as voucher code prefix" option.
+    Uses the casing from an existing code so auto-created vouchers look the same
+    as hand-created bulk codes (``Voucher.save()`` would otherwise uppercase).
     """
     if not voucher_tag:
         return None
@@ -164,9 +166,10 @@ def batch_code_prefix(event: Event, voucher_tag: str) -> str | None:
     if not codes:
         return None
     tag_upper = voucher_tag.upper()
-    if all(code.upper().startswith(tag_upper) for code in codes):
-        return voucher_tag
-    return None
+    if not all(code.upper().startswith(tag_upper) for code in codes):
+        return None
+    # Prefer the casing already stored on batch codes over the tag string.
+    return codes[0][: len(voucher_tag)]
 
 
 def speaker_voucher_create_valid_until(template: Voucher):
@@ -248,7 +251,8 @@ def create_batch_vouchers_from_template(
     for _ in range(count):
         voucher = modelcopy(template)
         voucher.pk = None
-        voucher.code = generate_code(prefix=prefix)
+        desired_code = generate_code(prefix=prefix)
+        voucher.code = desired_code
         # Speaker sends assign personal single-use codes even when the template
         # voucher in the batch is multi-use.
         voucher.max_usages = 1
@@ -259,6 +263,12 @@ def create_batch_vouchers_from_template(
         voucher.event = event
         with scope(organizer=event.organizer, event=event):
             voucher.save()
+            # Voucher.save() uppercases the full code. Tickets → Vouchers bulk
+            # create keeps the tag prefix casing; restore that so auto-created
+            # codes match the rest of the batch (e.g. speakers_… not SPEAKERS_…).
+            if prefix and voucher.code != desired_code:
+                Voucher.objects.filter(pk=voucher.pk).update(code=desired_code)
+                voucher.code = desired_code
             if limit_products:
                 voucher.limit_products.set(limit_products)
             if limit_variations:

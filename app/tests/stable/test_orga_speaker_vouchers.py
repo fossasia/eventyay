@@ -483,6 +483,42 @@ def test_allocate_does_not_create_codes_when_batch_has_enough(
 
 
 @pytest.mark.django_db
+def test_auto_created_codes_preserve_batch_prefix_casing(event, speaker, confirmed_submission):
+    """Auto-created codes keep the same prefix casing as Tickets → Vouchers bulk codes."""
+    with scope(event=event):
+        # bulk_create skips Voucher.save()'s .upper(), matching the control bulk path.
+        Voucher.objects.bulk_create(
+            [
+                Voucher(
+                    event=event,
+                    code='speakers_SEED01',
+                    tag='speakers_',
+                    max_usages=1,
+                    redeemed=1,
+                    price_mode='set',
+                    value=Decimal('0.00'),
+                )
+            ]
+        )
+        settings_obj = SpeakerVoucherSettings.objects.create(
+            event=event,
+            enabled=True,
+            voucher_tag='speakers_',
+        )
+        profile = speaker.event_profile(event)
+        result = allocate_and_send_vouchers(event, settings_obj, [profile])
+        assert result['created'] == 1
+        assert result['sent'] == 1
+        created = (
+            Voucher.objects.filter(event=event, tag='speakers_')
+            .exclude(code='speakers_SEED01')
+            .get()
+        )
+        assert created.code.startswith('speakers_')
+        assert not created.code.startswith('SPEAKERS_')
+
+
+@pytest.mark.django_db
 def test_allocate_creates_missing_codes_with_template_settings(
     event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch, other_speaker
 ):
