@@ -350,6 +350,80 @@ div.mail-preview {
     width: 80px;
   }
 }
+// Keep the three cancellation tabs on a shared, compact form grid.
+.cancellation-settings {
+  max-width: 960px;
+
+  .tabbed-form > fieldset > .form-group,
+  .tabbed-form > fieldset > [data-display-dependency] > .form-group {
+    margin-inline: 0;
+
+    > .control-label {
+      text-align: start;
+    }
+
+    @media (min-width: $screen-md-min) {
+      display: grid;
+      grid-template-columns: minmax(10rem, 25%) minmax(0, 1fr);
+      column-gap: 16px;
+
+      > .control-label,
+      > .control-label + div {
+        float: none;
+        width: auto;
+        min-width: 0;
+        padding-inline: 0;
+      }
+
+      // Bootstrap's clearfix pseudo-elements would otherwise become grid items.
+      &::before,
+      &::after {
+        content: none;
+      }
+    }
+  }
+
+  .reldatetime > .radio {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+
+    > label {
+      flex: 0 0 104px;
+    }
+
+    > input[type=number] {
+      width: 58px;
+    }
+
+    > .datetimepicker {
+      width: 180px;
+      max-width: 100%;
+    }
+
+    > select {
+      flex: 1 1 106px;
+      min-width: 0;
+      max-width: 200px;
+    }
+
+    > .timepickerfield {
+      width: 82px;
+    }
+
+    > .reldatetime-connector {
+      white-space: nowrap;
+    }
+  }
+
+  .cancellation-settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 16px;
+  }
+}
+
 input[type=number].short {
   width: 80px !important;
 }

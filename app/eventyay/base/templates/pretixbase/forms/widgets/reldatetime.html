@@ -12,13 +12,13 @@
                     {% include widget.subwidgets.1.template_name with widget=widget.subwidgets.1 %}
                 {% elif selopt.value == "relative_minutes" %}
                     {% include widget.subwidgets.5.template_name with widget=widget.subwidgets.5 %}
-                    {% trans "minutes before" %}
+                    <span class="reldatetime-connector">{% trans "minutes before" %}</span>
                     {% include widget.subwidgets.3.template_name with widget=widget.subwidgets.3 %}
                 {% elif selopt.value == "relative" %}
                     {% include widget.subwidgets.2.template_name with widget=widget.subwidgets.2 %}
-                    {% trans "days before" %}
+                    <span class="reldatetime-connector">{% trans "days before" %}</span>
                     {% include widget.subwidgets.3.template_name with widget=widget.subwidgets.3 %}
-                    {% trans "at" %}
+                    <span class="reldatetime-connector">{% trans "at" %}</span>
                     {% include widget.subwidgets.4.template_name with widget=widget.subwidgets.4 %}
                 {% endif %}
             </div>
