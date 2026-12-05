@@ -1,8 +1,10 @@
 from unittest.mock import MagicMock
+
+import pytest
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-import pytest
 
+from eventyay.base.services.event import _config_serializer
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
 
 
@@ -98,19 +100,11 @@ def test_get_user_with_platform_user(monkeypatch):
     assert user == fake_video_user
 
 
-def test_video_announcements_live_feature_default():
-    from eventyay.base.services.event import _config_serializer
+@pytest.mark.django_db
+def test_video_announcements_live_feature_default(event):
+    event.config = {'live_features': {'chat_rooms': True}}
 
-    fake_event = MagicMock()
-    fake_event.id = 1
-    fake_event.slug = 'demo-event'
-    fake_event.config = {'live_features': {'chat_rooms': True}}
-    fake_event.locale = 'en'
-    fake_event.roles = {}
-    fake_event.trait_grants = {}
-    fake_event.timezone = 'UTC'
-
-    data = _config_serializer(fake_event).data
+    data = _config_serializer(event).data
     assert data['live_features']['announcements'] is False
     assert data['live_features']['chat_rooms'] is True
 
@@ -559,13 +553,9 @@ async def test_kiosk_commands_disabled_when_kiosks_feature_disabled():
     fake_consumer.send_error.assert_called_with(code='kiosks.disabled', message='Kiosks are currently disabled.')
 
 
-def test_live_features_existing_saved_settings_preserved():
-    from eventyay.base.services.event import _config_serializer
-
-    fake_event = MagicMock()
-    fake_event.id = 1
-    fake_event.slug = 'demo-event'
-    fake_event.config = {
+@pytest.mark.django_db
+def test_live_features_existing_saved_settings_preserved(event):
+    event.config = {
         'live_features': {
             'chat_rooms': True,
             'kiosks': True,
@@ -573,28 +563,16 @@ def test_live_features_existing_saved_settings_preserved():
             'announcements': True,
         }
     }
-    fake_event.locale = 'en'
-    fake_event.roles = {}
-    fake_event.trait_grants = {}
-    fake_event.timezone = 'UTC'
-
-    data = _config_serializer(fake_event).data
+    data = _config_serializer(event).data
     assert data['live_features']['chat_rooms'] is True
     assert data['live_features']['kiosks'] is True
     assert data['live_features']['direct_messaging'] is True
     assert data['live_features']['announcements'] is True
 
     # Empty config -> all False by default
-    fake_event_empty = MagicMock()
-    fake_event_empty.id = 2
-    fake_event_empty.slug = 'empty-event'
-    fake_event_empty.config = {}
-    fake_event_empty.locale = 'en'
-    fake_event_empty.roles = {}
-    fake_event_empty.trait_grants = {}
-    fake_event_empty.timezone = 'UTC'
+    event.config = {}
 
-    data_empty = _config_serializer(fake_event_empty).data
+    data_empty = _config_serializer(event).data
     assert data_empty['live_features']['chat_rooms'] is False
     assert data_empty['live_features']['kiosks'] is False
     assert data_empty['live_features']['direct_messaging'] is False

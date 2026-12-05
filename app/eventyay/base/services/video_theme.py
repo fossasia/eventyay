@@ -2,8 +2,11 @@
 
 import re
 
+from django.template.loader import render_to_string
+
 from eventyay.multidomain.urlreverse import eventreverse, mainreverse
-from eventyay.presale.style import SYSTEM_FONTS, get_fonts, get_font_stylesheet, resolve_font
+from eventyay.presale.style import SYSTEM_FONTS, get_font_stylesheet, get_fonts, resolve_font
+
 
 _VALID_HEX_6 = re.compile(r'^#[0-9a-f]{6}$')
 
@@ -143,5 +146,15 @@ def build_video_theme_for_event(event):
         navigation['organizer_presale_url'] = str(eventreverse(organizer, 'presale:organizer.index'))
     out['navigation'] = navigation
     out['typography'] = build_video_typography_for_event(event)
+    out['header'] = {
+        'pattern': event.display_settings.get('header_pattern') or '',
+        'logo_url': event.visible_logo_url or '',
+        'logo_large': bool(event.settings.logo_image_large),
+        'image_url': event.visible_header_image_url or '',
+        'text_html': render_to_string(
+            'common/includes/event_hero_text.html',
+            {'current_event': event, 'event_public_presale_home': str(event.urls.base)},
+        ),
+    }
 
     return out

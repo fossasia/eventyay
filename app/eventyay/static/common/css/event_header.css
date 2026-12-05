@@ -1,0 +1,163 @@
+.event-hero {
+  font-size: var(--event-header-font-size, 1rem);
+  display: flex;
+  align-items: center;
+  margin: 1em 0 3.5em;
+  min-height: 0;
+  max-width: 100%;
+}
+
+.event-brand {
+  display: flex;
+  align-items: center;
+  gap: 2em;
+  flex-wrap: nowrap;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  /* Same inset as #main-card > main, so the hero lines up with the page content */
+  padding-left: var(--size-spacer);
+}
+
+/* Without a logo, the empty logo slot would still push the title right by the gap */
+.event-brand:not(.event-brand--has-logo) {
+  column-gap: 0;
+}
+
+.event-brand:not(.event-brand--logo-large) .event-logo {
+  flex: 0 0 auto;
+  max-width: min(220px, 35vw);
+  min-width: 0;
+}
+
+.event-brand--logo-large .event-logo {
+  flex: 0 0 auto;
+  max-width: min(1170px, 65%);
+  min-width: 0;
+}
+
+.event-brand .event-logo a {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.event-brand #event-logo {
+  max-width: 100%;
+  height: auto;
+}
+
+.event-hero-overlay {
+  display: inline-flex;
+  box-sizing: border-box;
+  border-radius: 14px;
+  background: transparent;
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.event-hero-text {
+  color: var(--color-header-text);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  gap: 2px;
+}
+
+.event-date-line {
+  font-size: 1em;
+  opacity: 0.96;
+}
+
+.event-hero-text .event-title {
+  font-weight: 700;
+  font-size: 3em;
+  line-height: 1.2;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.header-image-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 40%, rgba(0,0,0,0.15) 100%);
+  pointer-events: none;
+}
+
+@media (max-width: 768px) {
+  .event-hero {
+    margin: 0.25em 0 1.5em;
+  }
+
+  .event-hero-overlay {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: auto;
+    align-items: flex-start;
+    /* Match Join Video / content inset (exhibition already had this via presale CSS) */
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .event-brand {
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+    align-items: flex-start;
+    /* Overlay provides the 12px inset — avoid double-padding titles */
+    padding-left: 0;
+  }
+
+  .event-brand:not(.event-brand--logo-large) .event-logo {
+    max-width: min(300px, 78vw);
+  }
+
+  .event-brand--logo-large .event-logo {
+    max-width: min(1170px, 92vw);
+  }
+
+  header #event-logo,
+  .public-event-header #event-logo,
+  .event-brand #event-logo {
+    max-height: 168px;
+    width: auto;
+  }
+
+  .event-hero-text .event-title {
+    font-size: 2.15em;
+  }
+
+  .event-date-line {
+    font-size: 1.05em;
+  }
+}
+
+@media (max-width: 576px) {
+  .event-hero-text .event-title {
+    font-size: 1.85em;
+  }
+
+  .event-brand {
+    gap: 0.75em;
+    padding-left: 0;
+  }
+
+  .event-brand:not(.event-brand--logo-large) .event-logo {
+    max-width: min(280px, 82vw);
+  }
+
+  header #event-logo,
+  .public-event-header #event-logo,
+  .event-brand #event-logo {
+    max-height: 150px;
+    width: auto;
+  }
+}
