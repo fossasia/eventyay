@@ -19,7 +19,7 @@
     <form method="post" class="" action="">
         {% csrf_token %}
         <p>
-            {% blocktrans trimmed with amount=refund.amount|money:request.event.currency method=refund.payment_provider.verbose_name pending=pending_sum|money:request.event.currency total=order.total|money:request.event.currency %}
+            {% blocktrans trimmed with amount=refund.amount|money:request.event.currency method=refund.payment_provider.verbose_name|default:refund.provider pending=pending_sum|money:request.event.currency total=order.total|money:request.event.currency %}
                 We received notice that <strong>{{ amount }}</strong> have been refunded via
                 <strong>{{ method }}</strong>. If this refund is processed, the order will be underpaid by
                 <strong>{{ pending }}</strong>. The order total is <strong>{{ total }}</strong>.
@@ -33,7 +33,7 @@
             </p>
         {% else %}
             <p>
-                {% blocktrans trimmed with amount=refund.amount|money:request.event.currency method=refund.payment_provider.verbose_name %}
+                {% blocktrans trimmed with amount=refund.amount|money:request.event.currency method=refund.payment_provider.verbose_name|default:refund.provider %}
                     What should happen to the ticket order?
                 {% endblocktrans %}
             </p>

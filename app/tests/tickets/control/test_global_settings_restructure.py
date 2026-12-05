@@ -18,8 +18,16 @@ from eventyay.base.signals import register_global_settings
 from eventyay.control.forms.global_settings import (
     GlobalSettingsForm,
     GlobalTicketingSettingsForm,
-    paypal_connect_endpoint_choice,
 )
+
+
+RETENTION_POST_DEFAULTS = {
+    'ticketing_retention_manual_min_days': '14',
+    'ticketing_retention_periods': '30, 60, 90, 180, 365',
+    'ticketing_retention_warning_days': '14',
+    'ticketing_retention_allow_trash': 'on',
+    'ticketing_retention_trash_days': '30',
+}
 
 
 @pytest.fixture
@@ -205,7 +213,7 @@ class TestGlobalTicketingSettings:
         resp_non_staff = client.get(url)
         assert resp_non_staff.status_code == 403
 
-    def test_ticketing_page_renders_payment_gateways_and_cart(self, staff_client):
+    def test_ticketing_page_renders_tabs(self, staff_client):
         url = reverse('eventyay_admin:admin.global.ticketing')
         response = staff_client.get(url)
         assert response.status_code == 200
@@ -215,14 +223,12 @@ class TestGlobalTicketingSettings:
         assert '<h1>Ticketing Settings</h1>' in content
         assert 'id="tab-payment-gateways"' in content
         assert 'id="tab-cart"' in content
+        assert 'id="tab-data-retention"' in content
 
         # Payment gateway providers
-        assert 'PayPal — Ticket Payments' in content
         if not apps.is_installed('eventyay_stripe'):
             assert 'Stripe — Ticket Payments' not in content
             assert 'name="payment_stripe_connect_client_id"' not in content
-        assert 'payment_paypal_connect_client_id' in content
-        assert 'payment_paypal_connect_endpoint' in content
 
         # Cart fields
         assert 'reservation_time' in content
@@ -305,7 +311,7 @@ class TestGlobalTicketingSettings:
             response = staff_client.post(url, {
                 'payment_stripe_connect_client_id': 'ca_test_client_id',
                 'payment_stripe_connect_publishable_key': 'pk_live_ticket_stripe_key',
-                'payment_paypal_connect_endpoint': 'live',
+                **RETENTION_POST_DEFAULTS,
                 'reservation_time': '30',
                 'max_products_per_order': '0',
             })
@@ -320,8 +326,7 @@ class TestGlobalTicketingSettings:
     def test_ticketing_settings_save_behavior(self, staff_client):
         url = reverse('eventyay_admin:admin.global.ticketing')
         post_data = {
-            'payment_paypal_connect_client_id': 'paypal_client_123',
-            'payment_paypal_connect_endpoint': 'sandbox',
+            **RETENTION_POST_DEFAULTS,
             'reservation_time': '45',
             'max_products_per_order': '10',
         }
@@ -330,37 +335,8 @@ class TestGlobalTicketingSettings:
         assert response['Location'] == reverse('eventyay_admin:admin.global.ticketing')
 
         gs = GlobalSettingsObject()
-        assert gs.settings.get('payment_paypal_connect_client_id') == 'paypal_client_123'
-        assert gs.settings.get('payment_paypal_connect_endpoint') == 'sandbox'
         assert gs.settings.get('reservation_time', as_type=int) == 45
         assert gs.settings.get('max_products_per_order', as_type=int) == 10
-
-    def test_ticketing_paypal_endpoint_coerces_legacy_urls(self):
-        gs = GlobalSettingsObject()
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.sandbox.paypal.com')
-        form = GlobalTicketingSettingsForm()
-        assert form.initial['payment_paypal_connect_endpoint'] == 'sandbox'
-
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.paypal.com')
-        form = GlobalTicketingSettingsForm()
-        assert form.initial['payment_paypal_connect_endpoint'] == 'live'
-        if not apps.is_installed('eventyay_stripe'):
-            assert 'payment_stripe_connect_client_id' not in form.fields
-
-    def test_ticketing_form_accepts_legacy_paypal_endpoint_on_save(self):
-        gs = GlobalSettingsObject()
-        gs.settings.set('payment_paypal_connect_endpoint', 'https://api.sandbox.paypal.com')
-        form = GlobalTicketingSettingsForm(
-            data={
-                'payment_paypal_connect_endpoint': 'https://api.sandbox.paypal.com',
-                'reservation_time': '30',
-                'max_products_per_order': '0',
-            }
-        )
-        assert form.is_valid(), form.errors
-        assert form.cleaned_data['payment_paypal_connect_endpoint'] == 'sandbox'
-        form.save()
-        assert gs.settings.get('payment_paypal_connect_endpoint') == 'sandbox'
 
 
 @pytest.mark.django_db
@@ -493,6 +469,7 @@ class TestPluginProvidedPaymentSettingsRegression:
             # Verify saving via GlobalTicketingSettingsForm persists the value
             post_data = {
                 'payment_customplugin_api_key': 'test_secret_token_123',
+                **RETENTION_POST_DEFAULTS,
                 'reservation_time': '30',
                 'max_products_per_order': '5',
             }
@@ -504,13 +481,3 @@ class TestPluginProvidedPaymentSettingsRegression:
             assert gs.settings.get('payment_customplugin_api_key') == 'test_secret_token_123'
         finally:
             register_global_settings.disconnect(dispatch_uid='test_custom_payment_receiver')
-
-
-def test_paypal_connect_endpoint_choice_maps_legacy_urls():
-    assert paypal_connect_endpoint_choice(None) == 'live'
-    assert paypal_connect_endpoint_choice('live') == 'live'
-    assert paypal_connect_endpoint_choice('sandbox') == 'sandbox'
-    assert paypal_connect_endpoint_choice('test') == 'sandbox'
-    assert paypal_connect_endpoint_choice('https://api.sandbox.paypal.com') == 'sandbox'
-    assert paypal_connect_endpoint_choice('https://api.paypal.com') == 'live'
-    assert paypal_connect_endpoint_choice('https://api-m.sandbox.paypal.com') == 'sandbox'

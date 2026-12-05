@@ -51,11 +51,10 @@ class ImportView(EventPermissionRequiredMixin, TemplateView):
     permission = 'can_change_orders'
 
     def get_context_data(self, **kwargs):
-        from eventyay.control.views.orders import get_banktransfer_import_context
         ctx = super().get_context_data(**kwargs)
         ctx['active_tab'] = self.request.GET.get('tab', 'import')
         ctx['exporters'] = []
-        ctx.update(get_banktransfer_import_context(self.request))
+        ctx['can_change_orders'] = True
         return ctx
 
     def post(self, request, *args, **kwargs):

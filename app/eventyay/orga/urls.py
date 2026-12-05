@@ -419,6 +419,11 @@ urlpatterns = [
                                 speaker.SpeakerToggleFeatured.as_view(),
                                 name='speakers.featured',
                             ),
+                            path(
+                                'voucher/cancel',
+                                speaker.SpeakerVoucherCancelView.as_view(),
+                                name='speakers.voucher.cancel',
+                            ),
                         ]
                     ),
                 ),
@@ -472,6 +477,11 @@ urlpatterns = [
                     'schedule/toggle',
                     schedule.ScheduleToggleView.as_view(),
                     name='schedule.toggle',
+                ),
+                path(
+                    'schedule/toggle-accepted',
+                    schedule.ScheduleToggleAcceptedView.as_view(),
+                    name='schedule.toggle_accepted',
                 ),
                 path(
                     'schedule/resend_mails',
