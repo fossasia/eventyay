@@ -917,6 +917,24 @@ class Event(
         self.settings.ticket_download = True
         self.settings.private_testmode_tickets = False
         self.settings.private_testmode_talks = False
+        self.settings.talks_testmode = False
+
+    def reset_publishing_and_testmode_state(self):
+        """
+        Consolidate draft status initialization: ensure the event is in an
+        unpublished draft state with all public ticketing, talks, and testmode
+        flags disabled.
+        """
+        self.live = False
+        self.testmode = False
+        self.private_testmode = False
+        self.tickets_published = False
+        self.talks_published = False
+        if self.pk:
+            self.settings.flush()
+            self.settings.set('private_testmode_tickets', False)
+            self.settings.set('private_testmode_talks', False)
+            self.settings.set('talks_testmode', False)
 
     @property
     def social_image(self):
@@ -1214,10 +1232,7 @@ class Event(
 
         if other.date_admission:
             self.date_admission = self.date_from + (other.date_admission - other.date_from)
-        self.testmode = other.testmode
-        self.private_testmode = other.private_testmode
-        self.tickets_published = other.tickets_published
-        self.talks_published = other.talks_published
+        self.reset_publishing_and_testmode_state()
         self.save()
         self.log_action('eventyay.object.cloned', data={'source': other.slug, 'source_id': other.pk})
 
@@ -1427,6 +1442,9 @@ class Event(
             'ticket_secrets_eventyay_sig1_pubkey',
             'ticket_secrets_eventyay_sig1_privkey',
             'frontpage_text',
+            'private_testmode_tickets',
+            'private_testmode_talks',
+            'talks_testmode',
         )
         def is_email_key(k):
             return k.startswith('mail_') or k.startswith('smtp_')
@@ -1442,7 +1460,7 @@ class Event(
             )
 
         def is_payment_key(k):
-            return k.startswith('payment_') or k.startswith('invoice_')
+            return k.startswith('payment_') or k.startswith('invoice_') or k.startswith('refund_')
 
         if clone_common or clone_payment_settings:
             for s in other.settings._objects.all():
@@ -1484,7 +1502,7 @@ class Event(
                     s.save()
 
             self.settings.flush()
-            
+
         if clone_talks:
             from eventyay.base.models.type import SubmissionType
             from eventyay.base.models.track import Track
@@ -2095,6 +2113,23 @@ class Event(
             r.save()
             if has_channel:
                 Channel.objects.create(room=r, event=self)
+
+    def allows_refund(self, provider: str, *, original: bool = False) -> bool:
+        if original and self.settings.refund_original_method:
+            return True
+        if not self.settings.refund_specific_methods:
+            return False
+        if provider == 'stripe' or provider.startswith('stripe_'):
+            return original and 'stripe' in self.settings.refund_methods
+        if provider in ('banktransfer', 'offsetting', 'manual'):
+            return 'manual' in self.settings.refund_methods
+        return provider == 'giftcard' and 'giftcard' in self.settings.refund_methods
+
+    @property
+    def cancellation_gift_card_mode(self) -> str:
+        if self.allows_refund('giftcard'):
+            return self.settings.cancel_allow_user_paid_refund_as_giftcard
+        return 'off'
 
     def get_payment_providers(self, cached=False) -> dict:
         """
