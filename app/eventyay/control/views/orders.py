@@ -1568,9 +1568,17 @@ class OrderRefundView(OrderView):
             if p.payment_provider:
                 p.html_info = (p.payment_provider.payment_control_render_short(p) or '').strip()
 
-        # One per selectable card on the page; manual refunds come with "Transfer to other order".
+        # A payment can take part of this refund only while its provider can refund what is left of it:
+        # nothing is left once it was refunded in full, and a full-only provider cannot refund a remainder.
+        refundable_payments = [
+            p
+            for p in payments
+            if p.available_amount > 0
+            and (p.partial_refund_possible or (p.full_refund_possible and p.available_amount == p.amount))
+        ]
+        # Manual refunds come with "Transfer to other order", so they add two methods.
         refund_method_count = (
-            sum(1 for p in payments if p.full_refund_possible or p.partial_refund_possible)
+            len(refundable_payments)
             + len(new_refunds)
             + (1 if allow_giftcard else 0)
             + (2 if allow_manual else 0)
