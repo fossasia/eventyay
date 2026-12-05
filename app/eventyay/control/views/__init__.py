@@ -57,7 +57,8 @@ class PaginationMixin:
                 size = min(250, int(self.request.GET.get('page_size')))
                 if size <= 0:
                     return default
-                self.request.session[skey] = size
+                if self.request.GET.get('page_size_source') != 'navigation':
+                    self.request.session[skey] = size
                 return size
             except ValueError:
                 return default
