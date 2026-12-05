@@ -114,7 +114,7 @@
                     {% if can_bulk_change %}
                         <th class="checkbox-column">
                             <div class="form-check d-inline-block">
-                                <input type="checkbox" id="submission-bulk-page" data-bulk-page aria-label="{% translate "Select all" %}">
+                                <input type="checkbox" id="submission-bulk-page" data-bulk-page aria-label="{% translate 'Select all' %}">
                                 <label for="submission-bulk-page" aria-hidden="true"></label>
                             </div>
                         </th>
@@ -178,7 +178,7 @@
                                         value="{{ submission.code }}"
                                         class="submission-bulk-checkbox"
                                         id="bulk_{{ submission.code }}"
-                                        aria-label="{% translate "Select" %}"
+                                        aria-label="{% translate 'Select' %}"
                                     >
                                     <label for="bulk_{{ submission.code }}" aria-hidden="true"></label>
                                 </div>

@@ -1,8 +1,8 @@
 import secrets
-import sys
 from typing import NamedTuple
 
 from django.contrib import messages
+from django.contrib.messages.storage.base import BaseStorage
 from django.core.exceptions import PermissionDenied
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
@@ -108,9 +108,14 @@ def load_snapshot(raw, request: HttpRequest) -> BulkSnapshot | None:
 
 
 def store_queued_messages(request: HttpRequest) -> None:
-    """Persist queued messages when confirm aborts before MessageMiddleware runs."""
+    """Write queued flashes into the session before the response leaves the view.
+
+    Confirm saves the session when it consumes the snapshot, before the result
+    messages exist. Saving again here keeps those flashes when that earlier save
+    is the one the session middleware keeps.
+    """
     storage = messages.get_messages(request)
-    if not hasattr(storage, 'update'):
+    if not isinstance(storage, BaseStorage):
         return
     storage.update(HttpResponse())
     request.session.save()
@@ -198,6 +203,7 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 'count': count,
                 'target': self.snapshot.target,
                 'heading': confirmation_heading(count, delete=delete),
+                'is_delete': delete,
                 'back_url': submissions_list_url(self.request.event, self.snapshot.query),
                 'snapshot_token': self.snapshot.token,
             }
@@ -239,6 +245,7 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         groups: dict[str, list[str]] = {}
         stale = False
         done = 0
+        finished = False
         try:
             for code in snapshot.codes:
                 result = apply_one(request, code, snapshot.target, pending=pending)
@@ -251,6 +258,7 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                     stale = stale or result.stale_mail
                 else:
                     groups.setdefault(result.reason, []).append(result.title)
+            finished = True
         finally:
             # Each session commits on its own. Say what finished before any
             # unexpected error propagates.
@@ -277,6 +285,8 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
                 messages.warning(request, stale_mail_warning())
             if not changed_titles and not sentences and not unavailable and not remaining:
                 messages.info(request, _('No sessions were changed.'))
-            if sys.exc_info()[0] is not None:
+            if not finished:
                 store_queued_messages(request)
-        return redirect(request.event.orga_urls.submissions)
+        response = redirect(request.event.orga_urls.submissions)
+        store_queued_messages(request)
+        return response

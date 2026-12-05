@@ -117,7 +117,7 @@ def test_changes_selected_sessions_only(orga_client, event) -> None:
 
     assert '?' not in redirect.url
     assert redirect.url.rstrip('/') == str(event.orga_urls.submissions).rstrip('/')
-    assert '3 sessions were changed to withdrawn.' in _text(page)
+    assert '3 sessions were changed to "withdrawn"' in _text(page)
     for item in chosen:
         assert _reload(event, item).state == SubmissionStates.WITHDRAWN
     assert _reload(event, left_out).state == SubmissionStates.SUBMITTED
@@ -145,7 +145,11 @@ def test_skips_confirmed_withdraw_and_returns_to_unfiltered_list(orga_client, ev
     preview_text = _text(preview)
     assert preview.status_code == 200
     assert 'Change status of 4 sessions' in preview_text
-    assert 'Will be skipped: confirmed sessions cannot be withdrawn. Use "canceled" instead.' in preview_text
+    assert (
+        'Will be skipped: "confirmed" sessions cannot be changed to "withdrawn". Use "canceled" instead.'
+    ) in preview_text
+    assert 'Do it' in preview_text
+    assert 'these 4 proposals' in preview_text
     assert 'fa-arrow-right' in preview_text
     assert 'q=Arjun+Mehta' in preview_text
     for item in moving:
@@ -157,10 +161,10 @@ def test_skips_confirmed_withdraw_and_returns_to_unfiltered_list(orga_client, ev
 
     assert '?' not in redirect.url
     assert redirect.url.rstrip('/') == str(event.orga_urls.submissions).rstrip('/')
-    assert '3 sessions were changed to withdrawn.' in text
+    assert '3 sessions were changed to "withdrawn"' in text
     assert (
-        '1 session could not be changed: "Vector Search in Postgres" '
-        '(confirmed sessions cannot be withdrawn, use "canceled" instead).'
+        '1 session could not be changed: "Vector Search in Postgres". '
+        '"confirmed" sessions cannot be changed to "withdrawn". Use "canceled" instead.'
     ) in text
     for item in moving:
         assert _reload(event, item).state == SubmissionStates.WITHDRAWN
@@ -193,10 +197,13 @@ def test_delete_marks_deleted_and_keeps_the_row(orga_client, event) -> None:
     assert _start(orga_client, event, action='delete', codes=[submission.code]).status_code == 302
     preview = _text(orga_client.get(event.orga_urls.submission_bulk_confirm))
     assert 'Delete 1 session' in preview
+    assert 'delete this proposal' in preview
+    assert 'these 1' not in preview
+    assert 'Do it' in preview
 
     redirect, page = _apply(orga_client, event)
 
-    assert '1 session was deleted.' in _text(page)
+    assert '1 session was deleted' in _text(page)
     deleted = _reload(event, submission)
     assert deleted.state == SubmissionStates.DELETED
     with scope(event=event):
@@ -224,7 +231,7 @@ def test_pending_sets_pending_state_without_mail_or_history(orga_client, user, e
     assert _mail_count(event) == before_mail
     assert _actions(event, submission) == before_actions
     assert 'eventyay.submission.accept' not in _actions(event, submission)
-    assert '1 session was marked pending.' in _text(page)
+    assert '1 session was marked pending "accepted"' in _text(page)
     assert '?' not in redirect.url
 
 
@@ -423,7 +430,7 @@ def test_submission_error_skips_one_session_and_continues(orga_client, event) ->
         redirect, page = _apply(orga_client, event)
     text = _text(page)
 
-    assert '1 session was changed to withdrawn.' in text
+    assert '1 session was changed to "withdrawn"' in text
     assert '1 session could not be changed: "Stop on this one" (cannot withdraw now).' in text
     assert _reload(event, blocked).state == SubmissionStates.SUBMITTED
     assert _reload(event, moving).state == SubmissionStates.WITHDRAWN
@@ -453,7 +460,7 @@ def test_unexpected_error_reports_saved_sessions_then_stays_visible(orga_client,
     assert _reload(event, saved).state == SubmissionStates.WITHDRAWN
     assert _reload(event, left).state == SubmissionStates.SUBMITTED
     text = _text(orga_client.get(event.orga_urls.submissions))
-    assert '1 session was changed to withdrawn.' in text
+    assert '1 session was changed to "withdrawn"' in text
     assert '"Saved before the failure"' in text
     assert '1 session was not processed.' in text
     assert '"Left unchanged"' in text
@@ -479,7 +486,7 @@ def test_confirm_does_not_apply_a_session_the_preview_hid(orga_client, team, eve
 
     redirect, page = _apply(orga_client, event, token=token)
     text = _text(page)
-    assert '1 session was changed to withdrawn.' in text
+    assert '1 session was changed to "withdrawn"' in text
     assert '"Shown on the confirmation"' in text
     assert '"Hidden from the confirmation"' not in text
     assert _reload(event, shown).state == SubmissionStates.WITHDRAWN
@@ -610,6 +617,6 @@ def test_many_skips_with_one_reason_name_the_rest(orga_client, event) -> None:
     assert '"Skip 20"' in text
     assert 'and 1 more' in text
     assert '"Skip 21"' not in text
-    assert 'confirmed sessions cannot be withdrawn, use "canceled" instead' in text
+    assert '"confirmed" sessions cannot be changed to "withdrawn". Use "canceled" instead.' in text
     assert all(_reload(event, item).state == SubmissionStates.CONFIRMED for item in sessions)
     assert '?' not in redirect.url

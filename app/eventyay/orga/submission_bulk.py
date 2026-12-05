@@ -48,6 +48,10 @@ def orga_submission_state_label(state: str) -> str:
     return str(SubmissionStates.display_values[state])
 
 
+def quoted_state(state: str) -> str:
+    return f'"{orga_submission_state_label(state)}"'
+
+
 class TransitionDecision(NamedTuple):
     allowed: bool
     detail: str
@@ -139,7 +143,7 @@ def suggested_states(current: str, target: str) -> tuple[str, ...]:
 
 
 def format_suggestions(states: Sequence[str]) -> str:
-    labels = [f'"{orga_submission_state_label(state)}"' for state in states]
+    labels = [quoted_state(state) for state in states]
     if not labels:
         return ''
     if len(labels) == 1:
@@ -150,31 +154,25 @@ def format_suggestions(states: Sequence[str]) -> str:
 
 
 def already_messages(submission: Submission) -> tuple[str, str]:
-    state = orga_submission_state_label(submission.state)
-    detail = _('this session is already {state}').format(state=state)
+    state = quoted_state(submission.state)
+    detail = _('This session is already {state}.').format(state=state)
     confirmation = _('Will be skipped: this session is already {state}.').format(state=state)
     return detail, confirmation
 
 
 def illegal_messages(submission: Submission, target: str) -> tuple[str, str]:
-    current = orga_submission_state_label(submission.state)
-    wanted = orga_submission_state_label(target)
+    current = quoted_state(submission.state)
+    wanted = quoted_state(target)
     suggestion = format_suggestions(suggested_states(submission.state, target))
     if suggestion:
-        detail = _('{current} sessions cannot be {target}, use {suggestion} instead').format(
+        detail = _('{current} sessions cannot be changed to {target}. Use {suggestion} instead.').format(
             current=current,
             target=wanted,
             suggestion=suggestion,
         )
-        confirmation = _('Will be skipped: {current} sessions cannot be {target}. Use {suggestion} instead.').format(
-            current=current, target=wanted, suggestion=suggestion
-        )
     else:
-        detail = _('{current} sessions cannot be {target}').format(current=current, target=wanted)
-        confirmation = _('Will be skipped: {current} sessions cannot be {target}.').format(
-            current=current,
-            target=wanted,
-        )
+        detail = _('{current} sessions cannot be changed to {target}.').format(current=current, target=wanted)
+    confirmation = _('Will be skipped: {detail}').format(detail=detail)
     return detail, confirmation
 
 
@@ -259,6 +257,15 @@ def apply_one(request: HttpRequest, code: str, target: str, *, pending: bool) ->
             return ApplyResult(True, submission.title, '', stale)
 
 
+def sentence_with_names(sentence: str, titles: Sequence[str]) -> str:
+    names = format_skip_names(titles)
+    if not names:
+        return sentence
+    if sentence.endswith('.'):
+        sentence = sentence[:-1]
+    return f'{sentence}: {names}.'
+
+
 def changed_message(
     count: int,
     target: str,
@@ -275,42 +282,45 @@ def changed_message(
         ) % {'count': count}
     elif pending:
         sentence = ngettext(
-            '%(count)s session was marked pending.',
-            '%(count)s sessions were marked pending.',
+            '%(count)s session was marked pending %(state)s.',
+            '%(count)s sessions were marked pending %(state)s.',
             count,
-        ) % {'count': count}
+        ) % {'count': count, 'state': quoted_state(target)}
     else:
         sentence = ngettext(
             '%(count)s session was changed to %(state)s.',
             '%(count)s sessions were changed to %(state)s.',
             count,
-        ) % {'count': count, 'state': orga_submission_state_label(target)}
-    if not titles:
-        return sentence
-    return f'{sentence} {format_skip_names(titles)}'
+        ) % {'count': count, 'state': quoted_state(target)}
+    return sentence_with_names(sentence, titles)
 
 
 def format_skip_names(titles: Sequence[str]) -> str:
-    shown = list(titles[:SKIP_NAME_LIMIT])
-    quoted = ', '.join(f'"{title}"' for title in shown)
+    shown = [f'"{title}"' for title in titles[:SKIP_NAME_LIMIT]]
     extra = len(titles) - len(shown)
-    if extra <= 0:
-        return quoted
-    return _('%(names)s and %(extra)s more') % {'names': quoted, 'extra': extra}
+    if not shown:
+        return ''
+    if extra > 0:
+        return _('%(names)s and %(extra)s more') % {'names': ', '.join(shown), 'extra': extra}
+    if len(shown) == 1:
+        return shown[0]
+    if len(shown) == 2:
+        return _('{first} and {second}').format(first=shown[0], second=shown[1])
+    return _('{names}, and {last}').format(names=', '.join(shown[:-1]), last=shown[-1])
 
 
 def skip_sentences(groups: dict[str, list[str]]) -> list[str]:
     sentences = []
     for reason, titles in groups.items():
         count = len(titles)
-        sentences.append(
-            ngettext(
-                '%(count)s session could not be changed: %(names)s (%(reason)s).',
-                '%(count)s sessions could not be changed: %(names)s (%(reason)s).',
-                count,
-            )
-            % {'count': count, 'names': format_skip_names(titles), 'reason': reason}
-        )
+        names = format_skip_names(titles)
+        if reason.endswith('.'):
+            one = '%(count)s session could not be changed: %(names)s. %(reason)s'
+            many = '%(count)s sessions could not be changed: %(names)s. %(reason)s'
+        else:
+            one = '%(count)s session could not be changed: %(names)s (%(reason)s).'
+            many = '%(count)s sessions could not be changed: %(names)s (%(reason)s).'
+        sentences.append(ngettext(one, many, count) % {'count': count, 'names': names, 'reason': reason})
     return sentences
 
 

@@ -19,9 +19,19 @@
     {% include 'cfp/event/fragment_state.html' with state=target as_badge=True %}
   </h3>
   <p>
-    {% blocktranslate trimmed %}
-      Please confirm that you really want to change the state of these {{ count }} proposals.
-    {% endblocktranslate %}
+    {% if is_delete %}
+      {% blocktranslate trimmed count counter=count %}
+        Please confirm that you really want to delete this proposal.
+      {% plural %}
+        Please confirm that you really want to delete these {{ counter }} proposals.
+      {% endblocktranslate %}
+    {% else %}
+      {% blocktranslate trimmed count counter=count %}
+        Please confirm that you really want to change the state of this proposal.
+      {% plural %}
+        Please confirm that you really want to change the state of these {{ counter }} proposals.
+      {% endblocktranslate %}
+    {% endif %}
   </p>
 
   <form method="post">
@@ -70,7 +80,7 @@
         {{ phrases.base.back_button }}
       </a>
       <button type="submit" class="btn btn-lg btn-info">
-        {% translate 'Confirm' %}
+        {% translate 'Do it' %}
       </button>
     </span></div>
   </form>
