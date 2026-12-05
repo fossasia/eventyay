@@ -38,6 +38,39 @@ div[dragsort-id] {
     cursor: grabbing !important;
   }
 }
+/* Quiet handle matching the video admin's Rooms & Stages list. */
+.dragsort-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--size-border-radius, 4px);
+  background: none;
+  color: var(--color-text-lighter);
+  vertical-align: middle;
+  user-select: none;
+  svg {
+    width: 24px;
+    height: 24px;
+    fill: currentColor;
+  }
+  &:hover {
+    color: var(--color-text);
+  }
+  &.disabled {
+    cursor: auto;
+    color: var(--color-grey-light);
+  }
+}
+.dragsort-handle.dragsort-button {
+  cursor: row-resize;
+}
+/* Line up with the answer input and delete button in option formsets. */
+.question-option-delete .dragsort-handle {
+  height: calc(1.5em + 0.75rem + 2px);
+  margin: 0 0.25rem;
+}
 thead.drag-indicator.insert-after {
   box-shadow: 0 2px var(--color-text-lighter);
 }

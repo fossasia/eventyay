@@ -108,10 +108,7 @@
                     </td>
                     <td class="numeric">{{ question.answer_count }}</td>
                     <td class="text-right">
-                        <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button"
-                            title="{% translate 'Move item' %}">
-                            <i class="fa fa-arrows"></i>
-                        </button>
+                        {% include 'orga/includes/drag_handle.html' %}
                         <a href="{{ question.urls.edit }}" class="btn btn-sm btn-info mr-1" title="{{ phrases.base.edit }}">
                             <i class="fa fa-edit"></i>
                         </a>

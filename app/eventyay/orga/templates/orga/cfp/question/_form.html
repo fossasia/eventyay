@@ -114,9 +114,7 @@
                                 </div>
                                 {% if action != "view" %}
                                     <div class="question-option-delete d-flex align-items-start">
-                                        <button draggable="true" type="button" class="btn btn-primary ml-1 mr-1 dragsort-button" title="{% translate "Move item" %}">
-                                            <i class="fa fa-arrows"></i>
-                                        </button>
+                                        {% include 'orga/includes/drag_handle.html' %}
 
                                         <button type="button" class="btn btn-danger" data-formset-delete-button>
                                             <i class="fa fa-trash"></i>
