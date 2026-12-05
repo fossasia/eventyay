@@ -30,6 +30,8 @@ const sendLabelEl = document.getElementById("speaker-voucher-bulk-send-label")
 const resendLabelEl = document.getElementById("speaker-voucher-bulk-resend-label")
 const usedCountEl = document.getElementById("speaker-voucher-bulk-used-count")
 const remainingCountEl = document.getElementById("speaker-voucher-bulk-remaining-count")
+const selectionToolbar = document.getElementById("speaker-list-toolbar")
+const clearSelectionBtn = document.getElementById("clear-speaker-selection")
 const selectedCount = document.getElementById("speakers-selected-count")
 
 const currentCheckboxes = () => document.querySelectorAll(".speaker-checkbox")
@@ -59,9 +61,11 @@ const refreshSelectionUi = () => {
     const checkboxes = currentCheckboxes()
     const selectAll = currentSelectAll()
     const count = selectedCheckboxes().length
+    if (selectionToolbar) selectionToolbar.hidden = count === 0
     if (selectedCount) {
-        selectedCount.textContent = count > 0 ? `${count} ${gettext("selected")}` : ""
-        selectedCount.hidden = count === 0
+        selectedCount.textContent = count > 0
+            ? withCount(ngettext("%(count)s speaker selected", "%(count)s speakers selected", count), count)
+            : ""
     }
     if (selectAll && checkboxes.length > 0) {
         selectAll.checked = count > 0 && count === checkboxes.length
@@ -102,6 +106,13 @@ document.addEventListener("click", (event) => {
     if (text && !window.confirm(text)) {
         event.preventDefault()
     }
+})
+
+clearSelectionBtn?.addEventListener("click", () => {
+    selectedProfileIds.clear()
+    restoreSelectedToDom()
+    currentSelectAll()?.focus()
+    refreshSelectionUi()
 })
 
 syncSelectedFromDom()
@@ -204,10 +215,7 @@ const submitBulkForm = (selected) => {
 bulkSendBtn?.addEventListener("click", () => {
     if (!bulkForm) return
     const selected = selectedCheckboxes()
-    if (selected.length === 0) {
-        window.alert(gettext("Select at least one speaker."))
-        return
-    }
+    if (selected.length === 0) return
 
     if (!bulkDialog) {
         submitBulkForm(selected)
