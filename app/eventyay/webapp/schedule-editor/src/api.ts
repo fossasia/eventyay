@@ -19,6 +19,8 @@ import { logOperational } from './operationalLog'
 export { resolveMode as getAppMode } from './teamshifts-adapter'
 export { getClaimedShiftIds, getCsrfToken, getClaimBaseUrl } from './teamshifts-adapter'
 
+const REQUEST_TIMEOUT_MS = 30_000
+
 const calculateDuration = (start?: string, end?: string): number | undefined => {
   if (!start || !end) return undefined
   try {
@@ -79,33 +81,42 @@ const api = {
       if (csrfToken) headers['X-CSRFToken'] = csrfToken
     }
 
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timeoutId = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null
     const options: RequestInit = {
       method: verb,
       headers,
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'include',
+      signal: controller?.signal,
     }
 
     const action = verb === 'GET' ? 'schedule.fetch' : 'schedule.save'
     let response: Response
+    let json: unknown
     try {
       response = await fetch(url, options)
-    } catch {
-      logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'network_error'})
-      throw new Error(`HTTP error 0: network failure`)
-    }
+      if (response.status === 204) {
+        return undefined as unknown as T
+      }
 
-    if (response.status === 204) {
-      return undefined as unknown as T
-    }
+      const contentType = response.headers.get('Content-Type') ?? ''
+      if (!contentType.includes('application/json')) {
+        logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'non_json', status: response.status})
+        throw new Error(`HTTP error ${response.status}: server returned non-JSON response`)
+      }
 
-    const contentType = response.headers.get('Content-Type') ?? ''
-    if (!contentType.includes('application/json')) {
-      logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'non_json', status: response.status})
-      throw new Error(`HTTP error ${response.status}: server returned non-JSON response`)
+      json = await response.json()
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('HTTP error ')) {
+        throw error
+      }
+      const isTimeout = error instanceof DOMException && error.name === 'AbortError'
+      logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: isTimeout ? 'timeout' : 'network_error'})
+      throw new Error(isTimeout ? 'HTTP error 0: request timeout' : 'HTTP error 0: network failure', { cause: error })
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId)
     }
-
-    const json = await response.json()
 
     if (!response.ok) {
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'http_error', status: response.status})
