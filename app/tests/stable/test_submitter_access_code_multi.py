@@ -57,6 +57,34 @@ def test_access_code_form_accepts_multiple_tracks_and_types(talk_event):
 
 
 @pytest.mark.django_db
+def test_orga_access_code_create_page_get_and_post(organizer_client, talk_event):
+    """Creating an access code via the orga UI must succeed when migration 0102 is applied."""
+    with scope(event=talk_event):
+        track = Track.objects.create(event=talk_event, name='Create Track', color='#112233')
+        session_type = talk_event.submission_types.first()
+
+    url = f'/orga/event/{talk_event.organizer.slug}/{talk_event.slug}/cfp/access-codes/new/'
+    get_response = organizer_client.get(url)
+    assert get_response.status_code == 200
+    assert b'id_code' in get_response.content
+
+    post_response = organizer_client.post(
+        url,
+        {
+            'code': 'ORGAUICREATE01',
+            'maximum_uses': 1,
+            'tracks': [track.pk],
+            'submission_types': [session_type.pk],
+        },
+    )
+    assert post_response.status_code == 302
+    with scope(event=talk_event):
+        created = SubmitterAccessCode.objects.get(code='ORGAUICREATE01')
+        assert set(created.tracks.values_list('pk', flat=True)) == {track.pk}
+        assert set(created.submission_types.values_list('pk', flat=True)) == {session_type.pk}
+
+
+@pytest.mark.django_db
 def test_access_code_empty_means_all_tracks_and_types(talk_event):
     with scope(event=talk_event):
         Track.objects.create(event=talk_event, name='General', color='#333333')

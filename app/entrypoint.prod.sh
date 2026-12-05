@@ -1,8 +1,12 @@
 #!/bin/sh
+# Fail the container start if compress/migrate/updatestyles error. Without this,
+# a failed migrate can leave new code running against an old schema (e.g. #7879
+# access-code M2M tables missing → HTTP 500 on create/list).
+set -eu
 
 echo "============== waiting for postgres ================="
 
-while ! nc -z $POSTGRES_HOST $POSTGRES_PORT; do
+while ! nc -z "$POSTGRES_HOST" "$POSTGRES_PORT"; do
   sleep 0.1
 done
 
@@ -22,7 +26,7 @@ rsync -rltvz --delete /home/app/web/eventyay/static.dist.backup/ /home/app/web/e
 echo "============== running compress ====================="
 python manage.py compress
 echo "============== running migrate ======================"
-python manage.py migrate
+python manage.py migrate --noinput
 echo "============== updating widget scripts ============="
 python manage.py updatestyles
 echo "============== starting application ================="
