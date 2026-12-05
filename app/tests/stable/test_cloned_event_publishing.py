@@ -18,9 +18,10 @@ from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
 
 
 class ClonedEventPublishingModelTest(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.organizer = Organizer.objects.create(name='Dummy', slug='dummy')
+    def setUp(self):
+        # Create per-test: Organizer holds a Redis-backed cache client in CI,
+        # which setUpTestData would deep-copy and fail to pickle.
+        self.organizer = Organizer.objects.create(name='Dummy', slug='dummy')
 
     def test_copy_data_from_resets_publishing_and_testmode(self):
         test_cases = [
@@ -130,7 +131,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
         'clone_settings': 'on',
         'clone_design_texts': 'on',
         'clone_email_settings': 'on',
-        'clone_products_and_quotas': 'on',
+        'clone_products': 'on',
         'clone_questions': 'on',
         'clone_checkin_lists': 'on',
         'clone_payment_settings': 'on',
