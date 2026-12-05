@@ -1458,9 +1458,6 @@ SPECTACULAR_SETTINGS = {
     'DEFAULT_GENERATOR_CLASS': 'eventyay.api.schema.EventyaySchemaGenerator',
     'SCHEMA_PATH_PREFIX': r'/api/v1',
     'SERVE_INCLUDE_SCHEMA': False,
-    'PREPROCESSING_HOOKS': [
-        'eventyay.api.documentation.exclude_unmigrated_plugin_endpoints',
-    ],
     'POSTPROCESSING_HOOKS': [
         'drf_spectacular.hooks.postprocess_schema_enums',
         'eventyay.api.documentation.postprocess_schema',

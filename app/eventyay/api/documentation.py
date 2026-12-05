@@ -4,16 +4,6 @@ from drf_spectacular.utils import OpenApiParameter
 from eventyay.base.models.mail import MailTemplateRoles
 
 
-def exclude_unmigrated_plugin_endpoints(endpoints):
-    # These plugin serializers still reference fields from before the Product rename.
-    excluded_segments = ('/ticketlayouts/', '/ticketlayoutproducts/')
-    return [
-        endpoint
-        for endpoint in endpoints
-        if not any(segment in endpoint[0] for segment in excluded_segments)
-    ]
-
-
 def build_expand_docs(*params):
     description = 'Select fields to <a href="https://docs.pretalx.org/api/fundamentals/#expanding-linked-resources">expand</a>.'
     return OpenApiParameter(

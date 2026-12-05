@@ -9,22 +9,22 @@ from .models import TicketLayout, TicketLayoutProduct
 class ProductAssignmentSerializer(I18nAwareModelSerializer):
     class Meta:
         model = TicketLayoutProduct
-        fields = ('id', 'layout', 'item', 'sales_channel')
+        fields = ('id', 'layout', 'product', 'sales_channel')
 
 
 class NestedProductAssignmentSerializer(I18nAwareModelSerializer):
     class Meta:
         model = TicketLayoutProduct
-        fields = ('item', 'sales_channel')
+        fields = ('product', 'sales_channel')
 
 
 class TicketLayoutSerializer(I18nAwareModelSerializer):
     layout = CompatibleJSONField()
-    item_assignments = NestedProductAssignmentSerializer(many=True)
+    product_assignments = NestedProductAssignmentSerializer(many=True)
 
     class Meta:
         model = TicketLayout
-        fields = ('id', 'name', 'default', 'layout', 'background', 'item_assignments')
+        fields = ('id', 'name', 'default', 'layout', 'background', 'product_assignments')
 
 
 class TicketLayoutViewSet(viewsets.ReadOnlyModelViewSet):
@@ -33,7 +33,7 @@ class TicketLayoutViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return self.request.event.ticket_layouts.all()
+        return self.request.event.ticket_layouts.prefetch_related('product_assignments')
 
 
 class TicketLayoutProductViewSet(viewsets.ReadOnlyModelViewSet):
@@ -42,4 +42,4 @@ class TicketLayoutProductViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return TicketLayoutProduct.objects.filter(item__event=self.request.event)
+        return TicketLayoutProduct.objects.filter(product__event=self.request.event)
