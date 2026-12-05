@@ -825,13 +825,20 @@ class SubmitterAccessCodeForm(forms.ModelForm):
         initial = kwargs.get('initial', {})
         if not kwargs.get('instance'):
             initial['code'] = SubmitterAccessCode.generate_code()
+        # Accept legacy single-track deep links (?track=) as a multi-select initial
+        if 'track' in initial and 'tracks' not in initial:
+            initial['tracks'] = [initial.pop('track')]
         kwargs['initial'] = initial
         super().__init__(*args, **kwargs)
-        self.fields['submission_type'].queryset = SubmissionType.objects.filter(event=self.event)
+        if not self.instance.event_id:
+            self.instance.event = event
+        self.fields['submission_types'].queryset = SubmissionType.objects.filter(event=self.event)
+        self.fields['submission_types'].required = False
         if event.tracks.exists():
-            self.fields['track'].queryset = Track.objects.filter(event=self.event)
+            self.fields['tracks'].queryset = Track.objects.filter(event=self.event)
+            self.fields['tracks'].required = False
         else:
-            self.fields.pop('track')
+            self.fields.pop('tracks')
 
     class Meta:
         model = SubmitterAccessCode
@@ -839,17 +846,17 @@ class SubmitterAccessCodeForm(forms.ModelForm):
             'code',
             'valid_until',
             'maximum_uses',
-            'track',
-            'submission_type',
+            'tracks',
+            'submission_types',
         )
         field_classes = {
-            'track': SafeModelChoiceField,
-            'submission_type': SafeModelChoiceField,
+            'tracks': SafeModelMultipleChoiceField,
+            'submission_types': SafeModelMultipleChoiceField,
         }
         widgets = {
             'valid_until': HtmlDateTimeInput,
-            'track': EnhancedSelect,
-            'submission_type': EnhancedSelect,
+            'tracks': EnhancedSelectMultiple(color_field='color'),
+            'submission_types': EnhancedSelectMultiple,
         }
 
 
@@ -871,11 +878,12 @@ This is an access code for the {event} CfP."""
             )
             + ' '
         )
-        if instance.track:
+        track_names = [str(t.name) for t in instance.tracks.all()]
+        if track_names:
             text += (
                 str(
-                    _('It will allow you to submit a proposal to the “{track}” track.').format(
-                        track=instance.track.name
+                    _('It will allow you to submit a proposal to the following tracks: {tracks}.').format(
+                        tracks=', '.join(track_names)
                     )
                 )
                 + ' '
