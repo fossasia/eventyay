@@ -40,10 +40,12 @@ export default {
 <style lang="stylus">
 .navigation-button
 	display: inline-flex
-	flex-wrap: nowrap
+	flex-wrap: wrap
 	align-items: center
+	justify-content: flex-end
 	gap: 8px
 	margin-left: auto
+	min-width: 0
 
 	a.header-nav.btn
 		display: inline-flex

@@ -222,9 +222,12 @@ export default {
 	.ui-page-header
 		.actions
 			display: flex
+			flex-wrap: wrap
 			align-items: center
+			justify-content: flex-end
 			gap: 8px
 			margin-left: auto
+			min-width: 0
 	.users-list
 		flex-table()
 		font-size: 12px
