@@ -997,10 +997,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         if codes_to_create:
             template = batch_template_voucher(self.request.event, settings_obj.voucher_tag)
             if template is None:
-                return _(
-                    'This batch has no single-use voucher to copy settings from. '
-                    'Add a single-use code in Tickets → Vouchers.'
-                )
+                return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
             try:
                 validate_batch_voucher_creation(self.request.event, template, codes_to_create)
             except ValidationError as exc:
@@ -1181,8 +1178,8 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                     messages.error(
                         request,
                         _(
-                            'This batch has no single-use voucher to copy settings from. '
-                            'Add a single-use code in Tickets → Vouchers before sending.'
+                            'This batch has no voucher yet. Create at least one code in '
+                            'Tickets → Vouchers before sending.'
                         ),
                     )
                     return self._redirect_after_send(request, event)

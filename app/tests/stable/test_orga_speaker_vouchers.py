@@ -435,8 +435,8 @@ def test_used_only_voucher_still_seeds_auto_created_codes(event, speaker, confir
 
 
 @pytest.mark.django_db
-def test_multi_use_only_batch_does_not_auto_create(event, speaker, confirmed_submission):
-    """Speaker allocation only claims single-use codes, so multi-use batches cannot seed."""
+def test_multi_use_only_batch_seeds_single_use_codes(event, speaker, confirmed_submission):
+    """A multi-use voucher can seed the batch; new speaker codes stay single-use."""
     with scope(event=event):
         settings_obj = SpeakerVoucherSettings.objects.create(
             event=event,
@@ -451,13 +451,21 @@ def test_multi_use_only_batch_does_not_auto_create(event, speaker, confirmed_sub
             redeemed=0,
             price_mode='set',
             value=Decimal('0.00'),
+            allow_ignore_quota=True,
         )
+        # Multi-use codes are not claimable for speaker sends, so remaining is 0.
+        assert settings_obj.batch_remaining_count() == 0
         profile = speaker.event_profile(event)
         result = allocate_and_send_vouchers(event, settings_obj, [profile])
-        assert result['aborted_insufficient'] is True
-        assert result['created'] == 0
-        assert result['sent'] == 0
-        assert SpeakerVoucher.objects.filter(event=event).count() == 0
+        assert result['aborted_insufficient'] is False
+        assert result['created'] == 1
+        assert result['sent'] == 1
+        assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
+        assert assignment.voucher.max_usages == 1
+        assert assignment.voucher.redeemed == 0
+        assert assignment.voucher.price_mode == 'set'
+        assert assignment.voucher.value == Decimal('0.00')
+        assert assignment.voucher.code != 'speakersMULTI1'
 
 
 @pytest.mark.django_db

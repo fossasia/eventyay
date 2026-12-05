@@ -126,21 +126,28 @@ def speaker_summary_counts(event: Event, settings: SpeakerVoucherSettings) -> Sp
 
 
 def batch_template_voucher(event: Event, voucher_tag: str) -> Voucher | None:
-    """Return a single-use voucher in the batch to copy settings from.
+    """Return any voucher in the batch to copy settings from.
 
-    Prefer a still-valid template so copied codes stay claimable. Used and
-    expired single-use codes still seed settings when nothing valid remains;
-    ``create_batch_vouchers_from_template`` clears a past ``valid_until`` on
-    new codes so they can be allocated. Multi-use vouchers are skipped because
-    speaker sends only claim ``max_usages=1`` codes.
+    A non-empty batch is enough to seed missing codes (#7810), including
+    multi-use, used, or expired vouchers. Prefer a still-valid single-use
+    template when one exists; otherwise fall back to any voucher in the tag.
+    ``create_batch_vouchers_from_template`` still writes claimable speaker
+    codes (``max_usages=1``, non-expired) so allocation can pick them up.
     """
     if not voucher_tag:
         return None
     with scope(event=event):
-        qs = Voucher.objects.filter(event=event, tag=voucher_tag, max_usages=1).order_by('pk')
-        live = qs.filter(Q(valid_until__isnull=True) | Q(valid_until__gte=now())).first()
-        if live is not None:
-            return live
+        qs = Voucher.objects.filter(event=event, tag=voucher_tag).order_by('pk')
+        live_single = (
+            qs.filter(max_usages=1)
+            .filter(Q(valid_until__isnull=True) | Q(valid_until__gte=now()))
+            .first()
+        )
+        if live_single is not None:
+            return live_single
+        single = qs.filter(max_usages=1).first()
+        if single is not None:
+            return single
         return qs.first()
 
 
@@ -217,11 +224,13 @@ def create_batch_vouchers_from_template(
 ) -> list[Voucher]:
     """Create ``count`` unused vouchers that match ``template``.
 
-    Copies product/variation/quota limits, price effect, validity (when still
-    usable), quota flags, tag, and related settings. New codes are always
-    single-use and unredeemed so they match speaker allocation. Must run inside
-    ``transaction.atomic()``. Raises ``ValidationError`` when ``block_quota`` is
-    set and the quota cannot cover the new codes, or when the tag prefix is too long.
+    Copies product/variation/quota limits, price effect, quota flags, tag, and
+    related settings from the template. Speaker allocation only claims
+    single-use, non-expired codes (``usable_batch_vouchers``), so new codes are
+    always ``max_usages=1`` / ``redeemed=0``, and a past template
+    ``valid_until`` is cleared. Future/empty validity is copied as-is. Must run
+    inside ``transaction.atomic()``. Raises ``ValidationError`` when
+    ``block_quota`` cannot cover the new codes, or when the tag prefix is too long.
     """
     if count <= 0:
         return []
@@ -239,6 +248,8 @@ def create_batch_vouchers_from_template(
         voucher = modelcopy(template)
         voucher.pk = None
         voucher.code = generate_code(prefix=prefix)
+        # Speaker sends assign personal single-use codes even when the template
+        # voucher in the batch is multi-use.
         voucher.max_usages = 1
         voucher.redeemed = 0
         voucher.valid_until = speaker_voucher_create_valid_until(template)
