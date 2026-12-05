@@ -547,3 +547,35 @@ def test_regenerating_a_thumbnail_removes_the_previous_file(db, django_capture_o
     assert first != second
     assert not default_storage.exists(first)
     assert default_storage.exists(second)
+
+
+@isolate_apps('eventyay.base')
+def test_a_stale_instance_does_not_restore_a_deleted_thumbnail(db, django_capture_on_commit_callbacks):
+    class ThumbnailedUpload(models.Model):
+        picture = models.FileField()
+        picture_thumbnail = models.FileField(null=True)
+        picture_thumbnail_tiny = models.FileField(null=True)
+
+        class Meta:
+            app_label = 'base'
+
+    create_tables(ThumbnailedUpload)
+    upload = ThumbnailedUpload()
+    upload.picture.save('poster.png', png_file('blue'), save=True)
+    with django_capture_on_commit_callbacks(execute=True):
+        old_default = create_thumbnail(upload.picture, 'default').name
+
+    # A task loaded the row before the backfill regenerated the default thumbnail.
+    stale = ThumbnailedUpload.objects.get(pk=upload.pk)
+    fresh = ThumbnailedUpload.objects.get(pk=upload.pk)
+    with django_capture_on_commit_callbacks(execute=True):
+        new_default = create_thumbnail(fresh.picture, 'default').name
+    assert not default_storage.exists(old_default)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        create_thumbnail(stale.picture, 'tiny')
+
+    upload.refresh_from_db()
+    assert upload.picture_thumbnail.name == new_default
+    assert default_storage.exists(upload.picture_thumbnail.name)
+    assert upload.picture_thumbnail_tiny.name

@@ -478,7 +478,15 @@ def create_thumbnail(image, size):
     thumbnail_field.save(
         thumbnail_name,
         ContentFile(img_byte_array.getvalue()),
+        save=False,
     )
+    instance = image.instance
+    if instance._state.adding:
+        instance.save()
+    else:
+        # Writing only this column keeps a stale instance from restoring the names of
+        # other thumbnails, whose old files may already have been cleaned up.
+        instance.save(update_fields=[thumbnail_field_name])
     if previous_name and previous_name != thumbnail_field.name:
         # Storage picks a fresh name when the old thumbnail is still there, so remove it.
         _delete_after_commit(thumbnail_field.storage, previous_name)
