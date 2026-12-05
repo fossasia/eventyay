@@ -951,3 +951,39 @@ def test_organiser_can_expand_question_option_fields(
     assert len(question_data["tracks"]) == 1
     assert question_data["tracks"][0]["id"] == track.pk
     assert question_data["tracks"][0]["name"]["en"] == track.name
+
+
+@pytest.mark.django_db
+def test_cannot_delete_an_option_a_proposal_already_selected(
+    client, orga_user_write_token, answered_choice_question
+):
+    with scope(event=answered_choice_question.event):
+        option = answered_choice_question.options.first()
+        option_id = option.pk
+        event = answered_choice_question.event
+    response = client.delete(
+        event.api_urls.question_options + f"{option_id}/",
+        headers={"Authorization": f"Token {orga_user_write_token.token}"},
+    )
+    assert response.status_code == 400, response.text
+    with scope(event=event):
+        assert AnswerOption.objects.filter(pk=option_id).exists()
+        answer = answered_choice_question.answers.first()
+        assert list(answer.options.values_list("pk", flat=True)) == [option_id]
+
+
+@pytest.mark.django_db
+def test_can_delete_an_option_nobody_has_selected(
+    client, orga_user_write_token, choice_question
+):
+    with scope(event=choice_question.event):
+        option = choice_question.options.first()
+        option_id = option.pk
+        event = choice_question.event
+    response = client.delete(
+        event.api_urls.question_options + f"{option_id}/",
+        headers={"Authorization": f"Token {orga_user_write_token.token}"},
+    )
+    assert response.status_code == 204, response.text
+    with scope(event=event):
+        assert not AnswerOption.objects.filter(pk=option_id).exists()

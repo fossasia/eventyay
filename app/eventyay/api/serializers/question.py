@@ -159,7 +159,13 @@ class QuestionOrgaSerializer(QuestionSerializer):
         return question
 
     def _handle_options(self, question, options_data):
-        # Replace existing options
+        # Replacing the list deletes every current option. A many-to-many link
+        # does not stop that delete, so an option a proposal already selected
+        # would disappear from that proposal.
+        if question.pk and question.options.filter(answers__isnull=False).exists():
+            raise exceptions.ValidationError(
+                "You cannot replace options that have been used in answers."
+            )
         with transaction.atomic():
             question.options.all().delete()
             for option_data in options_data:
