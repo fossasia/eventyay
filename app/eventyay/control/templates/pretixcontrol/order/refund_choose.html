@@ -47,10 +47,12 @@
                     <span class="refund-summary-allocation" id="refund-summary-allocation"></span>
                     <span class="refund-status-pill" id="refund-summary-status"></span>
                 </div>
-                <label class="refund-split-toggle" for="refund-split-toggle">
-                    <input type="checkbox" id="refund-split-toggle">
-                    {% trans "Split refund across multiple methods" %}
-                </label>
+                {% if show_split_refund %}
+                    <label class="refund-split-toggle" for="refund-split-toggle">
+                        <input type="checkbox" id="refund-split-toggle">
+                        {% trans "Split refund across multiple methods" %}
+                    </label>
+                {% endif %}
             </div>
 
             {% if payments %}

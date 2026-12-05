@@ -1568,6 +1568,14 @@ class OrderRefundView(OrderView):
             if p.payment_provider:
                 p.html_info = (p.payment_provider.payment_control_render_short(p) or '').strip()
 
+        # One per selectable card on the page; manual refunds come with "Transfer to other order".
+        refund_method_count = (
+            sum(1 for p in payments if p.full_refund_possible or p.partial_refund_possible)
+            + len(new_refunds)
+            + (1 if allow_giftcard else 0)
+            + (2 if allow_manual else 0)
+        )
+
         return render(
             self.request,
             'pretixcontrol/order/refund_choose.html',
@@ -1576,6 +1584,7 @@ class OrderRefundView(OrderView):
                 'new_refunds': new_refunds,
                 'allow_manual': allow_manual,
                 'allow_giftcard': allow_giftcard,
+                'show_split_refund': refund_method_count > 1,
                 'refund_revision': revision,
                 'refund_amount': full_refund,
                 'remainder': to_refund,
