@@ -9,8 +9,8 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
-			.actions
-				organiser-module-nav
+			organiser-module-nav
+
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
 				i.fa.fa-exclamation-triangle
@@ -197,6 +197,7 @@ export default {
 	background: $clr-white
 	min-height: 0
 	min-width: 0
+	width: 100%
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
@@ -207,26 +208,24 @@ export default {
 			flex: auto
 			font-size: 24px
 			font-weight: 500
-			margin: 1px 16px 0 0
+			margin: 0
+			line-height: 1.25
 			ellipsis()
+			+below('m')
+				font-size: 22px
+				margin: 0
 			.room-name
 				margin-left: 8px
-				font-size: 24px
-				line-height: 56px
+				font-size: inherit
+				line-height: inherit
 				font-weight: 600
-				// TODO decopypaste
 				.emoji
 					display: inline-block
 					vertical-align: middle
-					width: 36px
+					width: 1.2em
 					height: @width
 					&.needs-space
 						margin-right: 8px
-		.actions
-			display: flex
-			flex: none
-			.bunt-button:not(:last-child)
-				margin-right: 16px
 	.mystery-room
 		display: flex
 		flex-direction: row
@@ -240,9 +239,10 @@ export default {
 		border-radius: 4px
 		box-sizing: border-box
 		+below('m')
-			margin: 8px 15px 16px 15px
+			margin: 8px 16px 16px 16px
 			flex-direction: column
-			align-items: flex-start
+			align-items: stretch
+			gap: 12px
 		p
 			margin: 0
 			font-size: 14px
@@ -261,7 +261,7 @@ export default {
 		line-height: 1.4
 		box-sizing: border-box
 		+below('m')
-			margin: 8px 15px 16px 15px
+			margin: 8px 16px 16px 16px
 		.alert-icon
 			display: flex
 			align-items: center
@@ -271,4 +271,7 @@ export default {
 			flex-shrink: 0
 		.alert-text
 			flex: 1
+			min-width: 0
 </style>
+
+

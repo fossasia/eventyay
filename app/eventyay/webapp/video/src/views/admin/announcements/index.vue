@@ -84,9 +84,11 @@ export default {
 		flex: auto
 		display: flex
 		min-height: 0
+		min-width: 0
 		.announcements-list
 			flex-table()
 			min-height: 0
+			min-width: 0
 			.announcement
 				display: flex
 				align-items: center
@@ -99,12 +101,18 @@ export default {
 				width: 80px
 				padding: 0 4px 0 16px
 				text-align: center
+				+below('m')
+					width: 64px
+					padding: 0 4px 0 8px
 			.text
 				flex: auto
+				min-width: 0
 				ellipsis()
 			.show-until
 				flex: none
 				width: 160px
+				+below('m')
+					display: none
 			.announcement
 				.active
 					color: $clr-danger

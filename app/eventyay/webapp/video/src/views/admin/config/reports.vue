@@ -2,8 +2,7 @@
 .c-reports
 	.ui-page-header
 		h1 {{ $t('Reports') }}
-		.actions
-			organiser-module-nav
+		organiser-module-nav
 	scrollbars(y).ui-form-body
 		.report-section
 			.section-header-with-controls
@@ -781,13 +780,22 @@ export default {
 			.section-title-group
 				margin-bottom: 0
 				flex: 1
-				min-width: 280px
+				min-width: 0
+				+above('m')
+					min-width: 280px
+				+below('m')
+					flex: 1 1 100%
 
 			.date-controls
 				display: flex
 				align-items: center
 				justify-content: flex-end
-				min-width: 200px
+				min-width: 0
+				+above('m')
+					min-width: 200px
+				+below('m')
+					flex: 1 1 100%
+					justify-content: stretch
 
 				.date-range-button
 					display: inline-flex
@@ -803,6 +811,9 @@ export default {
 					cursor: pointer
 					transition: border-color 0.15s ease, box-shadow 0.15s ease
 					box-sizing: border-box
+					+below('m')
+						width: 100%
+						justify-content: space-between
 
 					&:hover
 						border-color: var(--clr-primary, #2185d0)

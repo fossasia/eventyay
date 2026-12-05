@@ -229,12 +229,14 @@ export default {
 	flex: auto
 	background-color: #ffffff
 	min-height: 0
+	min-width: 0
+	width: 100%
 	height: 100%
 	box-sizing: border-box
 	padding: 18px 44px
 
 	+below('m')
-		padding: 15px
+		padding: 16px
 
 	.overview-header
 		display: flex
@@ -243,13 +245,32 @@ export default {
 		margin-bottom: 24px
 		flex-wrap: wrap
 		gap: 16px
+		+below('m')
+			flex-direction: column
+			align-items: stretch
+			gap: 14px
+			margin-bottom: 20px
+			.navigation-button,
+			.c-organiser-module-nav
+				order: -1
+				width: 100%
+				max-width: 100%
+				margin-left: 0
+			.title-section
+				order: 0
+				flex: none
+				width: 100%
+				min-width: 0
 
 		.title-section
+			min-width: 0
 			h1
 				font-size: 24px
 				font-weight: 700
 				color: #1e293b
 				margin: 0 0 6px 0
+				+below('m')
+					font-size: 22px
 
 			.event-subtitle
 				display: flex
@@ -262,42 +283,15 @@ export default {
 				.event-name
 					font-weight: 500
 
-		.navigation-button
-			display: flex
-			flex-wrap: wrap
-			align-items: center
-			gap: 8px
-			a.header-nav.btn
-				display: inline-flex
-				align-items: center
-				gap: 6px
-				border: 1px solid var(--color-primary-hover, #1a69a4)
-				background-color: #ffffff
-				background-image: none
-				color: var(--color-primary, #2185d0)
-				font-size: 16px
-				font-weight: normal
-				border-radius: 0
-				padding: 7px 7px
-				box-shadow: none
-				text-decoration: none
-				transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
-				i
-					font-size: 14px
-				&:hover, &:focus, &:active, &.active
-					background-color: var(--color-primary, #2185d0)
-					background-image: none
-					border-color: var(--color-primary-hover, #1a69a4)
-					color: #ffffff
-					box-shadow: none
-					i
-						color: #ffffff
-
 	.stats-grid
 		display: grid
 		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))
 		gap: 14px
 		margin-bottom: 24px
+		+below('m')
+			grid-template-columns: 1fr 1fr
+			gap: 12px
+			margin-bottom: 20px
 
 		.stat-card
 			display: flex
@@ -308,6 +302,10 @@ export default {
 			border-radius: 4px
 			border: 1px solid #e7e7e7
 			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)
+			+below('m')
+				padding: 14px 14px
+				gap: 12px
+
 
 			.stat-icon
 				display: flex
@@ -349,12 +347,17 @@ export default {
 
 	.section-block
 		margin-bottom: 24px
+		+below('m')
+			margin-bottom: 22px
 
 		.section-header
 			display: flex
 			align-items: center
 			justify-content: space-between
 			margin-bottom: 12px
+			gap: 8px
+			+below('m')
+				margin-bottom: 14px
 
 			h2
 				font-size: 16px
@@ -370,6 +373,7 @@ export default {
 				font-weight: 600
 				color: #0284c7
 				text-decoration: none
+				white-space: nowrap
 
 				&:hover
 					color: #0369a1
@@ -383,8 +387,9 @@ export default {
 			+below('l')
 				grid-template-columns: repeat(2, 1fr)
 
-			+below('s')
+			+below('m')
 				grid-template-columns: 1fr
+				gap: 12px
 
 			.action-card
 				display: flex
@@ -396,6 +401,9 @@ export default {
 				border: 1px solid #e7e7e7
 				text-decoration: none
 				transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease
+				+below('m')
+					padding: 16px
+					gap: 14px
 
 				.card-icon
 					display: flex
@@ -408,18 +416,29 @@ export default {
 					color: #334155
 					font-size: 18px
 					flex-shrink: 0
+					+below('m')
+						width: 40px
+						height: 40px
+						font-size: 20px
 
 				.card-details
+					min-width: 0
 					.card-title
 						font-size: 14px
 						font-weight: 600
 						color: #1e293b
 						margin-bottom: 2px
+						+below('m')
+							font-size: 15px
+							margin-bottom: 4px
 
 					.card-desc
 						font-size: 12px
 						color: #64748b
 						line-height: 1.35
+						+below('m')
+							font-size: 13px
+							line-height: 1.4
 
 				&:hover
 					border-color: #cbd5e1

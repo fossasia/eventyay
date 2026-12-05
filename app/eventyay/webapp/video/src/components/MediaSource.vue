@@ -1,43 +1,46 @@
 <template lang="pug">
-.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager}")
-	transition(name="background-room")
-		router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
-			.description
-				.hint {{ $t('Currently playing') }}
-				.room-name(v-if="room", v-html="$emojify(room.name)")
-				.room-name(v-else-if="call") {{ $t('Private call') }}
-			.global-placeholder
-			bunt-icon-button(@click.prevent.stop="$emit('close')") close
-	Livestream(v-if="room && shouldUseLivestream", ref="livestream", :room="room", :module="module", :size="background ? 'tiny' : 'normal'", :key="`livestream-${room.id}-${playerEpoch}`", @playback-state-changed="onMainPlayerPlaybackChanged")
-	VideoCallFrame(v-else-if="room && isVideoCall", ref="videoCallFrame", :room="room", :module="module", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${room.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', room)")
-	VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
-	.iframe-consent-gate(v-if="consentBlockedUrl && !background")
-		iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
-	.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (scheduleAwaitingStream || iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
-		bunt-progress-circular(v-if="scheduleAwaitingStream", size="large")
-		.offline-card(v-else-if="iframeOffline")
-			.mdi.mdi-video-off-outline
-			.offline-title {{ $t('Stream offline') }}
-			.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
-		.error-card(v-else)
-			.mdi.mdi-alert-circle-outline
-			.error-title {{ $t('Connection Failed') }}
-			.error-subtitle {{ iframeError && iframeError.message ? iframeError.message : $t('We could not connect to the video conference server, sorry.') }}
-			bunt-button.btn-retry(v-if="!background", @click="retryIframe") {{ $t('Retry Connection') }}
-	button.vimeo-chromeless-play-control(
-		v-if="showVimeoPlayControl",
-		type="button",
-		:aria-label="$t('Play video')",
-		@click="playVimeoPlayer"
-	)
-		.play-icon-circle
-			.mdi.mdi-play
-	iframe#video-player-translation(v-if="languageIframeUrl", ref="translationIframeEl", :src="languageIframeUrl", style="position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;", frameborder="0", gesture="media", allow="autoplay; encrypted-media", referrerpolicy="strict-origin-when-cross-origin", @load="onTranslationIframeLoaded")
-	audio(ref="whepAudioEl", autoplay, style="display: none;")
+//- In room manage, render inside the stage so the player scrolls with that box
+//- instead of a fixed overlay that lags behind the placeholder.
+teleport(to="#room-manage-player", :disabled="!embedInStage")
+	.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
+		transition(name="background-room")
+			router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
+				.description
+					.hint {{ $t('Currently playing') }}
+					.room-name(v-if="room", v-html="$emojify(room.name)")
+					.room-name(v-else-if="call") {{ $t('Private call') }}
+				.global-placeholder
+				bunt-icon-button(@click.prevent.stop="$emit('close')") close
+		Livestream(v-if="room && shouldUseLivestream", ref="livestream", :room="room", :module="module", :size="background ? 'tiny' : 'normal'", :key="`livestream-${room.id}-${playerEpoch}`", @playback-state-changed="onMainPlayerPlaybackChanged")
+		VideoCallFrame(v-else-if="room && isVideoCall", ref="videoCallFrame", :room="room", :module="module", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${room.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', room)")
+		VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
+		.iframe-consent-gate(v-if="consentBlockedUrl && !background")
+			iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
+		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (scheduleAwaitingStream || iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
+			bunt-progress-circular(v-if="scheduleAwaitingStream", size="large")
+			.offline-card(v-else-if="iframeOffline")
+				.mdi.mdi-video-off-outline
+				.offline-title {{ $t('Stream offline') }}
+				.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
+			.error-card(v-else)
+				.mdi.mdi-alert-circle-outline
+				.error-title {{ $t('Connection Failed') }}
+				.error-subtitle {{ iframeError && iframeError.message ? iframeError.message : $t('We could not connect to the video conference server, sorry.') }}
+				bunt-button.btn-retry(v-if="!background", @click="retryIframe") {{ $t('Retry Connection') }}
+		button.vimeo-chromeless-play-control(
+			v-if="showVimeoPlayControl",
+			type="button",
+			:aria-label="$t('Play video')",
+			@click="playVimeoPlayer"
+		)
+			.play-icon-circle
+				.mdi.mdi-play
+		iframe#video-player-translation(v-if="languageIframeUrl", ref="translationIframeEl", :src="languageIframeUrl", style="position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;", frameborder="0", gesture="media", allow="autoplay; encrypted-media", referrerpolicy="strict-origin-when-cross-origin", @load="onTranslationIframeLoaded")
+		audio(ref="whepAudioEl", autoplay, style="display: none;")
 </template>
 <script setup>
 // TODO functional component?
-import { defineAsyncComponent, h, inject, provide, ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { defineAsyncComponent, h, inject, provide, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { translate } from 'i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { useStore } from 'vuex';
@@ -277,6 +280,79 @@ const iframeOffline = computed(() => {
 });
 
 const inRoomManager = computed(() => route.name === 'room:manage');
+const embedInStage = ref(false);
+
+function stageHostElement() {
+	return document.getElementById('room-manage-player');
+}
+
+let stageSizeObserver = null;
+
+function placeStageIframe() {
+	const iframe = iframeEl.value;
+	if (!iframe) return;
+	const inStage = route.name === 'room:manage' && !props.background;
+	const host = inStage ? stageHostElement() : document.getElementById('media-source-iframes');
+	if (!host) return;
+	if (iframe.parentElement !== host) host.appendChild(iframe);
+	const embedded = Boolean(inStage && host.id === 'room-manage-player');
+	iframe.classList.toggle('in-stage', embedded);
+	if (embedded) {
+		// YouTube and Vimeo write their own pixel size. Measure the stage and
+		// pin the iframe to that box so the player fills it.
+		const width = host.clientWidth;
+		const height = host.clientHeight;
+		iframe.removeAttribute('width');
+		iframe.removeAttribute('height');
+		iframe.style.position = 'absolute';
+		iframe.style.top = '0';
+		iframe.style.right = 'auto';
+		iframe.style.bottom = 'auto';
+		iframe.style.left = '0';
+		iframe.style.margin = '0';
+		iframe.style.border = 'none';
+		iframe.style.width = width ? `${width}px` : '100%';
+		iframe.style.height = height ? `${height}px` : '100%';
+		if (typeof ResizeObserver !== 'undefined') {
+			if (!stageSizeObserver) {
+				stageSizeObserver = new ResizeObserver(() => placeStageIframe());
+			}
+			stageSizeObserver.observe(host);
+		}
+	} else {
+		stageSizeObserver?.disconnect();
+		iframe.style.position = '';
+		iframe.style.top = '';
+		iframe.style.right = '';
+		iframe.style.bottom = '';
+		iframe.style.left = '';
+		iframe.style.margin = '';
+		iframe.style.width = '';
+		iframe.style.height = '';
+	}
+}
+
+async function syncStageEmbed() {
+	const path = route.fullPath;
+	// Drop the embed immediately so a destroyed stage cannot keep a fullscreen player.
+	embedInStage.value = false;
+	placeStageIframe();
+	await nextTick();
+	await nextTick();
+	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+	let host = stageHostElement();
+	if (!host) {
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		host = stageHostElement();
+	}
+	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+	embedInStage.value = Boolean(host && host.isConnected);
+	placeStageIframe();
+}
+
+watch(() => [route.fullPath, props.background], () => {
+	syncStageEmbed();
+}, { immediate: true });
 
 const backgroundRoomLink = computed(() => {
 	if (!props.room) return props.call ? { name: 'channel', params: { channelId: props.call.channel } } : { name: 'about' };
@@ -460,6 +536,7 @@ async function applyInterpretation(interpConfig) {
 }
 
 onMounted(async () => {
+	syncStageEmbed();
 	window.addEventListener('message', onWindowMessage);
 	if (!props.room) return;
 	resetMainPlayerPaused();
@@ -470,6 +547,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
 	isUnmounted.value = true;
+	stageSizeObserver?.disconnect();
+	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
 	if (whepClient) {
 		disconnectWhepTranslation();
@@ -1036,10 +1115,12 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		if (!container) return;
 		container.appendChild(iframe);
 		iframeEl.value = iframe;
+		placeStageIframe();
 
 		// Wait for iframe to load before sending postMessage commands
 		if (isYouTube) {
 			iframe.onload = () => {
+				placeStageIframe();
 				subscribeToYouTubePlayerEvents();
 				if (getYoutubeConfig().startMuted || mute || hasAudioOnlyInterpretation()) {
 					muteYouTubePlayer();
@@ -1047,6 +1128,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 			};
 		} else if (isVimeo) {
 			iframe.onload = () => {
+				placeStageIframe();
 				subscribeToVimeoPlayerEvents();
 			};
 		}
@@ -1149,6 +1231,15 @@ defineExpose({ isPlaying });
 	position: absolute
 	width: 0
 	height: 0
+	&.is-embedded
+		position: absolute
+		top: 0
+		right: 0
+		bottom: 0
+		left: 0
+		width: auto
+		height: auto
+		z-index: 1
 	&.in-room-manager
 		// Fixed overlays must stay square to match the placeholder clip box
 		.c-livestream,
@@ -1245,12 +1336,45 @@ defineExpose({ isPlaying });
 		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
+// Embedded room-manage player fills the 16:9 stage. Listed after the fixed
+// overlay rules so this more specific selector wins without !important.
+.c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
+	position: absolute
+	top: 0
+	right: 0
+	bottom: 0
+	left: 0
+	width: auto
+	height: auto
+	max-height: none
+	margin: 0
+	transform: none
+	border-radius: 0
+	transition: none
+
+iframe.iframe-media-source.in-stage:not(.size-tiny):not(.background)
+	position: absolute
+	top: 0
+	right: auto
+	bottom: auto
+	left: 0
+	width: 100%
+	height: 100%
+	max-width: none
+	max-height: none
+	margin: 0
+	border-radius: 0
+	z-index: 1
+
 iframe.iframe-media-source
 	border: none
 	&.jitsi-media-source
 		// Jitsi External API writes inline width/height on the generated iframe.
-		// !important is required to beat those inline styles.
-		&:not(.size-tiny):not(.background)
+		&:not(.in-stage):not(.size-tiny):not(.background)
 			top: var(--mediasource-placeholder-top, 104px) !important
 			left: var(--mediasource-placeholder-left, var(--sidebar-width)) !important
 			width: var(--mediasource-placeholder-width, 100vw) !important

@@ -572,6 +572,7 @@ export default {
 	.app-content
 		flex: 1 1 auto
 		min-height: 0
+		min-width: 0
 		height: calc(100vh - 50px)
 		display: flex
 		flex-direction: column
@@ -579,6 +580,9 @@ export default {
 		padding-top: 50px
 		z-index: 1
 		transition: padding-left 0.2s cubic-bezier(0.4, 0, 0.2, 1)
+		// Let page headers react to usable column width, not only viewport
+		container-type: inline-size
+		container-name: admin-content
 		&.is-admin-view
 			background: #ffffff !important
 		+above('m')

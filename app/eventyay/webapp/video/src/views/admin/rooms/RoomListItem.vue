@@ -98,17 +98,26 @@ export default {
 		display: flex
 		align-items: center
 		justify-content: flex-end
+		flex: none
+		min-width: 0
+		max-width: 55%
+		+below('m')
+			max-width: 48%
 	.badges-wrapper
 		display: flex
 		flex-direction: row
 		align-items: center
+		justify-content: flex-end
 		gap: 8px
+		min-width: 0
+		max-width: 100%
 	.room-type-badge
 		display: flex
 		align-items: center
 		gap: 4px
 		flex: none
-		max-width: 260px
+		max-width: 100%
+		min-width: 0
 		padding: 4px 10px
 		border-radius: 999px
 		font-size: 12px
@@ -117,6 +126,10 @@ export default {
 		color: $clr-secondary-text-light
 		border: 1px solid $clr-grey-200
 		white-space: nowrap
+		box-sizing: border-box
+		+below('m')
+			padding: 4px 8px
+			font-size: 11px
 		.mdi
 			font-size: 14px
 			flex: none

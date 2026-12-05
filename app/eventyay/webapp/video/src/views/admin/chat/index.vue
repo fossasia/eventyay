@@ -143,10 +143,6 @@ export default {
 	background-color: $clr-white
 	.ui-page-header
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			margin-left: auto
 			.btn-create
 				themed-button-primary()
 	.rooms-list
