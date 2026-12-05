@@ -3740,10 +3740,7 @@ table thead .sort-link.sort-active {
   align-items: center;
   gap: 0.75rem;
   margin: 0 0 1rem;
-  padding: 0.5rem 0.75rem;
-  background-color: var(--color-grey-light, #f2f2f2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--size-border-radius, 4px);
+  padding: 0;
 }
 
 .speaker-bulk-send-btn {
@@ -3761,7 +3758,16 @@ table thead .sort-link.sort-active {
 }
 
 .speaker-selected-count {
+  margin: 0;
   font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.speaker-list-toolbar .btn-link {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+  line-height: 1.25;
 }
 
 /* Match Featured column: large square form-check boxes from common checkbox styles. */
