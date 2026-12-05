@@ -107,9 +107,13 @@ document.addEventListener("submit", (event) => {
     const params = new URLSearchParams(new FormData(form));
     params.delete("page");
 
-    const currentPageSize = new URL(window.location.href).searchParams.get("page_size");
+    const currentParams = new URL(window.location.href).searchParams;
+    const currentPageSize = currentParams.get("page_size");
     if (currentPageSize && !params.has("page_size")) {
         params.set("page_size", currentPageSize);
+        if (currentParams.get("page_size_source") === "navigation") {
+            params.set("page_size_source", "navigation");
+        }
     }
 
     target.search = params.toString();
