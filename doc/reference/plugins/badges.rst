@@ -16,10 +16,19 @@ Field                                 Type                       Description
 id                                    integer                    Internal layout ID
 name                                  string                     Internal layout description
 default                               boolean                    ``true`` if this is the default layout
-layout                                object                     Layout specification for libpretixprint
+allow_customization                   boolean                    ``true`` if badge customization is allowed for this
+                                                                 layout
+allow_badge_editing                   boolean                    ``true`` if check-in staff can edit the text of the
+                                                                 selected badge fields before printing an updated badge
+layout                                list of objects            Layout specification for libpretixprint
+ask_user_fields                       list of strings            Badge fields selected for this layout
+size                                  list of objects            Page size of the badge
+├ width                               number                     Page width in millimeters
+├ height                              number                     Page height in millimeters
+└ orientation                         string                     ``"portrait"`` or ``"landscape"``
 background                            URL                        Background PDF file
-item_assignments                      list of objects            Products this layout is assigned to
-└ item                                integer                    Item ID
+product_assignments                   list of objects            Products this layout is assigned to
+└ product                             integer                    Product ID
 ===================================== ========================== =======================================================
 
 
@@ -55,9 +64,15 @@ Endpoints
             "id": 1,
             "name": "Default layout",
             "default": true,
-            "layout": {"width": 100, "height": 80},
-            "background": {},
-            "item_assignments": []
+            "allow_customization": false,
+            "allow_badge_editing": false,
+            "layout": [
+              {"type": "barcodearea", "left": "24.87", "bottom": "34", "size": "30.00", "content": "secret"}
+            ],
+            "ask_user_fields": [],
+            "size": [{"width": 148, "height": 105, "orientation": "landscape"}],
+            "background": null,
+            "product_assignments": [{"product": 3}]
           }
         ]
       }
@@ -93,9 +108,15 @@ Endpoints
         "id": 1,
         "name": "Default layout",
         "default": true,
-        "layout": {},
-        "background": {},
-        "item_assignments": []
+        "allow_customization": false,
+        "allow_badge_editing": false,
+        "layout": [
+          {"type": "barcodearea", "left": "24.87", "bottom": "34", "size": "30.00", "content": "secret"}
+        ],
+        "ask_user_fields": [],
+        "size": [{"width": 148, "height": 105, "orientation": "landscape"}],
+        "background": null,
+        "product_assignments": [{"product": 3}]
       }
 
    :param organizer: The ``slug`` field of the organizer to fetch
@@ -107,7 +128,7 @@ Endpoints
 
 .. http:get:: /api/v1/organizers/(organizer)/events/(event)/badgeitems/
 
-   Returns a list of all assignments of items to layouts
+   Returns a list of all assignments of products to layouts
 
    **Example request**:
 
@@ -132,8 +153,8 @@ Endpoints
         "results": [
           {
             "id": 1,
-            "layout": 2,
-            "item": 3,
+            "product": 3,
+            "layout": 2
           }
         ]
       }
