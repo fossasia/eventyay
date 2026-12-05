@@ -570,8 +570,9 @@ export default {
 		line-height: 18px
 		color: $clr-secondary-text-light
 
-.c-stream-schedule-prompt
-	.content
+// Beat Prompt.vue `.c-prompt .prompt-wrapper > .content { overflow: hidden }` without !important
+.c-prompt.c-stream-schedule-prompt
+	.prompt-wrapper > .content
 		display: flex
 		flex-direction: column
 		padding: 32px

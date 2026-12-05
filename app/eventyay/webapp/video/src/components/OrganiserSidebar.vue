@@ -438,11 +438,15 @@ export default {
 				.context-icon-badge
 					margin-right: 0
 
-			.sidebar-text,
-			.arrow-btn,
-			.notifications,
-			.nav-sub-list
-				display: none
+			// Nest under nav fold so these beat later base `.nav-sub-list` / `.arrow-btn` rules
+			.startpage-sidebar-nav
+				.sidebar-text,
+				.notifications
+					display: none
+				.nav-fold
+					.arrow-btn,
+					.nav-sub-list
+						display: none
 
 		&.sidebar-collapsed:hover
 			width: 250px
@@ -669,6 +673,10 @@ export default {
 
 					&[aria-expanded="true"] i, &[aria-expanded="true"] .fa
 						transform: rotate(0)
+
+					&:focus-visible
+						color: #23527c
+						background-color: #eeeeee
 
 			.nav-sub-list
 				display: flex

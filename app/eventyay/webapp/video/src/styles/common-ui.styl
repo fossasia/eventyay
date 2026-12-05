@@ -29,8 +29,18 @@
 	.actions
 		display: flex
 		align-items: center
+		flex-wrap: wrap
+		justify-content: flex-end
 		gap: 8px
 		margin-left: auto
+		min-width: 0
+		+below('m')
+			flex: 1 1 100%
+			margin-left: 0
+			.search, .bunt-input.search, .search-bar
+				flex: 1 1 100%
+				width: 100%
+				max-width: 100%
 
 .ui-form-actions
 	// Match Tickets/Talks `.submit-group` action bar

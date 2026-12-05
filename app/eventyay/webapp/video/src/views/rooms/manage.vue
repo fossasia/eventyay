@@ -12,7 +12,8 @@
 				i.mdi.mdi-cog-outline
 		.manage-room-actions
 			organiser-module-nav
-	dashboard-layout(:column-min-width="280")
+	// 400px keeps three columns only when media + two ~300px side panels fit without clipping
+	dashboard-layout(:column-min-width="400")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
@@ -2039,7 +2040,8 @@ export default {
 				flex-shrink: 0
 
 	.url-popup
-		z-index: 200
+		// Above .ui-background-blocker (400) so popup controls remain clickable
+		z-index: 410
 		width: var(--chatbar-width, 360px)
 		max-width: calc(100vw - 32px)
 		.url-popup-content
