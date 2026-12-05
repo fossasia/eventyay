@@ -29,6 +29,7 @@
         <table class="table table-sm table-flip table-sticky">
             <thead>
                 <tr>
+                    <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
                     <th>
                         {% if request.GET.sort == 'name' %}
                             <a href="{% querystring sort='-name' %}">{% translate 'Name' %}</a>
@@ -65,6 +66,22 @@
             <tbody {% if can_reorder %}dragsort-url="{{ request.event.orga_urls.room_settings }}"{% endif %}>
                 {% for room in room_list %}
                     <tr dragsort-id="{{ room.pk }}">
+                        <td class="dragsort-handle-column">
+                            {% if can_reorder %}
+                                <button type="button"
+                                        draggable="true"
+                                        class="dragsort-button dragsort-handle"
+                                        title="{% translate 'Move item' %}"
+                                        aria-label="{% blocktranslate trimmed with name=room.name %}Move {{ name }}{% endblocktranslate %}">
+                                    {% include 'orga/includes/drag_handle_icon.html' %}
+                                </button>
+                            {% else %}
+                                <span class="dragsort-handle dragsort-handle--disabled"
+                                      title="{% translate 'Reordering is only available in the default sort order.' %}">
+                                    {% include 'orga/includes/drag_handle_icon.html' %}
+                                </span>
+                            {% endif %}
+                        </td>
                         <td>
                             <a href="{{ room.urls.edit }}">{{ room.name }}</a>
                             {% if room.is_unscheduled %}
@@ -75,12 +92,6 @@
                             {% if room.capacity %}{{ room.capacity }}{% endif %}
                         </td>
                         <td class="text-right">
-                            {% if can_reorder %}
-                                <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button" title="{% translate "Move item" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
-                            {% endif %}
-
                             <a href="{{ room.urls.edit }}" class="btn btn-sm btn-info">
                                 <i class="fa fa-edit"></i>
                             </a>
@@ -95,7 +106,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td>{% translate "Please add at least one place in which sessions can take place." %}</td>
+                        <td colspan="4">{% translate "Please add at least one place in which sessions can take place." %}</td>
                     </tr>
                 {% endfor %}
             </tbody>
