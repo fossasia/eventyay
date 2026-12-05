@@ -16,11 +16,22 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
 from eventyay.base.models.submission import Submission, SubmissionStates
+from eventyay.base.templatetags.rich_text import (
+    compile_email_body,
+    email_body_to_editor_html,
+    email_html_to_plain_text,
+    is_tiptap_email_html,
+)
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.forms.fields import I18nEmailBodyFormField
+from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
 from eventyay.common.forms.mixins import I18nHelpText, ReadOnlyFlag, ScheduledAtValidationMixin
 from eventyay.common.forms.renderers import InlineFormRenderer, TabularFormRenderer
-from eventyay.common.forms.widgets import EnhancedSelectMultiple, I18nEmailEditorWidget, SelectMultipleWithCount
+from eventyay.common.forms.widgets import (
+    EmailEditorWidget,
+    EnhancedSelectMultiple,
+    I18nEmailEditorWidget,
+    SelectMultipleWithCount,
+)
 from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import SplitDateTimeField
@@ -120,8 +131,6 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         text = self.cleaned_data['text']
         self._check_placeholders(text)
 
-        from eventyay.base.templatetags.rich_text import compile_email_body
-
         for locale in self.event.locales:
             with language(locale):
                 message = escape_stray_braces(text.localize(locale))
@@ -184,8 +193,32 @@ class DraftRemindersForm(MailTemplateForm):
 
 
 class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
+    editor_attributes = {
+        'a': {'href', 'target', 'rel'},
+        'span': {'class', 'data-variable', 'contenteditable'},
+    }
+    editor_tags = frozenset({
+        'a', 'b', 'blockquote', 'br', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'i', 'li', 'ol', 'p', 'span', 'strong', 'u', 'ul',
+    })
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.stored_text = self.instance.text
+        self.original_body = self.instance.body_source
+        original_body = self.original_body
+        self.initial['text'] = original_body
+        editor_body = email_body_to_editor_html(original_body)
+        if self.supports_editor_body(original_body) and self.supports_editor_body(editor_body):
+            self.initial['text'] = editor_body
+        else:
+            self.fields['text'] = forms.CharField(
+                label=self.fields['text'].label,
+                widget=forms.Textarea,
+                strip=False,
+                disabled=self.read_only,
+                help_text=_('This message contains formatting that requires editing the email source.'),
+            )
         if not self.instance or not self.instance.to_users.all().count():
             self.fields.pop('to_users')
         else:
@@ -195,6 +228,25 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 | Q(teams__in=self.instance.event.teams.all())
             ).distinct()
             self.fields['to_users'].required = False
+
+    @classmethod
+    def supports_editor_body(cls, body: str) -> bool:
+        for tag in BeautifulSoup(body or '', 'html.parser').find_all(True):
+            if tag.name not in cls.editor_tags or tag.attrs.keys() - cls.editor_attributes.get(tag.name, set()):
+                return False
+            if tag.name == 'span' and not tag.get('data-variable'):
+                return False
+        return True
+
+    def clean_text(self) -> str:
+        submitted = (self['text'].data or '').replace('\r\n', '\n')
+        initial = self.initial.get('text', '').replace('\r\n', '\n')
+        if submitted == initial:
+            return self.original_body
+        body = self.cleaned_data['text']
+        if isinstance(self.fields['text'], EmailBodyField) and not is_tiptap_email_html(body):
+            return email_body_to_editor_html(body)
+        return body
 
     def clean(self, *args, **kwargs):
         cleaned_data = super().clean(*args, **kwargs)
@@ -206,6 +258,20 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         return cleaned_data
 
     def save(self, *args, **kwargs):
+        if self.errors:
+            return super().save(*args, **kwargs)
+        body = self.cleaned_data['text']
+        if body == self.original_body:
+            self.instance.text = self.stored_text
+        elif isinstance(self.fields['text'], EmailBodyField) or BeautifulSoup(body, 'html.parser').find():
+            legacy_text = email_html_to_plain_text(
+                compile_email_body(body, preserve_legacy_structure=True),
+                preserve_legacy_structure=True,
+            )
+            self.instance.text = legacy_text
+            self.instance.outbox_body = {'source': body, 'text': legacy_text}
+        else:
+            self.instance.outbox_body = None
         obj = super().save(*args, **kwargs)
         if self.has_changed() and 'to' in self.changed_data:
             addresses = list({address.strip().lower() for address in (obj.to or '').split(',') if address.strip()})
@@ -226,10 +292,12 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         fields = ['to', 'to_users', 'reply_to', 'cc', 'bcc', 'subject', 'text', 'scheduled_at']
         field_classes = {
             'scheduled_at': SplitDateTimeField,
+            'text': EmailBodyField,
         }
         widgets = {
             'to_users': EnhancedSelectMultiple,
             'scheduled_at': TalkSplitDateTimePickerWidget(),
+            'text': EmailEditorWidget(attrs={'data-tiptap-preserve-chip-content': 'true', 'aria-label': _('Text')}),
         }
         help_texts = {
             'scheduled_at': _(
