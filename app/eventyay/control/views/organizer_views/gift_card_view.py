@@ -172,7 +172,7 @@ class GiftCardDetailView(OrganizerDetailViewMixin, OrganizerPermissionRequiredMi
                     messages.success(request, _('The transaction has been reversed.'))
         elif 'value' in request.POST:
             try:
-                value = DecimalField(localize=True).to_python(request.POST.get('value'))
+                value = DecimalField(localize=True).clean(request.POST.get('value'))
             except ValidationError:
                 messages.error(request, _('Your input was invalid, please try again.'))
             else:
