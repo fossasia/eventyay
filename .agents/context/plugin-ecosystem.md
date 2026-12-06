@@ -85,9 +85,12 @@ raster_only])}`, the same shape as `IMAGE_TARGETS`:
 - Set `raster_only` for fields that may also hold non-image uploads, such as
   question answers.
 
-A receiver that raises, returns something other than a dict, or returns an
-invalid target is logged and skipped; core and other plugins' targets still run.
-The Exhibition plugin registers its logos, banners and layout images this way.
+Return `{}` to register nothing. A receiver that raises or returns anything
+other than a dict (including `None`), and any invalid target, is logged and
+skipped; core and other plugins' targets still run. The Exhibition plugin's
+receiver is `exhibition_image_backfill_targets` in `exhibition/signals.py`;
+production only sees it once the pinned plugin revision in `app/uv.lock`
+includes it.
 
 ## End-to-end behavior
 

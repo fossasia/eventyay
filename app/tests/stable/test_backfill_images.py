@@ -579,3 +579,14 @@ def test_a_stale_instance_does_not_restore_a_deleted_thumbnail(db, django_captur
     assert upload.picture_thumbnail.name == new_default
     assert default_storage.exists(upload.picture_thumbnail.name)
     assert upload.picture_thumbnail_tiny.name
+
+
+def test_a_receiver_returning_none_is_logged_and_skipped(plugin_targets, extra_receiver, caplog):
+    def forgetful_receiver(sender, **kwargs):
+        pass
+
+    extra_receiver(forgetful_receiver)
+    targets = get_image_targets()
+
+    assert 'plugin_room_picture' in targets
+    assert any('expected a dict, got NoneType' in record.getMessage() for record in caplog.records)

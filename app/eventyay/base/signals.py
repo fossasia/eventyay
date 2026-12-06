@@ -666,7 +666,8 @@ an OrderedDict of (setting name, form field).
 register_image_backfill_targets = django.dispatch.Signal()
 """
 Sent by the ``backfill_images`` management command to collect plugin image fields.
-The receiver contract is described in ``.agents/context/plugin-ecosystem.md``.
+Receivers return ``{name: target}`` with targets shaped like that command's
+``IMAGE_TARGETS``. The full contract is in ``.agents/context/plugin-ecosystem.md``.
 """
 
 order_fee_calculation = EventPluginSignal()

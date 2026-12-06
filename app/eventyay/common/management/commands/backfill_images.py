@@ -69,8 +69,7 @@ def get_image_targets():
             # One broken plugin shouldn't stop core and other plugins' images from being processed.
             logger.error('Could not load image backfill targets from %r', receiver, exc_info=response)
             continue
-        if response is None:
-            continue
+        # None is logged too: it usually means a receiver forgot to return its targets.
         if not isinstance(response, dict):
             logger.warning(
                 'Ignoring image backfill targets from %r: expected a dict, got %s',
