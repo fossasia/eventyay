@@ -1,9 +1,15 @@
+import json
+import zipfile
 from datetime import timedelta
 
 import pytest
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
+
+from eventyay.base.models import CachedFile
+from eventyay.base.services.shredder import export, shred
+from eventyay.base.shredder import ShredError
 
 
 @pytest.mark.django_db
@@ -48,3 +54,16 @@ def test_shredder_export_requires_a_selection(organizer_client, event):
     response = organizer_client.post(url, {}, follow=True)
 
     assert 'Please select at least one kind of data to shred.' in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_shred_task_rejects_an_empty_selection(event):
+    event.live = False
+    event.date_from = now() - timedelta(days=60)
+    event.date_to = now() - timedelta(days=59)
+    event.save()
+    cached_file = CachedFile.objects.get(pk=export.apply(args=(event.id, [], None)).result)
+    code = json.loads(zipfile.ZipFile(cached_file.file.file).read('index.json'))['confirm_code']
+
+    with pytest.raises(ShredError):
+        shred.apply(args=(event.id, str(cached_file.pk), code), throw=True)
