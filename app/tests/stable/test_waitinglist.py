@@ -1,0 +1,172 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from django.apps import apps
+from django.db import OperationalError, connection, connections, transaction
+from django_scopes import scope
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from eventyay.api.serializers.waitinglist import WaitingListSerializer
+from eventyay.api.views.waitinglist import WaitingListViewSet
+from eventyay.base.models import Event
+from eventyay.base.models.waitinglist import WaitingListException
+from eventyay.base.services.locking import LockReleaseException, LockTimeoutException, release_event
+from eventyay.base.services.waitinglist import assign_automatically
+
+
+postgresql_transaction = pytest.mark.django_db(
+    transaction=True, available_apps=[app.name for app in apps.get_app_configs()]
+)
+requires_postgresql = pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+
+
+@pytest.fixture
+def ticket(event, settings):
+    settings.HAS_REDIS = False
+    with scope(organizer=event.organizer, event=event):
+        yield event.products.create(name='Ticket', default_price=23)
+
+
+@pytest.fixture
+def waiting_entry(ticket, event):
+    return event.waitinglistentries.create(product=ticket, email='guest@example.test')
+
+
+@pytest.fixture
+def voucher_mail(mocker):
+    return mocker.patch('eventyay.base.models.waitinglist.mail')
+
+
+def test_send_after_quota_becomes_unlimited(event, ticket, waiting_entry, voucher_mail):
+    quota = event.quotas.create(name='Ticket quota', size=0)
+    quota.products.add(ticket)
+    with pytest.raises(WaitingListException, match='currently not available'):
+        waiting_entry.send_voucher()
+    voucher_mail.assert_not_called()
+
+    quota.size = None
+    quota.save(update_fields=['size'])
+    waiting_entry.send_voucher()
+
+    assert waiting_entry.voucher.block_quota
+    assert waiting_entry.voucher.product_id == ticket.pk
+    voucher_mail.assert_called_once()
+    assert voucher_mail.call_args.args[0] == waiting_entry.email
+
+
+def test_send_notifies_once_when_lock_release_fails(event, waiting_entry, voucher_mail, mocker):
+    stale_entry = event.waitinglistentries.get(pk=waiting_entry.pk)
+
+    def release_then_fail(locked_event):
+        release_event(locked_event)
+        raise LockReleaseException()
+
+    release = mocker.patch('eventyay.base.services.locking.release_event', side_effect=release_then_fail)
+    waiting_entry.send_voucher()
+    release.assert_called_once()
+    release.side_effect = release_event
+    with pytest.raises(WaitingListException, match='already been sent'):
+        stale_entry.send_voucher()
+
+    assert event.vouchers.count() == 1
+    voucher_mail.assert_called_once()
+    assert voucher_mail.call_args.args[0] == waiting_entry.email
+
+
+def test_send_auto_retries_only_remaining_entries_on_requested_date(event, ticket, voucher_mail, mocker):
+    event.has_subevents = True
+    event.save(update_fields=['has_subevents'])
+    date = event.subevents.create(name='First date', date_from=event.date_from, active=True)
+    other_date = event.subevents.create(name='Other date', date_from=event.date_from, active=True)
+    for number, subevent in enumerate((date, date, other_date)):
+        event.waitinglistentries.create(product=ticket, subevent=subevent, email=f'guest{number}@example.test')
+
+    real_lock = Event.lock
+    attempts = 0
+
+    def fail_second_booking_lock(locked_event):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise LockTimeoutException()
+        return real_lock(locked_event)
+
+    mocker.patch.object(Event, 'lock', fail_second_booking_lock)
+    result = assign_automatically.apply(kwargs={'event_id': event.pk, 'subevent_id': str(date.pk)})
+
+    assert result.get() == 2
+    assert attempts == 3
+    assert [call.args[0] for call in voucher_mail.call_args_list] == ['guest0@example.test', 'guest1@example.test']
+    assert event.waitinglistentries.get(subevent=other_date).voucher_id is None
+
+
+def dispatch_waiting_list_request(event, entry, user, method, action, data=None):
+    request = getattr(APIRequestFactory(), method)('/', data or {}, format='json')
+    request.event = event
+    request.organizer = event.organizer
+    force_authenticate(request, user=user)
+    view = WaitingListViewSet.as_view({method: action}, permission_classes=[IsAuthenticated])
+    with scope(organizer=event.organizer, event=event):
+        return view(request, pk=entry.pk)
+
+
+@postgresql_transaction
+@requires_postgresql
+@pytest.mark.parametrize('locked_resource', ['entry', 'product', 'quota'])
+def test_send_voucher_returns_conflict_while_row_is_locked(
+    event, ticket, waiting_entry, user, voucher_mail, locked_resource
+):
+    quota = event.quotas.create(name='Ticket quota', size=None)
+    quota.products.add(ticket)
+    locked_row = {'entry': waiting_entry, 'product': ticket, 'quota': quota}[locked_resource]
+
+    def send_in_other_connection():
+        try:
+            return dispatch_waiting_list_request(event, waiting_entry, user, 'post', 'send_voucher')
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            type(locked_row).objects.select_for_update().get(pk=locked_row.pk)
+            response = executor.submit(send_in_other_connection).result(timeout=15)
+            assert response.status_code == 409
+            assert response['Retry-After'] == '5'
+            waiting_entry.refresh_from_db()
+            assert waiting_entry.voucher_id is None
+            voucher_mail.assert_not_called()
+
+    response = dispatch_waiting_list_request(event, waiting_entry, user, 'post', 'send_voucher')
+    assert response.status_code == 204
+    voucher_mail.assert_called_once()
+
+
+@postgresql_transaction
+@requires_postgresql
+def test_patch_waits_for_reservation_before_validation(event, waiting_entry, user, voucher_mail, mocker):
+    validate = mocker.spy(WaitingListSerializer, 'validate')
+    update = {'email': 'different@example.test'}
+
+    def patch_in_other_connection():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '500ms'")
+            return dispatch_waiting_list_request(event, waiting_entry, user, 'patch', 'partial_update', update)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            waiting_entry.send_voucher()
+            with pytest.raises(OperationalError) as error:
+                executor.submit(patch_in_other_connection).result(timeout=15)
+            cause = error.value.__cause__
+            assert (getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)) == '55P03'
+            validate.assert_not_called()
+
+    response = dispatch_waiting_list_request(event, waiting_entry, user, 'patch', 'partial_update', update)
+    assert response.status_code == 403
+    waiting_entry.refresh_from_db()
+    assert waiting_entry.email == 'guest@example.test'
+    assert waiting_entry.voucher_id
