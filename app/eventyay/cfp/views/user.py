@@ -41,6 +41,7 @@ from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.common.views.generic import get_next_url
 from eventyay.person.forms import SpeakerProfileForm
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
@@ -162,6 +163,10 @@ class SubmissionViewMixin:
     @cached_property
     def submission(self, **kwargs):
         return self.get_object()
+
+    @context
+    def back_url(self):
+        return get_next_url(self.request) or self.submission.urls.user_base
 
 
 class SubmissionsListView(LoggedInEventPageMixin, ListView):

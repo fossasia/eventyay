@@ -45,7 +45,7 @@
     <p>
         {% if submission.state == "accepted" %}
             <a href="{{ submission.urls.confirm }}" class="btn btn-sm btn-success">
-                <i class="fa fa-check"></i> {% translate "Confirm your attendance" %}
+                <i class="fa fa-check"></i> {% translate "Confirm attendance" %}
             </a>
         {% elif submission.state == "confirmed" and request.event|get_feature_flag:"use_feedback" %}
             <a href="{{ submission.urls.feedback }}">
@@ -182,7 +182,7 @@
                 <div class="col-md-3 flip ml-auto">
                     <a href="{{ submission.urls.withdraw }}"
                        class="btn float-right btn-danger btn-block">
-                        {% translate "Withdraw" %}
+                        {% translate "Withdraw proposal" %}
                     </a>
                 </div>
             </div>

@@ -6,26 +6,23 @@
 {% block title %}{{ proposal.title|event_localize }} - {% endblock title %}
 
 {% block content %}
+    <div class="col-md-10 ml-auto mr-auto">
 
-    {% include "cfp/includes/user_submission_header.html" %}
+        {% include "cfp/includes/user_submission_header.html" %}
 
-    <form method="post">
-        {% csrf_token %}
         <h3>{% translate "Withdraw proposal" %}</h3>
         <div class="alert alert-danger">
             {% blocktranslate trimmed %}
                 Do you really want to withdraw your proposal?
             {% endblocktranslate %}
-        </div>
-        <p>
-            <button type="submit"
-                    class="btn float-right btn-danger">
-                {% translate "Withdraw" %}
-            </button>
-            <a href="{{ submission.urls.user_base }}" class="btn float-right btn-info">
-                {{ phrases.base.back_button }}
-            </a>
             {% translate "You will not be able to revert this action." %}
-        </p>
-    </form>
+        </div>
+        <form method="post">
+            {% csrf_token %}
+            <div class="submit-group">
+                <a href="{{ back_url|default:submission.urls.user_base }}" class="btn btn-lg btn-info">{{ phrases.base.back_button }}</a>
+                <button type="submit" class="btn btn-lg btn-danger">{% translate "Withdraw proposal" %}</button>
+            </div>
+        </form>
+    </div>
 {% endblock content %}

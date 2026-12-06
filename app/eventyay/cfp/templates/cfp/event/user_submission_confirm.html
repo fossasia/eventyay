@@ -45,13 +45,8 @@
             {% endblocktranslate %}
             <p></p>
             <div class="submit-group">
-                <span>
-                    <a href="{{ submission.urls.user_base }}" class="btn btn-lg btn-info">{{ phrases.base.back_button }}</a>
-                    <a href="{{ submission.urls.withdraw }}" class="btn btn-lg btn-danger">{% translate "Withdraw" %}</a>
-                </span>
-                <span>
-                    <button type="submit" class="btn btn-lg btn-success">{% translate "Confirm" %}</button>
-                </span>
+                <a href="{{ back_url|default:submission.urls.user_base }}" class="btn btn-lg btn-info">{{ phrases.base.back_button }}</a>
+                <button type="submit" class="btn btn-lg btn-success">{% translate "Confirm attendance" %}</button>
             </div>
         </form>
     </div>

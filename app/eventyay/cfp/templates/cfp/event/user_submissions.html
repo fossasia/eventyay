@@ -138,8 +138,8 @@
                                     {% endif %}
                                 </a>
                                 {% if submission.state == "accepted" %}
-                                    <a href="{{ submission.urls.confirm }}" class="btn btn-sm btn-success">
-                                        <i class="fa fa-check"></i> {% translate "Confirm" %}
+                                    <a href="{{ submission.urls.confirm }}?next={{ request.path|urlencode }}" class="btn btn-sm btn-success">
+                                        <i class="fa fa-check"></i> {% translate "Confirm attendance" %}
                                     </a>
                                 {% endif %}
                                 {% if request.event|get_feature_flag:"use_feedback" and submission.does_accept_feedback %}
