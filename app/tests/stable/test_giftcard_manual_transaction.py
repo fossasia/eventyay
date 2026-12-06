@@ -1,10 +1,12 @@
 from decimal import Decimal
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 @pytest.mark.parametrize(
     ('value', 'expected_message'),
     [
