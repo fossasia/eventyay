@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from decimal import Decimal
 
@@ -31,12 +32,15 @@ def make_invoice(event, order, with_file):
         invoice_to_beneficiary='Beneficiary Ltd',
         footer_text='ACME Corp, Jane Doe',
         introductory_text='Hello Jane',
+        internal_reference='Jane PO',
+        custom_field='Jane custom',
     )
     if with_file:
         invoice.file.save('invoice.pdf', ContentFile(b'%PDF fake'))
     InvoiceLine.objects.create(
         invoice=invoice,
         description='Ticket for Jane Doe',
+        attendee_name='Jane Doe',
         gross_value=Decimal('23.00'),
         tax_value=Decimal('0.00'),
         tax_rate=Decimal('0.00'),
@@ -47,7 +51,7 @@ def make_invoice(event, order, with_file):
 @pytest.mark.django_db
 @pytest.mark.parametrize('with_file', [True, False])
 def test_invoice_shredder_masks_structured_fields_with_and_without_pdf(event, with_file):
-    with scope(organizer=event.organizer):
+    with scope(organizer=event.organizer, event=event):
         order = Order.objects.create(
             code='SHRED',
             event=event,
@@ -58,12 +62,15 @@ def test_invoice_shredder_masks_structured_fields_with_and_without_pdf(event, wi
             total=Decimal('23.00'),
         )
         invoice = make_invoice(event, order, with_file)
+        stored_path = invoice.file.path if with_file else None
 
         InvoiceShredder(event).shred_data()
 
         invoice.refresh_from_db()
         assert invoice.shredded
         assert not invoice.file
+        if stored_path:
+            assert not os.path.exists(stored_path)
         for field in (
             'invoice_to',
             'invoice_to_company',
@@ -75,8 +82,11 @@ def test_invoice_shredder_masks_structured_fields_with_and_without_pdf(event, wi
             'invoice_to_vat_id',
             'invoice_to_beneficiary',
             'footer_text',
+            'internal_reference',
+            'custom_field',
         ):
             assert getattr(invoice, field) == '█', field
         assert not invoice.invoice_to_country
         assert invoice.lines.get().description == '█'
+        assert not invoice.lines.get().attendee_name
         assert invoice.full_invoice_no == 'INV-00001'

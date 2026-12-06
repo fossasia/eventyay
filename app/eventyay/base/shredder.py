@@ -426,7 +426,7 @@ class InvoiceShredder(BaseDataShredder):
 
     @transaction.atomic
     def shred_data(self):
-        for i in self.event.invoices.filter(shredded=False):
+        for i in self.event.invoices.all():
             if i.file:
                 i.file.delete(save=False)
             i.shredded = True
@@ -435,6 +435,7 @@ class InvoiceShredder(BaseDataShredder):
             i.invoice_to = '█'
             i.payment_provider_text = '█'
             i.footer_text = '█'
+            i.internal_reference = '█'
             for field in (
                 'invoice_to_company',
                 'invoice_to_name',
@@ -447,9 +448,11 @@ class InvoiceShredder(BaseDataShredder):
             ):
                 if getattr(i, field):
                     setattr(i, field, '█')
+            if i.custom_field:
+                i.custom_field = '█'
             i.invoice_to_country = None
             i.save()
-            i.lines.update(description='█')
+            i.lines.update(description='█', attendee_name=None)
 
 
 class CachedTicketShredder(BaseDataShredder):
