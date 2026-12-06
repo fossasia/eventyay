@@ -337,3 +337,45 @@ def test_events_list_clone_action_respects_staff_session(client):
     assert active_response.status_code == 200
     active_soup = BeautifulSoup(active_response.content, 'html.parser')
     assert active_soup.find('a', href=_clone_url(event)) is not None
+
+
+@pytest.mark.django_db
+def test_events_list_hides_clone_action_for_cross_organizer_limit_events(client):
+    with scopes_disabled():
+        user = User.objects.create_user('cross-limit@eventyay.com', 'testpassword')
+        orga_a = Organizer.objects.create(name='Org A', slug='org-a')
+        orga_b = Organizer.objects.create(name='Org B', slug='org-b')
+        now = timezone.now()
+        event_b = Event.objects.create(
+            organizer=orga_b,
+            name='Cross Limited Event',
+            slug='cross-limited-event',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=11),
+            currency='USD',
+            locale='en',
+            live=True,
+        )
+        team_a = Team.objects.create(
+            organizer=orga_a,
+            name='Foreign Settings Team',
+            all_events=False,
+            can_change_event_settings=True,
+        )
+        team_b = Team.objects.create(
+            organizer=orga_b,
+            name='Creator Only Team',
+            all_events=True,
+            can_create_events=True,
+            can_change_event_settings=False,
+        )
+        team_a.members.add(user)
+        team_a.limit_events.add(event_b)
+        team_b.members.add(user)
+
+    client.force_login(user)
+    response = client.get(reverse('eventyay_common:events'))
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert 'Cross Limited Event' in response.content.decode()
+    assert soup.find('a', href=_clone_url(event_b)) is None

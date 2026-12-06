@@ -5,10 +5,11 @@ from typing import cast
 from urllib.parse import urlparse
 
 from django.contrib.auth.models import AnonymousUser
+from django.db.models import Q
 from django.http import HttpRequest
 from django.urls import Resolver404, get_script_prefix, resolve, reverse
 
-from eventyay.base.models import Event, Organizer
+from eventyay.base.models import Event, Organizer, Team
 from eventyay.base.models.auth import User
 from eventyay.eventyay_common.video.permissions import VIDEO_PERMISSION_DEFINITIONS
 
@@ -174,21 +175,43 @@ def get_cloneable_event_ids(
 
     organizer_ids = {event.organizer_id for event in event_list}
     creatable_organizer_ids = set(
-        user.teams.filter(
-            organizer_id__in=organizer_ids,
-            can_create_events=True,
-        ).values_list('organizer_id', flat=True)
+        user.get_organizers_with_permission('can_create_events', request=request)
+        .filter(pk__in=organizer_ids)
+        .values_list('pk', flat=True)
     )
     if not creatable_organizer_ids:
         return frozenset()
 
-    candidate_event_ids = [
-        event.pk for event in event_list if event.organizer_id in creatable_organizer_ids
+    candidate_events = [
+        event for event in event_list if event.organizer_id in creatable_organizer_ids
     ]
+    implying_perms = [
+        perm
+        for perm, implied in Team.PERMISSION_IMPLICATIONS.items()
+        if 'can_change_event_settings' in implied
+    ]
+    settings_q = Q(can_change_event_settings=True)
+    for perm in implying_perms:
+        settings_q |= Q(**{perm: True})
+
+    team_grants = user.teams.filter(
+        settings_q,
+        organizer_id__in=creatable_organizer_ids,
+    ).values_list('organizer_id', 'all_events', 'limit_events__id')
+
+    all_events_orgs: set[int] = set()
+    limited_org_events: set[tuple[int, int]] = set()
+    for organizer_id, all_events, limited_event_id in team_grants:
+        if all_events:
+            all_events_orgs.add(organizer_id)
+        elif limited_event_id is not None:
+            limited_org_events.add((organizer_id, limited_event_id))
+
     return frozenset(
-        user.get_events_with_permission('can_change_event_settings', request=request)
-        .filter(pk__in=candidate_event_ids)
-        .values_list('pk', flat=True)
+        event.pk
+        for event in candidate_events
+        if event.organizer_id in all_events_orgs
+        or (event.organizer_id, event.pk) in limited_org_events
     )
 
 
