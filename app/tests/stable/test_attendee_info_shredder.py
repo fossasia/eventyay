@@ -13,8 +13,24 @@ def test_attendee_info_shredder_masks_every_row_in_order_modified_logs(event):
             'eventyay.event.order.modified',
             data={
                 'data': [
-                    {'attendee_name': 'Hans', 'company': 'Acme', 'street': 'Main St 1', 'zipcode': '12345', 'city': 'Town', 'country': 'DE', 'state': 'BW'},
-                    {'attendee_name': 'Anna', 'company': 'Beta', 'street': 'Side St 2', 'zipcode': '54321', 'city': 'Burg', 'country': 'AT', 'state': 'W'},
+                    {
+                        'attendee_name': 'Hans',
+                        'company': 'Acme',
+                        'street': 'Main St 1',
+                        'zipcode': '12345',
+                        'city': 'Town',
+                        'country': 'DE',
+                        'state': 'BW',
+                    },
+                    {
+                        'attendee_name': 'Anna',
+                        'company': 'Beta',
+                        'street': 'Side St 2',
+                        'zipcode': '54321',
+                        'city': 'Burg',
+                        'country': 'AT',
+                        'state': 'W',
+                    },
                 ],
             },
         )
@@ -25,5 +41,7 @@ def test_attendee_info_shredder_masks_every_row_in_order_modified_logs(event):
         rows = json.loads(log.data)['data']
         assert len(rows) == 2
         for row in rows:
-            assert all(row[key] == '█' for key in ('attendee_name', 'company', 'street', 'zipcode', 'city', 'country', 'state'))
+            assert all(
+                row[key] == '█' for key in ('attendee_name', 'company', 'street', 'zipcode', 'city', 'country', 'state')
+            )
         assert log.shredded
