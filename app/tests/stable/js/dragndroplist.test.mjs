@@ -200,7 +200,7 @@ test('network errors and gateway errors are unknown outcomes, Django errors are 
     }
 })
 
-test('after an unknown outcome a queued drop is still sent and reconciles the server', { timeout: 5000 }, async () => {
+test('after an unknown outcome a queued drop is still sent, and the user is still told to check', { timeout: 5000 }, async () => {
     const sortable = fakeSortable(['a', 'b', 'c'])
     const save = createOrderSaver(URL_, sortable)
 
@@ -215,7 +215,8 @@ test('after an unknown outcome a queued drop is still sent and reconciles the se
     requests[1].resolve({ ok: true, status: 200 })
     await done
 
-    assert.deepEqual(alerts, [], 'nothing to report once the server is back in line')
+    // A late commit of the timed-out request could still overwrite the queued order on the server.
+    assert.deepEqual(alerts, [UNCONFIRMED])
     assert.deepEqual(sortable.sorted, [])
 })
 
