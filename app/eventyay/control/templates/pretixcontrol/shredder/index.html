@@ -7,6 +7,26 @@
     <h1>
         {% trans "Data shredder" %}
     </h1>
+    {% if completed %}
+        <div class="panel panel-default">
+            <div class="panel-heading"><h2 class="panel-title">{% trans "Shredding status" %}</h2></div>
+            <div class="panel-body">
+                <p class="text-success">
+                    <span class="fa fa-check" aria-hidden="true"></span>
+                    {% trans "The selected personal data of this event was permanently deleted." %}
+                </p>
+                <ul>
+                    {% for shredder in completed %}<li>{{ shredder.verbose_name }}</li>{% endfor %}
+                </ul>
+                <p class="text-muted">
+                    {% trans "Orders, totals and other records were kept. The data might still exist in backups for a limited period of time." %}
+                </p>
+                <a href="{% url "control:event.shredder.start" event=request.event.slug organizer=request.organizer.slug %}" class="btn btn-default">
+                    {% trans "Shred more data" %}
+                </a>
+            </div>
+        </div>
+    {% else %}
     <p>
         {% blocktrans trimmed %}
             This feature allows you to remove personal data from this event. You will first select what kind of data
@@ -79,5 +99,6 @@
                 </button>
             </div>
         </form>
+    {% endif %}
     {% endif %}
 {% endblock %}

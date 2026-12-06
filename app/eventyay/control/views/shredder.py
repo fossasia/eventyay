@@ -6,6 +6,7 @@ from zipfile import ZipFile
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.functional import cached_property
+from django.utils.http import urlencode
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import TemplateView
@@ -16,6 +17,7 @@ from eventyay.base.shredder import ShredError, shred_constraints
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
+
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,8 @@ class StartShredView(
         ctx = super().get_context_data(**kwargs)
         ctx['shredders'] = self.shredders
         ctx['constraints'] = shred_constraints(self.request.event)
+        done = [i for i in self.request.GET.get('done', '').split(',') if i in self.shredders]
+        ctx['completed'] = [self.shredders[i] for i in done]
         return ctx
 
 
@@ -139,13 +143,16 @@ class ShredDoView(
     known_errortypes = ['ShredError']
 
     def get_success_url(self, value):
-        return reverse(
+        url = reverse(
             'control:event.shredder.start',
             kwargs={
                 'event': self.request.event.slug,
                 'organizer': self.request.event.organizer.slug,
             },
         )
+        if value:
+            url += '?' + urlencode({'done': ','.join(value)})
+        return url
 
     def get_success_message(self, value):
         return _('The selected data was deleted successfully.')
