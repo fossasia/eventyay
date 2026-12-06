@@ -44,9 +44,10 @@ async function postOrder(url, ids) {
 /**
  * Saves one request at a time, sending the order captured at the latest drop, so an older
  * request can never overwrite a newer one. If the server rejects a save, the rows go back to
- * the last saved order. If the outcome is unknown, the rows stay as they are: every request
- * carries the full order, so a queued drop brings the server back in line, and otherwise the
- * user is asked to reload.
+ * the last saved order. If the outcome is unknown, the rows stay as they are and the user is
+ * asked to reload to check the saved order. A queued drop is still sent: every request carries
+ * the full order. That usually brings the server back in line, but a late commit of the timed-out
+ * request could still overwrite it, so the user is told either way.
  */
 function createOrderSaver(url, sortable) {
     // null while the server's order is unknown, so there is nothing safe to roll back to.
@@ -74,9 +75,7 @@ function createOrderSaver(url, sortable) {
                     alert(gettext('The new order could not be saved. Please try again.'))
                 } else {
                     savedOrder = null
-                    if (!pendingOrder) {
-                        alert(gettext('The new order could not be confirmed. Reload the page to see the saved order.'))
-                    }
+                    alert(gettext('The new order could not be confirmed. Reload the page to see the saved order.'))
                 }
             }
         } finally {
