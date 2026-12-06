@@ -38,6 +38,13 @@ def voucher_mail(mocker):
     return mocker.patch('eventyay.base.models.waitinglist.mail')
 
 
+@pytest.fixture
+def api_user(mocker, request):
+    """Isolate the user cache write in these committed database tests."""
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    return request.getfixturevalue('user')
+
+
 def test_send_after_quota_becomes_unlimited(event, ticket, waiting_entry, voucher_mail):
     quota = event.quotas.create(name='Ticket quota', size=0)
     quota.products.add(ticket)
@@ -115,7 +122,7 @@ def dispatch_waiting_list_request(event, entry, user, method, action, data=None)
 @requires_postgresql
 @pytest.mark.parametrize('locked_resource', ['entry', 'product', 'quota'])
 def test_send_voucher_returns_conflict_while_row_is_locked(
-    event, ticket, waiting_entry, user, voucher_mail, locked_resource
+    event, ticket, waiting_entry, api_user, voucher_mail, locked_resource
 ):
     quota = event.quotas.create(name='Ticket quota', size=None)
     quota.products.add(ticket)
@@ -123,7 +130,7 @@ def test_send_voucher_returns_conflict_while_row_is_locked(
 
     def send_in_other_connection():
         try:
-            return dispatch_waiting_list_request(event, waiting_entry, user, 'post', 'send_voucher')
+            return dispatch_waiting_list_request(event, waiting_entry, api_user, 'post', 'send_voucher')
         finally:
             connections.close_all()
 
@@ -137,14 +144,14 @@ def test_send_voucher_returns_conflict_while_row_is_locked(
             assert waiting_entry.voucher_id is None
             voucher_mail.assert_not_called()
 
-    response = dispatch_waiting_list_request(event, waiting_entry, user, 'post', 'send_voucher')
+    response = dispatch_waiting_list_request(event, waiting_entry, api_user, 'post', 'send_voucher')
     assert response.status_code == 204
     voucher_mail.assert_called_once()
 
 
 @postgresql_transaction
 @requires_postgresql
-def test_patch_waits_for_reservation_before_validation(event, waiting_entry, user, voucher_mail, mocker):
+def test_patch_waits_for_reservation_before_validation(event, waiting_entry, api_user, voucher_mail, mocker):
     validate = mocker.spy(WaitingListSerializer, 'validate')
     update = {'email': 'different@example.test'}
 
@@ -152,7 +159,7 @@ def test_patch_waits_for_reservation_before_validation(event, waiting_entry, use
         try:
             with connection.cursor() as cursor:
                 cursor.execute("SET lock_timeout = '500ms'")
-            return dispatch_waiting_list_request(event, waiting_entry, user, 'patch', 'partial_update', update)
+            return dispatch_waiting_list_request(event, waiting_entry, api_user, 'patch', 'partial_update', update)
         finally:
             connections.close_all()
 
@@ -165,7 +172,7 @@ def test_patch_waits_for_reservation_before_validation(event, waiting_entry, use
             assert (getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)) == '55P03'
             validate.assert_not_called()
 
-    response = dispatch_waiting_list_request(event, waiting_entry, user, 'patch', 'partial_update', update)
+    response = dispatch_waiting_list_request(event, waiting_entry, api_user, 'patch', 'partial_update', update)
     assert response.status_code == 403
     waiting_entry.refresh_from_db()
     assert waiting_entry.email == 'guest@example.test'
