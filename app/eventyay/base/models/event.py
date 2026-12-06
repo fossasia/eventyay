@@ -2353,16 +2353,17 @@ class Event(
         team members who can change event settings, then Reply-To / organizer
         contact / From. Does not rely on the often-unset ``event.email`` field.
         """
-        emails = list(
-            filter(
-                None,
-                (
-                    self.teams.filter(can_change_event_settings=True)
-                    .values_list('members__email', flat=True)
-                    .distinct()
-                ),
+        with scope(event=self):
+            emails = list(
+                filter(
+                    None,
+                    (
+                        self.teams.filter(can_change_event_settings=True)
+                        .values_list('members__email', flat=True)
+                        .distinct()
+                    ),
+                )
             )
-        )
         emails = [email.strip() for email in emails if email and email.strip()]
         # Preserve first-seen order while dropping duplicates (case-insensitive).
         unique_emails: list[str] = []
@@ -2391,6 +2392,7 @@ class Event(
 
     def send_orga_mail(self, text, stats=False, **kwargs):
         from eventyay.base.models import QueuedMail
+        from eventyay.base.services.mail import SendMailException
 
         class SafeDict(dict):
             def __missing__(self, key):
@@ -2440,6 +2442,8 @@ class Event(
                 formatted_text = str(text)
 
             # One message per recipient, matching new-proposal organizer mail.
+            # Keep going if one recipient fails so remaining organizers still get notice
+            # and callers (e.g. withdraw) are not blocked mid-loop.
             for recipient in recipients:
                 mail = QueuedMail(
                     event=self,
@@ -2448,7 +2452,10 @@ class Event(
                     to=recipient,
                     locale=self.locale,
                 )
-                mail.send()
+                try:
+                    mail.send()
+                except SendMailException:
+                    logger.exception('Failed to send organizer notice to %s', recipient)
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:

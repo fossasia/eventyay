@@ -196,7 +196,35 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            if obj.state == SubmissionStates.ACCEPTED and hasattr(obj.event, 'send_orga_mail'):
+            # Lock + withdraw first so only one concurrent request notifies, and a
+            # mail enqueue failure cannot leave the proposal stuck in accepted.
+            notify_kwargs = None
+            with transaction.atomic():
+                locked = (
+                    Submission.objects.select_for_update()
+                    .select_related('event')
+                    .filter(pk=obj.pk)
+                    .first()
+                )
+                if locked is None:
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if locked.state == SubmissionStates.ACCEPTED and hasattr(locked.event, 'send_orga_mail'):
+                    notify_kwargs = {
+                        'title': locked.title,
+                        'speakers': locked.display_speaker_names,
+                        'user': request.user.get_display_name(),
+                        'event_dashboard': request.event.orga_urls.base.full(),
+                        'url': locked.orga_urls.edit.full(),
+                    }
+                locked.withdraw(person=request.user)
+                obj = locked
+
+            if notify_kwargs is not None:
                 with override(obj.event.locale):
                     template = _(
                         textwrap.dedent(
@@ -212,15 +240,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                 """
                         )
                     )
-                    obj.event.send_orga_mail(
-                        template,
-                        title=obj.title,
-                        speakers=obj.display_speaker_names,
-                        user=request.user.get_display_name(),
-                        event_dashboard=request.event.orga_urls.base.full(),
-                        url=obj.orga_urls.edit.full(),
-                    )
-            obj.withdraw(person=request.user)
+                    obj.event.send_orga_mail(template, **notify_kwargs)
             messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
