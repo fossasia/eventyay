@@ -817,6 +817,8 @@ class Event(
         new_submission = '{submissions}new'
         feedback = '{submissions}feedback/'
         apply_pending = '{submissions}apply-pending/'
+        submission_bulk = '{submissions}bulk/'
+        submission_bulk_confirm = '{submissions}bulk/confirm/'
         speakers = '{base}speakers/'
         new_speaker = '{speakers}new/'
         speaker_vouchers = '{speakers}vouchers/'

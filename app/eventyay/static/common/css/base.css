@@ -430,6 +430,15 @@ a {
     padding: 0 0.6em;
     border-radius: 10rem;
   }
+
+  /* For badges holding user-supplied text, which can be long enough that
+     nowrap would stretch its table column and push neighbouring cells out. */
+  &.badge-wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: left;
+  }
 }
 
 .badge.text-dark {
