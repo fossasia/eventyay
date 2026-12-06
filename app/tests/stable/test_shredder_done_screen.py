@@ -31,3 +31,20 @@ def test_shredder_start_shows_status_panel_after_shredding(organizer_client, eve
     fresh = organizer_client.get(url)
     assert 'Shredding status' not in fresh.content.decode()
     assert 'name="shredder"' in fresh.content.decode()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_shredder_export_requires_a_selection(organizer_client, event):
+    event.live = False
+    event.date_from = now() - timedelta(days=60)
+    event.date_to = now() - timedelta(days=59)
+    event.save()
+    session = organizer_client.session
+    session['eventyay_auth_login_time'] = now().timestamp()
+    session.save()
+    url = reverse('control:event.shredder.export', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+
+    response = organizer_client.post(url, {}, follow=True)
+
+    assert 'Please select at least one kind of data to shred.' in response.content.decode()

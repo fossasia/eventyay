@@ -124,6 +124,9 @@ class ShredExportView(
         if constr:
             return self.error(ShredError(self.get_error_url()))
 
+        if not request.POST.getlist('shredder'):
+            return self.error(ShredError(_('Please select at least one kind of data to shred.')))
+
         return self.do(
             self.request.event.id,
             request.POST.getlist('shredder'),
