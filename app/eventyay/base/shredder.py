@@ -332,6 +332,10 @@ class AttendeeInfoShredder(BaseDataShredder):
                         d['data'][i]['zipcode'] = '█'
                     if 'city' in row:
                         d['data'][i]['city'] = '█'
+                    if 'country' in row:
+                        d['data'][i]['country'] = '█'
+                    if 'state' in row:
+                        d['data'][i]['state'] = '█'
                 le.data = json.dumps(d)
                 le.shredded = True
                 le.save(update_fields=['data', 'shredded'])
