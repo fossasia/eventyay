@@ -2346,12 +2346,59 @@ class Event(
     def private_testmode_talks_enabled(self):
         return self.private_testmode and self.settings.get('private_testmode_talks', False, as_type=bool)
 
+    def get_orga_notification_emails(self) -> list[str]:
+        """Recipients for organizer system notices (new proposal, withdraw, etc.).
+
+        Same resolution as the new-proposal organizer mail:
+        team members who can change event settings, then Reply-To / organizer
+        contact / From. Does not rely on the often-unset ``event.email`` field.
+        """
+        emails = list(
+            filter(
+                None,
+                (
+                    self.teams.filter(can_change_event_settings=True)
+                    .values_list('members__email', flat=True)
+                    .distinct()
+                ),
+            )
+        )
+        emails = [email.strip() for email in emails if email and email.strip()]
+        # Preserve first-seen order while dropping duplicates (case-insensitive).
+        unique_emails: list[str] = []
+        seen: set[str] = set()
+        for email in emails:
+            key = email.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_emails.append(email)
+        if unique_emails:
+            return unique_emails
+
+        fallback_source = (
+            self.settings.get('mail_reply_to')
+            or self.organizer.settings.get('contact_mail')
+            or self.settings.mail_from
+        )
+        if not fallback_source:
+            return []
+        raw_fallback = next(
+            (address.strip() for address in str(fallback_source).split(',') if address.strip()),
+            None,
+        )
+        return [raw_fallback] if raw_fallback else []
+
     def send_orga_mail(self, text, stats=False, **kwargs):
         from eventyay.base.models import QueuedMail
 
         class SafeDict(dict):
             def __missing__(self, key):
                 return '{' + key + '}'
+
+        recipients = self.get_orga_notification_emails()
+        if not recipients:
+            return
 
         context = {
             'event_dashboard': self.orga_urls.base.full() if hasattr(self, 'orga_urls') else '',
@@ -2392,14 +2439,16 @@ class Event(
             except (ValueError, KeyError, IndexError):
                 formatted_text = str(text)
 
-            mail = QueuedMail(
-                event=self,
-                subject=_('News from your content system'),
-                text=formatted_text,
-                to=self.email,
-                locale=self.locale,
-            )
-            mail.send()
+            # One message per recipient, matching new-proposal organizer mail.
+            for recipient in recipients:
+                mail = QueuedMail(
+                    event=self,
+                    subject=_('News from your content system'),
+                    text=formatted_text,
+                    to=recipient,
+                    locale=self.locale,
+                )
+                mail.send()
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:
