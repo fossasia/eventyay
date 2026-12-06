@@ -141,6 +141,7 @@ import UpcomingStreamCountdown from 'components/UpcomingStreamCountdown'
 import { isUsableAudioTranslationEntry, normalizeAudioTranslationSource } from 'lib/validators'
 import { firstCaptionLanguage, pluginLanguageStreams, roomUsesPluginLanguageStreams } from '../../interpretation-streams'
 import { fetchListenerToken } from 'lib/interpretation-api'
+import { captionWsUrlWithToken } from 'lib/caption-url'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
@@ -311,15 +312,7 @@ export default {
 			}
 			// Without a join code VoxBento captions are public, so a missing token is fine.
 			// The URL comes from this room's interpretation config, which is where the token is issued for.
-			if (!this.listenerToken) return lang.caption_ws_url
-			try {
-				const url = new URL(lang.caption_ws_url, window.location.href)
-				url.searchParams.set('token', this.listenerToken)
-				return url.toString()
-			} catch (e) {
-				console.warn('Failed to parse caption WebSocket URL:', lang.caption_ws_url, e)
-				return lang.caption_ws_url
-			}
+			return captionWsUrlWithToken(lang.caption_ws_url, this.listenerToken, window.location.href)
 		},
 		usesStreamPolling() {
 			return Boolean(

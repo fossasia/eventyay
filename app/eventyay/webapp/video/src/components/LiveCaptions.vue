@@ -11,6 +11,8 @@
 <script>
 import { logOperational } from 'lib/operationalLog'
 
+const AUTH_REFRESH_WAIT_MS = 5000
+
 export default {
 	name: 'LiveCaptions',
 	emits: ['auth-failed'],
@@ -36,7 +38,8 @@ export default {
 			ws: null,
 			reconnectAttempts: 0,
 			maxReconnectAttempts: 5,
-			reconnectTimeout: null
+			reconnectTimeout: null,
+			authRefreshRequested: false
 		}
 	},
 	computed: {
@@ -56,6 +59,7 @@ export default {
 			this.lines = []
 			this.liveId = null
 			this.reconnectAttempts = 0
+			this.authRefreshRequested = false
 			if (newUrl) {
 				this.connect()
 			}
@@ -82,8 +86,16 @@ export default {
 			this.ws.onclose = (event) => {
 				this.ws = null
 				// VoxBento closes with 4001 when the listener token is missing or expired.
-				if (event.code === 4001) {
+				// On the first 4001 for this URL, give the parent time to fetch a new token:
+				// a new wsUrl cancels this timer and reconnects, otherwise fall back to backoff.
+				if (event.code === 4001 && this.wsUrl && !this.authRefreshRequested) {
+					this.authRefreshRequested = true
 					this.$emit('auth-failed')
+					this.reconnectTimeout = setTimeout(() => {
+						this.reconnectTimeout = null
+						this.attemptReconnect()
+					}, AUTH_REFRESH_WAIT_MS)
+					return
 				}
 				// Skip reconnect after teardown / language switch (wsUrl cleared).
 				if (this.wsUrl) {
