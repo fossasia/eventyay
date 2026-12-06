@@ -69,6 +69,26 @@ billing integration. Business reuses that identity rather than creating another
 customer. The `legacy_billing_collection_disabled` and
 `organizer_billing_payment_method_saved` signals coordinate collection ownership.
 
+`register_image_backfill_targets` is a plain Django signal, not an event plugin
+signal, because `backfill_images`
+(`app/eventyay/common/management/commands/backfill_images.py`) runs across all
+events. Plugins use it to have their stored uploads compressed by the core
+pipeline. A receiver returns `{name: (model, field_name, generate_thumbnail[,
+raster_only])}`, the same shape as `IMAGE_TARGETS`:
+
+- `name` becomes a `--model` choice, so prefix it with the plugin name. Names
+  core or another plugin already use, and `settings`, are ignored.
+- `field_name` must be a file field on a concrete model. A field already
+  registered, including through a proxy or subclass, is ignored.
+- `generate_thumbnail` needs `<field>_thumbnail` and `<field>_thumbnail_tiny`
+  file fields on the model.
+- Set `raster_only` for fields that may also hold non-image uploads, such as
+  question answers.
+
+A receiver that raises, returns something other than a dict, or returns an
+invalid target is logged and skipped; core and other plugins' targets still run.
+The Exhibition plugin registers its logos, banners and layout images this way.
+
 ## End-to-end behavior
 
 1. Attendee checkout creates core orders and payments; a Stripe provider creates
