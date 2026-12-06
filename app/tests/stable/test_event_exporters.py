@@ -1,6 +1,9 @@
+import csv
+import json
 import re
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 
 import pytest
 from django import forms
@@ -14,6 +17,7 @@ from django_scopes import scope
 from eventyay.base.exporter import EXPORTER_CATEGORIES, BaseExporter
 from eventyay.base.i18n import language
 from eventyay.base.models import (
+    Answer,
     Checkin,
     CheckinList,
     Order,
@@ -23,11 +27,14 @@ from eventyay.base.models import (
     Question,
     QuestionAnswer,
     Quota,
+    Submission,
+    TalkQuestion,
 )
 from eventyay.base.services.invoices import generate_invoice
 from eventyay.base.signals import register_data_exporters
 from eventyay.control.forms.orders import ExporterForm
 from eventyay.control.views.orders import group_exporters
+from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.plugins.badges.models import BadgeLayout
 
 
@@ -61,6 +68,50 @@ BUILT_IN_EXPORTERS = [
 ]
 # dekodi is the only built-in export for an external tool, so it is listed under "Advanced / integrations".
 ADVANCED_EXPORTERS = {'dekodi_nrei'}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('export_format', ['csv', 'json'])
+def test_schedule_export_preserves_colliding_question_columns(event, export_format):
+    """Keep the proposal code, every selected answer, and existing unique headings."""
+    with scope(organizer=event.organizer, event=event), language('en'):
+        first = event.submissions.create(code='DEMO42', title='First proposal', submission_type=event.cfp.default_type)
+        second = event.submissions.create(
+            code='DEMO43', title='Second proposal', submission_type=event.cfp.default_type
+        )
+        title_label = str(Submission._meta.get_field('title').verbose_name)
+        question_labels = ['ID', 'ID (2)', 'ID', title_label]
+        questions = [
+            TalkQuestion.objects.create(event=event, question=label, target='submission', variant='string')
+            for label in question_labels
+        ]
+        for question, value in zip(questions, ['one', 'two', 'three', 'four'], strict=True):
+            Answer.objects.create(question=question, submission=first, answer=value)
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'target': ['all'],
+                'title': True,
+                'export_format': export_format,
+                **{f'question_{question.pk}': True for question in questions},
+            },
+        )
+        assert form.is_valid(), form.errors
+        content = form.export_data().content.decode()
+
+    headings = ['ID', title_label, 'ID (3)', 'ID (2)', 'ID (4)', f'{title_label} (2)']
+    empty = '' if export_format == 'csv' else None
+    if export_format == 'csv':
+        reader = csv.DictReader(StringIO(content))
+        assert reader.fieldnames == headings
+        rows = list(reader)
+    else:
+        rows = json.loads(content)
+        assert all(list(row) == headings for row in rows)
+    assert rows == [
+        dict(zip(headings, [first.code, first.title, 'one', 'two', 'three', 'four'], strict=True)),
+        dict(zip(headings, [second.code, second.title, empty, empty, empty, empty], strict=True)),
+    ]
 
 
 @pytest.fixture

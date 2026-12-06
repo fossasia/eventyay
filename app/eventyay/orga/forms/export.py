@@ -118,28 +118,44 @@ class ExportForm(forms.Form):
         return value
 
     def get_data(self, queryset, fields, questions):
-        data = []
+        """Build export rows with distinct headings for the selected questions."""
+        include_id = any(getattr(obj, 'code', None) for obj in queryset)
+        field_columns = [(field, str(self.fields[field].label)) for field in fields]
+        question_labels = [(question, str(question.question)) for question in questions]
+        used_labels = {label for _, label in field_columns}
+        if include_id:
+            used_labels.add('ID')
 
+        # Keep existing headings such as "ID (2)" available for the question that owns them.
+        reserved_labels = used_labels | {label for _, label in question_labels}
+        question_columns = []
+        for question, label in question_labels:
+            heading = label
+            if heading in used_labels:
+                number = 2
+                while (heading := f'{label} ({number})') in reserved_labels:
+                    number += 1
+            used_labels.add(heading)
+            reserved_labels.add(heading)
+            question_columns.append((question, heading))
+
+        data = []
         for obj in queryset:
             object_data = {}
-            code = getattr(obj, 'code', None)
-            if code:
-                object_data['ID'] = code
+            if include_id:
+                object_data['ID'] = getattr(obj, 'code', None)
             # TODO: Bad OOP design: The parent class has to know about the custom method `_prepare_object_data`
             # that the child class added. May fix in the future.
             prepare_method = getattr(self, '_prepare_object_data', None)
             if prepare_method:
                 # This method mutates the input `obj`.
                 prepare_method(obj)
-            for field in fields:
-                object_data[str(self.fields[field].label)] = self.get_object_attribute(obj, field)
+            for field, heading in field_columns:
+                object_data[heading] = self.get_object_attribute(obj, field)
 
-            for question in questions:
+            for question, heading in question_columns:
                 answer = self.get_answer(question, obj)
-                if answer:
-                    object_data[str(question.question)] = answer.answer_string
-                else:
-                    object_data[str(question.question)] = None
+                object_data[heading] = answer.answer_string if answer else None
 
             if hasattr(self, 'get_additional_data'):
                 object_data.update(**self.get_additional_data(obj))
