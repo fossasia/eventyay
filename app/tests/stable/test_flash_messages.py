@@ -1,0 +1,97 @@
+from django.contrib.messages import constants
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.template.loader import get_template, render_to_string
+from django.test import RequestFactory
+
+
+def render_flashes(*levels, flash_linebreaks=False):
+    request = RequestFactory().get('/')
+    request.session = {}
+    storage = FallbackStorage(request)
+    request._messages = storage
+    for level, text in levels:
+        storage.add(level, text)
+    context = {'messages': storage}
+    if flash_linebreaks:
+        context['flash_linebreaks'] = True
+    return render_to_string('common/includes/flash_messages.html', context)
+
+
+def test_flash_messages_are_dismissible_and_keep_their_tags():
+    html = render_flashes(
+        (constants.SUCCESS, 'Saved ok'),
+        (constants.ERROR, 'Could not save'),
+    )
+
+    assert 'class="alert alert-dismissible alert-success"' in html
+    assert 'class="alert alert-dismissible alert-danger"' in html
+    assert html.count('data-dismiss="alert"') == 2
+    assert html.count('type="button"') == 2
+    assert html.count('aria-label="Close"') == 2
+    assert 'role="status"' in html
+    assert 'role="alert"' in html
+    assert 'Saved ok' in html
+    assert 'Could not save' in html
+
+
+def test_flash_messages_escape_text():
+    html = render_flashes(
+        (constants.SUCCESS, '<img src=x onerror=alert(1)>'),
+        (constants.ERROR, '"><script>alert(1)</script>'),
+    )
+
+    assert '&lt;img src=x onerror=alert(1)&gt;' in html
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
+    assert '<img src=x' not in html
+    assert '<script>alert' not in html
+
+
+def test_flash_messages_keep_line_breaks_when_requested():
+    html = render_flashes((constants.WARNING, 'Line one\nLine two'), flash_linebreaks=True)
+
+    assert 'Line one<br>Line two' in html
+    assert 'alert-warning' in html
+    assert 'role="status"' in html
+    assert 'data-dismiss="alert"' in html
+
+
+def test_flash_messages_include_is_empty_without_messages():
+    html = render_to_string('common/includes/flash_messages.html', {})
+
+    assert html.strip() == ''
+
+
+def test_flash_bases_use_the_shared_include_and_close_handler():
+    includes = [
+        'orga/base.html',
+        'pretixcontrol/base.html',
+        'eventyay_common/base.html',
+        'eventyay_common/auth/base.html',
+        'common/base.html',
+        'common/base_public.html',
+        'pretixpresale/event/base.html',
+        'pretixpresale/organizers/base.html',
+        'pretixpresale/startpage_base.html',
+    ]
+    scripts = [
+        'orga/base.html',
+        'orga/auth/base.html',
+        'pretixcontrol/base.html',
+        'eventyay_common/base.html',
+        'eventyay_common/auth/base.html',
+        'common/base.html',
+        'common/base_public.html',
+        'pretixpresale/startpage_base.html',
+    ]
+
+    for name in includes:
+        source = get_template(name).template.source
+        assert 'common/includes/flash_messages.html' in source
+
+    for name in scripts:
+        source = get_template(name).template.source
+        assert 'common/js/dismissAlert.js' in source
+
+    auth = get_template('orga/auth/base.html').template.source
+    assert 'flash-card' in auth
+    assert 'data-dismiss="alert"' in auth

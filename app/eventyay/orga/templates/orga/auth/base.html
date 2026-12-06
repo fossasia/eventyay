@@ -20,6 +20,7 @@
         {% include "common/includes/favicon.html" %}
 
         {% block scripts %}{% endblock scripts %}
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
 
     </head>
     <body>
@@ -33,7 +34,12 @@
             <p>
                 {% if messages %}
                     {% for message in messages %}
-                        <div class="card card-inverse card-{{ message.tags }} mb-3 text-center">{{ message }}</div>
+                        <div class="card card-inverse card-{{ message.tags }} flash-card mb-3 text-center">
+                            <button type="button" class="close" data-dismiss="alert" aria-label="{% translate 'Close' %}">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                            {{ message }}
+                        </div>
                     {% endfor %}
                 {% endif %}
             </p>

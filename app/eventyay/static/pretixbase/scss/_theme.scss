@@ -112,6 +112,22 @@
 .alert {
   text-align: left;
 }
+
+.alert.alert-dismissible {
+  padding-right: 40px;
+
+  > .close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    float: none;
+    z-index: 2;
+  }
+
+  > .flash-message-text {
+    display: block;
+  }
+}
 .alert-legal {
   border-color: $state-info-border;
 }

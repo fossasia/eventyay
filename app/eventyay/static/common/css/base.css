@@ -399,6 +399,72 @@ a {
   }
 }
 
+.alert.alert-dismissible > .flash-message-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.alert.alert-dismissible > button.close,
+.flash-card > button.close {
+  order: 1;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  float: none;
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  min-width: 1.5rem;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+  color: inherit;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: none;
+  text-shadow: none;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.alert.alert-dismissible > button.close:hover,
+.alert.alert-dismissible > button.close:focus,
+.flash-card > button.close:hover,
+.flash-card > button.close:focus {
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  color: inherit;
+  opacity: 1;
+  box-shadow: none;
+}
+
+.alert.alert-dismissible > button.close:focus-visible,
+.flash-card > button.close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.flash-card {
+  position: relative;
+  padding-inline-end: 1.75rem;
+}
+
+.flash-card > button.close {
+  position: absolute;
+  top: 0.35rem;
+  inset-inline-end: 0.5rem;
+  order: 0;
+  margin-inline-start: 0;
+}
+
 .badge {
   display: inline-block;
   line-height: 1.5;
