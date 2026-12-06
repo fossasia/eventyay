@@ -22,6 +22,7 @@ def test_shredder_start_shows_status_panel_after_shredding(organizer_client, eve
     assert done.status_code == 200
     content = done.content.decode()
     assert 'Shredding status' in content
+    assert 'Back to the danger zone' in content
     assert 'Attendee info' in content
     assert 'name="shredder"' not in content
 
