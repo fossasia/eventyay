@@ -31,7 +31,7 @@
 						button.btn-cc-close(@click="toggleCc", :title="$t('Hide Captions')")
 							i.mdi.mdi-close
 				.captions-scroll-area
-					LiveCaptions(:ws-url="selectedCcWsUrl", :text-size="captionTextSize", :docked="true")
+					LiveCaptions(:ws-url="selectedCcWsUrl", :text-size="captionTextSize", :docked="true", @auth-failed="refreshCaptionToken")
 		.stage-tools(v-if="hasLivestream")
 			.stage-tools-left
 				reactions-bar
@@ -179,6 +179,7 @@ export default {
 			isManualCCOverride: false,
 			selectedCcLanguage: 'Original',
 			listenerToken: null,
+			captionTokenRefreshed: false,
 			activeTranslationConfig: null,
 			interpMuted: false,
 			prevInterpVolume: 0.8,
@@ -308,36 +309,17 @@ export default {
 			if (lang.is_schedule_stream) {
 				return lang.caption_ws_url
 			}
-			// VoxBento caption WS is public; do not require listenerToken (often unavailable with OAuth-only).
-			if (this.listenerToken) {
-				let isTrusted = false
-				let captionHost = null
-				try {
-					captionHost = new URL(lang.caption_ws_url, window.location.href).host
-				} catch (e) {
-					console.warn('Failed to parse caption WebSocket URL:', lang.caption_ws_url, e)
-				}
-
-				let apiHost = null
-				try {
-					const apiUrl = this.room?.id
-						? interpretationApiUrl(this.$store, this.room.id)
-						: window.location.href
-					apiHost = new URL(apiUrl, window.location.href).host
-				} catch (e) {
-					console.warn('Failed to parse interpretation API URL:', e)
-				}
-
-				if (captionHost && apiHost && captionHost === apiHost) {
-					isTrusted = true
-				}
-
-				if (isTrusted) {
-					const sep = lang.caption_ws_url.includes('?') ? '&' : '?'
-					return `${lang.caption_ws_url}${sep}token=${this.listenerToken}`
-				}
+			// Without a join code VoxBento captions are public, so a missing token is fine.
+			// The URL comes from this room's interpretation config, which is where the token is issued for.
+			if (!this.listenerToken) return lang.caption_ws_url
+			try {
+				const url = new URL(lang.caption_ws_url, window.location.href)
+				url.searchParams.set('token', this.listenerToken)
+				return url.toString()
+			} catch (e) {
+				console.warn('Failed to parse caption WebSocket URL:', lang.caption_ws_url, e)
+				return lang.caption_ws_url
 			}
-			return lang.caption_ws_url
 		},
 		usesStreamPolling() {
 			return Boolean(
@@ -367,6 +349,7 @@ export default {
 				if (room?.id !== oldRoom?.id) {
 					this.$store.dispatch('stopStreamPolling')
 					this.listenerToken = null
+					this.captionTokenRefreshed = false
 					if (room?.id && this.usesStreamPolling) {
 						this.$store.dispatch('startStreamPolling', room.id)
 					}
@@ -465,6 +448,12 @@ export default {
 			if (token) {
 				this.listenerToken = token
 			}
+		},
+		refreshCaptionToken() {
+			// Only once per room, so a token VoxBento keeps rejecting cannot cause a reconnect loop.
+			if (this.captionTokenRefreshed) return
+			this.captionTokenRefreshed = true
+			this.fetchListenerToken()
 		},
 		checkDirectAccess() {
 			if (!this.rooms) return

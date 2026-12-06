@@ -13,6 +13,7 @@ import { logOperational } from 'lib/operationalLog'
 
 export default {
 	name: 'LiveCaptions',
+	emits: ['auth-failed'],
 	props: {
 		wsUrl: {
 			type: String,
@@ -78,8 +79,12 @@ export default {
 			this.ws.onopen = () => {
 				this.reconnectAttempts = 0
 			}
-			this.ws.onclose = () => {
+			this.ws.onclose = (event) => {
 				this.ws = null
+				// VoxBento closes with 4001 when the listener token is missing or expired.
+				if (event.code === 4001) {
+					this.$emit('auth-failed')
+				}
 				// Skip reconnect after teardown / language switch (wsUrl cleared).
 				if (this.wsUrl) {
 					this.attemptReconnect()
