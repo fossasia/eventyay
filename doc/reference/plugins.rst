@@ -9,7 +9,6 @@ plugin catalog.
 
    plugins/list
    plugins/badges
-   plugins/banktransfer
    plugins/bitpay
    plugins/exhibition
    plugins/hubspot
