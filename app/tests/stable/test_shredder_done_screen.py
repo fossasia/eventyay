@@ -23,6 +23,8 @@ def test_shredder_start_shows_status_panel_after_shredding(organizer_client, eve
     content = done.content.decode()
     assert 'Shredding status' in content
     assert 'Back to the danger zone' in content
+    # The unified Home / Tickets / Talks / Videos navigation, not the ticketing sidebar.
+    assert 'Message center' not in content
     assert 'Attendee info' in content
     assert 'name="shredder"' not in content
 
