@@ -46,11 +46,14 @@
             <p></p>
             <div class="submit-group">
                 <span>
-                    <a href="{{ submission.urls.user_base }}" class="btn btn-lg btn-info">{{ phrases.base.back_button }}</a>
-                    <a href="{{ submission.urls.withdraw }}" class="btn btn-lg btn-danger">{% translate "Withdraw" %}</a>
+                    <a href="{{ submission.urls.user_base }}" class="btn btn-lg btn-info">
+                       {% translate "Back" %}
+                    </a>
                 </span>
                 <span>
-                    <button type="submit" class="btn btn-lg btn-success">{% translate "Confirm" %}</button>
+                <button type="submit" class="btn btn-lg btn-success">
+                     {% translate "Confirm attendance" %}
+                </button>
                 </span>
             </div>
         </form>

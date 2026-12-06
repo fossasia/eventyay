@@ -17,15 +17,17 @@
                 Do you really want to withdraw your proposal?
             {% endblocktranslate %}
         </div>
-        <p>
-            <button type="submit"
-                    class="btn float-right btn-danger">
-                {% translate "Withdraw" %}
-            </button>
-            <a href="{{ submission.urls.user_base }}" class="btn float-right btn-info">
-                {{ phrases.base.back_button }}
-            </a>
-            {% translate "You will not be able to revert this action." %}
-        </p>
+        <div class="d-flex justify-content-end align-items-center gap-2">
+    <a href="{{ submission.urls.user_base }}" class="btn btn-info">
+        {% translate "Cancel" %}
+    </a>
+    <button type="submit" class="btn btn-danger">
+        {% translate "Withdraw proposal" %}
+    </button>
+</div>
+
+<p class="text-muted mt-2">
+    {% translate "You will not be able to revert this action." %}
+</p>
     </form>
 {% endblock content %}
