@@ -6,51 +6,37 @@ from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Event, User, WaitingListEntry
-from eventyay.base.models.waitinglist import WaitingListBusy, WaitingListException
+from eventyay.base.models.waitinglist import RETRY_DELAY, WaitingListBusy, WaitingListException
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.signals import order_canceled, order_changed, periodic_task
 from eventyay.celery_app import app
 
 
-@app.task(base=EventTask, bind=True)
-def assign_automatically(self, event: Event, user_id: int = None, subevent_id: int = None, *, sent=0):
-    """Assign eligible entries, retrying temporary conflicts with serializable identifiers."""
-    if user_id:
-        user = User.objects.get(id=user_id)
-    else:
-        user = None
+@app.task(base=EventTask, bind=True, max_retries=5)
+def assign_automatically(self, event: Event, user_id: int = None, subevent_id: int = None, sent: int = 0):
+    """Assign vouchers by priority, retrying temporary contention without losing the count."""
+    user = User.objects.get(pk=user_id) if user_id else None
+    with scope(event=event):
+        subevent_id = event.subevents.get(pk=subevent_id).pk if subevent_id and event.has_subevents else None
+        entries = WaitingListEntry.objects.filter(event=event, voucher__isnull=True).select_related('event')
+        if subevent_id is not None:
+            entries = entries.filter(subevent_id=subevent_id)
 
-    qs = (
-        WaitingListEntry.objects.filter(event=event, voucher__isnull=True)
-        .select_related('product', 'variation', 'subevent')
-        .order_by('-priority', 'created')
-    )
-
-    if subevent_id and event.has_subevents:
-        subevent = event.subevents.get(id=subevent_id)
-        qs = qs.filter(subevent=subevent)
-        subevent_id = subevent.pk
-
-    def eligible(entry):
-        """Check automatic assignment rules against the current, locked entry."""
-        date = entry.subevent
-        return (
-            (not subevent_id or not event.has_subevents or entry.subevent_id == subevent_id)
-            and (not date or date.active)
-            and (date or entry.event).presale_is_running
-            and entry.product.is_available()
-        )
-
-    for wle in qs:
-        try:
-            wle.send_voucher(user=user, eligible=eligible)
-        except WaitingListBusy as exc:
-            raise self.retry(
-                args=(event.pk, user_id, subevent_id), kwargs={'sent': sent}, exc=exc, countdown=5, max_retries=5,
+        def eligible(entry):
+            return (
+                (subevent_id is None or entry.subevent_id == subevent_id)
+                and (entry.subevent or entry.event).presale_is_running
+                and (entry.subevent is None or entry.subevent.active)
+                and entry.product.is_available()
             )
-        except WaitingListException:
-            continue
-        else:
+
+        for entry in entries:
+            try:
+                entry.send_voucher(user=user, eligible=eligible)
+            except WaitingListBusy as exc:
+                raise self.retry(args=(event.pk, user_id, subevent_id, sent), kwargs={}, countdown=RETRY_DELAY, exc=exc)
+            except WaitingListException:
+                continue
             sent += 1
 
     return sent
@@ -77,34 +63,67 @@ def process_waitinglist(sender, **kwargs):
 
 @receiver(signal=order_canceled, dispatch_uid='waitinglist_order_canceled')
 def on_order_canceled(sender, order, **kwargs):
-    """Trigger waiting-list assignment after an order cancellation."""
-    assign_for_order(sender, order)
+    """
+    When an order is canceled, immediately trigger waiting list assignment
+    if automatic assignment is enabled for the event.
+    """
+    event = sender
+    
+    # Check if waiting list auto-assignment is enabled
+    if not event.settings.get('waiting_list_enabled', as_type=bool):
+        return
+    
+    if not event.settings.get('waiting_list_auto', as_type=bool):
+        return
+    
+    # Check if event is still selling tickets
+    if not (event.presale_is_running or event.has_subevents):
+        return
+    
+    # Get unique subevents from canceled order positions
+    subevents = set()
+    for position in order.positions.all():
+        if position.subevent:
+            subevents.add(position.subevent.pk)
+    
+    # Trigger assignment for the main event
+    if not subevents or not event.has_subevents:
+        assign_automatically.apply_async(args=(event.pk,))
+    else:
+        # Trigger assignment for each affected subevent
+        for subevent_id in subevents:
+            assign_automatically.apply_async(args=(event.pk, None, subevent_id))
 
 
 @receiver(signal=order_changed, dispatch_uid='waitinglist_order_changed')
 def on_order_changed(sender, order, **kwargs):
-    """Trigger waiting-list assignment after an order change."""
-    assign_for_order(sender, order)
-
-
-def assign_for_order(event, order):
-    """Queue assignment once per affected date when automatic assignment is enabled."""
-    if (
-        not event.settings.get('waiting_list_enabled', as_type=bool)
-        or not event.settings.get('waiting_list_auto', as_type=bool)
-        or not (event.presale_is_running or event.has_subevents)
-    ):
+    """
+    When an order is modified (e.g., positions canceled), immediately trigger
+    waiting list assignment if automatic assignment is enabled for the event.
+    """
+    event = sender
+    
+    # Check if waiting list auto-assignment is enabled
+    if not event.settings.get('waiting_list_enabled', as_type=bool):
         return
-
-    subevent_ids = []
-    if event.has_subevents:
-        with scope(event=event, organizer=event.organizer):
-            subevent_ids = list(
-                order.positions.exclude(subevent_id__isnull=True)
-                .order_by().values_list('subevent_id', flat=True).distinct()
-            )
-    if not subevent_ids:
+    
+    if not event.settings.get('waiting_list_auto', as_type=bool):
+        return
+    
+    # Check if event is still selling tickets
+    if not (event.presale_is_running or event.has_subevents):
+        return
+    
+    # Get unique subevents from order positions
+    subevents = set()
+    for position in order.positions.all():
+        if position.subevent:
+            subevents.add(position.subevent.pk)
+    
+    # Trigger assignment for the main event
+    if not subevents or not event.has_subevents:
         assign_automatically.apply_async(args=(event.pk,))
-        return
-    for subevent_id in subevent_ids:
-        assign_automatically.apply_async(args=(event.pk, None, subevent_id))
+    else:
+        # Trigger assignment for each affected subevent
+        for subevent_id in subevents:
+            assign_automatically.apply_async(args=(event.pk, None, subevent_id))

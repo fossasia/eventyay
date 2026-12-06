@@ -38,7 +38,6 @@ from eventyay.base.services.mail import mail, mail_send_task
 from eventyay.base.services.orders import OrderChangeManager
 from eventyay.helpers.anonymization import is_anonymized_email
 from eventyay.plugins.banktransfer.models import BankImportJob, BankTransaction
-from eventyay.plugins.banktransfer.payment import BankTransfer
 
 
 ATTENDEE = 'John Doe'
@@ -642,10 +641,10 @@ def test_invoice_file_survives_a_rollback(data, monkeypatch, django_capture_on_c
     invoice = data['invoice']
     old_name = invoice.file.name
 
-    def fail(self, obj):
+    def fail(info):
         raise RuntimeError('provider failed')
 
-    monkeypatch.setattr(BankTransfer, 'shred_payment_info', fail)
+    monkeypatch.setattr('eventyay.base.anonymizer.anonymize_unknown_payment_info', fail)
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
         with pytest.raises(RuntimeError):
             anonymize_order(data['order'])

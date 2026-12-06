@@ -1,17 +1,17 @@
 import django_filters
 from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
-from django_scopes import scope, scopes_disabled
-from rest_framework import status, viewsets
+from django_scopes import scopes_disabled
+from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.filters import OrderingFilter
-from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
 from eventyay.api.serializers.waitinglist import WaitingListSerializer
 from eventyay.base.models import WaitingListEntry
-from eventyay.base.models.waitinglist import WaitingListBusy, WaitingListException
+from eventyay.base.models.waitinglist import RETRY_DELAY, WaitingListBusy, WaitingListException
+
 
 with scopes_disabled():
 
@@ -37,7 +37,20 @@ class WaitingListViewSet(viewsets.ModelViewSet):
     write_permission = 'can_change_orders'
 
     def get_queryset(self):
-        return self.request.event.waitinglistentries.all()
+        queryset = self.request.event.waitinglistentries.all()
+        if self.action in ('update', 'partial_update', 'destroy'):
+            queryset = queryset.select_for_update()
+        return queryset
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        """Lock the entry before the serializer reads and validates its current state."""
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        """Check for an assigned voucher while holding the entry lock."""
+        return super().destroy(request, *args, **kwargs)
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -53,23 +66,14 @@ class WaitingListViewSet(viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
-        """Revalidate API edits and assignment state on the locked entry."""
-        with scope(event=self.request.event, organizer=self.request.event.organizer), transaction.atomic():
-            instance = get_object_or_404(
-                self.get_queryset().select_for_update(of=('self',)), pk=serializer.instance.pk,
-            )
-            if instance.voucher_id:
-                raise PermissionDenied('This entry can not be changed as it has already been assigned a voucher.')
-            current = self.get_serializer(instance, data=serializer.initial_data, partial=serializer.partial)
-            current.is_valid(raise_exception=True)
-            serializer.instance = current.save(event=self.request.event)
-            if hasattr(serializer, '_data'):
-                del serializer._data
-            serializer.instance.log_action(
-                'eventyay.event.orders.waitinglist.changed',
-                user=self.request.user,
-                auth=self.request.auth,
-            )
+        if serializer.instance.voucher:
+            raise PermissionDenied('This entry can not be changed as it has already been assigned a voucher.')
+        serializer.save(event=self.request.event)
+        serializer.instance.log_action(
+            'eventyay.event.orders.waitinglist.changed',
+            user=self.request.user,
+            auth=self.request.auth,
+        )
 
     def perform_destroy(self, instance):
         if instance.voucher:
@@ -89,9 +93,9 @@ class WaitingListViewSet(viewsets.ModelViewSet):
                 user=self.request.user,
                 auth=self.request.auth,
             )
-        except WaitingListBusy as e:
-            return Response({'detail': str(e)}, status=status.HTTP_409_CONFLICT, headers={'Retry-After': '5'})
-        except WaitingListException as e:
-            raise ValidationError(str(e))
+        except WaitingListBusy as exc:
+            return Response({'detail': str(exc)}, status=409, headers={'Retry-After': str(RETRY_DELAY)})
+        except WaitingListException as exc:
+            raise ValidationError(str(exc)) from exc
         else:
             return Response(status=204)
