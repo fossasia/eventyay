@@ -5958,16 +5958,22 @@ components:
         tracks:
           type: array
           items:
-            type: integer
-          description: IDs of the tracks this access code is restricted to. An empty
-            array means unrestricted access for all tracks.
+            oneOf:
+            - type: integer
+            - $ref: '#/components/schemas/Track'
+          description: IDs of the tracks this access code is restricted to (or expanded
+            `Track` objects when `expand=tracks` is requested). An empty array means
+            unrestricted access for all tracks.
         submission_types:
           type: array
           items:
-            type: integer
+            oneOf:
+            - type: integer
+            - $ref: '#/components/schemas/SubmissionType'
           title: Session types
-          description: IDs of the session types this access code is restricted to.
-            An empty array means unrestricted access for all session types.
+          description: IDs of the session types this access code is restricted to
+            (or expanded `SubmissionType` objects when `expand=submission_types` is
+            requested). An empty array means unrestricted access for all session types.
         valid_until:
           type: string
           format: date-time
