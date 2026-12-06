@@ -2390,9 +2390,14 @@ class Event(
         )
         return [raw_fallback] if raw_fallback else []
 
-    def send_orga_mail(self, text, stats=False, **kwargs):
+    def create_orga_mails(self, text, stats=False, **kwargs):
+        """Persist unsent organizer notices; does not deliver.
+
+        Callers that must keep the notice across a state change (e.g. accepted
+        withdraw) should create these rows in the same transaction, then call
+        :meth:`deliver_orga_mails` after commit.
+        """
         from eventyay.base.models import QueuedMail
-        from eventyay.base.services.mail import SendMailException
 
         class SafeDict(dict):
             def __missing__(self, key):
@@ -2400,7 +2405,7 @@ class Event(
 
         recipients = self.get_orga_notification_emails()
         if not recipients:
-            return
+            return []
 
         context = {
             'event_dashboard': self.orga_urls.base.full() if hasattr(self, 'orga_urls') else '',
@@ -2441,21 +2446,42 @@ class Event(
             except (ValueError, KeyError, IndexError):
                 formatted_text = str(text)
 
-            # One message per recipient, matching new-proposal organizer mail.
-            # Keep going if one recipient fails so remaining organizers still get notice
-            # and callers (e.g. withdraw) are not blocked mid-loop.
+            subject = _('News from your content system')
+            mails = []
             for recipient in recipients:
                 mail = QueuedMail(
                     event=self,
-                    subject=_('News from your content system'),
+                    subject=subject,
                     text=formatted_text,
                     to=recipient,
                     locale=self.locale,
                 )
-                try:
-                    mail.send()
-                except SendMailException:
-                    logger.exception('Failed to send organizer notice to %s', recipient)
+                mail.save()
+                mails.append(mail)
+            return mails
+
+    def deliver_orga_mails(self, mails):
+        """Deliver already-persisted organizer notices.
+
+        Delivery failures are logged and skipped so a broker outage cannot erase
+        the durable QueuedMail row or block callers that already committed state.
+        """
+        for mail in mails:
+            try:
+                mail.send()
+            except Exception:
+                # Broad on purpose: Celery/kombu rejections are not SendMailException,
+                # and the row must remain unsent for later outbox retry.
+                logger.exception(
+                    'Failed to deliver organizer notice pk=%s to %s',
+                    mail.pk,
+                    mail.to,
+                )
+
+    def send_orga_mail(self, text, stats=False, **kwargs):
+        mails = self.create_orga_mails(text, stats=stats, **kwargs)
+        if mails:
+            self.deliver_orga_mails(mails)
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:
