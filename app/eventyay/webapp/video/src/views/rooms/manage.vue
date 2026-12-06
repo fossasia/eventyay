@@ -11,7 +11,6 @@
 			)
 				i.mdi.mdi-cog-outline
 		organiser-module-nav
-	// 400px keeps three columns only when media + two ~300px side panels fit without clipping
 	dashboard-layout(:column-min-width="400")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
@@ -1031,17 +1030,14 @@ export default {
 	height: 100%
 	overflow: hidden
 	background: #ffffff
-	// Mobile: page scrolls instead of packing every panel into the viewport
 	+below('m')
 		overflow-x: hidden
 		overflow-y: auto
 		-webkit-overflow-scrolling: touch
 
-	// Nested under .c-room-manager so these beat DashboardLayout defaults without !important
 	.c-dashboard-layout
 		flex: 1 1 0px
 		min-height: 0
-		// Match admin page gutters (mystery room / ui-page-header use 44px)
 		padding: 0 44px 24px 44px
 		gap: 16px
 		box-sizing: border-box
@@ -1685,7 +1681,6 @@ export default {
 			.room-name
 				flex: 1 1 auto
 				min-width: 0
-				// Wrap to a second line, then ellipsis
 				white-space: normal
 				overflow: hidden
 				word-break: break-word
@@ -2167,7 +2162,6 @@ export default {
 				flex-shrink: 0
 
 	.url-popup
-		// Above .ui-background-blocker (400) so popup controls remain clickable
 		z-index: 410
 		width: var(--chatbar-width, 360px)
 		max-width: calc(100vw - 32px)

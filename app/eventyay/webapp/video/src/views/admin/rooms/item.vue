@@ -206,19 +206,23 @@ export default {
 			margin-right: 8px
 		h1
 			flex: auto
-			font-size: 24px
+			font-size: 30px
 			font-weight: 500
+			color: #000000
 			margin: 0
-			line-height: 1.25
-			ellipsis()
-			+below('m')
-				font-size: 22px
-				margin: 0
+			line-height: 1.35
+			max-width: 100%
+			overflow: hidden
+			text-overflow: ellipsis
+			white-space: nowrap
+			padding-top: 0.05em
+			padding-bottom: 0.12em
+			box-sizing: content-box
 			.room-name
 				margin-left: 8px
 				font-size: inherit
 				line-height: inherit
-				font-weight: 600
+				font-weight: 500
 				.emoji
 					display: inline-block
 					vertical-align: middle

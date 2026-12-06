@@ -1,6 +1,4 @@
 <template lang="pug">
-//- In room manage, render inside the stage so the player scrolls with that box
-//- instead of a fixed overlay that lags behind the placeholder.
 teleport(to="#room-manage-player", :disabled="!embedInStage")
 	.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
 		transition(name="background-room")
@@ -298,8 +296,6 @@ function placeStageIframe() {
 	const embedded = Boolean(inStage && host.id === 'room-manage-player');
 	iframe.classList.toggle('in-stage', embedded);
 	if (embedded) {
-		// YouTube and Vimeo write their own pixel size. Measure the stage and
-		// pin the iframe to that box so the player fills it.
 		const width = host.clientWidth;
 		const height = host.clientHeight;
 		iframe.removeAttribute('width');
@@ -334,7 +330,6 @@ function placeStageIframe() {
 
 async function syncStageEmbed() {
 	const path = route.fullPath;
-	// Drop the embed immediately so a destroyed stage cannot keep a fullscreen player.
 	embedInStage.value = false;
 	placeStageIframe();
 	await nextTick();
@@ -1241,7 +1236,6 @@ defineExpose({ isPlaying });
 		height: auto
 		z-index: 1
 	&.in-room-manager
-		// Fixed overlays must stay square to match the placeholder clip box
 		.c-livestream,
 		.c-video-call-frame,
 		iframe.iframe-media-source,
@@ -1305,7 +1299,6 @@ defineExpose({ isPlaying });
 		left: var(--mediasource-placeholder-left, var(--sidebar-width))
 		width: var(--mediasource-placeholder-width, 100vw)
 		height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh))
-		// Keep square corners so they match the placeholder (avoids black corner notches)
 		border-radius: 0
 		overflow: hidden
 		+below('m')
@@ -1332,12 +1325,9 @@ defineExpose({ isPlaying });
 		border-radius: 12px
 		box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22)
 		border: 1px solid #e2e8f0
-		// Above page chrome, below modal prompts (2000)
 		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
-// Embedded room-manage player fills the 16:9 stage. Listed after the fixed
-// overlay rules so this more specific selector wins without !important.
 .c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
 .c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
 .c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
@@ -1381,7 +1371,6 @@ iframe.iframe-media-source
 			height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh)) !important
 	&.background
 		pointer-events: none
-		// Inline sizing from providers — keep !important only here
 		height: 48px !important
 		width: 86px !important
 		z-index: 101

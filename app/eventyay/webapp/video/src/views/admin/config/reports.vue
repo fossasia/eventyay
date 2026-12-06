@@ -735,10 +735,25 @@ export default {
 		background-color: $clr-white
 		padding: 16px 44px 0 44px
 		margin-bottom: 8px
+		+below('m')
+			padding: 12px 16px 10px 16px
 
 	.ui-form-body
 		padding: 8px 44px 24px 44px
 		max-width: 100%
+		+below('m')
+			padding: 8px 16px 24px 16px
+
+	@css {
+		@container admin-content (max-width: 720px) {
+			.c-reports .ui-page-header {
+				padding: 12px 16px 10px 16px;
+			}
+			.c-reports .ui-form-body {
+				padding: 8px 16px 24px 16px;
+			}
+		}
+	}
 
 	.report-section
 		margin-bottom: 24px
@@ -931,7 +946,6 @@ export default {
 	left: 0
 	width: 100vw
 	height: 100vh
-	// Above page chrome (~160), below modal prompts (2000)
 	z-index: 250
 	background: transparent
 

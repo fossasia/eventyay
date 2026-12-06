@@ -23,7 +23,6 @@ themed-buntpapier()
 		margin-bottom: 8px
 
 	// Buntpapier hardcodes $font-stack at compile time; platform fonts are runtime CSS vars.
-	// Loaded after components() in global.styl so cascade wins without !important.
 	.bunt-button, .bunt-link-button, .bunt-input, .bunt-input input, .bunt-input-outline-container textarea, .bunt-tab-header-item, .room-name, .group-title, .vote-count, .ql-container, input:not([type='button']):not([type='submit']):not([type='reset']), textarea
 		font-family: var(--font-family, $font-stack)
 

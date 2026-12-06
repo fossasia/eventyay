@@ -50,73 +50,70 @@ const iframeUrl = computed(() => {
 		if (queryStr) {
 			url += url.includes('?') ? `&${queryStr}` : `?${queryStr}`
 		}
-		// Do not forward URL hashes into the plugin iframe. Fragment ids like
-		// #rooms / #room-N cause the embedded document to jump down the page.
-		// Room deep-links already use the ?room= query param.
 	}
 	return url
 })
 
 const MOBILE_IFRAME_CSS = `
 @media (max-width: 992px) {
-  .interpretation-content,
-  .tab-content,
-  .container,
-  .container-fluid {
-    max-width: 100% !important;
-    width: 100% !important;
-    box-sizing: border-box !important;
-    padding-left: 12px !important;
-    padding-right: 12px !important;
-    overflow-x: hidden !important;
+  html body .interpretation-content,
+  html body .tab-content,
+  html body .container,
+  html body .container-fluid {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    padding-left: 12px;
+    padding-right: 12px;
+    overflow-x: hidden;
   }
-  .interpretation-service-card {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 12px !important;
-    padding: 14px !important;
-    max-width: 100% !important;
-    box-sizing: border-box !important;
+  html body .interpretation-service-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+    max-width: 100%;
+    box-sizing: border-box;
   }
-  .interpretation-service-icon {
-    margin-right: 0 !important;
+  html body .interpretation-service-icon {
+    margin-right: 0;
   }
-  .interpretation-service-info {
-    min-width: 0 !important;
-    max-width: 100% !important;
+  html body .interpretation-service-info {
+    min-width: 0;
+    max-width: 100%;
   }
-  .interpretation-service-title {
-    flex-wrap: wrap !important;
-    gap: 6px !important;
+  html body .interpretation-service-title {
+    flex-wrap: wrap;
+    gap: 6px;
   }
-  .interpretation-service-actions {
-    margin-left: 0 !important;
-    min-width: 0 !important;
-    width: 100% !important;
+  html body .interpretation-service-actions {
+    margin-left: 0;
+    min-width: 0;
+    width: 100%;
   }
-  .interpretation-service-actions .btn {
-    width: 100% !important;
+  html body .interpretation-service-actions .btn {
+    width: 100%;
   }
-  .search-container,
-  .rooms-search-bar {
-    width: 100% !important;
-    max-width: 100% !important;
-    box-sizing: border-box !important;
+  html body .search-container,
+  html body .rooms-search-bar {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
   }
-  .interpretation-rooms-controls {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 10px !important;
+  html body .interpretation-rooms-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
   }
-  .rooms-filters {
-    flex-wrap: wrap !important;
+  html body .rooms-filters {
+    flex-wrap: wrap;
   }
-  .table-responsive,
-  table {
-    display: block !important;
-    width: 100% !important;
-    overflow-x: auto !important;
-    -webkit-overflow-scrolling: touch !important;
+  html body .table-responsive,
+  html body table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 }
 `
@@ -133,7 +130,6 @@ function onIframeLoad() {
 		style.textContent = MOBILE_IFRAME_CSS
 		doc.head.appendChild(style)
 	} catch (error) {
-		// Cross-origin frames cannot be styled from the parent.
 		console.warn('Could not inject interpretation mobile styles', error)
 	}
 }
@@ -150,14 +146,15 @@ function onIframeLoad() {
 	overflow: hidden;
 }
 .c-admin-interpretation :deep(.ui-page-header) {
-	padding: 12px 44px 0 44px;
-	margin-bottom: 0;
+	padding: 12px 44px 16px 44px;
+	margin-bottom: 8px;
 	min-height: 44px;
 	background-color: #ffffff;
 }
 @media (max-width: 992px) {
 	.c-admin-interpretation :deep(.ui-page-header) {
-		padding: 12px 15px 8px 15px;
+		padding: 12px 16px 12px 16px;
+		margin-bottom: 4px;
 	}
 }
 .unauthorized-notice {
@@ -170,6 +167,8 @@ function onIframeLoad() {
 	min-width: 0;
 	width: 100%;
 	overflow: hidden;
+	padding-top: 8px;
+	box-sizing: border-box;
 }
 .interpretation-iframe {
 	width: 100%;
