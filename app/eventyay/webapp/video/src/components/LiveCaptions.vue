@@ -85,10 +85,15 @@ export default {
 			}
 			this.ws.onclose = (event) => {
 				this.ws = null
-				// VoxBento closes with 4001 when the listener token is missing or expired.
-				// On the first 4001 for this URL, give the parent time to fetch a new token:
-				// a new wsUrl cancels this timer and reconnects, otherwise fall back to backoff.
-				if (event.code === 4001 && this.wsUrl && !this.authRefreshRequested) {
+				// VoxBento accepts and then closes with 4001 when the listener token is missing
+				// or rejected. onopen resets the backoff, so retrying would loop every second.
+				if (event.code === 4001 && this.wsUrl) {
+					if (this.authRefreshRequested) {
+						this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
+						return
+					}
+					// Give the parent time to fetch a new token: a new wsUrl cancels this
+					// timer and reconnects, otherwise retry this URL once.
 					this.authRefreshRequested = true
 					this.$emit('auth-failed')
 					this.reconnectTimeout = setTimeout(() => {
