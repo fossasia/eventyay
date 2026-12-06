@@ -12,11 +12,6 @@ ALERT_PATTERN = re.compile(
     r'.*?<div class="flash-message-text">(?P<text>.*?)</div>',
     re.DOTALL,
 )
-AUTH_CARD_PATTERN = re.compile(
-    r'<div class="card card-inverse card-(?P<tag>[^ "]+) flash-card mb-3 text-center" role="(?P<role>alert|status)">'
-    r'(?P<body>.*?)</div>',
-    re.DOTALL,
-)
 
 
 def render_flashes(*levels, flash_linebreaks=False):
@@ -78,6 +73,7 @@ def test_flash_messages_include_is_empty_without_messages():
 def test_flash_bases_use_the_shared_include_and_close_handler():
     includes = [
         'orga/base.html',
+        'orga/auth/base.html',
         'pretixcontrol/base.html',
         'eventyay_common/base.html',
         'eventyay_common/auth/base.html',
@@ -106,10 +102,6 @@ def test_flash_bases_use_the_shared_include_and_close_handler():
         source = get_template(name).template.source
         assert 'common/js/dismissAlert.js' in source
 
-    auth = get_template('orga/auth/base.html').template.source
-    assert 'flash-card' in auth
-    assert 'data-dismiss="alert"' in auth
-
 
 @override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
 def test_orga_auth_flash_cards_use_severity_roles():
@@ -129,15 +121,8 @@ def test_orga_auth_flash_cards_use_severity_roles():
         },
     )
 
-    cards = {
-        'Saved ok': next(match for match in AUTH_CARD_PATTERN.finditer(html) if 'Saved ok' in match.group('body')),
-        'Could not save': next(
-            match for match in AUTH_CARD_PATTERN.finditer(html) if 'Could not save' in match.group('body')
-        ),
-    }
-    assert cards['Saved ok'].group('tag') == 'alert-success'
-    assert cards['Saved ok'].group('role') == 'status'
-    assert 'Could not save' not in cards['Saved ok'].group('body')
-    assert cards['Could not save'].group('tag') == 'alert-danger'
-    assert cards['Could not save'].group('role') == 'alert'
-    assert 'Saved ok' not in cards['Could not save'].group('body')
+    alerts = {match.group('text'): match for match in ALERT_PATTERN.finditer(html)}
+    assert alerts['Saved ok'].group('classes') == 'alert-success'
+    assert alerts['Saved ok'].group('role') == 'status'
+    assert alerts['Could not save'].group('classes') == 'alert-danger'
+    assert alerts['Could not save'].group('role') == 'alert'

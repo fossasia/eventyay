@@ -59,8 +59,8 @@ if (!globalThis[LISTENER_FLAG]) {
         if (!button) {
             return;
         }
-        const alert = button.closest('.alert, .flash-card');
-        if (!alert) {
+        const alert = button.closest('.alert');
+        if (!alert || !alert.querySelector(':scope > .flash-message-text')) {
             return;
         }
         event.preventDefault();
