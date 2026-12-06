@@ -1,4 +1,5 @@
 import django_filters
+from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
 from django_scopes import scopes_disabled
 from rest_framework import viewsets
@@ -9,7 +10,8 @@ from rest_framework.response import Response
 
 from eventyay.api.serializers.waitinglist import WaitingListSerializer
 from eventyay.base.models import WaitingListEntry
-from eventyay.base.models.waitinglist import WaitingListException
+from eventyay.base.models.waitinglist import RETRY_DELAY, WaitingListBusy, WaitingListException
+
 
 with scopes_disabled():
 
@@ -35,7 +37,20 @@ class WaitingListViewSet(viewsets.ModelViewSet):
     write_permission = 'can_change_orders'
 
     def get_queryset(self):
-        return self.request.event.waitinglistentries.all()
+        queryset = self.request.event.waitinglistentries.all()
+        if self.action in ('update', 'partial_update', 'destroy'):
+            queryset = queryset.select_for_update()
+        return queryset
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        """Lock the entry before the serializer reads and validates its current state."""
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        """Check for an assigned voucher while holding the entry lock."""
+        return super().destroy(request, *args, **kwargs)
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -78,7 +93,9 @@ class WaitingListViewSet(viewsets.ModelViewSet):
                 user=self.request.user,
                 auth=self.request.auth,
             )
-        except WaitingListException as e:
-            raise ValidationError(str(e))
+        except WaitingListBusy as exc:
+            return Response({'detail': str(exc)}, status=409, headers={'Retry-After': str(RETRY_DELAY)})
+        except WaitingListException as exc:
+            raise ValidationError(str(exc)) from exc
         else:
             return Response(status=204)
