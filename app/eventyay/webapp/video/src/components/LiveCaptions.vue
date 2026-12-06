@@ -10,6 +10,7 @@
 
 <script>
 import { logOperational } from 'lib/operationalLog'
+import { captionCloseAction } from 'lib/caption-url'
 
 const AUTH_REFRESH_WAIT_MS = 5000
 
@@ -85,13 +86,14 @@ export default {
 			}
 			this.ws.onclose = (event) => {
 				this.ws = null
-				// VoxBento accepts and then closes with 4001 when the listener token is missing
-				// or rejected. onopen resets the backoff, so retrying would loop every second.
-				if (event.code === 4001 && this.wsUrl) {
-					if (this.authRefreshRequested) {
-						this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
-						return
-					}
+				// wsUrl is cleared on teardown / language switch, which skips reconnecting.
+				const action = captionCloseAction(event.code, {
+					hasUrl: Boolean(this.wsUrl),
+					authRefreshRequested: this.authRefreshRequested
+				})
+				if (action === 'stop') {
+					this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
+				} else if (action === 'refresh-token') {
 					// Give the parent time to fetch a new token: a new wsUrl cancels this
 					// timer and reconnects, otherwise retry this URL once.
 					this.authRefreshRequested = true
@@ -100,10 +102,7 @@ export default {
 						this.reconnectTimeout = null
 						this.attemptReconnect()
 					}, AUTH_REFRESH_WAIT_MS)
-					return
-				}
-				// Skip reconnect after teardown / language switch (wsUrl cleared).
-				if (this.wsUrl) {
+				} else if (action === 'reconnect') {
 					this.attemptReconnect()
 				}
 			}
