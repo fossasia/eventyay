@@ -67,8 +67,8 @@ paths:
           items:
             type: string
             enum:
-            - submission_type
-            - track
+            - submission_types
+            - tracks
         description: Select fields to <a href="https://docs.Eventyay.org/api/fundamentals/#expanding-linked-resources">expand</a>.
       - name: page
         required: false
@@ -139,8 +139,8 @@ paths:
           items:
             type: string
             enum:
-            - submission_type
-            - track
+            - submission_types
+            - tracks
         description: Select fields to <a href="https://docs.Eventyay.org/api/fundamentals/#expanding-linked-resources">expand</a>.
       - in: path
         name: id
@@ -5955,17 +5955,19 @@ components:
           title: Access code
           pattern: ^[a-zA-Z0-9]+$
           maxLength: 255
-        track:
-          type: integer
-          nullable: true
-          description: You can restrict the access code to a single track, or leave
-            it open for all tracks.
-        submission_type:
-          type: integer
-          nullable: true
-          title: Session Type
-          description: You can restrict the access code to a single session type,
-            or leave it open for all session types.
+        tracks:
+          type: array
+          items:
+            type: integer
+          description: IDs of the tracks this access code is restricted to. An empty
+            array means unrestricted access for all tracks.
+        submission_types:
+          type: array
+          items:
+            type: integer
+          title: Session types
+          description: IDs of the session types this access code is restricted to.
+            An empty array means unrestricted access for all session types.
         valid_until:
           type: string
           format: date-time
@@ -5982,6 +5984,21 @@ components:
         redeemed:
           type: integer
           readOnly: true
+        track:
+          type: integer
+          nullable: true
+          deprecated: true
+          description: Deprecated alias of `tracks`. Returns the track ID only when
+            the access code is restricted to exactly one track, otherwise `null`.
+            Use `tracks` instead.
+        submission_type:
+          type: integer
+          nullable: true
+          deprecated: true
+          title: Session type
+          description: Deprecated alias of `submission_types`. Returns the session
+            type ID only when the access code is restricted to exactly one session
+            type, otherwise `null`. Use `submission_types` instead.
       required:
       - code
       - id
@@ -6000,17 +6017,39 @@ components:
           title: Access code
           pattern: ^[a-zA-Z0-9]+$
           maxLength: 255
+        tracks:
+          type: array
+          items:
+            type: integer
+          description: IDs of the tracks to restrict this access code to. Send an
+            empty array to allow all tracks (or clear an existing restriction). When
+            updating, omit this field to preserve existing track restrictions.
+        submission_types:
+          type: array
+          items:
+            type: integer
+          title: Session types
+          description: IDs of the session types to restrict this access code to.
+            Send an empty array to allow all session types (or clear an existing
+            restriction). When updating, omit this field to preserve existing session
+            type restrictions.
         track:
           type: integer
           nullable: true
-          description: You can restrict the access code to a single track, or leave
-            it open for all tracks.
+          deprecated: true
+          description: Deprecated compatibility alias of `tracks`. Restricts the access
+            code to this single track. Ignored when `tracks` is also supplied. Sending
+            `null` or an empty value does not clear existing restrictions; send an
+            empty `tracks` array instead.
         submission_type:
           type: integer
           nullable: true
-          title: Session Type
-          description: You can restrict the access code to a single session type,
-            or leave it open for all session types.
+          deprecated: true
+          title: Session type
+          description: Deprecated compatibility alias of `submission_types`. Restricts
+            the access code to this single session type. Ignored when `submission_types`
+            is also supplied. Sending `null` or an empty value does not clear existing
+            restrictions; send an empty `submission_types` array instead.
         valid_until:
           type: string
           format: date-time
