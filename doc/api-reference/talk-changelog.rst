@@ -16,9 +16,10 @@ multiple tracks and session types instead of at most one of each.
 * New ``tracks`` and ``submission_types`` fields accept and return arrays of
   track and session type IDs. An empty array means unrestricted access (valid
   for all tracks or all session types).
-* When updating an access code, omitting ``tracks`` or ``submission_types``
-  preserves existing restrictions. Send an empty array (``[]``) to clear a
-  restriction.
+* When updating an access code, omitting both ``tracks`` and its legacy
+  ``track`` alias (or both ``submission_types`` and ``submission_type``)
+  preserves existing restrictions. Send an empty plural array (``[]``) to
+  clear a restriction.
 * The ``expand`` query parameter now accepts ``tracks`` and
   ``submission_types``. Legacy ``track`` and ``submission_type`` values are no
   longer expandable and are ignored.

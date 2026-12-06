@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import jsonschema
 import pytest
 import yaml
 from django.http import QueryDict
@@ -17,8 +18,8 @@ SCHEMA_PATH = Path(__file__).resolve().parents[3] / 'doc' / 'api-reference' / 't
 LEGACY_ALIASES = {'track', 'submission_type'}
 PLURAL_FIELDS = {'tracks', 'submission_types'}
 EXPANDED_SCHEMA_REFS = {
-    'tracks': ('Track', TrackSerializer),
-    'submission_types': ('SubmissionType', SubmissionTypeSerializer),
+    'tracks': ('ExpandedTrack', TrackSerializer, ('name', 'description')),
+    'submission_types': ('ExpandedSubmissionType', SubmissionTypeSerializer, ('name',)),
 }
 ACCESS_CODE_PATHS = (
     '/api/events/{event}/access-codes/',
@@ -34,12 +35,34 @@ def schema():
         return yaml.safe_load(schema_file)
 
 
+def _openapi_to_jsonschema(node):
+    """Translate OpenAPI 3.0.3 ``nullable: true`` into JSON Schema Draft 7 types."""
+    if isinstance(node, list):
+        return [_openapi_to_jsonschema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    converted = {key: _openapi_to_jsonschema(value) for key, value in node.items() if key != 'nullable'}
+    if node.get('nullable') and 'type' in converted and isinstance(converted['type'], str):
+        converted['type'] = [converted['type'], 'null']
+    return converted
+
+
+def _validate_against_component(schema, component_name, payload):
+    """Validate a serialized payload against a component schema in talk-schema.yml."""
+    component_schema = {
+        '$schema': 'http://json-schema.org/draft-07/schema#',
+        'components': _openapi_to_jsonschema(schema['components']),
+        **_openapi_to_jsonschema(schema['components']['schemas'][component_name]),
+    }
+    jsonschema.validate(instance=payload, schema=component_schema)
+
+
 def test_response_schema_matches_serializer_fields_and_legacy_aliases(schema):
     schemas = schema['components']['schemas']
     properties = schemas['SubmitterAccessCode']['properties']
 
     assert set(properties) == set(SubmitterAccessCodeSerializer.Meta.fields) | LEGACY_ALIASES
-    for field_name, (ref_name, nested_serializer) in EXPANDED_SCHEMA_REFS.items():
+    for field_name, (ref_name, nested_serializer, translatable_fields) in EXPANDED_SCHEMA_REFS.items():
         items = properties[field_name]['items']
         assert properties[field_name]['type'] == 'array'
         assert items == {
@@ -48,7 +71,15 @@ def test_response_schema_matches_serializer_fields_and_legacy_aliases(schema):
                 {'$ref': f'#/components/schemas/{ref_name}'},
             ]
         }
-        assert set(schemas[ref_name]['properties']) == set(nested_serializer.Meta.fields)
+        expanded_props = schemas[ref_name]['properties']
+        assert set(expanded_props) == set(nested_serializer.Meta.fields)
+        for translatable_field in translatable_fields:
+            assert expanded_props[translatable_field] == {
+                'oneOf': [
+                    {'$ref': '#/components/schemas/Multi-language string'},
+                    {'type': 'string'},
+                ]
+            }
 
     for name in LEGACY_ALIASES:
         assert properties[name]['type'] == 'integer'
@@ -106,3 +137,81 @@ def test_serializer_expand_supports_plural_only(event):
         assert legacy_data['submission_types'] == [stype.pk]
         assert legacy_data['track'] == track.pk
         assert legacy_data['submission_type'] == stype.pk
+
+
+@pytest.mark.django_db
+def test_localized_and_unlocalized_expanded_responses_validate_against_schema(schema, event):
+    with scope(event=event):
+        event.locales = ['en', 'de']
+        event.save()
+        track = Track.objects.create(
+            event=event,
+            name={'en': 'English Track', 'de': 'Deutscher Track'},
+            description={'en': 'English description', 'de': 'Deutsche Beschreibung'},
+            color='#123456',
+        )
+        stype = SubmissionType.objects.create(
+            event=event,
+            name={'en': 'English Type', 'de': 'Deutscher Typ'},
+            default_duration=30,
+        )
+        code = event.submitter_access_codes.create(code='LOCALIZED01')
+        code.tracks.add(track)
+        code.submission_types.add(stype)
+
+        request = SimpleNamespace(
+            event=event,
+            query_params=QueryDict('expand=tracks,submission_types'),
+        )
+        unlocalized = SubmitterAccessCodeSerializer(code, context={'request': request}).data
+        assert isinstance(unlocalized['tracks'][0]['name'], dict)
+        assert isinstance(unlocalized['tracks'][0]['description'], dict)
+        assert isinstance(unlocalized['submission_types'][0]['name'], dict)
+        _validate_against_component(schema, 'SubmitterAccessCode', unlocalized)
+
+        localized = SubmitterAccessCodeSerializer(
+            code,
+            context={'request': request, 'override_locale': 'en'},
+        ).data
+        assert isinstance(localized['tracks'][0]['name'], str)
+        assert isinstance(localized['tracks'][0]['description'], str)
+        assert isinstance(localized['submission_types'][0]['name'], str)
+        _validate_against_component(schema, 'SubmitterAccessCode', localized)
+
+
+@pytest.mark.django_db
+def test_patch_preservation_requires_omitting_both_plural_and_legacy_alias(event):
+    with scope(event=event):
+        track_a = Track.objects.create(event=event, name='Track A', color='#111111')
+        track_b = Track.objects.create(event=event, name='Track B', color='#222222')
+        type_a = SubmissionType.objects.create(event=event, name='Type A', default_duration=30)
+        type_b = SubmissionType.objects.create(event=event, name='Type B', default_duration=45)
+        code = event.submitter_access_codes.create(code='PATCHPRES01', maximum_uses=1)
+        code.tracks.set([track_a])
+        code.submission_types.set([type_a])
+
+        request = SimpleNamespace(event=event, query_params=QueryDict())
+
+        # Omitting both plural fields and legacy aliases preserves restrictions.
+        serializer = SubmitterAccessCodeSerializer(
+            code,
+            data={'maximum_uses': 3},
+            partial=True,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        assert list(code.tracks.values_list('pk', flat=True)) == [track_a.pk]
+        assert list(code.submission_types.values_list('pk', flat=True)) == [type_a.pk]
+
+        # Supplying only a legacy singular alias updates the restriction even when the plural field is omitted.
+        serializer = SubmitterAccessCodeSerializer(
+            code,
+            data={'track': track_b.pk, 'submission_type': type_b.pk},
+            partial=True,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        assert list(code.tracks.values_list('pk', flat=True)) == [track_b.pk]
+        assert list(code.submission_types.values_list('pk', flat=True)) == [type_b.pk]
