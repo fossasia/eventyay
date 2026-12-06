@@ -2466,17 +2466,18 @@ class Event(
         Delivery failures are logged and skipped so a broker outage cannot erase
         the durable QueuedMail row or block callers that already committed state.
         """
-        for mail in mails:
-            try:
-                mail.send()
-            except Exception:
-                # Broad on purpose: Celery/kombu rejections are not SendMailException,
-                # and the row must remain unsent for later outbox retry.
-                logger.exception(
-                    'Failed to deliver organizer notice pk=%s to %s',
-                    mail.pk,
-                    mail.to,
-                )
+        with scope(event=self):
+            for mail in mails:
+                try:
+                    mail.send()
+                except Exception:
+                    # Broad on purpose: Celery/kombu rejections are not SendMailException,
+                    # and the row must remain unsent for later outbox retry.
+                    logger.exception(
+                        'Failed to deliver organizer notice pk=%s to %s',
+                        mail.pk,
+                        mail.to,
+                    )
 
     def send_orga_mail(self, text, stats=False, **kwargs):
         mails = self.create_orga_mails(text, stats=stats, **kwargs)

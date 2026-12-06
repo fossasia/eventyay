@@ -102,11 +102,15 @@ def test_send_orga_mail_persists_when_broker_rejects(event, team, user):
     event.email = None
     event.save(update_fields=['email'])
 
-    with patch(
-        'eventyay.common.mail.mail_send_task.apply_async',
-        side_effect=OSError('broker down'),
+    with (
+        scope(event=event),
+        patch(
+            'eventyay.common.mail.mail_send_task.apply_async',
+            side_effect=OSError('broker down'),
+        ) as apply_async,
     ):
         event.send_orga_mail('Hi durable')
+        apply_async.assert_called_once()
 
     with scope(event=event):
         mail = QueuedMail.objects.get(event=event, to=user.email)
