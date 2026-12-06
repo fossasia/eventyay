@@ -18,4 +18,7 @@ def test_organizer_field_move_controls():
         row = table.find('tr', attrs={'dragsort-id': field['sort_id']})
         handle = row.select_one('th button.dragsort-button')
         assert handle and handle['aria-label'] == f'Move {field["label"]}'
+        label_container = handle.find_next_sibling()
+        assert label_container is not None
+        assert label_container.find(string=field['label']) is not None
         assert row.select('[draggable="true"]') == [handle]
