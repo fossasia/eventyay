@@ -1,13 +1,20 @@
 import re
 
+from types import SimpleNamespace
+
 from django.contrib.messages import constants
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.template.loader import get_template, render_to_string
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
 ALERT_PATTERN = re.compile(
     r'<div class="alert alert-dismissible (?P<classes>[^"]+)" role="(?P<role>[^"]+)">'
     r'.*?<div class="flash-message-text">(?P<text>.*?)</div>',
+    re.DOTALL,
+)
+AUTH_CARD_PATTERN = re.compile(
+    r'<div class="card card-inverse card-(?P<tag>[^ "]+) flash-card mb-3 text-center" role="(?P<role>alert|status)">'
+    r'(?P<body>.*?)</div>',
     re.DOTALL,
 )
 
@@ -102,5 +109,35 @@ def test_flash_bases_use_the_shared_include_and_close_handler():
     auth = get_template('orga/auth/base.html').template.source
     assert 'flash-card' in auth
     assert 'data-dismiss="alert"' in auth
-    assert "message.level_tag == 'error' or message.level_tag == 'alert-danger'" in auth
-    assert 'role="{% if message.level_tag' in auth
+
+
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_orga_auth_flash_cards_use_severity_roles():
+    request = RequestFactory().get('/')
+    request.event = SimpleNamespace(visible_primary_color='', visible_logo_url='')
+    request.session = {}
+    storage = FallbackStorage(request)
+    storage.add(constants.SUCCESS, 'Saved ok')
+    storage.add(constants.ERROR, 'Could not save')
+    html = render_to_string(
+        'orga/auth/base.html',
+        {
+            'messages': storage,
+            'html_locale': 'en',
+            'site_name': 'eventyay',
+            'request': request,
+        },
+    )
+
+    cards = {
+        'Saved ok': next(match for match in AUTH_CARD_PATTERN.finditer(html) if 'Saved ok' in match.group('body')),
+        'Could not save': next(
+            match for match in AUTH_CARD_PATTERN.finditer(html) if 'Could not save' in match.group('body')
+        ),
+    }
+    assert cards['Saved ok'].group('tag') == 'alert-success'
+    assert cards['Saved ok'].group('role') == 'status'
+    assert 'Could not save' not in cards['Saved ok'].group('body')
+    assert cards['Could not save'].group('tag') == 'alert-danger'
+    assert cards['Could not save'].group('role') == 'alert'
+    assert 'Saved ok' not in cards['Could not save'].group('body')
