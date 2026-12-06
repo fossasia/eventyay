@@ -428,14 +428,28 @@ class InvoiceShredder(BaseDataShredder):
     def shred_data(self):
         for i in self.event.invoices.filter(shredded=False):
             if i.file:
-                i.file.delete()
-                i.shredded = True
-                i.introductory_text = '█'
-                i.additional_text = '█'
-                i.invoice_to = '█'
-                i.payment_provider_text = '█'
-                i.save()
-                i.lines.update(description='█')
+                i.file.delete(save=False)
+            i.shredded = True
+            i.introductory_text = '█'
+            i.additional_text = '█'
+            i.invoice_to = '█'
+            i.payment_provider_text = '█'
+            i.footer_text = '█'
+            for field in (
+                'invoice_to_company',
+                'invoice_to_name',
+                'invoice_to_street',
+                'invoice_to_zipcode',
+                'invoice_to_city',
+                'invoice_to_state',
+                'invoice_to_vat_id',
+                'invoice_to_beneficiary',
+            ):
+                if getattr(i, field):
+                    setattr(i, field, '█')
+            i.invoice_to_country = None
+            i.save()
+            i.lines.update(description='█')
 
 
 class CachedTicketShredder(BaseDataShredder):
