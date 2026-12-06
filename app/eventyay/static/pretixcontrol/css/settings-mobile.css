@@ -371,6 +371,10 @@
     font-weight: 600;
   }
 
+  html.rtl #page-wrapper .reldatetime .radio > label {
+    padding-right: 0;
+  }
+
   #page-wrapper .reldatetime .radio > label input[type="radio"] {
     position: static;
     flex: 0 0 auto;
