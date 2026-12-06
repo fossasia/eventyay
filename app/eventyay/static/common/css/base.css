@@ -452,9 +452,9 @@ a {
   outline-offset: 2px;
 }
 
-.flash-card {
+.card.flash-card {
   position: relative;
-  padding-inline-end: 1.75rem;
+  padding-inline-end: 2.5rem;
 }
 
 .flash-card > button.close {

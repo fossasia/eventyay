@@ -1,7 +1,15 @@
+import re
+
 from django.contrib.messages import constants
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.template.loader import get_template, render_to_string
 from django.test import RequestFactory
+
+ALERT_PATTERN = re.compile(
+    r'<div class="alert alert-dismissible (?P<classes>[^"]+)" role="(?P<role>[^"]+)">'
+    r'.*?<div class="flash-message-text">(?P<text>.*?)</div>',
+    re.DOTALL,
+)
 
 
 def render_flashes(*levels, flash_linebreaks=False):
@@ -23,15 +31,14 @@ def test_flash_messages_are_dismissible_and_keep_their_tags():
         (constants.ERROR, 'Could not save'),
     )
 
-    assert 'class="alert alert-dismissible alert-success"' in html
-    assert 'class="alert alert-dismissible alert-danger"' in html
+    alerts = {match.group('text'): match for match in ALERT_PATTERN.finditer(html)}
+    assert alerts['Saved ok'].group('classes') == 'alert-success'
+    assert alerts['Saved ok'].group('role') == 'status'
+    assert alerts['Could not save'].group('classes') == 'alert-danger'
+    assert alerts['Could not save'].group('role') == 'alert'
     assert html.count('data-dismiss="alert"') == 2
     assert html.count('type="button"') == 2
     assert html.count('aria-label="Close"') == 2
-    assert 'role="status"' in html
-    assert 'role="alert"' in html
-    assert 'Saved ok' in html
-    assert 'Could not save' in html
 
 
 def test_flash_messages_escape_text():
@@ -95,3 +102,5 @@ def test_flash_bases_use_the_shared_include_and_close_handler():
     auth = get_template('orga/auth/base.html').template.source
     assert 'flash-card' in auth
     assert 'data-dismiss="alert"' in auth
+    assert "message.level_tag == 'error' or message.level_tag == 'alert-danger'" in auth
+    assert 'role="{% if message.level_tag' in auth

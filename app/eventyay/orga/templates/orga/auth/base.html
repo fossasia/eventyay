@@ -34,7 +34,7 @@
             <p>
                 {% if messages %}
                     {% for message in messages %}
-                        <div class="card card-inverse card-{{ message.tags }} flash-card mb-3 text-center">
+                        <div class="card card-inverse card-{{ message.tags }} flash-card mb-3 text-center" role="{% if message.level_tag == 'error' or message.level_tag == 'alert-danger' %}alert{% else %}status{% endif %}">
                             <button type="button" class="close" data-dismiss="alert" aria-label="{% translate 'Close' %}">
                                 <span aria-hidden="true">&times;</span>
                             </button>
