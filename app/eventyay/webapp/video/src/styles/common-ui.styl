@@ -1,4 +1,4 @@
-.ui-page-header
+.v-app .ui-page-header
 	flex: none
 	display: flex
 	flex-wrap: wrap
@@ -19,12 +19,18 @@
 	h1, h2
 		flex: 1 1 auto
 		min-width: 0
-		font-size: 26px
+		max-width: 100%
+		font-size: 30px
 		font-weight: 500
-		color: #1e293b
+		color: #000000
 		margin: 0
-		line-height: 1.2
-		ellipsis()
+		line-height: 1.35
+		overflow: hidden
+		text-overflow: ellipsis
+		white-space: nowrap
+		padding-top: 0.05em
+		padding-bottom: 0.12em
+		box-sizing: content-box
 
 	.title-row
 		display: flex
@@ -53,11 +59,23 @@
 		+below('m')
 			display: contents
 
+	.header-filters
+		display: flex
+		flex-wrap: wrap
+		align-items: center
+		justify-content: flex-end
+		gap: 8px
+		flex: 1 1 100%
+		width: 100%
+		min-width: 0
+		margin: 0
+		+below('m')
+			display: contents
+
 	+below('m')
 		flex-direction: column
 		flex-wrap: nowrap
 		align-items: stretch
-		// Match Talks/Tickets `#page-content` mobile gutters
 		padding: 12px 16px 10px 16px
 		gap: 12px
 		.actions
@@ -73,7 +91,8 @@
 			h1, h2
 				width: auto
 				max-width: none
-				font-size: 22px
+				font-size: 30px
+				font-weight: 500
 			.c-video-provider-dropdown,
 			.btn-create, #btn-create
 				flex: none
@@ -84,18 +103,20 @@
 			flex: none
 			width: 100%
 			max-width: 100%
-			font-size: 22px
+			font-size: 30px
+			font-weight: 500
 		.navigation-button,
 		.c-organiser-module-nav
 			order: 1
 			flex: none
 			width: 100%
 			max-width: 100%
-			margin: 0
+			margin: 0 0 10px 0
 			align-self: stretch
+		.header-filters
+			display: contents
 		.search, .bunt-input.search, .search-bar,
-		.bunt-link-button,
-		.scope-toggle
+		.bunt-link-button
 			order: 3
 			flex: none
 			width: 100%
@@ -110,8 +131,6 @@
 			margin: 0
 			align-self: flex-end
 
-// Beat page-level `.c-* .ui-page-header .actions { display: flex }` overrides
-// (room edit, kiosks, etc.) so mobile flattening still works.
 .v-app .ui-page-header .actions
 	+below('m')
 		display: contents
@@ -120,8 +139,6 @@
 		width: auto
 		max-width: none
 
-// When the admin content column is narrow (sidebar open on mid-width
-// viewports), stack the same way as the viewport mobile breakpoint.
 @css {
 	@container admin-content (max-width: 720px) {
 		.ui-page-header {
@@ -152,7 +169,8 @@
 		.ui-page-header .title-row h2 {
 			width: auto;
 			max-width: none;
-			font-size: 22px;
+			font-size: 30px;
+			font-weight: 500;
 		}
 		.ui-page-header .title-row .c-video-provider-dropdown,
 		.ui-page-header .title-row .btn-create,
@@ -167,7 +185,8 @@
 			flex: none;
 			width: 100%;
 			max-width: 100%;
-			font-size: 22px;
+			font-size: 30px;
+			font-weight: 500;
 		}
 		.ui-page-header .navigation-button,
 		.ui-page-header .c-organiser-module-nav {
@@ -175,14 +194,16 @@
 			flex: none;
 			width: 100%;
 			max-width: 100%;
-			margin: 0;
+			margin: 0 0 10px 0;
 			align-self: stretch;
+		}
+		.ui-page-header .header-filters {
+			display: contents;
 		}
 		.ui-page-header .search,
 		.ui-page-header .bunt-input.search,
 		.ui-page-header .search-bar,
-		.ui-page-header .bunt-link-button,
-		.ui-page-header .scope-toggle {
+		.ui-page-header .bunt-link-button {
 			order: 3;
 			flex: none;
 			width: 100%;
@@ -218,9 +239,7 @@
 	}
 }
 
-
 .ui-form-actions
-	// Match Tickets/Talks `.submit-group` action bar
 	flex: none
 	display: flex
 	flex-direction: row
@@ -240,7 +259,6 @@
 		padding: 15px
 	.btn-save.bunt-button,
 	.bunt-button.btn-save
-		// Match Tickets Bootstrap `.btn.btn-primary.btn-lg.btn-save`
 		themed-button-primary()
 		display: inline-flex
 		align-items: center
@@ -257,7 +275,6 @@
 		min-height: 46px
 		min-width: 96px
 		padding: 10px 16px
-		// Same border as fill (Bootstrap primary) — avoid a darker outline
 		border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0))
 		box-shadow: none
 		&:hover, &:focus
@@ -272,7 +289,6 @@
 		&:empty
 			display: none
 
-// Keep Save buttons primary (spinner only) — no green check / red cross tiles
 .ui-form-actions .bunt-button.btn-save,
 .bunt-button.btn-save,
 button.bunt-button#btn-save,
@@ -307,7 +323,6 @@ button.bunt-button#btn-save,
 			visibility: visible
 			opacity: 1
 
-// Shared compact search field for organiser list headers
 .ui-page-header
 	.search, .bunt-input.search, .search-bar
 		flex: none
@@ -321,7 +336,6 @@ button.bunt-button#btn-save,
 		+below('m')
 			width: 100%
 	.search-bar
-		// Match bunt-input.search compact outline shape used on Users/Rooms/etc.
 		display: flex
 		align-items: center
 		height: 37px
@@ -378,7 +392,6 @@ button.bunt-button#btn-save,
 	+below('m')
 		padding: 8px 16px 24px 16px
 
-
 	h2
 		font-size: 24px
 		margin: 16px 0 4px 0
@@ -406,7 +419,6 @@ button.bunt-button#btn-save,
 	left: 0
 	width: 100vw
 	height: var(--vh100)
-	// Above page chrome (~160), below modal prompts (2000)
 	z-index: 400
 
 .ui-radio-options

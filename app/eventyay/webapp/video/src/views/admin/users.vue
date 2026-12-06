@@ -2,11 +2,10 @@
 .c-admin-users(:class="{'is-mobile-cards': isMobileCards}")
 	.ui-page-header
 		h2 {{ $t('Users') }}
-		.actions
+		organiser-module-nav
+		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
-			organiser-module-nav
 
-	// Desktop: table with virtual scroll
 	.users-list(v-if="!isMobileCards")
 		.header
 			.avatar
@@ -72,7 +71,6 @@
 					bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
 		bunt-progress-circular(v-else, size="huge", :page="true")
 
-	// Mobile: normal-flow ID cards (margins/padding work without virtual scroll)
 	.users-cards.bunt-scrollbar(v-else, v-scrollbar.y="")
 		template(v-if="users")
 			article.user-card(
@@ -173,7 +171,7 @@ export default {
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
 		isMobileCards() {
-			return Boolean(this.$mq?.below?.m)
+			return Boolean(this.$mq?.below?.l)
 		},
 		liveFeatures() {
 			return Object.assign({
@@ -469,7 +467,6 @@ export default {
 			padding: 12px
 			text-align: center
 
-	// Mobile card list — normal document flow so gaps/padding are reliable
 	.users-cards
 		flex: auto
 		min-height: 0
@@ -606,7 +603,6 @@ export default {
 			gap: 8px
 			padding-top: 14px
 			border-top: 1px solid #e7e7e7
-			// Match admin user detail action colors (filled flat buttons)
 			.btn-open-dm
 				button-style(style: clear)
 				border: 1px solid #cccccc

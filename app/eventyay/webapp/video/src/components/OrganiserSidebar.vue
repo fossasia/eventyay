@@ -438,7 +438,6 @@ export default {
 				.context-icon-badge
 					margin-right: 0
 
-			// Nest under nav fold so these beat later base `.nav-sub-list` / `.arrow-btn` rules
 			.startpage-sidebar-nav
 				.sidebar-text,
 				.notifications

@@ -2,7 +2,8 @@
 .c-auditlog
 	.ui-page-header
 		h1 {{ $t('Logs') }}
-		.actions
+		organiser-module-nav
+		.header-filters
 			.search-bar
 				bunt-progress-circular.search-spinner(v-if="loading", size="18", role="status", :aria-label="$t('Loading')")
 				i.mdi.mdi-magnify.search-icon(v-else)
@@ -14,22 +15,21 @@
 					autocomplete="off",
 					:aria-label="$t('Search log')"
 				)
-			.scope-toggle
-				button.btn-scope(
-					type="button",
-					:class="{active: searchScope === 'all'}",
-					:aria-pressed="searchScope === 'all'",
-					:title="$t('Search across all records on the server')",
-					@click="setSearchScope('all')"
-				) {{ $t('All records') }}
-				button.btn-scope(
-					type="button",
-					:class="{active: searchScope === 'page'}",
-					:aria-pressed="searchScope === 'page'",
-					:title="$t('Filter only records on current page')",
-					@click="setSearchScope('page')"
-				) {{ $t('Current page') }}
-			organiser-module-nav
+				.scope-toggle(role="group", :aria-label="$t('Search scope')")
+					button.btn-scope(
+						type="button",
+						:class="{active: searchScope === 'all'}",
+						:aria-pressed="searchScope === 'all'",
+						:title="$t('Search across all records on the server')",
+						@click="setSearchScope('all')"
+					) {{ $t('All records') }}
+					button.btn-scope(
+						type="button",
+						:class="{active: searchScope === 'page'}",
+						:aria-pressed="searchScope === 'page'",
+						:title="$t('Filter only records on current page')",
+						@click="setSearchScope('page')"
+					) {{ $t('Current page') }}
 	.auditlog-list
 		.header
 			button.timestamp.sortable(
@@ -324,37 +324,34 @@ export default {
 
 	.ui-page-header
 		h1
-			font-size: 20px
-			font-weight: 600
-			color: #0f172a
 			margin: 0
 			flex: 1 1 auto
 			min-width: 0
 
-		.actions
-			.search-bar
-				max-width: 100%
-				+above('m')
-					width: 320px
-				+below('m')
-					width: 100%
-					order: 3
+		.search-bar
+			max-width: 100%
+			gap: 6px
+			padding-right: 4px
+			+above('m')
+				width: 480px
+			+below('m')
+				width: 100%
 
 			.scope-toggle
 				display: inline-flex
 				align-items: center
 				background-color: #f1f5f9
 				padding: 2px
-				border-radius: 4px
+				border-radius: 3px
 				flex: none
-				height: 37px
+				width: auto
+				max-width: none
+				height: 28px
 				box-sizing: border-box
 				+below('m')
-					order: 4
-					width: 100%
-					justify-content: stretch
 					.btn-scope
-						flex: 1 1 0
+						padding: 0 8px
+						font-size: 11px
 
 				.btn-scope
 					border: none
@@ -364,7 +361,7 @@ export default {
 					font-weight: 500
 					color: #666666
 					cursor: pointer
-					border-radius: 3px
+					border-radius: 2px
 					transition: background-color 0.15s ease, color 0.15s ease
 					white-space: nowrap
 					line-height: 18px
@@ -549,7 +546,6 @@ export default {
 					themed-button-secondary()
 
 	.pagination-bar
-		// Match Tickets Bootstrap `.pagination` / `.pagination-container`
 		flex: none
 		display: flex
 		justify-content: center

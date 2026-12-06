@@ -94,7 +94,8 @@ export default {
 			font-size: 24px
 			font-weight: 500
 			margin: 0
-			line-height: 1.25
+			line-height: 1.35
+			padding-bottom: 0.12em
 			+below('m')
 				font-size: 22px
 

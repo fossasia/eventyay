@@ -31,7 +31,7 @@ export default {
 			return window.eventyay?.videoUrl || '/video/event/'
 		},
 		hasModuleNav() {
-			return Boolean(this.homeUrl || this.ticketUrl || this.talkUrl)
+			return Boolean(this.homeUrl || this.ticketUrl || this.talkUrl || this.videoUrl)
 		}
 	}
 }
@@ -47,13 +47,11 @@ export default {
 	justify-content: flex-end
 	gap: 8px
 	margin-left: auto
-	// Keep full Home/Tickets/Talks/Videos labels on desktop
 	flex: none
 	min-width: auto
 	width: auto
 	max-width: none
 	box-sizing: border-box
-	// Match Talks/Tickets mobile module nav: equal cells, 2×2 on phones
 	+below('m')
 		display: grid
 		grid-template-columns: repeat(4, minmax(0, 1fr))
@@ -63,9 +61,11 @@ export default {
 		max-width: 100%
 		min-width: 0
 		margin-left: 0
+		margin-bottom: 10px
 	+below('s')
 		grid-template-columns: repeat(2, minmax(0, 1fr))
 		gap: 8px
+		margin-bottom: 10px
 
 	a.header-nav.btn
 		display: inline-flex

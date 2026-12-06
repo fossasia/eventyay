@@ -500,7 +500,6 @@ export default {
 		.btn-cancel
 			themed-button-secondary()
 		.btn-save
-			// Shared Save chrome/states live in common-ui.styl
 			themed-button-primary()
 			border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0))
 			border-radius: 4px

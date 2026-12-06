@@ -88,31 +88,53 @@ export default {
 		user-select: none
 		cursor: row-resize
 		font-size: 24px
+		flex: none
+		flex-shrink: 0
+		width: 28px
+		min-width: 28px
+		max-width: 28px
+		overflow: visible
+		white-space: normal
+		text-overflow: clip
+		line-height: 1
+		display: flex
+		align-items: center
+		justify-content: center
+		box-sizing: border-box
 		&.disabled
 			cursor: auto
 			color: $clr-grey-300
 	.name
-		flex: auto
+		flex: 1 1 auto
+		min-width: 0
 		ellipsis()
 	.badge-cell
 		display: flex
 		align-items: center
 		justify-content: flex-end
-		flex: none
+		flex: 0 0 240px
+		width: 240px
+		max-width: 240px
 		min-width: 0
-		max-width: 55%
+		box-sizing: border-box
+		overflow: visible
+		white-space: normal
 		+below('m')
-			max-width: 48%
+			flex: 0 0 42%
+			width: 42%
+			max-width: 42%
 	.badges-wrapper
 		display: flex
 		flex-direction: row
 		align-items: center
 		justify-content: flex-end
+		flex-wrap: wrap
 		gap: 8px
+		width: 100%
 		min-width: 0
 		max-width: 100%
 	.room-type-badge
-		display: flex
+		display: inline-flex
 		align-items: center
 		gap: 4px
 		flex: none

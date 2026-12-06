@@ -1,11 +1,11 @@
 <template lang="pug">
 .c-admin-overview(v-scrollbar.y="")
-	.overview-header
-		.title-section
-			h1 {{ $t('Video Management') }}
-			.event-subtitle(v-if="world && world.title")
-				span.event-name(v-html="$emojify(world.title)")
-		organiser-module-nav
+	.overview-header.header-nav
+		.navigation
+			.navigation-title
+				h2 {{ $t('Video dashboard') }}
+				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
+			organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -89,9 +89,7 @@
 	.section-block
 		.section-header
 			h2 {{ $t('Live Rooms & Streams') }}
-			router-link.section-link(:to="{name: 'admin:rooms:index'}", v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode")
-				span {{ $t('View all rooms') }}
-				i.mdi.mdi-chevron-right(aria-hidden="true")
+			router-link.btn-table-action(:to="{name: 'admin:rooms:index'}", v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode") {{ $t('View all rooms') }}
 		.rooms-table-card
 			.table-responsive
 				table.overview-table(v-if="allRooms.length")
@@ -102,23 +100,17 @@
 							th {{ $t('Viewers') }}
 							th.actions-col {{ $t('Actions') }}
 					tbody
-						tr(v-for="room in allRooms.slice(0, 8)", :key="room.id")
-							td.room-name-cell
-								.room-title-wrapper
-									i.mdi(:class="getRoomIcon(room)")
-									span(v-html="$emojify(room.name)")
-							td
-								span.type-badge {{ getRoomTypeLabel(room) }}
-							td.viewers-cell
-								.viewers-wrapper
-									i.mdi.mdi-account-outline
-									span {{ getRoomViewerCount(room) }}
-							td.actions-col
+						tr(v-for="room in allRooms", :key="room.id")
+							td.room-name-cell(:data-label="$t('Room Name')")
+								span.room-title(v-html="$emojify(room.name)")
+							td(:data-label="$t('Type')") {{ getRoomTypeLabel(room) }}
+							td(:data-label="$t('Viewers')") {{ getRoomViewerCount(room) }}
+							td.actions-col(:data-label="$t('Actions')")
 								router-link.btn-table-action(:to="{name: 'admin:rooms:item', params: {roomId: room.id}}", v-if="hasPermission('room:update') || isAdminMode")
 									i.mdi.mdi-pencil(aria-hidden="true")
 									span {{ $t('Edit') }}
-								router-link.btn-table-action.secondary(:to="{name: 'room', params: {roomId: room.id}}")
-									i.mdi.mdi-eye(aria-hidden="true")
+								router-link.btn-table-action(:to="{name: 'room', params: {roomId: room.id}}")
+									i.mdi.mdi-eye-outline(aria-hidden="true")
 									span {{ $t('Preview') }}
 			.empty-state(v-if="!allRooms.length")
 				p {{ $t('No rooms created yet.') }}
@@ -142,12 +134,33 @@
 <script>
 import { mapState, mapGetters } from 'vuex'
 import moment from 'lib/timetravelMoment'
+import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
+import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
 	components: { OrganiserModuleNav },
+	data() {
+		return {
+			configuredRooms: null
+		}
+	},
+	watch: {
+		connected(connected) {
+			if (connected) this.loadConfiguredRooms()
+		},
+		rooms(storeRooms) {
+			if (!this.$store.state.connected || !Array.isArray(this.configuredRooms) || !Array.isArray(storeRooms)) return
+			const listed = this.configuredRooms.map(room => String(room.id)).join()
+			const live = storeRooms.map(room => String(room.id)).join()
+			if (listed !== live) this.loadConfiguredRooms()
+		}
+	},
+	created() {
+		this.loadConfiguredRooms()
+	},
 	computed: {
 		...mapState(['world', 'connected', 'rooms', 'roomViewers']),
 		...mapGetters(['hasPermission', 'isAdminMode']),
@@ -159,14 +172,30 @@ export default {
 				announcements: false
 			}, this.world?.live_features || window.eventyay?.liveFeatures || {})
 		},
+		videoProvidersConfig() {
+			return this.world?.video_providers || (typeof window !== 'undefined' && window.eventyay?.video_providers) || null
+		},
+		sourceRooms() {
+			const live = this.rooms || []
+			const viewersById = Object.fromEntries(live.map(room => [String(room.id), room.users]))
+			const base = Array.isArray(this.configuredRooms) ? this.configuredRooms : live
+			return base.map(room => {
+				const users = viewersById[String(room.id)]
+				return users === undefined ? room : { ...room, users }
+			})
+		},
 		allRooms() {
-			return (this.rooms || []).filter(room => !isChatManagedRoom(room))
+			return this.sourceRooms.filter(room => !isChatManagedRoom(room) && isRoomListedForOrganizer(room, this.videoProvidersConfig, this.isAdminMode))
 		},
 		stageRooms() {
 			return this.allRooms.filter(room => {
-				const inferred = inferRoomType(room)
+				const modules = Array.isArray(room.module_config) ? room.module_config : room.modules
+				const inferred = Array.isArray(modules) ? inferType({ module_config: modules }) : inferRoomType(room)
 				if (inferred?.id === 'stage') return true
-				return room.modules && room.modules.some(m => ['livestream.native', 'livestream.youtube', 'livestream.iframe'].includes(m.type) || m.type.startsWith('livestream.'))
+				return Array.isArray(modules) && modules.some(module => {
+					const type = module?.type || ''
+					return type === 'livestream.native' || type === 'livestream.youtube' || type === 'livestream.iframe' || type.startsWith('livestream.')
+				})
 			})
 		},
 		regularRooms() {
@@ -207,23 +236,50 @@ export default {
 		isInterpretationEnabled() {
 			return this.$store.getters.isInterpretationEnabled
 		},
+		eventDateRange() {
+			const dateFrom = this.world?.date_from || (typeof window !== 'undefined' && window.eventyay?.eventDates?.date_from)
+			const dateTo = this.world?.date_to || (typeof window !== 'undefined' && window.eventyay?.eventDates?.date_to)
+			if (!dateFrom) return ''
+			const fromMoment = moment(dateFrom)
+			if (!dateTo || fromMoment.isSame(moment(dateTo), 'day')) {
+				return fromMoment.format('ll')
+			}
+			const toMoment = moment(dateTo)
+			if (fromMoment.isSame(toMoment, 'month')) {
+				return `${fromMoment.format('MMM. Do')} – ${toMoment.format('Do, YYYY')}`
+			}
+			if (fromMoment.isSame(toMoment, 'year')) {
+				return `${fromMoment.format('MMM. Do')} – ${toMoment.format('MMM. Do, YYYY')}`
+			}
+			return `${fromMoment.format('ll')} – ${toMoment.format('ll')}`
+		},
+		dashboardSubtitle() {
+			const title = this.world?.title ? this.$localize(this.world.title) : ''
+			const dates = this.eventDateRange
+			if (title && dates) return `${title} · ${dates}`
+			return title || dates || ''
+		},
 	},
 	methods: {
-		getRoomTypeLabel(room) {
-			const inferred = Array.isArray(room.module_config)
-				? inferType({ module_config: room.module_config })
-				: inferRoomType(room)
-			if (inferred?.name) return this.$localize(inferred.name)
-			if (room.modules?.some(m => ['livestream.native', 'livestream.youtube', 'livestream.vimeo'].includes(m.type))) return this.$t('Stage')
-			if (room.modules?.some(m => m.type.startsWith('call.'))) return this.$t('Video Call')
-			if (room.modules?.some(m => m.type === 'chat.native')) return this.$t('Text Channel')
-			return this.$t('Room')
+		async loadConfiguredRooms() {
+			if (!this.$store.state.connected) return
+			if (!this.hasPermission('room:update') && !this.isAdminMode) return
+			try {
+				const listed = await api.call('room.config.list')
+				this.configuredRooms = Array.isArray(listed) ? listed : null
+			} catch (error) {
+				console.error('Failed to load room configs for the dashboard', error)
+			}
 		},
-		getRoomIcon(room) {
-			if (room.modules?.some(m => ['livestream.native', 'livestream.youtube', 'livestream.vimeo'].includes(m.type))) return 'mdi-video-vintage'
-			if (room.modules?.some(m => m.type.startsWith('call.'))) return 'mdi-video'
-			if (room.modules?.some(m => m.type === 'chat.native')) return 'mdi-chat-outline'
-			return 'mdi-door-open'
+		getRoomTypeLabel(room) {
+			const modules = Array.isArray(room.module_config) ? room.module_config : room.modules
+			const inferred = Array.isArray(modules)
+				? inferType({ module_config: modules })
+				: inferRoomType(room)
+			const provider = getVideoProviderByRoomTypeId(inferred?.id)
+			if (provider && provider.id !== 'stream') return this.$t(provider.shortLabel)
+			if (inferred?.name) return this.$t(inferred.name)
+			return this.$t('Room')
 		},
 		getRoomViewerCount(room) {
 			if (typeof room.users === 'number') return room.users
@@ -254,49 +310,51 @@ export default {
 		padding: 16px
 
 	.overview-header
-		display: flex
-		align-items: center
-		justify-content: space-between
 		margin-bottom: 24px
-		flex-wrap: wrap
-		gap: 16px
 		+below('m')
-			flex-direction: column
-			align-items: stretch
-			gap: 14px
 			margin-bottom: 20px
-			.navigation-button,
-			.c-organiser-module-nav
-				order: -1
-				width: 100%
-				max-width: 100%
-				margin-left: 0
-			.title-section
-				order: 0
-				flex: none
-				width: 100%
-				min-width: 0
 
-		.title-section
+		.navigation
+			display: flex
+			flex-wrap: wrap
+			align-items: center
+			justify-content: space-between
+			row-gap: 12px
+			width: 100%
+			+below('m')
+				flex-direction: column
+				align-items: stretch
+				gap: 12px
+				.navigation-button,
+				.c-organiser-module-nav
+					order: -1
+					width: 100%
+					max-width: 100%
+					margin-left: 0
+					margin-bottom: 10px
+				.navigation-title h2
+					padding-top: 0
+
+		.navigation-title
+			flex: 1 1 auto
 			min-width: 0
-			h1
-				font-size: 24px
-				font-weight: 700
-				color: #1e293b
-				margin: 0 0 6px 0
-				+below('m')
-					font-size: 22px
+			text-align: left
+			h2
+				font-size: 30px
+				font-weight: 500
+				line-height: 1.35
+				color: #000000
+				margin: 0 0 0.5rem 0
+				padding-top: 8px
+				padding-bottom: 0.12em
+				overflow: visible
+				overflow-wrap: break-word
 
-			.event-subtitle
-				display: flex
-				align-items: center
-				gap: 10px
-				font-size: 13.5px
-				color: #64748b
-				flex-wrap: wrap
-
-				.event-name
-					font-weight: 500
+		.dashboard-header-extra
+			font-size: 16px
+			font-weight: 400
+			color: #6c757d
+			margin-top: 0
 
 	.stats-grid
 		display: grid
@@ -330,22 +388,8 @@ export default {
 				height: 44px
 				border-radius: 4px
 				font-size: 22px
-
-				&.stages
-					background-color: #eff6ff
-					color: #0284c7
-
-				&.rooms
-					background-color: #f0fdf4
-					color: #16a34a
-
-				&.viewers
-					background-color: #faf5ff
-					color: #9333ea
-
-				&.announcements
-					background-color: #fff7ed
-					color: #ea580c
+				background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
+				color: var(--color-primary, #2185d0)
 
 			.stat-content
 				.stat-value
@@ -371,7 +415,9 @@ export default {
 			justify-content: space-between
 			margin-bottom: 12px
 			gap: 8px
-			+below('m')
+			+below('s')
+				flex-direction: column
+				align-items: stretch
 				margin-bottom: 14px
 
 			h2
@@ -379,6 +425,7 @@ export default {
 				font-weight: 700
 				color: #1e293b
 				margin: 0
+				min-width: 0
 
 			.section-link
 				display: inline-flex
@@ -427,8 +474,8 @@ export default {
 					width: 36px
 					height: 36px
 					border-radius: 4px
-					background-color: #f1f5f9
-					color: #334155
+					background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
+					color: var(--color-primary, #2185d0)
 					font-size: 18px
 					flex-shrink: 0
 					+below('m')
@@ -461,19 +508,24 @@ export default {
 					transform: translateY(-1px)
 
 					.card-icon
-						background-color: #e0f2fe
-						color: #0284c7
+						background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.2))
+						color: var(--color-primary, #2185d0)
 
-	.rooms-table-card, .announcements-card
+	.rooms-table-card
+		background-color: #ffffff
+		overflow: hidden
+		min-width: 0
+
+	.announcements-card
 		background-color: #ffffff
 		border-radius: 4px
 		border: 1px solid #e7e7e7
 		overflow: hidden
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)
 
 	.table-responsive
 		overflow-x: auto
 		-webkit-overflow-scrolling: touch
+		min-width: 0
 
 	.overview-table
 		width: 100%
@@ -481,7 +533,8 @@ export default {
 		text-align: left
 
 		th
-			padding: 10px 16px
+			padding: 0 16px
+			height: 44px
 			font-size: 14px
 			font-weight: 700
 			text-transform: none
@@ -491,81 +544,123 @@ export default {
 			border-bottom: 2px solid #e7e7e7
 
 		td
-			padding: 12px 16px
+			padding: 0 16px
+			height: 48px
 			font-size: 14px
 			color: #333333
 			border-bottom: 1px solid #e7e7e7
 			vertical-align: middle
 
-		tr:last-child td
-			border-bottom: none
+		tbody tr:hover td
+			background-color: #f5f5f5
 
-		tr:hover td
-			background-color: #fbfcfd
-
-		.room-title-wrapper
-			display: inline-flex
-			align-items: center
-			gap: 8px
-			font-weight: 500
-			color: #1e293b
-
-			.mdi
-				font-size: 18px
-				color: #64748b
-
-		.type-badge
-			display: inline-block
-			padding: 2px 7px
-			border-radius: 4px
-			font-size: 11.5px
-			font-weight: 500
-			background-color: #f1f5f9
-			color: #475569
-
-		.viewers-wrapper
-			display: inline-flex
-			align-items: center
-			gap: 5px
-			font-size: 13px
-			color: #64748b
-
-			.mdi
-				font-size: 15px
+		.room-title
+			font-weight: 400
+			color: #333333
+			overflow-wrap: anywhere
 
 		.actions-col
 			text-align: right
 			white-space: nowrap
 
-		.btn-table-action
-			display: inline-flex
-			align-items: center
-			gap: 4px
-			padding: 4px 10px
-			margin-left: 6px
-			border-radius: 4px
-			font-size: 12px
-			font-weight: 600
-			text-decoration: none
-			background-color: #f1f5f9
-			color: #334155
-			transition: background-color 0.15s ease
+		+below('s')
+			display: block
+			width: 100%
 
-			.mdi
-				font-size: 13px
+			thead
+				display: none
 
-			&:hover
-				background-color: #e2e8f0
-				color: #0f172a
+			tbody
+				display: flex
+				flex-direction: column
+				gap: 12px
 
-			&.secondary
-				background-color: transparent
-				color: #64748b
+			tr
+				display: block
+				margin: 0
+				padding: 0
+				border: 1px solid #e7e7e7
+				border-radius: 4px
+				background-color: #ffffff
+				overflow: hidden
 
-				&:hover
-					background-color: #f8fafc
-					color: #0f172a
+			td
+				display: flex
+				align-items: center
+				justify-content: flex-end
+				flex-wrap: wrap
+				gap: 8px
+				height: auto
+				min-height: 40px
+				padding: 10px 12px
+				border-bottom: 1px solid #eeeeee
+				text-align: right
 
+				&:last-child
+					border-bottom: none
+
+				&::before
+					content: attr(data-label)
+					flex: 0 0 auto
+					max-width: 45%
+					margin-right: auto
+					text-align: left
+					font-size: 13px
+					font-weight: 600
+					color: #6c757d
+
+			.room-name-cell
+				.room-title
+					font-weight: 600
+					text-align: right
+
+			.actions-col
+				white-space: normal
+				justify-content: flex-end
+				gap: 6px
+
+				.btn-table-action
+					margin-left: 0
+					flex: none
+					height: 28px
+					padding: 0 8px
+					font-size: 12px
+
+					.mdi
+						font-size: 14px
+
+	.btn-table-action
+		display: inline-flex
+		align-items: center
+		justify-content: center
+		gap: 4px
+		margin-left: 8px
+		height: 32px
+		padding: 0 10px
+		border: 1px solid var(--color-primary, #2185d0)
+		border-radius: 4px
+		background-color: #ffffff
+		box-sizing: border-box
+		font-size: 13px
+		font-weight: 600
+		line-height: 1
+		text-decoration: none
+		color: var(--color-primary, #2185d0)
+		white-space: nowrap
+
+		.mdi
+			font-size: 16px
+
+		&:hover
+			background-color: var(--color-primary, #2185d0)
+			color: #ffffff
+
+	.section-header .btn-table-action
+		margin-left: 0
+		+below('s')
+			width: 100%
+			height: 32px
+			font-size: 13px
 	.empty-state
 		padding: 32px 16px
 		text-align: center

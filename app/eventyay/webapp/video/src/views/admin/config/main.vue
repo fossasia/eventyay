@@ -499,7 +499,6 @@ async function save() {
 			border: 1px solid #fde68a
 			line-height: 1.2
 	.ui-form-actions
-		// Tickets `.submit-group`: full-bleed grey bar under the form
 		position: static
 	.bunt-input-outline-container
 		margin-top: 16px

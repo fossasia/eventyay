@@ -6,8 +6,6 @@
 // - ResizeObserver does not fire on pure position changes, so we also observe
 //   layout ancestors and follow sidebar width transitions that only move the
 //   placeholder (chat rail and nav collapse).
-// - Room manage can scroll inside .c-room-manager; keep the fixed MediaSource
-//   overlay glued by syncing on those scroll roots every animation frame.
 const LAYOUT_FOLLOW_MS = 220
 
 export default {
@@ -80,7 +78,6 @@ export default {
 			)
 		},
 		onScroll() {
-			// Coalesce scroll updates to the next frame to keep the fixed overlay glued.
 			if (this.scrollRaf) return
 			this.scrollRaf = requestAnimationFrame(() => {
 				this.scrollRaf = 0
