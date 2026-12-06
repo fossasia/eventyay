@@ -1975,7 +1975,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
                 payment_enabled = any(
                     bool(form.cleaned_data.get(k))
                     for k in (
-                        'payment_banktransfer__enabled',
                         'payment_manualpayment__enabled',
                         'payment_stripe__enabled',
                         'payment_paypal__enabled',
@@ -1990,7 +1989,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
         else:
             plugins_active = self.request.event.get_plugins()
             payment_plugins = {
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.stripe',
                 'eventyay.plugins.paypal',
                 'eventyay.plugins.manualpayment',
@@ -2085,28 +2083,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
 
         else:
             self.request.event.settings.ticket_download = False
-
-        if form.cleaned_data.get('payment_banktransfer__enabled', None):
-            if 'eventyay.plugins.banktransfer' not in plugins_active:
-                self.request.event.log_action(
-                    'eventyay.event.plugins.enabled',
-                    user=self.request.user,
-                    data={'plugin': 'eventyay.plugins.banktransfer'},
-                )
-                plugins_active.append('eventyay.plugins.banktransfer')
-            self.request.event.settings.payment_banktransfer__enabled = True
-            for f in (
-                'bank_details',
-                'bank_details_type',
-                'bank_details_sepa_name',
-                'bank_details_sepa_iban',
-                'bank_details_sepa_bic',
-                'bank_details_sepa_bank',
-            ):
-                self.request.event.settings.set(
-                    'payment_banktransfer_%s' % f,
-                    form.cleaned_data.get('payment_banktransfer_%s' % f),
-                )
 
         if form.cleaned_data.get('payment_stripe__enabled', None):
             if 'eventyay.plugins.stripe' not in plugins_active:
