@@ -487,7 +487,6 @@ export default {
 		color: #334155
 
 	.startpage-sidebar-context
-		border-bottom: 1px solid #e7e7e7
 		position: relative
 		background: transparent
 
