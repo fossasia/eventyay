@@ -645,6 +645,7 @@ class SpeakerFilterForm(forms.Form):
         label=_('Readiness'),
         choices=(
             ('', _('All states')),
+            ('featured', _('Featured')),
             ('confirmed', _('Confirmed speakers')),
             ('missing_biography', _('Missing biography')),
             ('missing_profile_image', _('Missing speaker photo')),
@@ -674,9 +675,11 @@ class SpeakerFilterForm(forms.Form):
             )
         if has_arrived := data.get('arrived'):
             queryset = queryset.filter(has_arrived=(has_arrived == 'true'))
-        
+
         if readiness := data.get('readiness'):
-            if readiness == 'confirmed':
+            if readiness == 'featured':
+                queryset = queryset.filter(is_featured=True)
+            elif readiness == 'confirmed':
                 queryset = queryset.filter(user__submissions__state=SubmissionStates.CONFIRMED, user__submissions__event=self.event)
             elif readiness == 'missing_biography':
                 import html

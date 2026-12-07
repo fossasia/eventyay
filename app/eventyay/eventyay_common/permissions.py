@@ -1,7 +1,9 @@
 """Shared permission helpers for eventyay_common and related UI."""
 
+from collections.abc import Iterable
 from urllib.parse import urlparse
 
+from django.db.models import Prefetch
 from django.http import HttpRequest
 from django.urls import Resolver404, get_script_prefix, resolve, reverse
 
@@ -12,7 +14,6 @@ from eventyay.eventyay_common.video.permissions import VIDEO_PERMISSION_DEFINITI
 TICKET_DASHBOARD_PERMISSIONS = (
     'can_view_orders',
     'can_change_orders',
-    'can_manage_bank_transfers',
     'can_change_items',
     'can_change_event_settings',
     'can_checkin_orders',
@@ -121,6 +122,60 @@ def user_has_video_dashboard_access(
             request=request,
         )
     )
+
+
+def review_only_event_ids(
+    user: User,
+    events: Iterable[Event],
+    request: HttpRequest | None = None,
+) -> frozenset[int]:
+    event_list = list(events)
+    if not event_list or not user.is_authenticated:
+        return frozenset()
+    session_key = request.session.session_key if request is not None else None
+    if user.has_active_staff_session(session_key):
+        return frozenset()
+
+    organizer_ids = {event.organizer_id for event in event_list}
+    event_ids = [event.pk for event in event_list]
+    teams = list(
+        user.teams.filter(organizer_id__in=organizer_ids)
+        .distinct()
+        .prefetch_related(
+            Prefetch(
+                'limit_events',
+                queryset=Event.objects.filter(pk__in=event_ids).only('pk', 'organizer_id'),
+            )
+        )
+    )
+    permissions_by_event: dict[int, set[str]] = {event.pk: set() for event in event_list}
+    events_by_organizer: dict[int, list[Event]] = {}
+    for event in event_list:
+        events_by_organizer.setdefault(event.organizer_id, []).append(event)
+
+    for team in teams:
+        granted = team.permission_set()
+        if team.all_events:
+            for event in events_by_organizer.get(team.organizer_id, ()):
+                permissions_by_event[event.pk].update(granted)
+            continue
+        for limited_event in team.limit_events.all():
+            if limited_event.organizer_id != team.organizer_id:
+                continue
+            bucket = permissions_by_event.get(limited_event.pk)
+            if bucket is not None:
+                bucket.update(granted)
+
+    return frozenset(
+        event_id for event_id, permissions in permissions_by_event.items() if permissions == frozenset({'is_reviewer'})
+    )
+
+
+def managed_event_entry_url(event: Event, *, review_only: bool) -> str:
+    kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    if review_only:
+        return reverse('orga:reviews.dashboard', kwargs=kwargs)
+    return reverse('eventyay_common:event.index', kwargs=kwargs)
 
 
 def _control_path_prefix() -> str:

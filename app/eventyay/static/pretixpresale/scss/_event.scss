@@ -86,6 +86,264 @@
     }
 }
 
+.item-with-variations > .headline,
+.product-row.variation-compact {
+    display: grid;
+    grid-template-columns: minmax(0, 8fr) minmax(5.5rem, 2fr) minmax(3.75rem, 2fr);
+    align-items: center;
+    width: 100%;
+
+    > .clearfix {
+        display: none;
+    }
+
+    > [class*="col-"] {
+        float: none;
+        width: auto;
+        max-width: none;
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    > .col-md-8,
+    > .col-xs-12:first-child {
+        grid-column: 1;
+        min-width: 0;
+    }
+
+    > .price {
+        grid-column: 2;
+        text-align: right;
+        padding-right: 8px;
+    }
+
+    > .variation-toggle-box,
+    > .availability-box {
+        grid-column: 3;
+        text-align: right;
+    }
+}
+
+.item-with-variations > .headline {
+    padding-bottom: 4px;
+
+    &::-webkit-details-marker {
+        display: none;
+    }
+
+    h4,
+    h4 a {
+        font-size: 14px;
+        font-weight: bold;
+        color: $brand-primary;
+    }
+
+    .price {
+        font-size: 14px;
+        color: var(--color-text, #0d0f10);
+    }
+}
+
+.product-row.variation-compact {
+    // Keep the name and "N currently available" packed at the top when the price is two lines.
+    align-items: start;
+    position: relative;
+    padding: 4px 0 4px 22px;
+    border-top-color: transparent;
+    color: var(--color-text, #0d0f10);
+
+    // Elbow aims at the variant name (first line), not mid-row — quota text
+    // under the name must not pull the branch into the gap below the name.
+    &::before {
+        content: '';
+        position: absolute;
+        top: -2px;
+        left: 4px;
+        width: 14px;
+        height: 14px;
+        border-left: 2px solid $brand-primary;
+        border-bottom: 2px solid $brand-primary;
+    }
+
+    &:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        top: 12px;
+        bottom: -2px;
+        left: 4px;
+        border-left: 2px solid $brand-primary;
+    }
+
+    .price {
+        font-size: 14px;
+        color: var(--color-text, #0d0f10);
+    }
+
+    // Discounted: crossed-out Original above, Default price bold success (match classic)
+    .price del {
+        display: block;
+        font-size: 14px;
+        font-weight: normal;
+        color: $text-muted; // #767676
+        line-height: 1.2;
+    }
+
+    .price ins {
+        display: block;
+        font-size: 18px;
+        font-weight: bold;
+        color: $brand-success;
+        text-decoration: none;
+        line-height: 1.2;
+    }
+
+    .price .variation-price-inline {
+        white-space: normal;
+    }
+
+    .price small {
+        display: none;
+    }
+
+    h5 {
+        display: inline;
+        margin: 0;
+        font-size: 14px;
+        font-weight: normal;
+        line-height: 1.25;
+        color: var(--color-text, #0d0f10);
+    }
+
+    h5 label {
+        font-weight: normal;
+        color: inherit;
+    }
+
+    // Ended / upcoming only: muted name + price (sold-out keeps normal colours)
+    &.variation-upcoming,
+    &.variation-expired {
+        h5,
+        h5 label,
+        h5 span,
+        .price {
+            color: #767676;
+        }
+    }
+
+    .variation-description {
+        margin: 0.15rem 0 0;
+        font-size: $font-size-base; // 14px
+        line-height: 1.3;
+        color: lighten($text-color, 25%); // grey as classic pages
+
+        p {
+            margin: 0;
+            color: inherit;
+        }
+    }
+
+    // Quota sits inside .variation-heading (full-width flex wrap) — only 0.1rem gap
+    .variation-heading > .quota-left {
+        flex: 0 0 100%;
+        margin: 0;
+        line-height: 1.2;
+    }
+
+    .variation-heading > .quota-left > small {
+        font-size: 12px;
+        color: var(--color-text, #0d0f10);
+    }
+}
+
+.variation-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.55rem;
+}
+
+.variation-sales-date {
+    font-size: 12px;
+    font-weight: 500;
+    color: #767676;
+    white-space: nowrap;
+}
+
+.variation-sales-date--active {
+    color: #2e7d32;
+}
+
+.product-row.variation-compact .availability-box--compact {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem 0.5rem;
+    white-space: nowrap;
+
+    a {
+        white-space: nowrap;
+    }
+}
+
+.item-with-variations {
+    .variation-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: 0;
+        background: transparent;
+        padding: 0;
+        font-size: 13px;
+        font-weight: 500;
+        color: $brand-primary;
+        text-decoration: none;
+        white-space: nowrap;
+
+        &:hover,
+        &:focus {
+            text-decoration: underline;
+            color: $brand-primary;
+        }
+    }
+
+    .variation-toggle-caret {
+        display: inline-block;
+        width: 10px;
+        text-align: center;
+        line-height: 1;
+
+        &::before {
+            content: '\f054';
+            display: inline-block;
+            font-family: 'FontAwesome';
+            font-size: 11px;
+            transition: transform 0.2s ease;
+        }
+    }
+
+    &[open] .variation-toggle-caret::before,
+    &.details-open .variation-toggle-caret::before {
+        transform: rotate(90deg);
+    }
+}
+
+.input-product-count--compact {
+    width: 3.5em;
+    max-width: 56px;
+    height: 28px;
+    padding: 1px 4px;
+    display: inline-block;
+}
+
+@media (max-width: $screen-xs-max) {
+    .item-with-variations > .headline,
+    .product-row.variation-compact {
+        grid-template-columns: minmax(0, 1fr) minmax(4.5rem, auto) minmax(3.25rem, auto);
+        column-gap: 8px;
+    }
+}
+
 .radio .variation-description {
     padding-left: 20px;
 }
@@ -234,6 +492,11 @@ section.front-page {
     .page-header h1 small, h1.content-header small {
         display: block;
         white-space: normal;
+    }
+    // Keep this row inside the mobile event-page container without changing Bootstrap rows elsewhere.
+    .front-page .order-status-row {
+        margin-left: 0;
+        margin-right: 0;
     }
     .row-voucher > div:first-child {
         margin-bottom: 15px;

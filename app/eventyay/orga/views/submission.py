@@ -85,6 +85,7 @@ from eventyay.orga.forms.submission import (
     SubmissionForm,
     SubmissionStateChangeForm,
 )
+from eventyay.orga.submission_bulk import BULK_STATUS_STATES, orga_submission_state_label
 from eventyay.orga.templatetags.staff_session import has_event_perm
 from eventyay.orga.utils.speakers import (
     get_submission_answers,
@@ -1249,7 +1250,25 @@ class SubmissionList(EventPermissionRequired, BaseSubmissionList):
             colspan += 2  # Featured and Actions columns
             if session_videos_enabled:
                 colspan += 1
+        if self.can_bulk_change:
+            colspan += 1
         return colspan
+
+    @context
+    @cached_property
+    def can_bulk_change(self) -> bool:
+        return has_event_perm(
+            'base.orga_update_submission',
+            self.request.user,
+            self.request,
+            self.request.event,
+        )
+
+    @context
+    def bulk_status_choices(self):
+        if not self.can_bulk_change:
+            return ()
+        return tuple((state, orga_submission_state_label(state)) for state in BULK_STATUS_STATES)
 
     def get_queryset(self):
         qs = super().get_queryset()
