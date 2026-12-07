@@ -99,6 +99,36 @@ def test_zero_decimal_partial_amount_treats_comma_as_ambiguous(organizer_client,
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize(
+    ('locale', 'amount', 'expected'),
+    [
+        ('de', '1,000', None),
+        ('en', '1.000', None),
+        ('de', '1000,00', Decimal('1000')),
+        ('en', '1000.00', Decimal('1000')),
+    ],
+)
+def test_zero_decimal_partial_amount_does_not_read_thousands_group_as_trailing_zeros(
+    organizer_client, paid_order, user, locale, amount, expected
+):
+    user.locale = locale
+    user.save(update_fields=['locale'])
+    paid_order.total = Decimal('5000')
+    paid_order.save(update_fields=['total'])
+    paid_order.payments.update(amount=Decimal('5000'))
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+
+    response = _start(organizer_client, paid_order, amount)
+    if expected is None:
+        assert response.context['form'].has_error('partial_amount', 'max_decimal_places')
+    else:
+        assert response.context['refund_amount'] == expected
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_zero_decimal_partial_amount(organizer_client, paid_order):
     event = paid_order.event
     event.currency = 'JPY'

@@ -565,15 +565,28 @@ class RefundAmountField(forms.DecimalField):
     It accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY) and a decimal comma
     (``10,50``) even when the UI language uses a decimal point, as long as the comma cannot be a thousands
     separator: it is followed by fewer than three digits, which must also fit the currency's decimal places.
+    Exactly three digits after the decimal separator are never dropped as trailing zeros, since ``1,000`` or
+    ``1.000`` most likely means a thousand, not one unit.
     """
 
     def to_python(self, value):
-        if isinstance(value, str) and formats.get_format('DECIMAL_SEPARATOR') != ',':
+        decimal_separator = formats.get_format('DECIMAL_SEPARATOR')
+        if isinstance(value, str) and decimal_separator != ',':
             match = re.fullmatch(r'\s*(-?\d+),(\d{1,2})\s*', value)
             if match and len(match.group(2)) <= (self.decimal_places or 0):
                 value = f'{match.group(1)}.{match.group(2)}'
+        looks_like_thousands = (
+            isinstance(value, str)
+            and re.fullmatch(r'\s*-?\d+' + re.escape(decimal_separator) + r'\d{3}\s*', value) is not None
+        )
         value = super().to_python(value)
-        if value is not None and self.decimal_places == 0 and value.is_finite() and value == value.to_integral_value():
+        if (
+            value is not None
+            and self.decimal_places == 0
+            and not looks_like_thousands
+            and value.is_finite()
+            and value == value.to_integral_value()
+        ):
             try:
                 value = value.quantize(Decimal('1'))
             except InvalidOperation:
