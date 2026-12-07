@@ -1370,7 +1370,7 @@ def test_track_list_sorting(orga_client, event):
     pks = [t.pk for t in response.context["track_list"]]
     assert pks == [t2.pk, t1.pk, t3.pk]
 
-    # Sort by name ascending (a-z) disables reordering and shows caret-up
+    # Sort by name ascending (a-z) disables reordering and marks the active sort link
     response = orga_client.get(f"{url}?sort=name")
     assert response.status_code == 200
     assert response.context["can_reorder"] is False
@@ -1378,8 +1378,8 @@ def test_track_list_sorting(orga_client, event):
     assert "Reset to default order" in response.text
     pks = [t.pk for t in response.context["track_list"]]
     assert pks == [t2.pk, t1.pk, t3.pk]
-    assert "fa-caret-up" in response.text
-    assert "text-primary" in response.text
+    assert "fa-caret-down" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f"{url}?sort=name", {"order": f"{t1.pk},{t2.pk},{t3.pk}"})
@@ -1392,7 +1392,8 @@ def test_track_list_sorting(orga_client, event):
     assert "dragsort-button" not in response.text
     pks = [t.pk for t in response.context["track_list"]]
     assert pks == [t3.pk, t1.pk, t2.pk]
-    assert "fa-caret-down" in response.text
+    assert "fa-caret-up" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Sort by color ascending
     response = orga_client.get(f"{url}?sort=color")
@@ -1400,8 +1401,8 @@ def test_track_list_sorting(orga_client, event):
     assert response.context["can_reorder"] is False
     pks = [t.pk for t in response.context["track_list"]]
     assert pks == [t3.pk, t1.pk, t2.pk]
-    assert "fa-caret-up" in response.text
-    assert "text-primary" in response.text
+    assert "fa-caret-down" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Sort by color descending
     response = orga_client.get(f"{url}?sort=-color")
@@ -1488,7 +1489,7 @@ def test_submission_type_list_sorting(orga_client, event):
     pks = [st.pk for st in response.context["submissiontype_list"]]
     assert pks == [default_type.pk, st2.pk, st1.pk, st3.pk]
 
-    # Sort by name ascending (a-z) disables reordering and shows caret-up
+    # Sort by name ascending (a-z) disables reordering and marks the active sort link
     response = orga_client.get(f"{url}?sort=name")
     assert response.status_code == 200
     assert response.context["can_reorder"] is False
@@ -1496,8 +1497,8 @@ def test_submission_type_list_sorting(orga_client, event):
     assert "Reset to default order" in response.text
     names = [st.name for st in response.context["submissiontype_list"]]
     assert names == sorted(names, key=str)
-    assert "fa-caret-up" in response.text
-    assert "text-primary" in response.text
+    assert "fa-caret-down" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f"{url}?sort=name", {"order": f"{st1.pk},{st2.pk},{st3.pk}"})
@@ -1510,7 +1511,8 @@ def test_submission_type_list_sorting(orga_client, event):
     assert "dragsort-button" not in response.text
     names = [st.name for st in response.context["submissiontype_list"]]
     assert names == sorted(names, key=str, reverse=True)
-    assert "fa-caret-down" in response.text
+    assert "fa-caret-up" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Sort by default_duration descending (high to low)
     response = orga_client.get(f"{url}?sort=-default_duration")

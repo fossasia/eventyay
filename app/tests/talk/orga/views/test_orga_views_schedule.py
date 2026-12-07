@@ -848,7 +848,7 @@ def test_room_list_sorting(orga_client, event):
     pks = [r.pk for r in response.context["room_list"]]
     assert pks == [r2.pk, r1.pk, r3.pk]
 
-    # Sort by name ascending (a-z) disables manual reordering and shows caret-up
+    # Sort by name ascending (a-z) disables manual reordering and marks the active sort link
     response = orga_client.get(f"{url}?sort=name")
     assert response.status_code == 200
     assert response.context["can_reorder"] is False
@@ -856,8 +856,8 @@ def test_room_list_sorting(orga_client, event):
     assert "Reset to default order" in response.text
     pks = [r.pk for r in response.context["room_list"]]
     assert pks == [r2.pk, r1.pk, r3.pk]
-    assert "fa-caret-up" in response.text
-    assert "text-primary" in response.text
+    assert "fa-caret-down" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f"{url}?sort=name", {"order": f"{r1.pk},{r2.pk},{r3.pk}"})
@@ -870,7 +870,8 @@ def test_room_list_sorting(orga_client, event):
     assert "dragsort-button" not in response.text
     pks = [r.pk for r in response.context["room_list"]]
     assert pks == [r3.pk, r1.pk, r2.pk]
-    assert "fa-caret-down" in response.text
+    assert "fa-caret-up" in response.text
+    assert 'class="sort-link sort-active"' in response.text
 
     # Sort by capacity ascending
     response = orga_client.get(f"{url}?sort=capacity")
