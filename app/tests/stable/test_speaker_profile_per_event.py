@@ -146,3 +146,61 @@ def test_data_migration_keeps_existing_values_and_skips_missing_files(speaker, e
         profile = SpeakerProfile.objects.get(user=speaker, event=event)
     assert profile.display_name == 'Kept'
     assert not profile.photo
+
+
+@pytest.mark.django_db
+def test_photo_files_survive_until_the_delete_commits(speaker, event, django_capture_on_commit_callbacks):
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+    name = profile.photo.name
+
+    with scopes_disabled(), django_capture_on_commit_callbacks(execute=False) as callbacks:
+        profile.delete()
+    assert default_storage.exists(name)
+
+    for callback in callbacks:
+        callback()
+    assert not default_storage.exists(name)
+
+
+@pytest.mark.django_db
+def test_queryset_delete_removes_photo_files(speaker, event, django_capture_on_commit_callbacks):
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        name = profile.photo.name
+        with django_capture_on_commit_callbacks(execute=True):
+            SpeakerProfile.objects.filter(pk=profile.pk).delete()
+    assert not default_storage.exists(name)
+
+
+@pytest.mark.django_db
+def test_photo_file_still_referenced_by_another_profile_is_kept(
+    speaker, event, other_event, django_capture_on_commit_callbacks
+):
+    with scopes_disabled():
+        first = SpeakerProfile.objects.create(user=speaker, event=event)
+        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
+        SpeakerProfile.objects.filter(pk=second.pk).update(photo=first.photo.name)
+        with django_capture_on_commit_callbacks(execute=True):
+            first.delete()
+    assert default_storage.exists(first.photo.name)
+
+
+@pytest.mark.django_db
+def test_placeholder_avatar_value_is_not_copied(user, event):
+    user.avatar = 'False'
+    user.save()
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=user, event=event)
+    assert not profile.photo
+
+
+@pytest.mark.django_db
+def test_unsafe_user_code_stays_inside_the_event_folder(speaker, event):
+    speaker.code = '../x/y'
+    speaker.save()
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+    assert profile.photo.name.startswith('speaker_photos/testevent/')
+    assert '..' not in profile.photo.name
+    assert profile.photo.name.count('/') == 2

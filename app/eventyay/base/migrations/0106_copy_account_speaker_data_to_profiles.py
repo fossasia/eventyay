@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 
 from django.core.files.base import ContentFile
@@ -14,6 +15,10 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 500
 
 
+def _safe_part(value, fallback):
+    return re.sub(r'[^A-Za-z0-9_-]', '', value or '') or fallback
+
+
 def _copy_photo(avatar_name, event_slug, user_code):
     """Copy an account photo into a new per-event file and return its name."""
     try:
@@ -23,7 +28,9 @@ def _copy_photo(avatar_name, event_slug, user_code):
         logger.warning('Speaker photo %s is missing; profile keeps no photo', avatar_name)
         return None
     extension = Path(avatar_name).suffix
-    name = path_with_hash(f'{event_slug}/{user_code or "speaker"}{extension}', base_path='speaker_photos')
+    event_part = _safe_part(event_slug, 'event')
+    code_part = _safe_part(user_code, 'speaker')
+    name = path_with_hash(f'{event_part}/{code_part}{extension}', base_path='speaker_photos')
     return default_storage.save(name, ContentFile(content))
 
 
@@ -39,17 +46,23 @@ def copy_account_data_to_profiles(apps, schema_editor):
         )
         for profile in profiles.iterator(chunk_size=BATCH_SIZE):
             user = profile.user
-            if not profile.display_name:
-                profile.display_name = user.fullname
-            if not profile.photo_source:
-                profile.photo_source = user.avatar_source
-            if not profile.photo_license:
-                profile.photo_license = user.avatar_license
+            changed = False
+            for target, value in (
+                ('display_name', user.fullname),
+                ('photo_source', user.avatar_source),
+                ('photo_license', user.avatar_license),
+            ):
+                if not getattr(profile, target) and value:
+                    setattr(profile, target, value)
+                    changed = True
             avatar_name = user.avatar.name if user.avatar else ''
             if not profile.photo and avatar_name and avatar_name != 'False':
                 copied = _copy_photo(avatar_name, profile.event.slug, user.code)
                 if copied:
                     profile.photo = copied
+                    changed = True
+            if not changed:
+                continue
             batch.append(profile)
             if len(batch) >= BATCH_SIZE:
                 SpeakerProfile.objects.bulk_update(batch, fields)
@@ -59,6 +72,10 @@ def copy_account_data_to_profiles(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    # Copying files can take a while on large installs. Each batch commits on
+    # its own; the field checks above make a re-run continue where it stopped.
+    atomic = False
+
     dependencies = [
         ('base', '0105_speakerprofile_display_name_photo'),
     ]

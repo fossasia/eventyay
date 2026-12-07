@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 
 from django.core.files.base import ContentFile
@@ -34,11 +35,17 @@ logger = logging.getLogger(__name__)
 SPEAKER_PHOTO_FIELDS = ('photo', 'photo_thumbnail', 'photo_thumbnail_tiny')
 
 
+def safe_path_part(value, fallback='speaker'):
+    """Keep only characters that are safe in a single path segment."""
+    return re.sub(r'[^A-Za-z0-9_-]', '', value or '') or fallback
+
+
 def speaker_photo_path(instance, filename):
     """Store each event's speaker photo in its own file."""
     extension = Path(filename).suffix
-    code = instance.user.code if instance.user_id and instance.user.code else 'speaker'
-    return path_with_hash(f'{instance.event.slug}/{code}{extension}', base_path='speaker_photos')
+    code = safe_path_part(instance.user.code if instance.user_id else None)
+    event = safe_path_part(instance.event.slug, fallback='event')
+    return path_with_hash(f'{event}/{code}{extension}', base_path='speaker_photos')
 
 
 class SpeakerProfile(PretalxModel):
@@ -147,6 +154,11 @@ class SpeakerProfile(PretalxModel):
             self.photo_license = user.avatar_license
         if not self.photo and user.avatar and user.avatar.name and user.avatar.name != 'False':
             copy_image_file(user.avatar, self.photo)
+
+    def _delete_files(self):
+        # Photo files are removed by delete_speaker_photo_files after the
+        # delete commits, so a rolled-back delete keeps its files.
+        pass
 
     def __str__(self):
         """Help when debugging."""
@@ -298,17 +310,28 @@ def invalidate_schedule_cache_on_speaker_social_link_change(sender, instance, **
 
 @receiver(post_delete, sender=SpeakerProfile)
 def delete_speaker_photo_files(sender, instance, **kwargs):
-    """Delete the profile's own photo files once the row is gone."""
+    """Delete the profile's own photo files once the row is gone.
+
+    A file that another profile still references is kept.
+    """
     files = [getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS]
     names = [(f.storage, f.name) for f in files if f and f.name]
     if not names:
         return
 
     def _delete():
+        from django_scopes import scopes_disabled
+
         for storage, name in names:
+            with scopes_disabled():
+                still_used = SpeakerProfile.objects.filter(
+                    models.Q(photo=name) | models.Q(photo_thumbnail=name) | models.Q(photo_thumbnail_tiny=name)
+                ).exists()
+            if still_used:
+                continue
             try:
                 storage.delete(name)
             except OSError:
                 logger.warning('Could not delete speaker photo %s', name)
 
-    transaction.on_commit(_delete)
+    transaction.on_commit(_delete, robust=True)
