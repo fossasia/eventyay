@@ -15,7 +15,8 @@
 				organiser-module-nav
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
-	bunt-progress-circular(v-else, size="huge")
+	.content-pending(v-else-if="!error && $store.state.showConnectionLost")
+		connection-lost-prompt(@retry="ensureConnectedAndFetch")
 	transition(name="prompt")
 		RoomEditPrompt(
 			v-if="showRoomEditPrompt",
@@ -31,11 +32,12 @@ import api from 'lib/api'
 import Chat from 'components/Chat'
 import RoomEditPrompt from 'components/RoomEditPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import { inferType, inferRoomType, isChatManagedRoom, localizeRoomType } from 'lib/room-types'
 
 export default {
 	name: 'AdminChatItem',
-	components: { Chat, RoomEditPrompt, OrganiserModuleNav },
+	components: { Chat, RoomEditPrompt, OrganiserModuleNav, ConnectionLostPrompt },
 	props: {
 		roomId: String
 	},

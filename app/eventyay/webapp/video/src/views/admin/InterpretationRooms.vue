@@ -1,9 +1,10 @@
 <template lang="pug">
 .c-interpretation-rooms
-	.error(v-if="error") {{ error }}
-	bunt-progress-circular(v-else-if="loading", size="huge", :page="true")
-	p.empty(v-else-if="!rooms.length") {{ $t('This event has no rooms yet.') }}
-	.rooms-list(v-else)
+	.content-pending(v-if="showConnectionLost && (loading || error)")
+		connection-lost-prompt(@retry="loadRooms")
+	.error(v-else-if="error") {{ error }}
+	p.empty(v-else-if="!loading && !rooms.length") {{ $t('This event has no rooms yet.') }}
+	.rooms-list(v-else-if="!loading")
 		.list-header
 			.col-name {{ $t('Name') }}
 			.col-meta {{ $t('Interpretation') }}
@@ -43,6 +44,7 @@ import { useStore } from 'vuex'
 import { apiErrorDetail, interpretationAuthHeaders, interpretationApiUrl, interpretationRouting } from 'lib/interpretation-api'
 import VoxbentoLogo from './interpretation/VoxbentoLogo.vue'
 import ManualLogo from './interpretation/ManualLogo.vue'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 const props = defineProps({
 	search: { type: String, default: '' },
@@ -50,6 +52,8 @@ const props = defineProps({
 })
 
 const store = useStore()
+const connected = computed(() => store.state.connected)
+const showConnectionLost = computed(() => store.state.showConnectionLost)
 const rooms = ref([])
 const loading = ref(true)
 const error = ref('')

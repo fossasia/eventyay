@@ -24,31 +24,19 @@
 			.sidebar-backdrop(v-if="showMobileSidebar && $mq.below.m", @click="showMobileSidebar = false")
 		.app-content(:class="{'sidebar-collapsed': sidebarCollapsed, 'is-admin-view': isAdminRoute}", role="main", tabindex="-1")
 			// router-view no longer carries role=main; main landmark is the scroll container
-			router-view(:key="$route.fullPath")
+			.content-pending(v-if="scheduleOffline")
+				connection-lost-prompt(@retry="reloadSchedule")
+			router-view(v-show="!scheduleOffline", :key="$route.fullPath")
 			//- defining keys like this keeps the playing dom element alive for uninterupted transitions
 			//- Single MediaSource for room streaming (persists across navigation to prevent stream restart)
 			media-source(v-if="streamingRoom && isUserGreeted && !hasFatalError(streamingRoom)", ref="mediaSource", :room="streamingRoom", :background="isStreamInBackground", :key="streamingRoom.id", :role="isStreamInBackground ? null : 'main'", @close="closeMediaSource", @leave="leaveMediaSource")
 			media-source(v-if="call", ref="channelCallSource", :call="call", :background="call.channel !== $route.params.channelId", :key="call.id", @close="$store.dispatch('chat/leaveCall')")
 			#media-source-iframes
 			notifications(:hasBackgroundMedia="isStreamInBackground")
-			.disconnected-warning(v-if="!connected && !dismissedDisconnectedWarning")
-				.warning-content
-					.mdi.mdi-sync.mdi-spin.warning-icon
-					.warning-text
-						span.title {{ $t('Connection lost!') }}
-						span.subtitle {{ $t('Attempting to reconnect…') }}
-				.warning-actions
-					bunt-button.btn-retry(@click="reconnectNow") {{ $t('Retry Now') }}
-					button.btn-dismiss(type="button", @click="dismissedDisconnectedWarning = true", :title="$t('Dismiss')")
-						.mdi.mdi-close
 			transition(name="prompt")
 				greeting-prompt(v-if="showGreetingPrompt", @close="dismissGreetingPrompt")
 		organiser-sidebar(v-if="isAdminRoute", :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
-	.connecting(v-else-if="!currentFatalError", :class="{'is-organizer': isAdminRoute || isOrganizerArea}")
-		bunt-progress-circular(v-if="!isAdminRoute && !isOrganizerArea", size="huge")
-		.details(v-if="socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
-		.details(v-if="socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
 </template>
 <script>
@@ -63,6 +51,7 @@ import OrganiserSidebar from 'components/OrganiserSidebar'
 import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
@@ -70,7 +59,7 @@ const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream
 const chatbarModules = ['chat.native', 'question', 'poll']
 
 export default {
-	components: { AppBar, RoomsSidebar, OrganiserSidebar, MediaSource, GreetingPrompt, Notifications },
+	components: { AppBar, RoomsSidebar, OrganiserSidebar, MediaSource, GreetingPrompt, Notifications, ConnectionLostPrompt },
 	provide() {
 		return {
 			leaveMediaSource: (room) => this.leaveMediaSource(room),
@@ -152,11 +141,10 @@ export default {
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
 			greetingDismissed: false,
-			dismissedDisconnectedWarning: false,
 		}
 	},
 	computed: {
-		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'socketCloseCode', 'world', 'rooms', 'user', 'mediaSourcePlaceholderRect', 'userLocale', 'userTimezone', 'roomFatalErrors']),
+		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'showConnectionLost', 'socketCloseCode', 'world', 'rooms', 'user', 'mediaSourcePlaceholderRect', 'userLocale', 'userTimezone', 'roomFatalErrors']),
 		...mapState('notifications', ['askingPermission']),
 		...mapState('chat', ['call']),
 		currentFatalError() {
@@ -187,6 +175,12 @@ export default {
 		},
 		fatalAuthAction() {
 			return this.$t('Try again')
+		},
+		scheduleOffline() {
+			if (!this.showConnectionLost || !this.world) return false
+			const name = String(this.$route?.name || '')
+			if (!name.startsWith('schedule')) return false
+			return !this.$store.state.schedule?.scheduleLoaded
 		},
 		room() {
 			const routeName = this.$route?.name
@@ -320,11 +314,6 @@ export default {
 		this.previousRouteName = this.$route?.name ?? null
 	},
 	watch: {
-		connected(val) {
-			if (val) {
-				this.dismissedDisconnectedWarning = false
-			}
-		},
 		'$route': {
 			handler(to, from) {
 				this.previousRouteName = from?.name ?? null
@@ -373,9 +362,8 @@ export default {
 		window.removeEventListener('keydown', this.onKeydown, true)
 	},
 	methods: {
-		reconnectNow() {
-			this.dismissedDisconnectedWarning = false
-			this.$store.dispatch('reconnect')
+		reloadSchedule() {
+			this.$store.dispatch('schedule/fetch')
 		},
 		dismissGreetingPrompt() {
 			this.greetingDismissed = true

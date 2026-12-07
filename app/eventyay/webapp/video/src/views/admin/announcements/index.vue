@@ -5,7 +5,9 @@
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
 			organiser-module-nav
-	.page-content(v-if="announcements")
+	.content-pending(v-if="showConnectionLost && !announcements")
+		connection-lost-prompt(@retry="reloadAnnouncements")
+	.page-content(v-else-if="announcements")
 		.announcements-list
 			.header
 				.state {{ $t('state') }}
@@ -17,7 +19,6 @@
 					.text {{ announcement.text }}
 					.show-until {{ announcement.show_until ? announcement.show_until.format('LLL') : '' }}
 		router-view(:announcements="rawAnnouncements")
-	bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 // TODO
@@ -27,16 +28,17 @@ import { mapState } from 'vuex'
 import moment from 'moment'
 import api from 'lib/api'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
-	components: { OrganiserModuleNav },
+	components: { OrganiserModuleNav, ConnectionLostPrompt },
 	data() {
 		return {
 			rawAnnouncements: null
 		}
 	},
 	computed: {
-		...mapState(['now']),
+		...mapState(['now', 'connected', 'showConnectionLost']),
 		announcements() {
 			if (!this.rawAnnouncements) return null
 			return this.rawAnnouncements.map(announcement => {
@@ -62,7 +64,17 @@ export default {
 		}
 	},
 	async created() {
-		this.rawAnnouncements = (await api.call('announcement.list'))
+		await this.reloadAnnouncements()
+	},
+	methods: {
+		async reloadAnnouncements() {
+			try {
+				this.rawAnnouncements = await api.call('announcement.list')
+			} catch (error) {
+				console.error(error)
+				if (this.connected) this.rawAnnouncements = []
+			}
+		}
 	}
 }
 </script>

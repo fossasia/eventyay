@@ -22,7 +22,8 @@
 			p {{ $t('This room does not have a video option yet.') }}
 			VideoProviderDropdown(:label="$t('Add Video')", variant="action", @select="addVideoProvider")
 		edit-form(:config="config", @deleted="roomDeleted")
-	bunt-progress-circular(v-else, size="huge")
+	.content-pending(v-else-if="!error && $store.state.showConnectionLost")
+		connection-lost-prompt(@retry="fetchConfig")
 </template>
 <script>
 import { mapGetters } from 'vuex'
@@ -39,10 +40,11 @@ import {
 import features from 'features'
 import EditForm from './EditForm'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
 	name: 'AdminRoom',
-	components: { EditForm, VideoProviderDropdown, OrganiserModuleNav },
+	components: { EditForm, VideoProviderDropdown, OrganiserModuleNav, ConnectionLostPrompt },
 	props: {
 		roomId: String
 	},

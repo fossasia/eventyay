@@ -8,7 +8,9 @@
 		//- bunt-icon-button(v-if="$features.enabled('schedule-control')", @click="showEditSchedule = true") calendar_edit
 		.actions
 			bunt-icon-button(v-if="modules['call.bigbluebutton'] && hasPermission('room:bbb.recordings')", :aria-label="$t('Recordings')", @click="showRecordingsPrompt = true") file-video-outline
-	router-view(:room="room", :modules="modules")
+	.content-pending(v-if="roomId && !room && $store.state.showConnectionLost")
+		connection-lost-prompt
+	router-view(v-else-if="!roomId || room", :room="room", :modules="modules")
 	transition(name="prompt")
 		recordings-prompt(v-if="showRecordingsPrompt && room", :room="room", @close="showRecordingsPrompt = false")
 </template>
@@ -20,6 +22,7 @@ import { inferRoomType, inferType } from 'lib/room-types'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import RecordingsPrompt from 'components/RecordingsPrompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 const PERMISSIONS_TO_MANAGE = [
 	'room:chat.moderate',
@@ -28,7 +31,7 @@ const PERMISSIONS_TO_MANAGE = [
 ]
 
 export default {
-	components: { RecordingsPrompt },
+	components: { RecordingsPrompt, ConnectionLostPrompt },
 	inject: {
 		leaveMediaSource: { default: null }
 	},

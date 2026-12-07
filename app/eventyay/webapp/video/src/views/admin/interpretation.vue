@@ -3,8 +3,9 @@
 	.ui-page-header
 		h2 {{ $t('Interpretation') }}
 		organiser-module-nav
-	bunt-progress-circular(size="huge", v-if="!isReady")
-	.unauthorized-notice(v-else-if="!hasAccess")
+	.content-pending(v-if="showConnectionLost && !isReady")
+		connection-lost-prompt(@retry="retryReady")
+	.unauthorized-notice(v-else-if="isReady && !hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
 	.unauthorized-notice(v-else-if="!isPluginEnabled")
 		p {{ $t('The interpretation plugin is not enabled for this event.') }}
@@ -54,10 +55,15 @@ import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import InterpretationRooms from './InterpretationRooms.vue'
 
 const route = useRoute()
 const store = useStore()
+const connected = computed(() => store.state.connected)
+const showConnectionLost = computed(() => store.state.showConnectionLost)
+
+function retryReady() {}
 const section = ref('rooms')
 const search = ref('')
 const statusFilter = ref('all')

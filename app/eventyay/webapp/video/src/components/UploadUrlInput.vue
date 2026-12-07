@@ -1,8 +1,8 @@
 <template lang="pug">
 .c-upload-url-input
 	.input-row
-		bunt-input(:modelValue="modelValue", :label="label", :name="name", :validation="validation", @update:modelValue="update($event)")
-		bunt-progress-circular(v-if="uploading", size="small")
+		bunt-input(:modelValue="modelValue", :label="label", :name="name", :validation="validation", :disabled="uploading", @update:modelValue="update($event)")
+		bunt-progress-circular(v-if="uploading", size="small", role="status", :aria-label="$t('Loading')")
 		.file-selector(v-else)
 			bunt-icon-button upload
 			input(ref="fileInput", type="file", :accept="accept", @change="upload")
@@ -91,7 +91,6 @@ export default {
 		.input-row
 			display: flex
 			align-items: center
-		.bunt-progress-circular.small
 			margin: 0 6px
 		.bunt-input
 			flex-grow: 1

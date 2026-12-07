@@ -17,10 +17,7 @@
 				)
 					i.mdi.mdi-information-outline(aria-hidden="true")
 
-	.loading-container(v-if="loading")
-		bunt-progress-circular(size="large")
-
-	.streams-container(v-else)
+	.streams-container(v-if="!loading")
 		.streams-list
 			.stream-card(
 				v-for="(stream, index) in streams"
@@ -170,10 +167,6 @@
 				i.mdi.mdi-plus(aria-hidden="true")
 				span {{ $t('Add scheduled streams') }}
 
-		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'loading'")
-			.tool-section-header
-				h3 {{ $t('Caption settings') }}
-			bunt-progress-circular(size="small")
 
 		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'error'")
 			.tool-section-header
@@ -214,12 +207,7 @@
 
 		.interpretation-plugin-language-streams(v-if="showPluginLanguageStreams && isInterpretationFeatureAvailable")
 			template(v-if="interpretationConfig.room_enabled && (interpretationConfig.interpreter === 'voxbento' || interpretationConfig.interpreter === 'manual')")
-				.tool-section.interpretation-channels-loading(v-if="isLanguageStreamsLoading")
-					.tool-section-header
-						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
-						p.subtitle {{ $t('Add multi-language audio or video interpretation channels for attendees.') }}
-					bunt-progress-circular(size="small")
-				.tool-section.interpretation-channels-error(v-else-if="isLanguageStreamsError")
+				.tool-section.interpretation-channels-error(v-if="isLanguageStreamsError")
 					.tool-section-header
 						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
 						p.subtitle {{ $t('Live translations and transcripts are provided by the eventyay-interpretation plugin.') }}

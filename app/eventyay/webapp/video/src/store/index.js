@@ -9,6 +9,7 @@ import question from './question'
 import poll from './poll'
 import schedule from './schedule'
 import notifications from './notifications'
+import offlineInput from './offlineInput'
 import moment from 'lib/timetravelMoment'
 import { normalizeIframeConsentDomain } from 'lib/iframeConsentDomain'
 import { interpretationRouting } from 'lib/interpretation-api'
@@ -43,11 +44,45 @@ function parseCaptionTextSize(raw) {
 	return Math.min(CAPTION_SIZE_MAX, Math.max(CAPTION_SIZE_MIN, n))
 }
 
+const CONNECTION_LOST_DELAY_MS = 5000
+let connectionLostTimer = null
+
+function clearConnectionLostTimer() {
+	if (!connectionLostTimer) return
+	clearTimeout(connectionLostTimer)
+	connectionLostTimer = null
+}
+
+function scheduleConnectionLost(state) {
+	if (state.connected || state.showConnectionLost || connectionLostTimer) return
+	connectionLostTimer = setTimeout(() => {
+		connectionLostTimer = null
+		if (state.connected) return
+		state.showConnectionLost = true
+		if (api && api.pauseAutoReconnect) api.pauseAutoReconnect()
+	}, CONNECTION_LOST_DELAY_MS)
+}
+
+function markSocketConnected(state) {
+	clearConnectionLostTimer()
+	state.connected = true
+	state.showConnectionLost = false
+	state.reconnecting = false
+	if (api && api.resumeAutoReconnect) api.resumeAutoReconnect()
+}
+
+function markSocketDisconnected(state) {
+	state.connected = false
+	scheduleConnectionLost(state)
+}
+
 export default new Vuex.Store({
 	state: {
 		token: null,
 		clientId: null,
 		connected: false,
+		showConnectionLost: false,
+		reconnecting: false,
 		socketCloseCode: null,
 		fatalConnectionError: null,
 		fatalError: null,
@@ -281,8 +316,9 @@ export default new Vuex.Store({
 		},
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
+			scheduleConnectionLost(state)
 			api.on('joined', async(serverState) => {
-				state.connected = true
+				markSocketConnected(state)
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
 				state.fatalError = null
@@ -301,10 +337,12 @@ export default new Vuex.Store({
 				// 	// TODO return after profile update?
 				// }
 				dispatch('schedule/fetch', {root: true})
+				dispatch('offlineInput/flush')
 				dispatch('refreshStreamPolling')
 			})
 			api.on('closed', (code) => {
-				state.connected = false
+				state.reconnecting = false
+				markSocketDisconnected(state)
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
@@ -338,10 +376,9 @@ export default new Vuex.Store({
 				// TODO handle generic fatal error?
 			})
 		},
-		reconnect() {
-			if (api) {
-				api.reconnect()
-			}
+		reconnect({state}) {
+			if (!api || state.reconnecting) return
+			state.reconnecting = api.reconnect() !== false
 		},
 		async updateUser({state, dispatch}, update) {
 			await api.call('user.update', update)
@@ -746,6 +783,7 @@ export default new Vuex.Store({
 		question,
 		poll,
 		schedule,
-		notifications
+		notifications,
+		offlineInput,
 	}
 })

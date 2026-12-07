@@ -28,9 +28,13 @@ export default {
 			// update handled in create_or_update
 			// TODO error handling
 		},
-		async vote({state, rootState}, {poll, option}) {
-			await api.call('poll.vote', {room: rootState.activeRoom.id, id: poll.id, options: [option.id]})
-			poll.answers = [option.id]
+		async vote({ state, rootState, dispatch }, { poll, option }) {
+			const run = async () => {
+				await api.call('poll.vote', { room: rootState.activeRoom.id, id: poll.id, options: [option.id] })
+				poll.answers = [option.id]
+			}
+			const sent = await dispatch('offlineInput/attempt', run, { root: true })
+			if (!sent) return
 		},
 		openPoll({state, rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'open'})
