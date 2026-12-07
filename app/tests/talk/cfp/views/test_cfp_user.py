@@ -609,8 +609,8 @@ def test_profile_page_does_not_allow_gravatar_in_csp(speaker_client, event):
 
     assert response.status_code == 200
     csp = _parse_csp(response['Content-Security-Policy'])
-    assert 'gravatar' not in csp.get('img-src', '')
-    assert 'gravatar' not in csp.get('connect-src', '')
+    for directive in ('img-src', 'connect-src'):
+        assert not any('gravatar' in source for source in csp.get(directive, []))
 
 
 @pytest.mark.django_db
