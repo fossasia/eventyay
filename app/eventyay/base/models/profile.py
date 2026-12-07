@@ -193,19 +193,16 @@ class SpeakerProfile(PretalxModel):
             self.photo = None
 
     def queue_photo_processing(self):
-        """Compress a newly saved photo, then build its thumbnails in the background.
+        """Compress a newly saved photo, then build its thumbnails, once this commits.
 
-        The thumbnail task writes only the thumbnail fields, so it never
-        undoes a later edit of this profile.
+        One task does both steps in order. Thumbnails are written only to the
+        thumbnail fields, so the task never undoes a later edit of this profile.
         """
         # Celery task module; imported here because it imports this module.
-        from eventyay.person.tasks import ensure_speaker_photo_thumbnails
+        from eventyay.person.tasks import process_speaker_photo
 
-        self.process_image('photo')
         event_id, profile_id = self.event_id, self.pk
-        transaction.on_commit(
-            lambda: ensure_speaker_photo_thumbnails.apply_async(args=[event_id, [profile_id]], countdown=5)
-        )
+        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]))
 
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the

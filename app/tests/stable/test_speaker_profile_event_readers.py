@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template import Context, Template
 from django.test import RequestFactory
@@ -27,7 +28,7 @@ from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
 from eventyay.orga.views.organizer import speaker_autocomplete_results
 from eventyay.person.forms.profile import SpeakerProfileForm
-from eventyay.person.tasks import ensure_speaker_photo_thumbnails
+from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speaker_photo
 from eventyay.schedule.exporters import FrabJsonExporter
 
 
@@ -514,8 +515,27 @@ def test_photo_thumbnails_are_not_stored_for_a_replaced_photo(speaker, event, pr
 def test_photo_thumbnails_are_stored_for_the_current_photo(speaker, event, profile_for):
     profile = profile_for(speaker, event)
 
+    old_thumbnail = default_storage.save('speaker_photos/old_thumbnail.png', ContentFile(_png_bytes()))
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo_thumbnail=old_thumbnail)
+
     ensure_speaker_photo_thumbnails(event.pk, [profile.pk])
 
     profile.refresh_from_db()
-    assert profile.photo_thumbnail.name.endswith('.webp')
-    assert profile.photo_thumbnail_tiny.name.endswith('.webp')
+    for thumbnail in (profile.photo_thumbnail, profile.photo_thumbnail_tiny):
+        assert thumbnail.name.endswith('.webp')
+        assert thumbnail.storage.exists(thumbnail.name)
+    assert not default_storage.exists(old_thumbnail)
+
+
+@pytest.mark.django_db
+def test_new_photo_is_compressed_before_its_thumbnails_are_made(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+
+    process_speaker_photo(event.pk, profile.pk)
+
+    profile.refresh_from_db()
+    assert profile.photo.storage.exists(profile.photo.name)
+    for thumbnail in (profile.photo_thumbnail, profile.photo_thumbnail_tiny):
+        assert thumbnail.storage.exists(thumbnail.name)
+        assert Path(thumbnail.name).stem.startswith(Path(profile.photo.name).stem)

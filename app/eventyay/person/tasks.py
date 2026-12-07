@@ -11,7 +11,7 @@ from eventyay.base.models.auth_token import UserApiToken
 from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
-from eventyay.common.image import create_thumbnail, get_thumbnail_field_name, is_svg_filename
+from eventyay.common.image import create_thumbnail, get_thumbnail_field_name, is_svg_filename, process_image
 from eventyay.common.signals import minimum_interval
 
 
@@ -88,6 +88,25 @@ def enqueue_missing_photo_thumbnails(event_id, profile_ids):
         ensure_speaker_photo_thumbnails.delay(event_id, ids[offset : offset + AVATAR_THUMB_BATCH])
 
 
+@app.task(name='eventyay.person.process_speaker_photo')
+def process_speaker_photo(event_id, profile_id):
+    """Compress a new speaker photo, then build thumbnails from the result.
+
+    Running both steps in one task keeps the thumbnails tied to the final
+    photo file, since compression may store the photo under a new name.
+    """
+    event = Event.objects.filter(pk=event_id).first() if event_id else None
+    if not event:
+        return
+    with scope(event=event):
+        profile = SpeakerProfile.objects.filter(event=event, pk=profile_id).first()
+        if not profile or not profile.has_own_photo:
+            return
+        if not process_image(image=profile.photo, generate_thumbnail=False):
+            logger.error('Could not process speaker photo %s', profile.photo.name)
+    ensure_speaker_photo_thumbnails(event_id, [profile_id])
+
+
 @app.task(name='eventyay.person.ensure_speaker_photo_thumbnails')
 def ensure_speaker_photo_thumbnails(event_id, profile_ids):
     """Create missing photo thumbnails for speaker profiles of one event.
@@ -110,6 +129,10 @@ def ensure_speaker_photo_thumbnails(event_id, profile_ids):
                 stored = getattr(profile, field_name, None)
                 if stored and stored.name and stored.name.lower().endswith('.webp'):
                     continue
+                # create_thumbnail() writes into this same field object, so note
+                # the old file before it changes.
+                old_name = stored.name if stored and stored.name else None
+                old_storage = stored.storage if old_name else None
                 try:
                     thumbnail = create_thumbnail(profile.photo, size, save=False)
                 except (OSError, ValueError, UnidentifiedImageError) as exc:
@@ -130,8 +153,8 @@ def ensure_speaker_photo_thumbnails(event_id, profile_ids):
                     thumbnail.storage.delete(thumbnail.name)
                     continue
                 created = True
-                if stored and stored.name:
-                    stored.storage.delete(stored.name)
+                if old_name and old_name != thumbnail.name:
+                    old_storage.delete(old_name)
     if created:
         bump_schedule_cache_version_on_commit(event.pk)
 
