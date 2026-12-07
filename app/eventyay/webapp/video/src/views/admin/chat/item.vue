@@ -8,6 +8,7 @@
 		.ui-page-header
 			h1 {{ inferredType ? inferredType.name : $t('Channel') }} :
 				span.room-name(v-html="$emojify(currentRoom.name)")
+			organiser-module-nav
 			.actions
 				bunt-button.btn-edit-settings(v-if="hasPermission('room:update')", @click="showRoomEditPrompt = true")
 					i.mdi.mdi-cog-outline
@@ -31,11 +32,12 @@ import api from 'lib/api'
 import Chat from 'components/Chat'
 import RoomEditPrompt from 'components/RoomEditPrompt'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { inferType, inferRoomType, isChatManagedRoom, localizeRoomType } from 'lib/room-types'
 
 export default {
 	name: 'AdminChatItem',
-	components: { Chat, RoomEditPrompt, ConnectionLostPrompt },
+	components: { Chat, RoomEditPrompt, ConnectionLostPrompt, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},

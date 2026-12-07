@@ -9,6 +9,7 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
+			organiser-module-nav
 
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
@@ -39,10 +40,11 @@ import {
 import features from 'features'
 import EditForm from './EditForm'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRoom',
-	components: { EditForm, VideoProviderDropdown, ConnectionLostPrompt },
+	components: { EditForm, VideoProviderDropdown, ConnectionLostPrompt, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},

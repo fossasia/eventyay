@@ -2,6 +2,7 @@
 .c-admin-chat
 	.ui-page-header
 		h2 {{ $t('Chat Channels') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button.btn-create(
 				v-if="canCreate",
@@ -37,10 +38,11 @@ import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminChat',
-	components: { SlickList, RoomListItem, ConnectionLostPrompt },
+	components: { SlickList, RoomListItem, ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,

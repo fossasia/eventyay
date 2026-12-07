@@ -2,6 +2,7 @@
 .c-admin-announcements
 	.ui-page-header
 		h1 {{ $t('Announcements') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
 	.content-pending(v-if="showConnectionLost && !announcements")
@@ -27,9 +28,10 @@ import { mapState } from 'vuex'
 import moment from 'moment'
 import api from 'lib/api'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { ConnectionLostPrompt },
+	components: { ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			rawAnnouncements: null

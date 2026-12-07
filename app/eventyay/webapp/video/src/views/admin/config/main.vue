@@ -2,6 +2,7 @@
 .c-mainconfig
 	.ui-page-header
 		h1 {{ $t('Settings') }}
+		organiser-module-nav
 	scrollbars(y)
 		.content-pending(v-if="showConnectionLost && !loaded && !error")
 			connection-lost-prompt(@retry="retryFetch")
@@ -96,6 +97,7 @@ import api from 'lib/api'
 import i18n from 'i18n'
 import { required, integer, isJson, url } from 'lib/validators'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)

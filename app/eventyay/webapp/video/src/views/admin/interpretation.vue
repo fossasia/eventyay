@@ -2,6 +2,7 @@
 .c-admin-interpretation
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
+		organiser-module-nav
 	.content-pending(v-if="showConnectionLost && !isReady")
 		connection-lost-prompt(@retry="retryReady")
 	.unauthorized-notice(v-else-if="isReady && !hasAccess")
@@ -18,6 +19,7 @@ import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()

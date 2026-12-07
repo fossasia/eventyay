@@ -2,6 +2,7 @@
 .c-admin-kiosk
 	.ui-page-header
 		h2 {{ $t('Kiosks') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
@@ -26,10 +27,11 @@ import { mapGetters, mapState } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminKiosks',
-	components: { ConnectionLostPrompt },
+	components: { ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			kiosks: null,

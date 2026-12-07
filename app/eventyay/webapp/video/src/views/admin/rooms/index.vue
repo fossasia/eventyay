@@ -8,6 +8,7 @@
 				:show-empty-message="true",
 				@select="createRoomWithProvider"
 			)
+		organiser-module-nav
 		.header-filters
 			VideoProviderDropdown.create-room-desktop(
 				:label="$t('Create Room')",
@@ -46,10 +47,11 @@ import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown, ConnectionLostPrompt },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,

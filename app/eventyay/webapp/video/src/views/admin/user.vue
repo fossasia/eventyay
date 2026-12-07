@@ -3,6 +3,7 @@
 	template(v-if="user")
 		.ui-page-header
 			h1 {{ $t('User') }} {{ (user.profile && user.profile.display_name) || user.id }}
+			organiser-module-nav
 		scrollbars.user-info(y)
 			.user-panel
 				.panel-toolbar
@@ -69,10 +70,11 @@ import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
 import UserActionPrompt from 'components/UserActionPrompt'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { required } from 'lib/validators'
 
 export default {
-	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, ConnectionLostPrompt },
+	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, ConnectionLostPrompt, OrganiserModuleNav },
 	props: {
 		userId: String
 	},
