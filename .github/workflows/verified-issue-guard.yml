@@ -30,7 +30,7 @@ concurrency:
 jobs:
   guard:
     if: |
-      github.repository_owner == 'fossasia' &&
+      github.repository == 'fossasia/eventyay' &&
       github.event.workflow_run.conclusion != 'skipped' &&
       github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest

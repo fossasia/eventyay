@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   trigger:
-    if: github.repository_owner == 'fossasia' && github.event.pull_request.user.type != 'Bot'
+    if: github.repository == 'fossasia/eventyay' && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
       - env:

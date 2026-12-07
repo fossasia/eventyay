@@ -10,8 +10,10 @@ const MAINTAINER_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
  */
 export function parseClosingReferences(body, { owner, repo }) {
   const text = (body ?? '')
+    .replace(/\r\n/g, '\n')
     .replace(/<!--[\s\S]*?(-->|$)/g, ' ')
     .replace(/(```|~~~)[\s\S]*?(\1|$)/g, ' ')
+    .replace(/(?<=^|\n[ \t]*\n)(?:(?: {4}|\t).*(?:\n|$))+/g, ' ')
     .replace(/`[^`\n]*`/g, ' ');
   const pattern =
     /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/|([\w.-]+\/[\w.-]+)?#)(\d+)\b/gi;
@@ -81,6 +83,13 @@ export async function runVerifiedIssueGuard({ github, context, core, pr }) {
   }
   if (unverified.length === 0) {
     core.info(`#${number}: no unverified linked issue.`);
+    return;
+  }
+
+  // The author may have fixed the link while the lookups ran. That edit has its own run.
+  const { data: current } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (current.state !== 'open' || current.body !== pr.body) {
+    core.info(`#${number}: changed during the check, leaving it to the next run.`);
     return;
   }
 

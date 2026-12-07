@@ -5,7 +5,7 @@ import { parseClosingReferences, runVerifiedIssueGuard } from './verified-issue-
 
 const repo = { owner: 'fossasia', repo: 'eventyay' };
 
-function fakeGithub({ issues = {}, development = [] } = {}) {
+function fakeGithub({ issues = {}, development = [], current } = {}) {
   const calls = { comments: [], closed: [] };
   const github = {
     graphql: async () => ({
@@ -29,14 +29,16 @@ function fakeGithub({ issues = {}, development = [] } = {}) {
         },
         createComment: async ({ body }) => calls.comments.push(body),
       },
-      pulls: { update: async ({ pull_number }) => calls.closed.push(pull_number) },
+      pulls: {
+        get: async () => ({ data: current }),
+        update: async ({ pull_number }) => calls.closed.push(pull_number),
+      },
     },
   };
   return { github, calls };
 }
 
-async function run({ pr: overrides = {}, ...data }) {
-  const { github, calls } = fakeGithub(data);
+async function run({ pr: overrides = {}, editedBody, ...data }) {
   const pr = {
     number: 10,
     state: 'open',
@@ -45,6 +47,8 @@ async function run({ pr: overrides = {}, ...data }) {
     user: { login: 'someone', type: 'User' },
     ...overrides,
   };
+  const current = { ...pr, body: editedBody ?? pr.body };
+  const { github, calls } = fakeGithub({ ...data, current });
   await runVerifiedIssueGuard({ github, context: { repo }, core: { info: () => {} }, pr });
   return calls;
 }
@@ -65,6 +69,17 @@ test('ignores mentions, other repositories, comments and code', () => {
     '```\nFixes #6\n```',
   ].join('\n');
   assert.deepEqual(parseClosingReferences(body, repo), []);
+});
+
+test('ignores indented code blocks but not indented list text', () => {
+  assert.deepEqual(parseClosingReferences('    Fixes #1\r\n\r\n\tFixes #2\r\n', repo), []);
+  assert.deepEqual(parseClosingReferences('- item\n    Fixes #3', repo), [3]);
+});
+
+test('leaves a PR open when its description changed during the check', async () => {
+  const calls = await run({ pr: { body: 'Fixes #1' }, editedBody: 'Fixes #2', issues: { 1: { labels: [] } } });
+  assert.deepEqual(calls.closed, []);
+  assert.deepEqual(calls.comments, []);
 });
 
 test('leaves a PR without a linked issue open', async () => {
