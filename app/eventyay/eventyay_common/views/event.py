@@ -80,7 +80,11 @@ from eventyay.control.views import PaginationMixin, UpdateView
 from eventyay.control.views.event import DecoupleMixin, EventSettingsViewMixin, EventPlugins as ControlEventPlugins
 from eventyay.control.views.product import MetaDataEditorMixin
 from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
-from eventyay.eventyay_common.permissions import managed_event_entry_url, review_only_event_ids
+from eventyay.eventyay_common.permissions import (
+    get_cloneable_event_ids,
+    managed_event_entry_url,
+    review_only_event_ids,
+)
 from eventyay.eventyay_common.utils import (
     EventCreatedFor,
     check_create_permission,
@@ -259,6 +263,7 @@ class EventList(PaginationMixin, ListView):
                 
         from eventyay.base.services.stats import attach_dashboard_stats
         ctx['events'] = attach_dashboard_stats(ctx['events'])
+        ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx['events'])
         review_only_ids = review_only_event_ids(self.request.user, ctx['events'], self.request)
         for listed_event in ctx['events']:
             listed_event.entry_url = managed_event_entry_url(
