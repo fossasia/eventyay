@@ -1,15 +1,15 @@
 <template lang="pug">
 .navigation-button.c-organiser-module-nav(v-if="hasModuleNav")
-	a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
+	a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="showHome && homeUrl")
 		i.fa.fa-home
 		span {{ $t('Home') }}
-	a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
+	a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="showTickets && ticketUrl")
 		i.fa.fa-ticket
 		span {{ $t('Tickets') }}
-	a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
+	a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="showTalks && talkUrl")
 		i.fa.fa-group
 		span {{ $t('Talks') }}
-	a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
+	a.header-nav.btn.btn-outline-success.active(:href="videoUrl", v-if="showVideos && videoUrl")
 		i.fa.fa-video-camera
 		span {{ $t('Videos') }}
 </template>
@@ -18,6 +18,21 @@
 export default {
 	name: 'OrganiserModuleNav',
 	computed: {
+		moduleNav() {
+			return window.eventyay?.moduleNav || {}
+		},
+		showHome() {
+			return Boolean(this.moduleNav.home)
+		},
+		showTickets() {
+			return Boolean(this.moduleNav.tickets)
+		},
+		showTalks() {
+			return Boolean(this.moduleNav.talks)
+		},
+		showVideos() {
+			return Boolean(this.moduleNav.videos)
+		},
 		homeUrl() {
 			return window.eventyay?.homeUrl || ''
 		},
@@ -28,10 +43,15 @@ export default {
 			return window.eventyay?.talkUrl || ''
 		},
 		videoUrl() {
-			return window.eventyay?.videoUrl || '/video/event/'
+			return window.eventyay?.videoUrl || ''
 		},
 		hasModuleNav() {
-			return Boolean(this.homeUrl || this.ticketUrl || this.talkUrl || this.videoUrl)
+			return (
+				(this.showHome && this.homeUrl)
+				|| (this.showTickets && this.ticketUrl)
+				|| (this.showTalks && this.talkUrl)
+				|| (this.showVideos && this.videoUrl)
+			)
 		}
 	}
 }
