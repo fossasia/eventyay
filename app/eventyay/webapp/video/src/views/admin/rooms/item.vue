@@ -9,7 +9,6 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
-			organiser-module-nav
 
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
@@ -38,11 +37,10 @@ import {
 } from 'lib/video-providers'
 import features from 'features'
 import EditForm from './EditForm'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRoom',
-	components: { EditForm, VideoProviderDropdown, OrganiserModuleNav },
+	components: { EditForm, VideoProviderDropdown },
 	props: {
 		roomId: String
 	},
