@@ -509,6 +509,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         self.fields['individual_attendees'].widget = Select2Multiple(
             attrs={
                 'data-model-select2': 'generic',
+                'data-select2-format': 'attendee',
                 'data-select2-url': reverse(
                     'control:event.mail.attendees.select2',
                     kwargs={

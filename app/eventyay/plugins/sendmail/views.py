@@ -112,7 +112,7 @@ def attendees_select2(request, **kwargs):
                 buyer_email_matches |
                 Q(order__code__icontains=query)
             )
-        matching_positions = matching_positions.select_related('order').order_by(
+        matching_positions = matching_positions.select_related('order', 'product', 'variation').order_by(
             'attendee_name_cached', 'order__code', 'pk'
         )
         pagesize = 20
@@ -122,9 +122,17 @@ def attendees_select2(request, **kwargs):
         results = []
         for op in page_positions[:pagesize]:
             email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
+            name = op.attendee_name_cached or ''
+            ticket_type = str(op.product)
+            if op.variation:
+                ticket_type += f' - {op.variation}'
             results.append({
                 'id': op.pk,
                 'text': f'{email or op.order.code} ({op.order.code})',
+                'attendee_name': name,
+                'email': email,
+                'order_code': op.order.code,
+                'ticket_type': ticket_type,
             })
 
     doc = {
