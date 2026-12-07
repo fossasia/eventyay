@@ -83,7 +83,9 @@
 				.user-card-top
 					avatar.avatar(:user="user", :size="44")
 					.user-card-identity
-						.name {{ user.profile.display_name }}
+						.name
+							| {{ user.profile.display_name }}
+							.ui-badge(v-for="badge in user.badges") {{ badge }}
 						.email {{ user.email || '–' }}
 					.state.state-pill(v-if="user.moderation_state", :class="stateClass(user)") {{ user.moderation_state }}
 				.user-card-meta
@@ -517,7 +519,9 @@ export default {
 				color: #0f172a
 				overflow: hidden
 				text-overflow: ellipsis
-				white-space: nowrap
+				.ui-badge
+					margin-left: 6px
+					vertical-align: middle
 			.email
 				font-size: 13px
 				line-height: 1.35

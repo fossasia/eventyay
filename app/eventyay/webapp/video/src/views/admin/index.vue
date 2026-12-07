@@ -177,11 +177,18 @@ export default {
 		},
 		sourceRooms() {
 			const live = this.rooms || []
-			const viewersById = Object.fromEntries(live.map(room => [String(room.id), room.users]))
+			const liveById = Object.fromEntries(live.map(room => [String(room.id), room]))
 			const base = Array.isArray(this.configuredRooms) ? this.configuredRooms : live
 			return base.map(room => {
-				const users = viewersById[String(room.id)]
-				return users === undefined ? room : { ...room, users }
+				const liveRoom = liveById[String(room.id)]
+				if (!liveRoom) return room
+				// Keep config modules from room.config.list, but refresh live metadata
+				// (name/occupancy) without another config fetch when IDs are unchanged.
+				return {
+					...room,
+					name: liveRoom.name ?? room.name,
+					users: liveRoom.users
+				}
 			})
 		},
 		allRooms() {

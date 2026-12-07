@@ -52,7 +52,7 @@
 		RecycleScroller.tbody.bunt-scrollbar(
 			v-else,
 			:items="displayedEntries",
-			:item-size="38",
+			:item-size="rowHeight",
 			key-field="id",
 			v-scrollbar.y=""
 		)
@@ -180,6 +180,10 @@ export default {
 		},
 		recordRangeEnd() {
 			return Math.min(this.currentPage * this.pageSize, this.totalRecords)
+		},
+		rowHeight() {
+			// Keep RecycleScroller item-size aligned with .table-row height (38 desktop / 44 below m).
+			return this.$mq?.below?.m ? 44 : 38
 		}
 	},
 	watch: {

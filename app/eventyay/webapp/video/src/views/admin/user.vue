@@ -24,10 +24,10 @@
 							bunt-button.btn-call(@click="startCall") {{ $t('Call') }}
 						bunt-button#btn-change-avatar(v-if="edit", @click="showChangeAvatar = true") {{ $t('change avatar') }}
 						bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('Save') }}
-						bunt-button#btn-cancel-edit(v-if="edit", :disabled="saving", @click="cancelEdit") {{ $t('Cancel') }}
+						bunt-button#btn-cancel-edit(v-if="edit", :disabled="saving || savingAvatar", @click="cancelEdit") {{ $t('Cancel') }}
 						bunt-button#btn-edit(v-if="!user.deleted && !edit", @click="edit=true") {{ $t('Edit') }}
 				.user-fields
-					bunt-input.display-name(v-if="edit", name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name", :disabled="saving")
+					bunt-input.display-name(v-if="edit", name="displayName", :label="$t('Display name')", v-model.trim="user.profile.display_name", :validation="v$.user.profile.display_name", :disabled="saving || savingAvatar")
 					.field-row(v-else)
 						.field-label {{ $t('Display name') }}
 						.field-value {{ (user.profile && user.profile.display_name) || '–' }}

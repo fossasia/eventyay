@@ -813,6 +813,7 @@ export default {
 		overflow: hidden
 		.offline-message
 			font-size: 36px
+			color: $clr-primary-text-dark
 		.offline-image
 			height: 100%
 			width: 100%

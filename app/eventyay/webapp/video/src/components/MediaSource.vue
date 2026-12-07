@@ -1234,7 +1234,21 @@ defineExpose({ isPlaying });
 		left: 0
 		width: auto
 		height: auto
-		z-index: 1
+		z-index: 2
+		pointer-events: none
+		.vimeo-chromeless-play-control,
+		.iframe-error,
+		.iframe-consent-gate,
+		.player-load-error,
+		.bunt-button,
+		button
+			pointer-events: auto
+		.vimeo-chromeless-play-control
+			position: absolute
+			top: 50%
+			left: 50%
+			transform: translate(-50%, -50%)
+			z-index: 3
 	&.in-room-manager
 		.c-livestream,
 		.c-video-call-frame,
@@ -1358,7 +1372,8 @@ iframe.iframe-media-source.in-stage:not(.size-tiny):not(.background)
 	max-height: none
 	margin: 0
 	border-radius: 0
-	z-index: 1
+	z-index: 0
+	pointer-events: auto
 
 iframe.iframe-media-source
 	border: none
