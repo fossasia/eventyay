@@ -211,3 +211,22 @@ class TestAdminDashboardConfigLinks:
         for tab in set(tabs):
             base_tab = tab.removesuffix('-open')
             assert f'<fieldset id="{base_tab}">' in settings_page.content.decode()
+
+
+@pytest.mark.django_db
+class TestSystemInformation:
+    def test_lists_loaded_configuration_files(self, admin_client):
+        """The page must name the files the running settings were read from."""
+        response = admin_client.get(reverse('eventyay_admin:admin.config'))
+
+        assert response.status_code == 200
+        assert 'eventyay.testing.toml' in response.content.decode()
+
+    @override_settings(LOADED_FILES=[])
+    def test_reports_when_no_configuration_file_was_loaded(self, admin_client):
+        response = admin_client.get(reverse('eventyay_admin:admin.config'))
+
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert 'No settings files were found' in content
+        assert 'Settings have been loaded from' not in content

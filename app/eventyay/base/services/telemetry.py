@@ -144,7 +144,7 @@ def get_storage_backend() -> str:
     Returns:
         One of: 'file', 's3', 'gcs', 'azure', 'unknown'
     """
-    storage_backend = getattr(settings, 'DEFAULT_FILE_STORAGE', '')
+    storage_backend = settings.STORAGES['default']['BACKEND']
     
     if 's3' in storage_backend.lower() or 'boto' in storage_backend.lower():
         return 's3'
@@ -152,7 +152,7 @@ def get_storage_backend() -> str:
         return 'gcs'
     elif 'azure' in storage_backend.lower():
         return 'azure'
-    elif 'FileSystem' in storage_backend or not storage_backend:
+    elif 'FileSystem' in storage_backend:
         return 'file'
     
     return 'unknown'

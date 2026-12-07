@@ -255,6 +255,11 @@ def increase_redis_db(url: str, increment: int) -> str:
 
 conf = BaseSettings()
 
+# Configuration files in use, listed on the "System information" admin page.
+LOADED_FILES = discover_toml_files()
+if Path('.env').is_file():
+    LOADED_FILES.append(Path('.env').resolve())
+
 # --- Now, provide values to Django's settings. ---
 
 # Note: DEBUG doesn't mean "development".
