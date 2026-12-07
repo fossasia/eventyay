@@ -5,19 +5,6 @@
 			.navigation-title
 				h2 {{ $t('Video dashboard') }}
 				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
-			.navigation-button(v-if="hasModuleNav")
-				a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
-					i.fa.fa-home
-					| {{ $t('Home') }}
-				a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
-					i.fa.fa-ticket
-					| {{ $t('Tickets') }}
-				a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
-					i.fa.fa-group
-					| {{ $t('Talks') }}
-				a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
-					i.fa.fa-video-camera
-					| {{ $t('Videos') }}
 
 	.stats-grid
 		.stat-card
@@ -321,37 +308,6 @@ export default {
 			justify-content: space-between
 			gap: 16px
 			width: 100%
-			.navigation-button
-				display: flex
-				flex: none
-				flex-wrap: wrap
-				align-items: center
-				gap: 8px
-				margin-left: 0
-				margin-top: 8px
-				a.header-nav.btn
-					display: inline-flex
-					align-items: center
-					gap: 6px
-					border: 1px solid var(--color-primary, #2185d0)
-					background-color: #ffffff
-					color: var(--color-primary, #2185d0)
-					font-size: 15px
-					font-weight: normal
-					border-radius: 0
-					padding: 7px 10px
-					box-shadow: none
-					text-decoration: none
-					i
-						font-size: 14px
-					&:hover, &:focus
-						background-color: var(--color-primary, #2185d0)
-						border-color: var(--color-primary-hover, #1a69a4)
-						color: #ffffff
-					&.active
-						background-color: var(--color-primary, #2185d0)
-						border-color: var(--color-primary-hover, #1a69a4)
-						color: #ffffff
 
 		.navigation-title
 			flex: 1 1 auto
