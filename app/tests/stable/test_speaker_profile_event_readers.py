@@ -10,19 +10,25 @@ import pytest
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template import Context, Template
+from django.test import RequestFactory
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from eventyay.agenda.views.speaker import SpeakerList as PublicSpeakerList
 from eventyay.agenda.views.utils import build_speaker_cards
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.api.views.speaker import SpeakerSearchFilter
-from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot
+from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
+from eventyay.common.image import create_thumbnail
+from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
 from eventyay.orga.views.organizer import speaker_autocomplete_results
 from eventyay.person.forms.profile import SpeakerProfileForm
+from eventyay.person.tasks import ensure_speaker_photo_thumbnails
+from eventyay.schedule.exporters import FrabJsonExporter
 
 
 def _png_bytes(color='red'):
@@ -282,8 +288,9 @@ def test_profile_form_updates_existing_profile_when_user_is_set_late(speaker, ev
 
 
 @pytest.mark.django_db
-def test_removed_profile_never_shows_account_name(speaker, event, released_schedule, profile_for):
+def test_removed_profile_shows_placeholder_and_no_photo(speaker, event, released_schedule, profile_for):
     profile = profile_for(speaker, event)
+    assert profile.has_own_photo
     profile.display_name = ''
     profile.removed_at = timezone.now()
     profile.save()
@@ -292,11 +299,15 @@ def test_removed_profile_never_shows_account_name(speaker, event, released_sched
         submission = released_schedule.talks.first().submission
         data = released_schedule.build_data()
 
-    assert profile.get_display_name() == ''
+    assert profile.get_display_name() == 'Removed speaker'
     assert profile.public_name is None
-    assert submission.display_speaker_names == ''
+    assert profile.get_photo_url() == ''
+    assert not profile.has_photo
+    assert submission.display_speaker_names == 'Removed speaker'
+    assert 'Test User' not in submission.display_speaker_names
     schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
     assert schedule_speaker['name'] is None
+    assert schedule_speaker['avatar'] is None
 
 
 @pytest.mark.django_db
@@ -376,3 +387,135 @@ def test_event_speaker_autocomplete_uses_event_name(speaker, event, profile_for)
 
     assert [item['name'] for item in by_event_name] == ['Stage Name']
     assert [item['name'] for item in by_account_name] == ['Stage Name']
+
+
+def _frab_persons(event, schedule):
+    with scope(event=event):
+        data = FrabJsonExporter(event, schedule=schedule).get_data()
+    days = data['conference']['days']
+    return [
+        person for day in days for talks in day['rooms'].values() for talk in talks for person in talk['persons']
+    ]
+
+
+@pytest.mark.django_db
+def test_frab_json_uses_event_name_and_respects_public_avatar(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    persons = _frab_persons(event, released_schedule)
+    assert persons[0]['name'] == 'Stage Name'
+    assert _stem(profile.photo.name) in persons[0]['avatar']
+
+    event.cfp.fields['avatar'] = {**event.cfp.fields.get('avatar', {}), 'visibility': 'optional', 'public': False}
+    event.cfp.save()
+    assert _frab_persons(event, released_schedule)[0]['avatar'] is None
+
+
+@pytest.mark.django_db
+def test_session_export_uses_event_name_and_never_an_email(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    with scope(event=event):
+        submission = Submission.objects.get(pk=released_schedule.talks.first().submission.pk)
+        form = ScheduleExportForm(event=event)
+        assert form._get_speaker_names_value(submission) == ['Stage Name']
+
+        profile.display_name = ''
+        profile.save()
+        speaker.fullname = ''
+        speaker.save(update_fields=['fullname'])
+        submission = Submission.objects.get(pk=submission.pk)
+        assert form._get_speaker_names_value(submission) == []
+
+
+@pytest.mark.django_db
+def test_unnamed_account_takes_its_first_name_from_api_and_add_speaker(event, profile_for):
+    api_user = User.objects.create_user(email='api@example.org', password='x')
+    added_user = User.objects.create_user(email='added@example.org', password='x')
+    api_profile = profile_for(api_user, event)
+    profile_for(added_user, event)
+
+    with scope(event=event):
+        serializer = SpeakerUpdateSerializer(api_profile, data={'fullname': 'API Name'}, partial=True)
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = Submission.objects.create(
+            title='Panel', event=event, submission_type=submission_type, content_locale='en'
+        )
+        submission.add_speaker(email=added_user.email, name='Added Name', send_immediately=False)
+
+    api_user.refresh_from_db()
+    added_user.refresh_from_db()
+    assert api_user.fullname == 'API Name'
+    assert added_user.fullname == 'Added Name'
+
+
+@pytest.mark.django_db
+def test_public_speaker_list_hides_removed_profiles(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    view = PublicSpeakerList()
+    view.request = RequestFactory().get('/', {'q': 'Test'})
+    view.request.event = event
+
+    with scope(event=event):
+        assert list(view.get_queryset()) == [profile]
+        profile.removed_at = timezone.now()
+        profile.save()
+        assert list(view.get_queryset()) == []
+
+
+@pytest.mark.django_db
+def test_organizer_reorder_without_featured_filter_saves_order(client, user, team, event, profile_for):
+    team.can_change_submissions = True
+    team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+    first = profile_for(User.objects.create_user(email='a@example.org', password='x', fullname='Ada'), event)
+    second = profile_for(User.objects.create_user(email='b@example.org', password='x', fullname='Bea'), event)
+
+    response = client.post(event.orga_urls.speakers, {'order': f'{second.pk},{first.pk}'})
+
+    assert response.status_code == 204
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert second.position < first.position
+
+
+@pytest.mark.django_db
+def test_photo_thumbnails_are_not_stored_for_a_replaced_photo(speaker, event, profile_for, monkeypatch):
+    profile = profile_for(speaker, event)
+    original = profile.photo.name
+
+    real_create = create_thumbnail
+
+    def replace_photo_first(image, size, **kwargs):
+        # A profile edit commits while the task is still working on the old photo.
+        with scope(event=event):
+            SpeakerProfile.objects.filter(pk=profile.pk).update(photo='speaker_photos/newer.png', display_name='Edited')
+        return real_create(image, size, **kwargs)
+
+    monkeypatch.setattr('eventyay.person.tasks.create_thumbnail', replace_photo_first)
+    ensure_speaker_photo_thumbnails(event.pk, [profile.pk])
+
+    profile.refresh_from_db()
+    assert profile.photo.name == 'speaker_photos/newer.png'
+    assert profile.display_name == 'Edited'
+    assert not profile.photo_thumbnail
+    assert not profile.photo_thumbnail_tiny
+    assert original != profile.photo.name
+
+
+@pytest.mark.django_db
+def test_photo_thumbnails_are_stored_for_the_current_photo(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+
+    ensure_speaker_photo_thumbnails(event.pk, [profile.pk])
+
+    profile.refresh_from_db()
+    assert profile.photo_thumbnail.name.endswith('.webp')
+    assert profile.photo_thumbnail_tiny.name.endswith('.webp')

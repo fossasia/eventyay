@@ -79,6 +79,10 @@ from eventyay.talk_rules.submission import (
 )
 
 
+# The name a speaker profile shows: its event name, else the account name.
+SPEAKER_NAME = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
+
+
 class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
     template_name = 'orga/speaker/list.html'
     context_object_name = 'speakers'
@@ -155,7 +159,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
-                    speaker_name=Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname')),
+                    speaker_name=SPEAKER_NAME,
                     submission_count=Count(
                         'user__submissions',
                         filter=Q(user__submissions__event=self.request.event)
@@ -296,6 +300,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             profiles = list(
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('user')
+                .annotate(speaker_name=SPEAKER_NAME)
                 .order_by(*self._speaker_list_ordering())
             )
             profile_by_id = {profile.pk: profile for profile in profiles}

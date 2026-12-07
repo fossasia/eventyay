@@ -3,10 +3,10 @@ import logging
 from django.core.cache import cache
 from django.dispatch import receiver
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from PIL import UnidentifiedImageError
 
-from eventyay.base.models import SpeakerProfile, User
+from eventyay.base.models import Event, SpeakerProfile, User
 from eventyay.base.models.auth_token import UserApiToken
 from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.signals import periodic_task
@@ -85,25 +85,33 @@ def enqueue_missing_photo_thumbnails(event_id, profile_ids):
     if not cache.add(lock_key, 1, AVATAR_THUMB_ENQUEUE_TTL):
         return
     for offset in range(0, len(ids), AVATAR_THUMB_BATCH):
-        ensure_speaker_photo_thumbnails.delay(ids[offset : offset + AVATAR_THUMB_BATCH])
+        ensure_speaker_photo_thumbnails.delay(event_id, ids[offset : offset + AVATAR_THUMB_BATCH])
 
 
 @app.task(name='eventyay.person.ensure_speaker_photo_thumbnails')
-def ensure_speaker_photo_thumbnails(profile_ids):
+def ensure_speaker_photo_thumbnails(event_id, profile_ids):
+    """Create missing photo thumbnails for speaker profiles of one event.
+
+    Only the thumbnail fields are written, and only while the profile still
+    has the photo they were made from, so a concurrent edit is never undone.
+    """
     ids = list(dict.fromkeys(int(pk) for pk in (profile_ids or []) if pk))[:AVATAR_THUMB_BATCH]
-    if not ids:
+    event = Event.objects.filter(pk=event_id).first() if event_id else None
+    if not ids or not event:
         return
-    with scopes_disabled():
-        profiles = list(SpeakerProfile.objects.filter(pk__in=ids).select_related('event'))
-        for profile in profiles:
+    created = False
+    with scope(event=event):
+        for profile in SpeakerProfile.objects.filter(event=event, pk__in=ids):
             if not profile.needs_photo_thumbnails():
                 continue
+            photo_name = profile.photo.name
             for size in ('tiny', 'default'):
-                stored = getattr(profile, get_thumbnail_field_name(profile.photo, size), None)
+                field_name = get_thumbnail_field_name(profile.photo, size)
+                stored = getattr(profile, field_name, None)
                 if stored and stored.name and stored.name.lower().endswith('.webp'):
                     continue
                 try:
-                    create_thumbnail(profile.photo, size)
+                    thumbnail = create_thumbnail(profile.photo, size, save=False)
                 except (OSError, ValueError, UnidentifiedImageError) as exc:
                     logger.warning(
                         'Failed to create %s photo thumbnail for speaker profile %s: %s',
@@ -111,6 +119,21 @@ def ensure_speaker_photo_thumbnails(profile_ids):
                         profile.pk,
                         exc,
                     )
+                    continue
+                if not thumbnail or not thumbnail.name:
+                    continue
+                updated = SpeakerProfile.objects.filter(pk=profile.pk, photo=photo_name).update(
+                    **{field_name: thumbnail.name}
+                )
+                if not updated:
+                    # The photo changed meanwhile; this thumbnail belongs to no one.
+                    thumbnail.storage.delete(thumbnail.name)
+                    continue
+                created = True
+                if stored and stored.name:
+                    stored.storage.delete(stored.name)
+    if created:
+        bump_schedule_cache_version_on_commit(event.pk)
 
 
 @receiver(signal=periodic_task)

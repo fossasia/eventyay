@@ -408,7 +408,12 @@ def get_thumbnail_field_name(image, size):
     return thumbnail_field_name
 
 
-def create_thumbnail(image, size):
+def create_thumbnail(image, size, *, save=True):
+    """Create and store a thumbnail of ``image``.
+
+    With ``save=False`` the file is written but the owning row is not saved,
+    so the caller can store the name without overwriting newer edits.
+    """
     if size not in THUMBNAIL_SIZES:
         return
     thumbnail_field_name = get_thumbnail_field_name(image, size)
@@ -446,6 +451,7 @@ def create_thumbnail(image, size):
     thumbnail_field.save(
         thumbnail_name,
         ContentFile(img_byte_array.getvalue()),
+        save=save,
     )
     return thumbnail_field
 

@@ -141,7 +141,8 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
 
     def get_queryset(self):
         event = self.request.event
-        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event)
+        # Removed profiles are not listed or searchable on public pages.
+        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
         qs = qs.select_related('user', 'event', 'event__organizer').prefetch_related('social_links')
         sort = self.request.GET.get('sort')
         name = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))

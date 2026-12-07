@@ -294,12 +294,16 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         for key, value in user_fields.items():
             setattr(instance.user, key, value)
             instance.user.save(update_fields=[key])
+        if instance.display_name and not instance.user.fullname:
+            # An account without a name takes its first one from the event, as in the profile form.
+            instance.user.fullname = instance.display_name
+            instance.user.save(update_fields=['fullname'])
         if avatar:
             # Replaced files are deleted by FileCleanupMixin once this commits.
             instance.photo_thumbnail = None
             instance.photo_thumbnail_tiny = None
             instance.photo.save(Path(avatar.name).name, avatar, save=True)
-            instance.process_image('photo', generate_thumbnail=True)
+            instance.queue_photo_processing()
         return instance
 
     def validate_email(self, value):

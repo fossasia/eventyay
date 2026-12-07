@@ -163,6 +163,28 @@ class SpeakerRole(models.Model):
         return f'SpeakerRole(submission={self.submission.code}, speaker={self.user})'
 
 
+def load_speaker_event_names(event, user_ids) -> dict:
+    """Map user ids to their speaker name for ``event``, in one query.
+
+    Users without an event name are left out. Removed profiles map to a
+    placeholder, so callers never fall back to the account name for them.
+    """
+    user_ids = list(user_ids)
+    if not user_ids:
+        return {}
+    from .profile import REMOVED_SPEAKER_NAME, SpeakerProfile
+
+    with scope(event=event):
+        rows = SpeakerProfile.objects.filter(event=event, user_id__in=user_ids).values_list(
+            'user_id', 'display_name', 'removed_at'
+        )
+        return {
+            user_id: str(REMOVED_SPEAKER_NAME) if removed_at else display_name
+            for user_id, display_name, removed_at in rows
+            if removed_at or display_name
+        }
+
+
 class Submission(GenerateCode, PretalxModel):
     """Submissions are, next to :class:`~pretalx.event.models.event.Event`, the
     central model in pretalx.
@@ -948,27 +970,22 @@ class Submission(GenerateCode, PretalxModel):
     def speaker_event_names(self) -> dict:
         """Each speaker's name for this event, keyed by user id.
 
-        Speakers without an event name are left out. Removed profiles map to ''.
+        Speakers without an event name are left out. Removed profiles map to
+        a placeholder. Exports fill this for many submissions at once with
+        :func:`load_speaker_event_names`.
         """
-        speakers = list(self.speakers.all())
-        if not speakers:
-            return {}
-        from .profile import SpeakerProfile
+        return load_speaker_event_names(self.event, [speaker.pk for speaker in self.speakers.all()])
 
-        with scopes_disabled():
-            rows = SpeakerProfile.objects.filter(event_id=self.event_id, user__in=speakers).values_list(
-                'user_id', 'display_name', 'removed_at'
-            )
-            return {
-                user_id: '' if removed_at else display_name
-                for user_id, display_name, removed_at in rows
-                if removed_at or display_name
-            }
+    def speaker_event_name(self, speaker, *, account_fallback=True) -> str:
+        """The speaker's name for this event.
 
-    def speaker_event_name(self, speaker) -> str:
-        """The speaker's name for this event, falling back to the account name."""
+        Falls back to the account's display name, or with
+        ``account_fallback=False`` to the account name only, never the email.
+        """
         name = self.speaker_event_names.get(speaker.pk)
-        return speaker.get_display_name() if name is None else name
+        if name is not None:
+            return name
+        return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
 
     @cached_property
     def display_speaker_names(self):
@@ -1182,6 +1199,10 @@ class Submission(GenerateCode, PretalxModel):
                 if profile and profile.display_name != normalized_name:
                     profile.display_name = normalized_name
                     profile.save(update_fields=['display_name'])
+                if not speaker.fullname:
+                    # An account without a name takes its first one from here.
+                    speaker.fullname = normalized_name
+                    speaker.save(update_fields=['fullname'])
         except User.DoesNotExist:
             speaker = create_user(email=email, name=name, event=self.event)
             user_created = True

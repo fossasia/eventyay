@@ -236,7 +236,8 @@ class ScheduleExportForm(ExportForm):
         return codes
 
     def _get_speaker_names_value(self, obj):
-        names = (obj.speaker_event_name(speaker) for speaker in obj.speakers.all())
+        # Fall back to the account name only, never to an email address.
+        names = (obj.speaker_event_name(speaker, account_fallback=False) for speaker in obj.speakers.all())
         return [name for name in names if name]
 
     def _get_room_value(self, obj):

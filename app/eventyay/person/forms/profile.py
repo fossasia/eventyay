@@ -463,7 +463,7 @@ class SpeakerProfileForm(
         result = super().save(**kwargs)
 
         if photo_changed and self.instance.has_own_photo:
-            self.instance.process_image('photo', generate_thumbnail=True)
+            self.instance.queue_photo_processing()
         for key, value in self.cleaned_data.items():
             if key.startswith('question_'):
                 self.save_questions(key, value)

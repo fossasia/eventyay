@@ -36,6 +36,7 @@ from .mixins import PretalxModel
 logger = logging.getLogger(__name__)
 
 SPEAKER_PHOTO_FIELDS = ('photo', 'photo_thumbnail', 'photo_thumbnail_tiny')
+REMOVED_SPEAKER_NAME = _('Removed speaker')
 
 
 def safe_path_part(value, fallback='speaker'):
@@ -191,6 +192,21 @@ class SpeakerProfile(PretalxModel):
             self.photo.storage.delete(self.photo.name)
             self.photo = None
 
+    def queue_photo_processing(self):
+        """Compress a newly saved photo, then build its thumbnails in the background.
+
+        The thumbnail task writes only the thumbnail fields, so it never
+        undoes a later edit of this profile.
+        """
+        # Celery task module; imported here because it imports this module.
+        from eventyay.person.tasks import ensure_speaker_photo_thumbnails
+
+        self.process_image('photo')
+        event_id, profile_id = self.event_id, self.pk
+        transaction.on_commit(
+            lambda: ensure_speaker_photo_thumbnails.apply_async(args=[event_id, [profile_id]], countdown=5)
+        )
+
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the
         # delete commits, so a rolled-back delete keeps its files.
@@ -250,11 +266,11 @@ class SpeakerProfile(PretalxModel):
     def get_display_name(self) -> str:
         """The speaker's name for this event.
 
-        Falls back to the account name for rows that have no event name yet,
-        but never for a profile whose details were removed.
+        Falls back to the account name for rows that have no event name yet.
+        A profile whose details were removed shows a placeholder instead.
         """
         if self.removed_at:
-            return ''
+            return str(REMOVED_SPEAKER_NAME)
         if self.display_name:
             return self.display_name
         return self.user.get_display_name() if self.user_id else ''
@@ -276,6 +292,9 @@ class SpeakerProfile(PretalxModel):
 
     @property
     def has_photo(self) -> bool:
+        """Whether this event shows a photo for the speaker. Never for a removed profile."""
+        if self.removed_at:
+            return False
         return self.has_own_photo or bool(self.external_photo_url)
 
     @property
@@ -293,8 +312,10 @@ class SpeakerProfile(PretalxModel):
         """URL of this event's speaker photo, optionally as a thumbnail.
 
         With ``generate_missing=False`` no thumbnail is created and no file
-        is touched, which list views rely on.
+        is touched, which list views rely on. A removed profile has no photo.
         """
+        if self.removed_at:
+            return ''
         if not self.has_own_photo:
             external = self.external_photo_url
             if not external or external.startswith(('http://', 'https://')):
@@ -328,7 +349,7 @@ class SpeakerProfile(PretalxModel):
         }
 
     def needs_photo_thumbnails(self, payload=None) -> bool:
-        if not self.has_own_photo or is_svg_filename(self.photo.name):
+        if self.removed_at or not self.has_own_photo or is_svg_filename(self.photo.name):
             return False
         if payload and payload.get('avatar_thumbnail_tiny') and payload.get('avatar_thumbnail_default'):
             return False
@@ -336,7 +357,7 @@ class SpeakerProfile(PretalxModel):
 
     @cached_property
     def avatar(self):
-        if self.event.cfp.request_avatar and self.has_own_photo:
+        if self.event.cfp.request_avatar and self.has_own_photo and not self.removed_at:
             return self.photo
 
     @cached_property
