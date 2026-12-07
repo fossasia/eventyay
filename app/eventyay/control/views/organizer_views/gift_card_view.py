@@ -171,17 +171,17 @@ class GiftCardDetailView(OrganizerDetailViewMixin, OrganizerPermissionRequiredMi
                 else:
                     messages.success(request, _('The transaction has been reversed.'))
         elif 'value' in request.POST:
-            raw_value = request.POST.get('value', '') or ''
-            if not raw_value.strip():
-                messages.error(request, _('Please enter a value.'))
-                return self.get(request, *args, **kwargs)
-
             try:
-                value = DecimalField(localize=True).clean(raw_value)
-            except ValidationError:
-                messages.error(request, _('Your input was invalid, please try again.'))
+                value = DecimalField(localize=True).clean(request.POST.get('value'))
+            except ValidationError as exc:
+                if any(error.code == 'required' for error in exc.error_list):
+                    messages.error(request, _('Please enter a value.'))
+                else:
+                    messages.error(request, _('Your input was invalid, please try again.'))
             else:
-                if self.object.value + value < Decimal('0.00'):
+                if not value.is_finite():
+                    messages.error(request, _('Your input was invalid, please try again.'))
+                elif self.object.value + value < Decimal('0.00'):
                     messages.error(
                         request,
                         _('Gift cards are not allowed to have negative values.'),

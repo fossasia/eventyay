@@ -11,7 +11,11 @@ from django.urls import reverse
     ('value', 'expected_message'),
     [
         ('', 'Please enter a value.'),
+        (' ', 'Your input was invalid, please try again.'),
         ('foo', 'Your input was invalid, please try again.'),
+        ('NaN', 'Your input was invalid, please try again.'),
+        ('Infinity', 'Your input was invalid, please try again.'),
+        ('-Infinity', 'Your input was invalid, please try again.'),
     ],
 )
 def test_giftcard_manual_transaction_value_validation(
