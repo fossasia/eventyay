@@ -310,9 +310,11 @@ def invalidate_schedule_cache_on_speaker_social_link_change(sender, instance, **
 
 @receiver(post_delete, sender=SpeakerProfile)
 def delete_speaker_photo_files(sender, instance, **kwargs):
-    """Delete the profile's own photo files once the row is gone.
+    """Delete the profile's own photo files once the delete commits.
 
-    A file that another profile still references is kept.
+    Every photo name is created by ``speaker_photo_path`` or
+    ``copy_image_file`` through ``Storage.save``, which never reuses an
+    existing name, so no other row points at these files.
     """
     files = [getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS]
     names = [(f.storage, f.name) for f in files if f and f.name]
@@ -320,15 +322,7 @@ def delete_speaker_photo_files(sender, instance, **kwargs):
         return
 
     def _delete():
-        from django_scopes import scopes_disabled
-
         for storage, name in names:
-            with scopes_disabled():
-                still_used = SpeakerProfile.objects.filter(
-                    models.Q(photo=name) | models.Q(photo_thumbnail=name) | models.Q(photo_thumbnail_tiny=name)
-                ).exists()
-            if still_used:
-                continue
             try:
                 storage.delete(name)
             except OSError:

@@ -174,19 +174,6 @@ def test_queryset_delete_removes_photo_files(speaker, event, django_capture_on_c
 
 
 @pytest.mark.django_db
-def test_photo_file_still_referenced_by_another_profile_is_kept(
-    speaker, event, other_event, django_capture_on_commit_callbacks
-):
-    with scopes_disabled():
-        first = SpeakerProfile.objects.create(user=speaker, event=event)
-        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
-        SpeakerProfile.objects.filter(pk=second.pk).update(photo=first.photo.name)
-        with django_capture_on_commit_callbacks(execute=True):
-            first.delete()
-    assert default_storage.exists(first.photo.name)
-
-
-@pytest.mark.django_db
 def test_placeholder_avatar_value_is_not_copied(user, event):
     user.avatar = 'False'
     user.save()
