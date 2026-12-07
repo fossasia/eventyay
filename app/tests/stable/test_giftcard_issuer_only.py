@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import override_settings
 from django.utils.timezone import now
@@ -473,6 +474,37 @@ def test_refund_revision_detects_state_transition(organizer_client, paid_order):
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+def test_stale_refund_revision_takes_priority_over_invalid_start_form(organizer_client, paid_order):
+    event = paid_order.event
+    existing = paid_order.refunds.create(provider='manual', state='transit', amount=3)
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{paid_order.code}/refund'
+    data = {'start-mode': 'partial', 'start-partial_amount': '3.00', 'start-action': 'do_nothing'}
+
+    preview = organizer_client.post(url, data)
+    existing.state = existing.REFUND_STATE_FAILED
+    existing.save(update_fields=['state'])
+
+    response = organizer_client.post(
+        url,
+        {
+            **data,
+            'perform': 'on',
+            'refund_revision': preview.context['refund_revision'],
+            'start-partial_amount': 'not-a-number',
+            'refund-manual': '3',
+        },
+    )
+
+    assert response.status_code == 302
+    assert paid_order.refunds.count() == 1
+    assert any(
+        'The refund history changed. Review the current balance before continuing.' in str(message)
+        for message in get_messages(response.wsgi_request)
+    )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_declined_provider_persists_failed_state_and_skips_attendee_mail(
     organizer_client, paid_order, own_card, django_capture_on_commit_callbacks
 ):
@@ -602,4 +634,3 @@ def test_partial_original_refund_is_detected(paid_order, original_allowed, expec
     event.settings.refund_methods = ['giftcard']
     assert paid_order.cancellation_gift_card_mode == 'option'
     assert paid_order.original_refund_is_partial is expected
-

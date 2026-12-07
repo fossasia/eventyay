@@ -1194,7 +1194,11 @@ class OrderRefundView(OrderView):
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
     def choose_form(self):
-        payments = list(self.order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED))
+        payments = list(
+            self.order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+            .select_for_update()
+            .order_by('pk')
+        )
         comment = self.request.POST.get('comment') or self.request.GET.get('comment') or None
         if self.start_form.cleaned_data.get('mode') == 'full':
             full_refund = self.order.payment_refund_sum
