@@ -1258,6 +1258,15 @@ defineExpose({ isPlaying });
 		.player-load-error
 			&:not(.size-tiny):not(.background)
 				border-radius: 0
+		&:not(.is-embedded):not(.in-background)
+			.c-livestream,
+			.c-video-call-frame,
+			.iframe-error,
+			.iframe-consent-gate,
+			.player-load-error
+				&:not(.size-tiny):not(.background)
+					opacity: 0
+					pointer-events: none
 	&.in-background
 		z-index: 101
 	.background-room

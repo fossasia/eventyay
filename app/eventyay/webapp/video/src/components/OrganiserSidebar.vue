@@ -58,6 +58,7 @@ aside.c-organiser-sidebar(
 								:key="room.id",
 								:to="getRoomTargetRoute(room)",
 								:class="{active: ($route.name === 'room:manage' || $route.name === 'admin:rooms:item') && String($route.params.roomId) === String(room.id), 'is-disabled-room': isRoomDisabled(room)}",
+								:title="$localize(room.name)",
 								@click="onNavClick"
 							)
 								span.room-name(v-html="$emojify(room.name)")
@@ -607,9 +608,12 @@ export default {
 				color: inherit
 
 			.sidebar-text
-				display: inline-block
-				ellipsis()
-				flex: auto
+				display: block
+				flex: 1 1 0
+				min-width: 0
+				overflow: hidden
+				text-overflow: ellipsis
+				white-space: nowrap
 
 			&:hover
 				background-color: var(--color-grey-pale, #eeeeee)
@@ -635,9 +639,10 @@ export default {
 				flex-direction: row
 				align-items: stretch
 				width: 100%
+				min-width: 0
 
 				.nav-link-inner
-					flex: 1 1 auto
+					flex: 1 1 0
 					min-width: 0
 					width: auto
 					border: none
@@ -691,6 +696,7 @@ export default {
 				display: flex
 				flex-direction: column
 				background: transparent
+				min-width: 0
 
 			.nav-link-second-level
 				appearance: none
@@ -699,18 +705,23 @@ export default {
 				cursor: pointer
 				font-family: inherit
 				text-align: left
+				min-width: 0
 
 				> .room-name, > span:first-child
+					display: block
+					box-sizing: border-box
 					padding-left: 1.6em
-					ellipsis()
-					flex: auto
+					flex: 1 1 0
 					min-width: 0
+					overflow: hidden
+					text-overflow: ellipsis
+					white-space: nowrap
 
 				.room-disabled-icon
 					display: inline-flex
 					align-items: center
 					justify-content: center
-					margin-left: auto
+					margin-left: 6px
 					margin-right: 0
 					flex-shrink: 0
 					width: 20px
@@ -735,9 +746,12 @@ export default {
 						height: auto
 
 					> span:last-child
-						flex: auto
+						display: block
+						flex: 1 1 0
 						min-width: 0
 						padding-left: 0
-						ellipsis()
+						overflow: hidden
+						text-overflow: ellipsis
+						white-space: nowrap
 
 </style>
