@@ -5,7 +5,9 @@
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
 
-	.users-list(v-if="!isMobileCards")
+	.content-pending(v-if="showConnectionLost && !users")
+		connection-lost-prompt(@retry="loadUsers(1)")
+	.users-list(v-else-if="users && !isMobileCards")
 		.header
 			.avatar
 			.id {{ $t('ID') }}
@@ -65,9 +67,8 @@
 			template(#after)
 				.load-more(v-if="!isLastPage")
 					bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
 
-	.users-cards.bunt-scrollbar(v-else, v-scrollbar.y="")
+	.users-cards.bunt-scrollbar(v-else-if="users", v-scrollbar.y="")
 		template(v-if="users")
 			article.user-card(
 				v-for="user in users",
@@ -127,7 +128,6 @@
 						@click="promptUserAction(user, 'reactivate')") {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
 			.load-more(v-if="!isLastPage")
 				bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
 
 	transition(name="prompt")
 		user-action-prompt(
@@ -143,11 +143,12 @@ import { mapState, mapGetters } from 'vuex'
 import api from 'lib/api'
 import Avatar from 'components/Avatar'
 import UserActionPrompt from 'components/UserActionPrompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AdminUsers',
-	components: { Avatar, UserActionPrompt },
+	components: { Avatar, UserActionPrompt, ConnectionLostPrompt },
 	data() {
 		return {
 			users: null,
@@ -164,7 +165,9 @@ export default {
 	computed: {
 		...mapState({
 			ownUser: 'user',
-			world: 'world'
+			world: 'world',
+			connected: 'connected',
+			showConnectionLost: 'showConnectionLost',
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
 		isMobileCards() {
@@ -232,7 +235,7 @@ export default {
 			} catch (e) {
 				if (this.currentSearchRequestId === requestId) {
 					console.error(e)
-					if (page === 1 && !this.users) {
+					if (page === 1 && !this.users && this.connected) {
 						this.users = []
 					}
 				}

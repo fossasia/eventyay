@@ -8,11 +8,13 @@
 				:to="{name: 'admin:chat:new'}"
 			) {{ $t('Create a new channel') }}
 			bunt-input.search(name="search", :placeholder="$t('Search channels')", icon="search", v-model="search")
-	.error(v-if="error")
+	.content-pending(v-if="showConnectionLost && !channels && !error")
+		connection-lost-prompt(@retry="ensureConnectedAndFetch")
+	.error(v-else-if="error")
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="channels")
 		.header
 			.drag
 			.name {{ $t('Name') }}
@@ -26,19 +28,19 @@
 				:disabled="!!search",
 				v-show="isChannelVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
 	name: 'AdminChat',
-	components: { SlickList, RoomListItem },
+	components: { SlickList, RoomListItem, ConnectionLostPrompt },
 	data() {
 		return {
 			allRooms: null,
@@ -69,6 +71,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		...mapGetters(['hasPermission']),
 		canCreate() {
 			return this.hasPermission('world:rooms.create.chat')

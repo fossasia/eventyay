@@ -1,5 +1,6 @@
 <template lang="pug">
 .c-questions
+	connection-lost-prompt(v-if="showConnectionLost")
 	.deactivated(v-if="!module.config.active")
 		| {{ $t('Questions are currently disabled.') }}
 	template(v-else)
@@ -20,9 +21,10 @@
 <script>
 import { mapState, mapGetters } from 'vuex'
 import Question from './Question'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
-	components: { Question },
+	components: { Question, ConnectionLostPrompt },
 	props: {
 		module: {
 			type: Object,
@@ -43,6 +45,7 @@ export default {
 		}
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		...mapState('question', ['questions']),
 		...mapGetters(['hasPermission']),
 		sortedQuestions() {
@@ -74,7 +77,8 @@ export default {
 	},
 	methods: {
 		async submitQuestion() {
-			await this.$store.dispatch('question/submitQuestion', this.question) // TODO error handling
+			const sent = await this.$store.dispatch('question/submitQuestion', this.question)
+			if (!sent) return
 			this.question = ''
 			this.showAskingForm = false
 		}
@@ -85,6 +89,7 @@ export default {
 .c-questions
 	display: flex
 	flex-direction: column
+	position: relative
 	min-height: 0
 	flex: auto
 	.deactivated

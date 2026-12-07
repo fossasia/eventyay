@@ -268,7 +268,11 @@ export default {
 
 				if (room.modules.length === 1 && room.modules[0].type === 'chat.native') {
 					if (!this.liveFeatures.chat_rooms) continue
-					if (this.joinedChannels && !this.joinedChannels.some(channel => channel.id === room.modules[0].channel_id)) continue
+					if (
+						this.$store.state.connected &&
+						this.joinedChannels &&
+						!this.joinedChannels.some(channel => channel.id === room.modules[0].channel_id)
+					) continue
 					const notifications = this.notificationCount ? this.notificationCount(room.modules[0].channel_id) : 0
 					rooms.textChat.push({
 						room,

@@ -2,9 +2,7 @@
 .c-stream-schedule
 	h2 {{ $t('Stream Schedules') }}
 	.error(v-if="error") {{ error }}
-	.loading(v-if="loading")
-		bunt-progress-circular(size="large")
-	template(v-else)
+	template(v-if="!loading")
 		.interpretation-plugin-language-streams(v-if="roomId && showPluginLanguageStreams")
 			LanguageAudioSourceList(
 				:title="$t('Interpretation channels')"

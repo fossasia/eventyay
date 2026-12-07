@@ -22,7 +22,7 @@
 						i.bunt-icon.mdi.mdi-file
 						| {{ file.name }}
 					bunt-icon-button#btn-remove-attachment(@click="removeFile(file)") close-circle
-		bunt-progress-circular(size="small", v-if="uploading")
+		bunt-progress-circular(size="small", v-if="uploading", role="status", :aria-label="$t('Loading')")
 	.ui-background-blocker(v-if="autocompleteCoordinates", @click="closeAutocomplete")
 		.autocomplete-dropdown(:style="autocompleteCoordinates")
 			template(v-if="autocomplete.options")
@@ -30,9 +30,9 @@
 					avatar(:user="option", :size="24")
 					.name {{ option.profile.display_name }}
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
-					bunt-progress-circular(v-if="autocomplete.loading", size="small")
+					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
-			bunt-progress-circular(v-else, size="large", :page="true")
+			bunt-progress-circular(v-else, size="small", role="status", :aria-label="$t('Loading')")
 </template>
 <script>
 /* global ENV_DEVELOPMENT */

@@ -1,5 +1,6 @@
 <template lang="pug">
 .c-polls
+	connection-lost-prompt(v-if="showConnectionLost")
 	.polls(v-if="polls && module.config.active", :class="{'can-vote': hasPermission('room:poll.vote')}", v-scrollbar.y="")
 		.empty-placeholder(v-if="sortedPolls.length === 0") {{ $t('No polls currently running') }}
 		poll(v-for="poll of sortedPolls", :poll="poll", @edit="$emit('edit', poll)")
@@ -7,9 +8,10 @@
 <script>
 import { mapState, mapGetters } from 'vuex'
 import Poll from './Poll'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
-	components: { Poll },
+	components: { Poll, ConnectionLostPrompt },
 	props: {
 		module: {
 			type: Object,
@@ -28,6 +30,7 @@ export default {
 		}
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		...mapState('poll', ['polls']),
 		...mapGetters(['hasPermission']),
 		sortedPolls() {
@@ -61,6 +64,7 @@ export default {
 .c-polls
 	display: flex
 	flex-direction: column
+	position: relative
 	min-height: 0
 	flex: auto
 	.empty-placeholder

@@ -15,11 +15,13 @@
 				@select="createRoomWithProvider"
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
-	.error(v-if="error")
+	.content-pending(v-if="showConnectionLost && !rooms && !error")
+		connection-lost-prompt(@retry="ensureConnectedAndFetch")
+	.error(v-else-if="error")
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="rooms")
 		.header
 			.drag
 			.name {{ $t('Name') }}
@@ -34,20 +36,20 @@
 				:disabled="!!search",
 				v-show="isRoomVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, ConnectionLostPrompt },
 	data() {
 		return {
 			allRooms: null,
@@ -78,6 +80,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		...mapGetters(['eventRouting', 'hasPermission']),
 	},
 	methods: {

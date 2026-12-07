@@ -5,7 +5,9 @@
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
-	.kiosks-list
+	.content-pending(v-if="showConnectionLost && !kiosks")
+		connection-lost-prompt(@retry="loadKiosks")
+	.kiosks-list(v-else-if="kiosks")
 		.header
 			.name {{ $t('Name') }}
 			.room {{ $t('Room') }}
@@ -18,15 +20,16 @@
 				.actions-col
 					a.open-link(:href="getKioskLoginUrl(kiosk)", target="_blank", rel="noopener", :title="$t('Open kiosk in new tab')", @click.stop)
 						i.mdi.mdi-open-in-new
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
 	name: 'AdminKiosks',
+	components: { ConnectionLostPrompt },
 	data() {
 		return {
 			kiosks: null,
@@ -34,6 +37,7 @@ export default {
 		}
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		...mapGetters(['roomsLookup']),
 		filteredKiosks() {
 			if (!this.kiosks) return
@@ -42,9 +46,17 @@ export default {
 		}
 	},
 	async created() {
-		this.kiosks = (await api.call('user.list', {type: 'kiosk'})).results
+		await this.loadKiosks()
 	},
 	methods: {
+		async loadKiosks() {
+			try {
+				this.kiosks = (await api.call('user.list', {type: 'kiosk'})).results
+			} catch (error) {
+				console.error(error)
+				if (this.connected) this.kiosks = []
+			}
+		},
 		getKioskLoginUrl(kiosk) {
 			return `${window.location.origin}/login/${kiosk.token}`
 		}

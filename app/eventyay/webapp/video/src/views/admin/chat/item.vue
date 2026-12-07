@@ -14,7 +14,8 @@
 					span {{ $t('Edit Settings') }}
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
-	bunt-progress-circular(v-else, size="huge")
+	.content-pending(v-else-if="!error && $store.state.showConnectionLost")
+		connection-lost-prompt(@retry="ensureConnectedAndFetch")
 	transition(name="prompt")
 		RoomEditPrompt(
 			v-if="showRoomEditPrompt",
@@ -29,11 +30,12 @@ import { mapGetters } from 'vuex'
 import api from 'lib/api'
 import Chat from 'components/Chat'
 import RoomEditPrompt from 'components/RoomEditPrompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import { inferType, inferRoomType, isChatManagedRoom, localizeRoomType } from 'lib/room-types'
 
 export default {
 	name: 'AdminChatItem',
-	components: { Chat, RoomEditPrompt },
+	components: { Chat, RoomEditPrompt, ConnectionLostPrompt },
 	props: {
 		roomId: String
 	},

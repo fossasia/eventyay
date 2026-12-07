@@ -1,23 +1,22 @@
 <template lang="pug">
 .c-januscall(:class="[`size-${size}`]")
-	.error-banner(v-if="error")
-		.mdi.mdi-alert-circle-outline
-		span {{ $t('We could not connect to the video conference server, sorry.') }}
+	call-connection-state(v-if="error", mode="error", :detail="janusCallErrorDetail", :size="size", @retry="retryRoomConnection")
+	call-connection-state(v-else-if="loading", mode="connecting", :size="size")
 
-	// Pre-join screen
+	// Pre-join screen (waiting room events only)
 	janus-prejoin(
-		v-else-if="!joined && !left && !requestingAdmission && !waitingForAdmission && !denied && !error",
+		v-else-if="showPrejoin",
 		:roomName="room.name || $t('Meeting Room')",
 		@join="onPrejoinComplete"
 	)
 
-	// Waiting room: Requesting access
-	.call-status-screen(v-else-if="requestingAdmission && !joined && !error")
-		.status-card
-			.status-icon.spin
-				.mdi.mdi-loading
-			h2 {{ $t('Requesting access...') }}
-			p {{ room.name || $t('Meeting Room') }}
+	call-connection-state(
+		v-else-if="requestingAdmission && !joined && !error",
+		mode="connecting",
+		:title="$t('Requesting access...')",
+		:detail="room.name || $t('Meeting Room')",
+		:size="size"
+	)
 
 	// Waiting room: Host admission pending
 	.call-status-screen(v-else-if="waitingForAdmission && !joined && !error")
@@ -61,37 +60,41 @@
 					.mdi.mdi-arrow-left
 					span {{ $t('Back to event') }}
 
-	// Live call
-	janus-videoroom(
-		v-else-if="joined && server",
-		ref="videoroom",
-		:server="server",
-		:token="token",
-		:iceServers="iceServers",
-		:sessionId="sessionId",
-		:audioSessionId="audioSessionId",
-		:videoSessionId="videoSessionId",
-		:screenShareSessionId="screenShareSessionId",
-		:roomId="roomId",
-		:eventRoomId="room.id",
-		:room="room",
-		:is-moderator="isModerator",
-		:size="size",
-		:automute="joinedWithMicMuted",
-		:autovideo="!joinedWithCameraOff",
-		@hangup="onRoomLeft"
-	)
+	// Live call (overlay while WebRTC session is still opening)
+	.janus-in-call(v-else-if="joined && server")
+		call-connection-state(v-if="joiningInProgress", mode="connecting", :size="size")
+		janus-videoroom(
+			ref="videoroom",
+			:server="server",
+			:token="token",
+			:iceServers="iceServers",
+			:sessionId="sessionId",
+			:audioSessionId="audioSessionId",
+			:videoSessionId="videoSessionId",
+			:screenShareSessionId="screenShareSessionId",
+			:roomId="roomId",
+			:eventRoomId="room.id",
+			:room="room",
+			:is-moderator="isModerator",
+			:size="size",
+			:automute="joinedWithMicMuted",
+			:autovideo="!joinedWithCameraOff",
+			@connected="onJanusMediaConnected",
+			@connection-failed="onJanusConnectionFailed",
+			@hangup="onRoomLeft"
+		)
 </template>
 
 <script>
 import api from 'lib/api'
 import JanusVideoroom from 'components/janus/JanusVideoroom'
 import JanusPrejoin from 'components/janus/JanusPrejoin'
+import CallConnectionState from 'components/CallConnectionState'
 import {logOperational} from 'lib/operationalLog'
 
 export default {
 	name: 'JanusCall',
-	components: { JanusVideoroom, JanusPrejoin },
+	components: { CallConnectionState, JanusVideoroom, JanusPrejoin },
 	props: {
 		room: {
 			type: Object,
@@ -131,6 +134,7 @@ export default {
 			leftMessage: this.$t('You left the room'),
 			joinedWithMicMuted: true,
 			joinedWithCameraOff: false,
+			joiningInProgress: false,
 			apiMessageHandler: null,
 			isDestroyed: false,
 		}
@@ -138,9 +142,18 @@ export default {
 	async created() {
 		if (this.size === 'tiny' || this.background) {
 			await this.fetchRoomUrl()
-			if (this.server) this.joined = true
-		} else if (!this.module.config?.waiting_room_enabled) {
-			this.fetchRoomUrl()
+			if (this.server) {
+				this.joined = true
+				this.joiningInProgress = true
+			}
+		} else if (!this.waitingRoomEnabled) {
+			await this.fetchRoomUrl()
+			if (this.server && !this.error) {
+				this.joinedWithMicMuted = Boolean(this.module.config?.start_with_audio_muted)
+				this.joinedWithCameraOff = Boolean(this.module.config?.start_with_video_muted)
+				this.joined = true
+				this.joiningInProgress = true
+			}
 		}
 	},
 	mounted() {
@@ -156,7 +169,50 @@ export default {
 			this.apiMessageHandler = null
 		}
 	},
+	computed: {
+		waitingRoomEnabled() {
+			return Boolean(this.module.config?.waiting_room_enabled || this.module.config?.waiting_room)
+		},
+		showPrejoin() {
+			return this.waitingRoomEnabled &&
+				!this.joined &&
+				!this.left &&
+				!this.requestingAdmission &&
+				!this.waitingForAdmission &&
+				!this.denied &&
+				!this.error
+		},
+		janusCallErrorDetail() {
+			if (!this.error) return ''
+			return this.$t('Meeting server is currently unavailable.')
+		},
+	},
 	methods: {
+		retryRoomConnection() {
+			this.error = null
+			this.joiningInProgress = false
+			this.joined = false
+			this.roomUrlPromise = null
+			this.clearRoomUrl()
+			if (this.waitingRoomEnabled) {
+				this.fetchRoomUrl()
+				return
+			}
+			this.fetchRoomUrl().then(() => {
+				if (this.server && !this.error) {
+					this.joined = true
+					this.joiningInProgress = true
+				}
+			})
+		},
+		onJanusMediaConnected() {
+			this.joiningInProgress = false
+			this.$emit('connected')
+		},
+		onJanusConnectionFailed(err) {
+			this.joiningInProgress = false
+			this.$emit('error', err)
+		},
 		onApiMessage(message) {
 			const [name, payload] = message
 			if (name !== 'januscall.admission_result') return
@@ -166,6 +222,7 @@ export default {
 				this.waitingForAdmission = false
 				this.denied = false
 				this.left = false
+				this.joiningInProgress = true
 				this.joined = true
 			} else if (payload.status === 'denied') {
 				this.clearRoomUrl()
@@ -200,11 +257,13 @@ export default {
 				})
 				.catch((error) => {
 					this.error = error
+					this.joiningInProgress = false
 					this.loading = false
 					this.$emit('error', error)
 					logOperational({action: 'janus.connect', outcome: 'failure', backend: 'janus', error_code: 'room_url_failed'})
 				})
 				.finally(() => {
+					this.loading = false
 					this.roomUrlPromise = null
 				})
 			return this.roomUrlPromise
@@ -220,8 +279,8 @@ export default {
 			this.requestingAdmission = false
 			if (this.error) return
 			if (this.waitingForAdmission) return
+			this.joiningInProgress = true
 			this.joined = true
-			this.$emit('connected')
 		},
 		async cancelWaitingRoom() {
 			try {
@@ -244,6 +303,7 @@ export default {
 		},
 		onRoomLeft(payload = {}) {
 			this.joined = false
+			this.joiningInProgress = false
 			this.left = true
 			this.requestingAdmission = false
 			this.waitingForAdmission = false
@@ -296,17 +356,13 @@ export default {
 	position: relative
 	overflow: hidden
 
-	&.size-tiny
-		height: 48px
-		width: 86px
-		pointer-events: none
-		.controls, .mdi
-			opacity: 0
-
-	.error-banner
+	.janus-in-call
+		flex: auto
 		display: flex
-		align-items: center
-		gap: 10px
+		flex-direction: column
+		min-height: 0
+		position: relative
+		width: 100%
 		margin: 20px auto
 		padding: 14px 20px
 		background: #fee2e2

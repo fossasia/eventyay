@@ -42,14 +42,15 @@
 			.user {{ $t('User') }}
 			.type {{ $t('Action type') }}
 			.data {{ $t('Data') }}
-		bunt-progress-circular.main-loading(v-if="entries === null", size="huge", :page="true", role="status", :aria-label="$t('Loading')")
+		.content-pending(v-if="entries === null && showConnectionLost")
+			connection-lost-prompt(@retry="fetchEntries")
 		.empty-state.error-state(v-else-if="error")
 			p {{ $t('Failed to load audit logs') }}
 			bunt-button.btn-retry(@click="fetchEntries") {{ $t('Retry') }}
-		.empty-state(v-else-if="displayedEntries.length === 0")
+		.empty-state(v-else-if="entries !== null && displayedEntries.length === 0")
 			p {{ $t('No audit logs found') }}
 		RecycleScroller.tbody.bunt-scrollbar(
-			v-else,
+			v-else-if="entries !== null",
 			:items="displayedEntries",
 			:item-size="rowHeight",
 			key-field="id",
@@ -130,15 +131,17 @@
 						bunt-button#btn-close-details(@click="detailsPrompt = null") {{ $t('Close') }}
 </template>
 <script>
+import { mapState } from 'vuex'
 import api from 'lib/api'
 import moment from 'moment'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt },
+	components: { Avatar, Prompt, ConnectionLostPrompt },
 	data() {
 		return {
 			moment,
@@ -159,6 +162,7 @@ export default {
 		}
 	},
 	computed: {
+		...mapState(['connected', 'showConnectionLost']),
 		displayedEntries() {
 			if (!this.entries) return []
 			if (this.searchScope === 'page' && this.search.trim()) {

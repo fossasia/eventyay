@@ -1,5 +1,6 @@
 <template lang="pug">
 .c-chat(:class="[mode]")
+	connection-lost-prompt(v-if="showConnectionLost")
 	template(v-if="channel")
 		.main-chat
 			scrollbars.timeline(y, ref="timeline", @scroll="timelineScrolled", v-resize-observer="onResize", @resize="onResize")
@@ -27,7 +28,6 @@
 						| {{ user.profile.display_name }}
 						span.ui-badge(v-for="badge in user.badges") {{ badge }}
 		chat-user-card(v-if="userCardUser", ref="avatarCard", :user="userCardUser", @close="userCardUser = false")
-	bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
@@ -40,6 +40,7 @@ import ChatInput from 'components/ChatInput'
 import ChatUserCard from 'components/ChatUserCard'
 import ChatMessage from './ChatMessage'
 import InfiniteScroll from './InfiniteScroll'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 // Props & Emits
 const props = defineProps({
@@ -77,6 +78,7 @@ const avatarCard = ref(null)
 
 // Store-derived state
 const connected = computed(() => store.state.connected)
+const showConnectionLost = computed(() => store.state.showConnectionLost)
 const channel = computed(() => store.state.chat.channel)
 const members = computed(() => store.state.chat.members)
 const usersLookup = computed(() => store.state.chat.usersLookup)
@@ -218,6 +220,7 @@ async function showUserCard(event, user, placement = 'left-start') {
 	background-color: $clr-white
 	display: flex
 	min-width: 0
+	position: relative
 	min-height: 0
 	.main-chat
 		flex: auto

@@ -28,7 +28,8 @@
 		.ui-form-actions
 			.errors(v-if="saveError || validationErrors.length") {{ saveError || validationErrors.join(', ') }}
 			bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
-	bunt-progress-circular(v-else, size="huge")
+	.content-pending(v-else-if="!error && $store.state.showConnectionLost")
+		connection-lost-prompt(@retry="loadKiosk")
 	transition(name="prompt")
 		prompt.delete-prompt(v-if="showDeletePrompt", @close="showDeletePrompt = false")
 			.content
@@ -47,11 +48,12 @@ import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import CopyableText from 'components/CopyableText'
 import Prompt from 'components/Prompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
 
 export default {
 	name: 'AdminKiosk',
-	components: { CopyableText, Prompt },
+	components: { CopyableText, Prompt, ConnectionLostPrompt },
 	mixins: [ValidationErrorsMixin],
 	props: {
 		kioskId: String
@@ -115,6 +117,10 @@ export default {
 		}
 	},
 	async created() {
+		await this.loadKiosk()
+	},
+	methods: {
+		async loadKiosk() {
 		try {
 			this.kiosk = await api.call('user.kiosk.fetch', {id: this.kioskId})
 			if (this.kiosk.profile.show_reactions == null) this.kiosk.profile.show_reactions = true
@@ -140,8 +146,7 @@ export default {
 			this.error = error
 			console.error(error)
 		}
-	},
-	methods: {
+		},
 		setSlide(key, value) {
 			if (!this.kiosk?.profile) return
 			if (!this.kiosk.profile.slides || typeof this.kiosk.profile.slides !== 'object') {
