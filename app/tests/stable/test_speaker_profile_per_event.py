@@ -1,0 +1,148 @@
+"""Per-event speaker name and photo on SpeakerProfile (#7990)."""
+
+import importlib
+import io
+from datetime import timedelta
+
+import pytest
+from django.apps import apps
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.utils import timezone
+from django_scopes import scopes_disabled
+from PIL import Image
+
+from eventyay.base.models import Event, SpeakerProfile
+
+
+migration = importlib.import_module('eventyay.base.migrations.0106_copy_account_speaker_data_to_profiles')
+
+
+def _png_bytes():
+    buffer = io.BytesIO()
+    Image.new('RGB', (8, 8), color='red').save(buffer, format='PNG')
+    return buffer.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def media_root(settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def other_event(organizer):
+    now = timezone.now()
+    return Event.objects.create(
+        organizer=organizer,
+        name='Other Event',
+        slug='otherevent',
+        date_from=now + timedelta(days=60),
+        date_to=now + timedelta(days=62),
+        currency='USD',
+        locale='en',
+        email='other@example.com',
+    )
+
+
+@pytest.fixture
+def speaker(user):
+    user.avatar_source = 'Own photo'
+    user.avatar_license = 'CC0'
+    user.save()
+    user.avatar.save('speaker.png', ContentFile(_png_bytes()), save=True)
+    return user
+
+
+@pytest.mark.django_db
+def test_new_profile_copies_account_name_and_photo_once(speaker, event):
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+
+    assert profile.display_name == 'Test User'
+    assert profile.photo_source == 'Own photo'
+    assert profile.photo_license == 'CC0'
+    assert profile.photo.name
+    assert profile.photo.name != speaker.avatar.name
+    assert default_storage.exists(profile.photo.name)
+
+    speaker.fullname = 'Renamed Account'
+    speaker.save()
+    profile.refresh_from_db()
+    assert profile.display_name == 'Test User'
+
+
+@pytest.mark.django_db
+def test_one_account_can_hold_different_names_per_event(speaker, event, other_event):
+    with scopes_disabled():
+        first = SpeakerProfile.objects.create(user=speaker, event=event)
+        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
+        first.display_name = 'Name at first event'
+        first.save()
+        second.refresh_from_db()
+        first.refresh_from_db()
+
+    assert first.display_name == 'Name at first event'
+    assert second.display_name == 'Test User'
+    speaker.refresh_from_db()
+    assert speaker.fullname == 'Test User'
+
+
+@pytest.mark.django_db
+def test_deleting_one_profile_keeps_other_photo_files(speaker, event, other_event, django_capture_on_commit_callbacks):
+    with scopes_disabled():
+        first = SpeakerProfile.objects.create(user=speaker, event=event)
+        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
+    first_name, second_name = first.photo.name, second.photo.name
+    assert first_name != second_name
+
+    with scopes_disabled(), django_capture_on_commit_callbacks(execute=True):
+        first.delete()
+
+    assert not default_storage.exists(first_name)
+    assert default_storage.exists(second_name)
+    assert default_storage.exists(speaker.avatar.name)
+
+
+@pytest.mark.django_db
+def test_missing_account_photo_file_is_skipped(speaker, event):
+    default_storage.delete(speaker.avatar.name)
+    with scopes_disabled():
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+
+    assert not profile.photo
+    assert profile.display_name == 'Test User'
+
+
+@pytest.mark.django_db
+def test_data_migration_copies_account_data_onto_existing_profiles(speaker, event, other_event):
+    with scopes_disabled():
+        SpeakerProfile.objects.bulk_create([
+            SpeakerProfile(user=speaker, event=event),
+            SpeakerProfile(user=speaker, event=other_event),
+        ])
+        assert not SpeakerProfile.objects.exclude(display_name=None).exists()
+
+        migration.copy_account_data_to_profiles(apps, None)
+
+        profiles = list(SpeakerProfile.objects.filter(user=speaker).order_by('pk'))
+
+    assert [p.display_name for p in profiles] == ['Test User', 'Test User']
+    assert all(p.photo_license == 'CC0' for p in profiles)
+    names = {p.photo.name for p in profiles}
+    assert len(names) == 2
+    assert speaker.avatar.name not in names
+    assert all(default_storage.exists(name) for name in names)
+
+
+@pytest.mark.django_db
+def test_data_migration_keeps_existing_values_and_skips_missing_files(speaker, event):
+    default_storage.delete(speaker.avatar.name)
+    with scopes_disabled():
+        SpeakerProfile.objects.bulk_create([SpeakerProfile(user=speaker, event=event, display_name='Kept')])
+
+        migration.copy_account_data_to_profiles(apps, None)
+
+        profile = SpeakerProfile.objects.get(user=speaker, event=event)
+    assert profile.display_name == 'Kept'
+    assert not profile.photo
