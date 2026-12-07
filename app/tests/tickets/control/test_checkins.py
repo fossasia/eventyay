@@ -331,6 +331,24 @@ def test_manual_checkins(client, checkin_list_env):
 
 
 @pytest.mark.django_db
+def test_manual_checkins_permission_denied(client, checkin_list_env):
+    _event, user, orga, _items, _orders, positions, cl = checkin_list_env
+    team = user.teams.get(organizer=orga)
+    team.can_change_orders = False
+    team.save()
+
+    client.login(email='dummy@dummy.dummy', password='dummy')
+    response = client.post(
+        f'/control/event/dummy/dummy/checkinlists/{cl.pk}/?ordering=code',
+        {'checkin': [positions[3].pk]},
+    )
+    assert response.status_code == 302
+    assert response.url == f'/control/event/dummy/dummy/checkinlists/{cl.pk}/?ordering=code'
+    with scopes_disabled():
+        assert not positions[3].checkins.exists()
+
+
+@pytest.mark.django_db
 def test_manual_checkins_revert(client, checkin_list_env):
     client.login(email='dummy@dummy.dummy', password='dummy')
     with scopes_disabled():
