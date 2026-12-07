@@ -25,17 +25,36 @@ def _extract_links(thead: str) -> list[str]:
     return re.findall(r'<a\b[^>]*>.*?</a>', thead, flags=re.DOTALL)
 
 
-def _active_sort_hrefs(thead: str) -> list[str]:
-    return re.findall(r'<a href="([^"]*)" class="sort-link sort-active" aria-current="true"', thead)
+def _active_sort_links(thead: str) -> list[tuple[str, str]]:
+    pattern = (
+        r'<a href="([^"]*)" class="sort-link sort-active" '
+        r'aria-current="true"[^>]*><i class="fa (fa-caret-(?:up|down))"'
+    )
+    return re.findall(pattern, thead)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ('url_name', 'expected_headings', 'sort_key', 'expected_link_count'),
+    ('url_name', 'expected_headings', 'sort_checks', 'expected_link_count'),
     [
-        ('orga:schedule.rooms.list', ('Name', 'Capacity'), 'name', 4),
-        ('orga:cfp.tracks.list', ('Track', 'Color', 'Proposals'), 'color', 6),
-        ('orga:cfp.types.list', ('Session type', 'Proposals', 'Default duration'), '-default_duration', 6),
+        (
+            'orga:schedule.rooms.list',
+            ('Name', 'Capacity'),
+            (('name', 'fa-caret-up'), ('-name', 'fa-caret-down')),
+            4,
+        ),
+        (
+            'orga:cfp.tracks.list',
+            ('Track', 'Color', 'Proposals'),
+            (('color', 'fa-caret-up'), ('-name', 'fa-caret-down')),
+            6,
+        ),
+        (
+            'orga:cfp.types.list',
+            ('Session type', 'Proposals', 'Default duration'),
+            (('name', 'fa-caret-up'), ('-default_duration', 'fa-caret-down')),
+            6,
+        ),
     ],
 )
 def test_orga_list_table_headings_are_plain_text_with_sort_links(
@@ -43,7 +62,7 @@ def test_orga_list_table_headings_are_plain_text_with_sort_links(
     event,
     url_name: str,
     expected_headings: tuple[str, ...],
-    sort_key: str,
+    sort_checks: tuple[tuple[str, str], ...],
     expected_link_count: int,
 ) -> None:
     url = reverse(url_name, kwargs={'organizer': event.organizer.slug, 'event': event.slug})
@@ -67,7 +86,8 @@ def test_orga_list_table_headings_are_plain_text_with_sort_links(
         assert f'aria-label="{title.group(1)}"' in link
         assert 'aria-hidden="true"' in link
 
-    sorted_response = orga_client.get(url, {'sort': sort_key})
-    assert sorted_response.status_code == 200
-    sorted_thead = _thead(sorted_response)
-    assert _active_sort_hrefs(sorted_thead) == [f'?sort={sort_key}']
+    for sort_key, expected_icon in sort_checks:
+        sorted_response = orga_client.get(url, {'sort': sort_key})
+        assert sorted_response.status_code == 200
+        sorted_thead = _thead(sorted_response)
+        assert _active_sort_links(sorted_thead) == [(f'?sort={sort_key}', expected_icon)]

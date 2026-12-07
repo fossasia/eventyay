@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -856,8 +857,10 @@ def test_room_list_sorting(orga_client, event):
     assert "Reset to default order" in response.text
     pks = [r.pk for r in response.context["room_list"]]
     assert pks == [r2.pk, r1.pk, r3.pk]
-    assert "fa-caret-down" in response.text
-    assert 'class="sort-link sort-active"' in response.text
+    assert re.search(
+        r'<a href="\?sort=name" class="sort-link sort-active" aria-current="true"[^>]*><i class="fa fa-caret-up"',
+        response.text,
+    )
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f"{url}?sort=name", {"order": f"{r1.pk},{r2.pk},{r3.pk}"})
@@ -870,8 +873,10 @@ def test_room_list_sorting(orga_client, event):
     assert "dragsort-button" not in response.text
     pks = [r.pk for r in response.context["room_list"]]
     assert pks == [r3.pk, r1.pk, r2.pk]
-    assert "fa-caret-up" in response.text
-    assert 'class="sort-link sort-active"' in response.text
+    assert re.search(
+        r'<a href="\?sort=-name" class="sort-link sort-active" aria-current="true"[^>]*><i class="fa fa-caret-down"',
+        response.text,
+    )
 
     # Sort by capacity ascending
     response = orga_client.get(f"{url}?sort=capacity")
