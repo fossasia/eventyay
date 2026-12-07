@@ -2,7 +2,6 @@
 .c-admin-kiosk-new
 	.ui-page-header
 		h1 {{ $t('New kiosk') }}
-		organiser-module-nav
 	.scroll-wrapper(v-scrollbar.y="")
 		.ui-form-body
 			bunt-input(name="name", v-model="profile.display_name", :label="$t('Name')", :validation="v$.profile.display_name")
@@ -17,10 +16,8 @@ import api from 'lib/api'
 import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { OrganiserModuleNav },
 	mixins: [ValidationErrorsMixin],
 	setup:() => ({v$:useVuelidate()}),
 	data() {

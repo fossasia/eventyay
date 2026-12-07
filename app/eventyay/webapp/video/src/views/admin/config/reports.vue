@@ -2,7 +2,6 @@
 .c-reports
 	.ui-page-header
 		h1 {{ $t('Reports') }}
-		organiser-module-nav
 	scrollbars(y).ui-form-body
 		.report-section
 			.section-header-with-controls
@@ -196,11 +195,10 @@ import config from 'config'
 import api from 'lib/api'
 import moment from 'lib/timetravelMoment'
 import Prompt from 'components/Prompt'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { createPopper } from '@popperjs/core'
 
 export default {
-	components: { Prompt, OrganiserModuleNav },
+	components: { Prompt },
 	data() {
 		return {
 			popperInstance: null,

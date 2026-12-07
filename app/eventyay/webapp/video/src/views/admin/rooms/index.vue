@@ -8,7 +8,6 @@
 				:show-empty-message="true",
 				@select="createRoomWithProvider"
 			)
-		organiser-module-nav
 		.header-filters
 			VideoProviderDropdown.create-room-desktop(
 				:label="$t('Create Room')",
@@ -44,12 +43,11 @@ import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
 import { mapGetters } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import RoomListItem from './RoomListItem'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown, OrganiserModuleNav },
+	components: { SlickList, RoomListItem, VideoProviderDropdown },
 	data() {
 		return {
 			allRooms: null,

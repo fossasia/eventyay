@@ -2,7 +2,6 @@
 .c-admin-users(:class="{'is-mobile-cards': isMobileCards}")
 	.ui-page-header
 		h2 {{ $t('Users') }}
-		organiser-module-nav
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
 
@@ -144,12 +143,11 @@ import { mapState, mapGetters } from 'vuex'
 import api from 'lib/api'
 import Avatar from 'components/Avatar'
 import UserActionPrompt from 'components/UserActionPrompt'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AdminUsers',
-	components: { Avatar, UserActionPrompt, OrganiserModuleNav },
+	components: { Avatar, UserActionPrompt },
 	data() {
 		return {
 			users: null,

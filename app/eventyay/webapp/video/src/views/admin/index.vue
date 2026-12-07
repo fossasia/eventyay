@@ -5,7 +5,19 @@
 			.navigation-title
 				h2 {{ $t('Video dashboard') }}
 				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
-			organiser-module-nav
+			.navigation-button(v-if="hasModuleNav")
+				a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
+					i.fa.fa-home
+					| {{ $t('Home') }}
+				a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
+					i.fa.fa-ticket
+					| {{ $t('Tickets') }}
+				a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
+					i.fa.fa-group
+					| {{ $t('Talks') }}
+				a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
+					i.fa.fa-video-camera
+					| {{ $t('Videos') }}
 
 	.stats-grid
 		.stat-card
@@ -137,11 +149,9 @@ import moment from 'lib/timetravelMoment'
 import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
-	components: { OrganiserModuleNav },
 	data() {
 		return {
 			configuredRooms: null
@@ -326,26 +336,37 @@ export default {
 			justify-content: space-between
 			gap: 16px
 			width: 100%
-			.navigation-button,
-			.c-organiser-module-nav
+			.navigation-button
+				display: flex
 				flex: none
+				flex-wrap: wrap
+				align-items: center
+				gap: 8px
 				margin-left: 0
 				margin-top: 8px
-			+below('s')
-				flex-direction: column
-				flex-wrap: nowrap
-				align-items: stretch
-				gap: 12px
-				.navigation-button,
-				.c-organiser-module-nav
-					order: -1
-					width: 100%
-					max-width: 100%
-					margin-top: 0
-					margin-left: 0
-					margin-bottom: 10px
-				.navigation-title h2
-					padding-top: 0
+				a.header-nav.btn
+					display: inline-flex
+					align-items: center
+					gap: 6px
+					border: 1px solid var(--color-primary, #2185d0)
+					background-color: #ffffff
+					color: var(--color-primary, #2185d0)
+					font-size: 15px
+					font-weight: normal
+					border-radius: 0
+					padding: 7px 10px
+					box-shadow: none
+					text-decoration: none
+					i
+						font-size: 14px
+					&:hover, &:focus
+						background-color: var(--color-primary, #2185d0)
+						border-color: var(--color-primary-hover, #1a69a4)
+						color: #ffffff
+					&.active
+						background-color: var(--color-primary, #2185d0)
+						border-color: var(--color-primary-hover, #1a69a4)
+						color: #ffffff
 
 		.navigation-title
 			flex: 1 1 auto

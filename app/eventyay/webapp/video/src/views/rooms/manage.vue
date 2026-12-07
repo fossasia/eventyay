@@ -9,7 +9,6 @@
 				:aria-label="$t('Edit Settings')"
 			)
 				i.mdi.mdi-cog-outline
-		organiser-module-nav
 	dashboard-layout(:column-min-width="columnMinWidth")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
@@ -312,13 +311,12 @@ import MenuDropdown from 'components/MenuDropdown'
 import Polls from 'components/Polls'
 import Prompt from 'components/Prompt'
 import Questions from 'components/Questions'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
 import { getRoomOccupancyCount } from 'lib/room-occupancy'
 
 export default {
 	name: 'RoomManager',
-	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions, OrganiserModuleNav },
+	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions },
 	props: {
 		room: Object,
 		modules: Object
@@ -1731,14 +1729,6 @@ export default {
 			align-items: stretch
 			padding: 12px 16px 8px 16px
 			gap: 14px
-			.navigation-button,
-			.c-organiser-module-nav
-				order: 1
-				flex: none
-				width: 100%
-				max-width: 100%
-				margin: 0
-				align-self: stretch
 			.manage-room-title
 				order: 2
 				flex: none

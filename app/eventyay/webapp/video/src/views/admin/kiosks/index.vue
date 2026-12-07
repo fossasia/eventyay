@@ -5,7 +5,6 @@
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
-			organiser-module-nav
 	.kiosks-list
 		.header
 			.name {{ $t('Name') }}
@@ -25,11 +24,9 @@
 import { mapGetters } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
-import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminKiosks',
-	components: { OrganiserModuleNav },
 	data() {
 		return {
 			kiosks: null,
