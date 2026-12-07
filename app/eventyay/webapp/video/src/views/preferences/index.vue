@@ -1,7 +1,7 @@
 <template lang="pug">
 .v-preferences
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		h1 {{ $t('Your profile') }}
 	scrollbars(y)
 		.inputs
@@ -28,7 +28,7 @@
 				bunt-switch(name="notificationSettings.notify", :label="$t('Enable desktop notifications')", v-model="notificationSettings.notify")
 				bunt-switch(name="notificationSettings.playSounds", :label="$t('Play a sound for notifications')", v-model="notificationSettings.playSounds")
 	.ui-form-actions
-		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", :success-after-loading="false", @click="save") {{ $t('save') }}
+		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
 	transition(name="prompt")
 		prompt.change-avatar-prompt(v-if="showChangeAvatar", @close="showChangeAvatar = false")
 			.content

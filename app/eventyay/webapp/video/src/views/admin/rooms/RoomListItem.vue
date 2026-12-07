@@ -1,6 +1,10 @@
 <template lang="pug">
 router-link.c-room-list-item.table-row(:to="to", :class="{'mystery': !inferredType, 'is-provider-disabled': isProviderDisabled}", draggable="false")
-	.handle.mdi.mdi-drag-vertical(:class="{disabled}", v-handle, v-tooltip="disabled ? $t('sorting is disabled while searching') : ''")
+	.handle.mdi.mdi-drag-vertical(
+		v-if="!disabled",
+		v-handle,
+		:aria-label="$t('Drag to reorder')"
+	)
 	.name(v-html="$emojify(room.name)")
 	.badge-cell
 		.badges-wrapper
@@ -101,9 +105,6 @@ export default {
 		align-items: center
 		justify-content: center
 		box-sizing: border-box
-		&.disabled
-			cursor: auto
-			color: $clr-grey-300
 	.name
 		flex: 1 1 auto
 		min-width: 0

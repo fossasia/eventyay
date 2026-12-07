@@ -72,7 +72,7 @@
 							) {{ $t('Delete this room') }}
 	.ui-form-actions
 		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
-		bunt-button.btn-save(@click="save", :loading="saving", :disabled="isSaveDisabled", :success-after-loading="false") {{ creating ? $t('Create') : $t('Save') }}
+		bunt-button.btn-save(@click="save", :loading="saving", :disabled="isSaveDisabled", :error="!!error") {{ creating ? $t('Create') : $t('Save') }}
 </template>
 <script>
 import { markRaw } from 'vue'

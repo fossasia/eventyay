@@ -1,14 +1,17 @@
 <template lang="pug">
 .c-channel(:class="{'has-call': hasCall}")
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		h2
 			span.user(v-for="(u, key) in otherUsers", :class="{deleted: u.deleted}")
 				span(v-if="key !== 0") {{ ', ' }}
-				.online-status(v-if="!u.deleted", :class="onlineStatus[u.id] ? 'online' : (onlineStatus[u.id] === false ? 'offline' : 'unknown')", v-tooltip="onlineStatus[u.id] ? $t('Online') : (onlineStatus[u.id] === false ? $t('Offline') : '')")
+				.online-status(
+					v-if="!u.deleted",
+					:class="onlineStatus[u.id] ? 'online' : (onlineStatus[u.id] === false ? 'offline' : 'unknown')",
+					:aria-label="onlineStatus[u.id] ? $t('Online') : (onlineStatus[u.id] === false ? $t('Offline') : '')"
+				)
 				span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
-		bunt-icon-button(@click="startCall", :tooltip="$t('start video call')", tooltipPlacement="left") phone_outline
-		organiser-module-nav(v-if="isOrganizerArea")
+		bunt-icon-button(@click="startCall", :aria-label="$t('start video call')") phone_outline
 	.main
 		media-source-placeholder.channel-call(v-if="hasCall")
 		chat(:mode="hasCall ? 'compact' : 'standalone'", :module="{channel_id: channelId}", :showUserlist="false")

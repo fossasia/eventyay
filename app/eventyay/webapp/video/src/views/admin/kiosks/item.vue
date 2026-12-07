@@ -29,7 +29,7 @@
 				bunt-checkbox(name="show_viewers", :model-value="!!kiosk.profile.slides.viewers", @update:model-value="setSlide('viewers', $event)", :label="$t('Active viewers')")
 		.ui-form-actions
 			.errors(v-if="saveError || validationErrors.length") {{ saveError || validationErrors.join(', ') }}
-			bunt-button.btn-save(@click="save", :loading="saving", :success-after-loading="false") {{ $t('Save') }}
+			bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
 	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		prompt.delete-prompt(v-if="showDeletePrompt", @close="showDeletePrompt = false")

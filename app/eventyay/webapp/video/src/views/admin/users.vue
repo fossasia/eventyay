@@ -54,17 +54,14 @@
 						bunt-button.btn-ban(
 							v-if="canManage && user.moderation_state !== 'banned'",
 							:key="`${user.id}-ban`",
-							tooltipPlacement="left",
 							@click="promptUserAction(user, 'ban')") {{ $t('ban') }}
 						bunt-button.btn-silence(
 							v-if="canManage && !user.moderation_state",
 							:key="`${user.id}-silence`",
-							tooltipPlacement="left",
 							@click="promptUserAction(user, 'silence')") {{ $t('silence') }}
 						bunt-button.btn-reactivate(
 							v-if="canManage && user.moderation_state",
 							:key="`${user.id}-reactivate`",
-							tooltipPlacement="left",
 							@click="promptUserAction(user, 'reactivate')") {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
 			template(#after)
 				.load-more(v-if="!isLastPage")

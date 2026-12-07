@@ -22,8 +22,8 @@
 						template(v-if="user.id !== ownUser.id && hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted")
 							bunt-button.btn-dm(@click="openDM") {{ $t('Message') }}
 							bunt-button.btn-call(@click="startCall") {{ $t('Call') }}
-						bunt-button#btn-change-avatar(v-if="edit", :disabled="saving", @click="showChangeAvatar = true") {{ $t('change avatar') }}
-						bunt-button#btn-save(v-if="edit", :disabled="saving || (v$.$invalid && v$.$dirty)", :loading="saving", :success-after-loading="false", @click="save") {{ $t('Save') }}
+						bunt-button#btn-change-avatar(v-if="edit", @click="showChangeAvatar = true") {{ $t('change avatar') }}
+						bunt-button#btn-save(v-if="edit", :disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('Save') }}
 						bunt-button#btn-cancel-edit(v-if="edit", :disabled="saving", @click="cancelEdit") {{ $t('Cancel') }}
 						bunt-button#btn-edit(v-if="!user.deleted && !edit", @click="edit=true") {{ $t('Edit') }}
 				.user-fields
@@ -58,7 +58,7 @@
 				change-avatar(ref="avatar", v-model="user.profile.avatar", :profile="user.profile", @blockSave="blockSave = $event")
 				.actions
 					bunt-button#btn-cancel(@click="showChangeAvatar = false") {{ $t('cancel') }}
-					bunt-button#btn-upload(:loading="savingAvatar", :disabled="blockSave", :success-after-loading="false", @click="uploadAvatar") {{ $t('save') }}
+					bunt-button#btn-upload(:loading="savingAvatar", :disabled="blockSave", @click="uploadAvatar") {{ $t('save') }}
 </template>
 <script>
 import { useVuelidate } from '@vuelidate/core'
@@ -269,7 +269,7 @@ export default {
 
 			#btn-save
 				themed-button-primary()
-				border: 1px solid var(--color-primary-hover, #1a69a4)
+				border: none
 
 			#btn-edit.bunt-button
 				border: 1px solid var(--color-primary-hover, #1a69a4)

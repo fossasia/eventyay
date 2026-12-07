@@ -12,7 +12,7 @@
 				bunt-icon-button(@click="$store.dispatch('chat/dismissWarnings')") close
 			.chat-input
 				.no-permission(v-if="room && room.permissions && !room.permissions.includes('room:chat.join')") {{ $t("Sorry, you can't join this channel.") }}
-				bunt-button(v-else-if="!activeJoinedChannel", @click="join", :tooltip="$t('Join this chat')") {{ $t('join chat') }}
+				bunt-button(v-else-if="!activeJoinedChannel", @click="join") {{ $t('join chat') }}
 				.no-permission(v-else-if="room && room.permissions && !room.permissions.includes('room:chat.send')") {{ $t('This channel is readonly.') }}
 				chat-input(v-else, @send="send")
 		.user-list(v-if="mode === 'standalone' && showUserlist && $mq.above['m']")
