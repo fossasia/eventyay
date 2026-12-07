@@ -3,7 +3,9 @@ import logging
 from collections import OrderedDict
 from zipfile import ZipFile
 
-from django.shortcuts import get_object_or_404
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.http import urlencode
@@ -60,10 +62,29 @@ class ShredDownloadView(
     permission = 'can_change_orders'
     template_name = 'pretixcontrol/shredder/download.html'
 
+    def get(self, request, *args, **kwargs):
+        try:
+            context = self.get_context_data(**kwargs)
+        except ShredError as exc:
+            messages.error(request, str(exc))
+            return redirect(
+                reverse(
+                    'control:event.shredder.start',
+                    kwargs={
+                        'event': request.event.slug,
+                        'organizer': request.organizer.slug,
+                    },
+                )
+            )
+        return self.render_to_response(context)
+
     def get_context_data(self, **kwargs):
         try:
             cf = CachedFile.objects.get(pk=kwargs['file'])
-        except CachedFile.DoesNotExist:
+        except (CachedFile.DoesNotExist, ValidationError, ValueError):
+            raise ShredError(_('The download file could no longer be found on the server, please try to start again.'))
+
+        if not cf.file:
             raise ShredError(_('The download file could no longer be found on the server, please try to start again.'))
 
         with ZipFile(cf.file.file, 'r') as zipfile:
@@ -122,7 +143,7 @@ class ShredExportView(
     def post(self, request, *args, **kwargs):
         constr = shred_constraints(self.request.event)
         if constr:
-            return self.error(ShredError(self.get_error_url()))
+            return self.error(ShredError(constr))
 
         if not request.POST.getlist('shredder'):
             return self.error(ShredError(_('Please select at least one kind of data to shred.')))
@@ -160,20 +181,40 @@ class ShredDoView(
     def get_success_message(self, value):
         return _('The selected data was deleted successfully.')
 
+    def get_check_url(self, task_id, ajax):
+        url = super().get_check_url(task_id, ajax)
+        file_id = self.request.POST.get('file') or self.request.GET.get('file')
+        if file_id:
+            url += '&' + urlencode({'file': file_id})
+        return url
+
     def get_error_url(self):
+        file_id = self.request.POST.get('file') or self.request.GET.get('file')
+        if file_id:
+            try:
+                if CachedFile.objects.filter(pk=file_id).exists():
+                    return reverse(
+                        'control:event.shredder.download',
+                        kwargs={
+                            'event': self.request.event.slug,
+                            'organizer': self.request.event.organizer.slug,
+                            'file': file_id,
+                        },
+                    )
+            except (ValidationError, ValueError):
+                pass
         return reverse(
-            'control:event.shredder.download',
+            'control:event.shredder.start',
             kwargs={
                 'event': self.request.event.slug,
                 'organizer': self.request.event.organizer.slug,
-                'file': self.request.POST.get('file'),
             },
         )
 
     def post(self, request, *args, **kwargs):
         constr = shred_constraints(self.request.event)
         if constr:
-            return self.error(ShredError(self.get_error_url()))
+            return self.error(ShredError(constr))
 
         if request.event.slug != request.POST.get('slug'):
             return self.error(ShredError(_('The slug you entered was not correct.')))
