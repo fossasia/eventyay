@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import WebSocketClient from './WebSocketClient.js'
+import WebSocketClient from '../../eventyay/webapp/video/src/lib/WebSocketClient.js'
 
 function setup(t, random = 0) {
 	const sockets = []
@@ -91,12 +91,32 @@ test('only successful authentication resets the retry delay', (t) => {
 	assert.equal(sockets.length, 4)
 })
 
-test('manual retries coalesce, cancel the pending retry and carry the failure count', (t) => {
+test('explicit retry replaces both a connecting and an unauthenticated open socket', (t) => {
 	const {client, sockets, tick} = setup(t)
-	sockets[0].finishClose()
+	let reconnecting = 0
+	client.on('reconnecting', () => reconnecting++)
 	client.reconnect()
+	assert.equal(sockets.length, 2)
+	assert.equal(sockets[0].readyState, 2)
 	sockets[1].open()
 	client.reconnect()
+	assert.equal(sockets.length, 3)
+	assert.equal(sockets[1].readyState, 2)
+	sockets[0].finishClose()
+	sockets[1].message(['authenticated', {}])
+	sockets[1].finishClose()
+	tick(2000)
+	assert.equal(sockets.length, 3)
+	assert.equal(reconnecting, 2)
+})
+
+test('connect respects automatic backoff and explicit retry preserves failure count', (t) => {
+	const {client, sockets, tick} = setup(t)
+	sockets[0].finishClose()
+	client.connect()
+	assert.equal(sockets.length, 1)
+	client.reconnect()
+	assert.equal(sockets.length, 2)
 	tick(500)
 	assert.equal(sockets.length, 2)
 	sockets[1].finishClose()
@@ -126,26 +146,34 @@ test('retiring an authenticated socket blocks its late events and clears its tim
 	await request
 })
 
-test('authentication and heartbeat timeouts recover through one close event', (t) => {
+test('authentication and heartbeat timeouts disconnect before the native close event', (t) => {
 	const {client, sockets, tick} = setup(t)
 	let closed = 0
-	client.on('closed', () => closed++)
+	client.on('closed', () => {
+		assert.equal(client.socketState, 'closed')
+		closed++
+	})
 	sockets[0].open()
 	tick(2000)
 	assert.equal(sockets[0].readyState, 2)
+	assert.equal(closed, 1)
+	tick(499)
+	assert.equal(sockets.length, 1)
+	tick(1)
+	assert.equal(sockets.length, 2)
 	sockets[0].finishClose()
-	sockets[0].finishClose()
-	tick(500)
+	assert.equal(closed, 1)
 	sockets[1].open()
 	sockets[1].message(['authenticated', {}])
 	tick(1000)
 	assert.equal(sockets[1].sent.at(-1)[0], 'ping')
 	tick(1000)
 	assert.equal(sockets[1].readyState, 2)
-	sockets[1].finishClose()
-	tick(500)
 	assert.equal(closed, 2)
+	tick(500)
 	assert.equal(sockets.length, 3)
+	sockets[1].finishClose()
+	assert.equal(closed, 2)
 })
 
 test('a closed socket cannot run its old join timeout while backoff is pending', (t) => {

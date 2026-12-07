@@ -304,12 +304,16 @@ export default new Vuex.Store({
 				dispatch('schedule/fetch', {root: true})
 				dispatch('refreshStreamPolling')
 			})
-			client.on('closed', (code) => {
+			const markDisconnected = (code) => {
 				if (api !== client) return
 				state.connected = false
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
+			}
+			client.on('closed', markDisconnected)
+			client.on('reconnecting', () => {
+				if (state.connected) markDisconnected()
 			})
 			client.on('error', error => {
 				if (api !== client) return

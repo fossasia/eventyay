@@ -38,7 +38,6 @@ class WebSocketClient extends EventEmitter {
 	}
 
 	reconnect() {
-		if (this._socket && !this._authenticated && this._socket.readyState < WebSocket.CLOSING) return
 		this._cancelRetry()
 		this._closeSocket(new Error('WebSocket connection reconnecting'))
 		this._createSocket()
@@ -206,8 +205,10 @@ class WebSocketClient extends EventEmitter {
 
 	_handlePingTimeout(socket) {
 		if (this._socket !== socket || socket.readyState !== WebSocket.OPEN) return
+		this._closeSocket(new Error('WebSocket connection timed out'))
+		this._scheduleRetry()
 		logOperational({action: 'ws.error', outcome: 'failure', backend: 'live', error_code: 'ping_timeout'})
-		socket.close()
+		this.emit('closed')
 	}
 
 	_processMessage(rawMessage) {

@@ -10,6 +10,7 @@ on:
       - "app/pyproject.toml"
       - "app/uv.lock"
       - "app/tests/stable/.test_durations"
+      - "app/tests/stable/video-websocket-client.test.mjs"
       - ".github/workflows/video-backend-ci.yml"
       - ".github/actions/migrated-test-db/**"
 

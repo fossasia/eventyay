@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint . --ext .js,.vue",
     "lint:fix": "eslint . --ext .js,.vue --fix",
-    "test:websocket": "node --test src/lib/WebSocketClient.test.js",
+    "test:websocket": "node --test ../../../tests/stable/video-websocket-client.test.mjs",
     "test:i18n": "node --test \"../i18n/*.test.js\"",
     "i18n:extract": "node ../i18n/extract.js",
     "analyze": "ANALYZE=true vite build"
