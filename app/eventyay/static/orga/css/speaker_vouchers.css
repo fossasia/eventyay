@@ -329,6 +329,10 @@ dialog.speaker-voucher-confirm-dialog:not([open]) {
     white-space: normal;
     overflow-wrap: break-word;
   }
+
+  .speaker-voucher-email-subject {
+    overflow-wrap: anywhere;
+  }
 }
 
 @media (min-width: 1400px) {
