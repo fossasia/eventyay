@@ -10,7 +10,7 @@
 			)
 				i.mdi.mdi-cog-outline
 		organiser-module-nav
-	dashboard-layout(:column-min-width="400")
+	dashboard-layout(:column-min-width="columnMinWidth")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
@@ -439,6 +439,11 @@ export default {
 				routeRoomId: this.$route.params.roomId,
 				roomViewers: this.$store.state.roomViewers,
 			})
+		},
+		columnMinWidth() {
+			// Force a single stacked column below the shared `m` breakpoint so
+			// secondary panels are not parked off-screen in a horizontal flex row.
+			return this.$mq?.below?.m ? 10000 : 400
 		},
 		roomAttendeeUrl() {
 			if (!this.room) return ''
@@ -1039,7 +1044,8 @@ export default {
 		box-sizing: border-box
 		+below('m')
 			flex: none
-			align-items: flex-start
+			flex-direction: column
+			align-items: stretch
 			min-height: auto
 			height: auto
 			overflow: visible
@@ -1054,10 +1060,14 @@ export default {
 				flex: none
 				min-height: auto
 				height: auto
+				width: 100%
+				max-width: none
 				overflow: visible
 				border: none
 				background: transparent
 				gap: 12px
+				&:not(:last-child)
+					border-right: none
 			&:not(:last-child)
 				border-right: 1px solid #e7e7e7
 
@@ -1221,6 +1231,14 @@ export default {
 					flex: none
 					height: auto
 					min-height: 220px
+				.room-manage-stage
+					aspect-ratio: unset
+					height: 100%
+					max-height: 100%
+					+below('m')
+						aspect-ratio: 16 / 9
+						height: auto
+						max-height: none
 				.c-media-source-placeholder
 					height: 100%
 					aspect-ratio: unset
@@ -2188,8 +2206,9 @@ export default {
 			transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1)
 			.c-copyable-text .btn-copy
 				border: none
-				outline: none
 				box-shadow: none
+				&:not(:focus-visible)
+					outline: none
 
 	.url-popup-anim-enter-active, .url-popup-anim-leave-active
 		.url-popup-content
