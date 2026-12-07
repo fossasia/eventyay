@@ -2529,11 +2529,11 @@ wheels = [
 
 [[package]]
 name = "phonenumberslite"
-version = "9.0.44"
+version = "9.0.45"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1d/6b/6e09482740b17d2dcebd6fe53bef56555697282c829fafa2eff0440d64d8/phonenumberslite-9.0.44.tar.gz", hash = "sha256:9a4aa54947d90950643aaaf23fbf303ce6d99c6c10eba531acd47aaf18d41baf", size = 295584, upload-time = "2026-11-20T14:24:46.518Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/79/66807677123972e224318a0c066e99e68dc5f18f1361a8dbbae5b9bbc55a/phonenumberslite-9.0.45.tar.gz", hash = "sha256:7c0267f7481ed8af4ad211b1678c82473559c6e0655e0f1522baac7e59a99af9", size = 296681, upload-time = "2026-12-04T11:24:02.947Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/b1/60ac023e559703b03e2f8546060d7b0980753823d75eb42be8d5b51e83cd/phonenumberslite-9.0.44-py2.py3-none-any.whl", hash = "sha256:9e19246d5c9a6b2f0f0e89f85dffcca370047d65ca29052643346c5d8fae01f7", size = 473692, upload-time = "2026-11-20T14:24:45.216Z" },
+    { url = "https://files.pythonhosted.org/packages/45/9f/a182e5fcfebb276dc2d000715dfae69e3773714a69780202df4c9cc8ae75/phonenumberslite-9.0.45-py2.py3-none-any.whl", hash = "sha256:b65896dbd569cfe26aebec652a25b922746a2da7e211567c5bc678f26e4a113e", size = 473832, upload-time = "2026-12-04T11:24:01.502Z" },
 ]
 
 [[package]]
