@@ -14,7 +14,8 @@ from django.core import signing
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db.models import Count, Q
+from django.db.models import Case, Count, F, IntegerField, OrderBy, Q, Value, When
+from django.db.models.functions import Coalesce, NullIf
 from django.http import HttpRequest, HttpResponse, HttpResponseNotModified, HttpResponseRedirect
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
@@ -27,7 +28,6 @@ from django_scopes import scope
 from i18nfield.utils import I18nJSONEncoder
 
 from eventyay.base.models import SpeakerProfile, SubmissionStates, TalkSlot, User
-from eventyay.base.models.auth import list_avatar_urls, needs_avatar_thumbnails
 from eventyay.base.models.submission import SubmissionFavourite
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.stale_cache import (
@@ -40,7 +40,7 @@ from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.path import safe_filename
 from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.person.services import build_public_speaker_role
-from eventyay.person.tasks import enqueue_missing_avatar_thumbnails
+from eventyay.person.tasks import enqueue_missing_photo_thumbnails
 from eventyay.schedule.exporters import FavedICalExporter, filter_featured_public_talk_slots
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
@@ -252,26 +252,18 @@ def matching_content_locales(selected: Sequence[str], available: Iterable[str]) 
 
 def speaker_profile_display_order():
     """Order speaker profiles by orga position, then named speakers before unnamed."""
-    from django.db.models import Case, F, IntegerField, OrderBy, Value, When
-
+    name = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
     return (
         OrderBy(F('position'), nulls_last=True),
         Case(
-            When(user__fullname='', then=Value(1)),
-            When(user__fullname__isnull=True, then=Value(1)),
+            When(Q(display_name__isnull=True) | Q(display_name=''), user__fullname='', then=Value(1)),
+            When(Q(display_name__isnull=True) | Q(display_name=''), user__fullname__isnull=True, then=Value(1)),
             default=Value(0),
             output_field=IntegerField(),
         ),
-        'user__fullname',
+        OrderBy(name),
         'pk',
     )
-
-
-def build_speaker_card_avatar(user, event) -> dict:
-    """Return avatar URL fields used by the schedule speakers UI."""
-    if not user.has_avatar:
-        return {}
-    return list_avatar_urls(user, event)
 
 
 def _speaker_session_payload(talk, *, show_content_locale=True) -> dict:
@@ -355,13 +347,13 @@ def build_speaker_cards(profiles, event):
         for speaker in talk.submission.speakers.all():
             speaker_sessions_map.setdefault(speaker.id, []).append(session)
 
-    missing_thumb_user_ids = []
+    missing_thumb_profile_ids = []
     for profile in profile_list:
         user = profile.user
         is_featured = bool(profile.is_featured) if include_featured else False
         card = {
             'code': user.code,
-            'name': user.fullname or None,
+            'name': profile.public_name,
             'biography': (profile.biography or '') if include_biography else '',
             'speaker_role': build_public_speaker_role(profile, event),
             'is_featured': is_featured,
@@ -372,15 +364,15 @@ def build_speaker_cards(profiles, event):
             'sessions': _sort_speaker_sessions(speaker_sessions_map.get(user.id, [])),
         }
         if include_avatar:
-            avatar = build_speaker_card_avatar(user, event)
+            avatar = profile.list_photo_urls()
             card.update(avatar)
-            if needs_avatar_thumbnails(user, avatar):
-                missing_thumb_user_ids.append(user.pk)
+            if profile.needs_photo_thumbnails(avatar):
+                missing_thumb_profile_ids.append(profile.pk)
         if show_social_links:
             card['social_links'] = [serialize_social_link(link) for link in profile.social_links.all()]
         cards.append(card)
 
-    enqueue_missing_avatar_thumbnails(event.pk, missing_thumb_user_ids)
+    enqueue_missing_photo_thumbnails(event.pk, missing_thumb_profile_ids)
     return cards
 
 
@@ -454,13 +446,13 @@ def speaker_dict_from_profile(
 
     speaker_data = {
         'code': user.code,
-        'name': user.fullname or None,
+        'name': profile.public_name,
         'biography': (profile.biography or '') if include_biography else '',
         'speaker_role': build_public_speaker_role(profile, event),
         'is_featured': is_featured,
         'featured_position': profile.position if is_featured else None,
     }
-    speaker_data.update(list_avatar_urls(user, event, include=include_avatar))
+    speaker_data.update(profile.list_photo_urls(include=include_avatar))
     if speaker_public_social_links_enabled(event):
         speaker_data['social_links'] = [
             serialize_social_link(link) for link in profile.social_links.all()
@@ -1285,25 +1277,30 @@ def _ensure_schedule_speakers(data, event, include_featured_speaker_metadata):
         for profile in SpeakerProfile.objects.filter(event=event, user__in=users).select_related('user')
     }
     include_avatar, include_biography = speaker_public_field_flags(event)
-    missing_thumb_user_ids = []
+    missing_thumb_profile_ids = []
 
     for user in users:
         profile = profiles.get(user.pk)
         speaker_data = {
             'code': user.code,
-            'name': user.fullname or None,
+            'name': profile.public_name if profile else user.fullname or None,
             'biography': getattr(profile, 'biography', '') if include_biography else '',
             'is_featured': bool(getattr(profile, 'is_featured', False)),
             'featured_position': getattr(profile, 'position', None),
         }
-        speaker_data.update(list_avatar_urls(user, event, include=include_avatar))
-        if include_avatar and needs_avatar_thumbnails(user, speaker_data):
-            missing_thumb_user_ids.append(user.pk)
+        if profile:
+            speaker_data.update(profile.list_photo_urls(include=include_avatar))
+            if include_avatar and profile.needs_photo_thumbnails(speaker_data):
+                missing_thumb_profile_ids.append(profile.pk)
+        else:
+            speaker_data.update(
+                {'avatar': None, 'avatar_thumbnail_default': None, 'avatar_thumbnail_tiny': None}
+            )
         if not include_featured_speaker_metadata:
             speaker_data['is_featured'] = False
             speaker_data['featured_position'] = None
         data.setdefault('speakers', []).append(speaker_data)
-    enqueue_missing_avatar_thumbnails(event.pk, missing_thumb_user_ids)
+    enqueue_missing_photo_thumbnails(event.pk, missing_thumb_profile_ids)
 
 
 def _schedule_json_includes_talk(schedule_json: str, submission_code: str) -> bool:

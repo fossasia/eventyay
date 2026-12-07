@@ -1,0 +1,258 @@
+"""Event pages read and write the per-event speaker name and photo (#7992)."""
+
+import datetime as dt
+import io
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
+from django_scopes import scope, scopes_disabled
+from PIL import Image
+
+from eventyay.agenda.views.utils import build_speaker_cards
+from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
+from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot
+from eventyay.person.forms.profile import SpeakerProfileForm
+
+
+def _png_bytes(color='red'):
+    buffer = io.BytesIO()
+    Image.new('RGB', (8, 8), color=color).save(buffer, format='PNG')
+    return buffer.getvalue()
+
+
+def _stem(name):
+    return Path(name).stem
+
+
+@pytest.fixture(autouse=True)
+def media_root(settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def other_event(organizer):
+    now = timezone.now()
+    return Event.objects.create(
+        organizer=organizer,
+        name='Other Event',
+        slug='otherevent',
+        date_from=now + timedelta(days=60),
+        date_to=now + timedelta(days=62),
+        currency='USD',
+        locale='en',
+        email='other@example.com',
+    )
+
+
+@pytest.fixture
+def speaker(user):
+    user.avatar.save('speaker.png', ContentFile(_png_bytes()), save=True)
+    return user
+
+
+@pytest.fixture
+def profile_for(django_capture_on_commit_callbacks):
+    """Return the speaker's event profile, with its account photo copy done."""
+
+    def _get(user, event):
+        with scopes_disabled(), django_capture_on_commit_callbacks(execute=True):
+            profile = user.event_profile(event)
+        profile.refresh_from_db()
+        return profile
+
+    return _get
+
+
+@pytest.fixture
+def released_schedule(event, speaker):
+    """A released schedule with one session given by `speaker`."""
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = Submission.objects.create(
+            title='Keynote', event=event, submission_type=submission_type, content_locale='en'
+        )
+        submission.speakers.add(speaker)
+        submission.accept()
+        submission.confirm()
+        room = Room.objects.create(event=event, name='Main Hall')
+        slot = {
+            'is_visible': True,
+            'start': event.date_from + dt.timedelta(hours=10),
+            'end': event.date_from + dt.timedelta(hours=11),
+            'room': room,
+        }
+        TalkSlot.objects.update_or_create(submission=submission, schedule=event.wip_schedule, defaults=slot)
+        event.release_schedule('v1')
+        TalkSlot.objects.update_or_create(submission=submission, schedule=event.current_schedule, defaults=slot)
+        return event.current_schedule
+
+
+@pytest.mark.django_db
+def test_profile_form_saves_name_and_photo_to_this_event_only(
+    speaker, event, other_event, profile_for, django_capture_on_commit_callbacks
+):
+    other_profile = profile_for(speaker, other_event)
+    profile = profile_for(speaker, event)
+    account_photo = speaker.avatar.name
+    other_photo = other_profile.photo.name
+
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
+        form = SpeakerProfileForm(
+            data={'fullname': 'Dr. Test', 'biography': 'Bio'},
+            files={'avatar': SimpleUploadedFile('new.png', _png_bytes('blue'), content_type='image/png')},
+            event=event,
+            user=speaker,
+            with_email=False,
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+
+    profile.refresh_from_db()
+    other_profile.refresh_from_db()
+    speaker.refresh_from_db()
+    assert profile.display_name == 'Dr. Test'
+    assert profile.photo.name != other_photo
+    assert profile.photo.name.startswith('speaker_photos/')
+    assert speaker.fullname == 'Test User'
+    assert speaker.avatar.name == account_photo
+    assert other_profile.display_name == 'Test User'
+    assert other_profile.photo.name == other_photo
+
+
+@pytest.mark.django_db
+def test_profile_form_clearing_photo_keeps_account_photo(
+    speaker, event, profile_for, django_capture_on_commit_callbacks
+):
+    profile = profile_for(speaker, event)
+    assert profile.has_own_photo
+
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
+        form = SpeakerProfileForm(
+            data={'fullname': 'Test User', 'biography': 'Bio', 'avatar-clear': 'on'},
+            event=event,
+            user=speaker,
+            with_email=False,
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+
+    profile.refresh_from_db()
+    speaker.refresh_from_db()
+    assert not profile.photo
+    assert speaker.avatar.name
+
+
+@pytest.mark.django_db
+def test_profile_form_starts_from_event_values(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    with scope(event=event):
+        form = SpeakerProfileForm(event=event, user=speaker, with_email=False)
+        preview_url = form.avatar_preview_url
+
+    assert form.fields['fullname'].initial == 'Stage Name'
+    assert form.fields['avatar'].initial.name == profile.photo.name
+    assert _stem(profile.photo.name) in preview_url
+    assert _stem(speaker.avatar.name) not in preview_url
+
+
+@pytest.mark.django_db
+def test_profile_form_gives_new_account_its_first_name(event):
+    with scope(event=event):
+        form = SpeakerProfileForm(
+            data={'fullname': 'New Speaker', 'email': 'new@example.org', 'biography': 'Bio'},
+            event=event,
+            ignore_first_time_exclude=True,
+        )
+        assert form.is_valid(), form.errors
+        profile = form.save()
+
+    assert profile.display_name == 'New Speaker'
+    assert profile.user.fullname == 'New Speaker'
+    assert profile.user.email == 'new@example.org'
+
+
+@pytest.mark.django_db
+def test_schedule_and_speaker_cards_show_event_name_and_photo(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    with scope(event=event):
+        data = released_schedule.build_data()
+        cards = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)
+        speaker_names = released_schedule.talks.first().submission.display_speaker_names
+
+    schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
+    assert schedule_speaker['name'] == 'Stage Name'
+    assert _stem(profile.photo.name) in schedule_speaker['avatar']
+    assert _stem(speaker.avatar.name) not in schedule_speaker['avatar']
+    assert cards[0]['name'] == 'Stage Name'
+    assert _stem(profile.photo.name) in cards[0]['avatar']
+    assert speaker_names == 'Stage Name'
+
+
+@pytest.mark.django_db
+def test_removed_event_photo_is_not_replaced_by_account_photo(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    profile.photo = None
+    profile.save()
+
+    with scope(event=event):
+        data = released_schedule.build_data()
+
+    schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
+    assert schedule_speaker['avatar'] is None
+
+
+@pytest.mark.django_db
+def test_api_reads_and_writes_event_name_and_photo(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    with scope(event=event):
+        assert SpeakerSerializer(profile).data['fullname'] == 'Stage Name'
+        serializer = SpeakerUpdateSerializer(profile, data={'fullname': 'API Name'}, partial=True)
+        assert serializer.is_valid(), serializer.errors
+        assert 'display_name' in serializer.validated_data
+        # Uploads arrive through the cached-file API; pass the resolved file directly.
+        serializer.update(
+            profile,
+            {
+                **serializer.validated_data,
+                'photo': SimpleUploadedFile('api.png', _png_bytes('green'), content_type='image/png'),
+            },
+        )
+
+    profile.refresh_from_db()
+    speaker.refresh_from_db()
+    assert profile.display_name == 'API Name'
+    assert profile.photo.name.startswith('speaker_photos/')
+    assert speaker.fullname == 'Test User'
+    assert speaker.avatar.name.startswith('avatars/')
+
+
+@pytest.mark.django_db
+def test_organizer_adding_existing_speaker_names_them_for_this_event_only(speaker, event, other_event, profile_for):
+    other_profile = profile_for(speaker, other_event)
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        submission = Submission.objects.create(
+            title='Panel', event=event, submission_type=submission_type, content_locale='en'
+        )
+        submission.add_speaker(email=speaker.email, name='Panel Name', send_immediately=False)
+        profile = SpeakerProfile.objects.get(user=speaker, event=event)
+
+    speaker.refresh_from_db()
+    other_profile.refresh_from_db()
+    assert profile.display_name == 'Panel Name'
+    assert speaker.fullname == 'Test User'
+    assert other_profile.display_name == 'Test User'

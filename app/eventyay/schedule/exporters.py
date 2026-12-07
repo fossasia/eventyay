@@ -350,10 +350,10 @@ class FrabJsonExporter(ScheduleData):
             persons.append(
                 {
                     'code': person.code,
-                    'name': person.get_display_name(),
-                    'avatar': person.get_avatar_url(self.event) or None,
+                    'name': profile.get_display_name(),
+                    'avatar': profile.get_photo_url() or None,
                     'biography': localize_event_text(profile.biography),
-                    'public_name': person.get_display_name(),  # deprecated
+                    'public_name': profile.get_display_name(),  # deprecated
                     'guid': person.guid,
                     'url': profile.urls.public.full(),
                 }

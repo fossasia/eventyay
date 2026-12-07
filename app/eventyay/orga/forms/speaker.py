@@ -175,8 +175,11 @@ class SpeakerExportForm(ExportForm):
                 Prefetch('submissions', queryset=self.event.submissions.all(), to_attr='event_submissions')
             ).order_by('code')
 
+    def _get_fullname_value(self, obj):
+        return obj._profile.get_display_name()
+
     def _get_avatar_value(self, obj):
-        return obj.get_avatar_url(event=self.event)
+        return obj._profile.get_photo_url()
 
     def _get_biography_value(self, obj):
         return obj._profile.biography

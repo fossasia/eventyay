@@ -76,6 +76,43 @@ def ensure_avatar_thumbnails(user_ids):
             bump_schedule_cache_version_on_commit(event_id)
 
 
+def enqueue_missing_photo_thumbnails(event_id, profile_ids):
+    """Queue missing speaker photo thumbs off the request path, at most once per minute per event."""
+    ids = list(dict.fromkeys(int(pk) for pk in profile_ids if pk))
+    if not event_id or not ids:
+        return
+    lock_key = f'eagenda:enqueue-photo-thumbs:{event_id}'
+    if not cache.add(lock_key, 1, AVATAR_THUMB_ENQUEUE_TTL):
+        return
+    for offset in range(0, len(ids), AVATAR_THUMB_BATCH):
+        ensure_speaker_photo_thumbnails.delay(ids[offset : offset + AVATAR_THUMB_BATCH])
+
+
+@app.task(name='eventyay.person.ensure_speaker_photo_thumbnails')
+def ensure_speaker_photo_thumbnails(profile_ids):
+    ids = list(dict.fromkeys(int(pk) for pk in (profile_ids or []) if pk))[:AVATAR_THUMB_BATCH]
+    if not ids:
+        return
+    with scopes_disabled():
+        profiles = list(SpeakerProfile.objects.filter(pk__in=ids).select_related('event'))
+        for profile in profiles:
+            if not profile.needs_photo_thumbnails():
+                continue
+            for size in ('tiny', 'default'):
+                stored = getattr(profile, get_thumbnail_field_name(profile.photo, size), None)
+                if stored and stored.name and stored.name.lower().endswith('.webp'):
+                    continue
+                try:
+                    create_thumbnail(profile.photo, size)
+                except (OSError, ValueError, UnidentifiedImageError) as exc:
+                    logger.warning(
+                        'Failed to create %s photo thumbnail for speaker profile %s: %s',
+                        size,
+                        profile.pk,
+                        exc,
+                    )
+
+
 @receiver(signal=periodic_task)
 @minimum_interval(minutes_after_success=60)
 def run_update_check(sender, **kwargs):

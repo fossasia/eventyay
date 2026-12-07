@@ -946,8 +946,22 @@ class Submission(GenerateCode, PretalxModel):
 
     @cached_property
     def display_speaker_names(self):
-        """Helper method for a consistent speaker name display."""
-        return ', '.join(speaker.get_display_name() for speaker in self.speakers.all())
+        """Helper method for a consistent speaker name display.
+
+        Uses each speaker's name for this event, falling back to the account name.
+        """
+        speakers = list(self.speakers.all())
+        if not speakers:
+            return ''
+        from .profile import SpeakerProfile
+
+        with scopes_disabled():
+            names = dict(
+                SpeakerProfile.objects.filter(event_id=self.event_id, user__in=speakers)
+                .exclude(Q(display_name__isnull=True) | Q(display_name=''))
+                .values_list('user_id', 'display_name')
+            )
+        return ', '.join(names.get(speaker.pk) or speaker.get_display_name() for speaker in speakers)
 
     @property
     def display_title(self):
@@ -1146,9 +1160,9 @@ class Submission(GenerateCode, PretalxModel):
             if not speaker.profiles.filter(event=self.event).exists():
                 SpeakerProfile.objects.create(user=speaker, event=self.event)
             normalized_name = name.strip() if name else ""
-            if normalized_name and speaker.fullname != normalized_name:
-                speaker.fullname = normalized_name
-                speaker.save(update_fields=['fullname'])
+            if normalized_name:
+                # The organizer's name for this speaker applies to this event only.
+                SpeakerProfile.objects.filter(user=speaker, event=self.event).update(display_name=normalized_name)
         except User.DoesNotExist:
             speaker = create_user(email=email, name=name, event=self.event)
             user_created = True

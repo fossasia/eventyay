@@ -921,7 +921,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
-        result['enforce_account_name_match'] = True
         return result
 
     def get_extra_form_kwargs(self):

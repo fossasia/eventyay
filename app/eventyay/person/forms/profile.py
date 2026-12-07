@@ -122,8 +122,15 @@ class SpeakerProfileForm(
         'avatar_license',
     ]
     FIRST_TIME_EXCLUDE = ['email']
+    # Form fields stored on this event's SpeakerProfile rather than on the account.
+    PROFILE_FIELDS = {
+        'fullname': 'display_name',
+        'avatar': 'photo',
+        'avatar_source': 'photo_source',
+        'avatar_license': 'photo_license',
+    }
 
-    def __init__(self, *args, name=None, enforce_account_name_match=False, **kwargs):
+    def __init__(self, *args, name=None, **kwargs):
         self.add_additional_speaker = kwargs.pop('add_additional_speaker', False)
         self.user = kwargs.pop('user', None)
         self.event = kwargs.pop('event', None)
@@ -134,7 +141,6 @@ class SpeakerProfileForm(
         if self.allow_no_email and self.user and self.user.email:
             self.allow_no_email = False
         self.ignore_first_time_exclude = kwargs.pop('ignore_first_time_exclude', False)
-        self.enforce_account_name_match = enforce_account_name_match
         kwargs['instance'] = None
         if self.user:
             kwargs['instance'] = self.user.event_profile(self.event)
@@ -151,7 +157,7 @@ class SpeakerProfileForm(
             self._update_cfp_texts('additional_speaker')
 
         if self.user:
-            initial.update({field: getattr(self.user, field) for field in self.user_fields})
+            initial.update({field: self.get_stored_value(field) for field in self.user_fields})
         for field in self.user_fields:
             model_field = User._meta.get_field(field)
             field_class = self.Meta.field_classes.get(field, model_field.formfield)
@@ -299,6 +305,27 @@ class SpeakerProfileForm(
             data['availabilities'] = initial.get('availabilities', [])
             self.data = data
 
+    def get_stored_value(self, field):
+        """Current value of a form field, read from this event's profile when it has one."""
+        profile_field = self.PROFILE_FIELDS.get(field)
+        if profile_field and self.instance.pk:
+            value = getattr(self.instance, profile_field)
+            if field == 'avatar':
+                return value if self.instance.has_own_photo else None
+            if field == 'fullname' and not value:
+                return self.user.fullname
+            return value
+        return getattr(self.user, field)
+
+    @property
+    def avatar_preview_url(self):
+        """URL of the photo shown next to the upload field."""
+        if not self.user:
+            return ''
+        if self.instance.pk:
+            return self.instance.get_photo_url()
+        return self.user.avatar_url
+
     @cached_property
     def user_fields(self):
         if self.user and not self.essential_only:
@@ -396,24 +423,6 @@ class SpeakerProfileForm(
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar'):
             self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
-
-        fullname = self.cleaned_data.get('fullname')
-        if (
-            self.enforce_account_name_match
-            and self.user
-            and fullname
-            and self.user.fullname
-            and fullname.strip() != self.user.fullname.strip()
-        ):
-            self.add_error(
-                'fullname',
-                forms.ValidationError(
-                    _(
-                        'The name you entered does not match the name on your account. '
-                        'Please update your account name in your profile before submitting.'
-                    )
-                ),
-            )
         return data
 
     def save(self, **kwargs):
@@ -435,59 +444,59 @@ class SpeakerProfileForm(
                     self.user.pw_reset_time = now() + dt.timedelta(days=60)
                 self.user.save()
 
-        if self._user_was_preexisting:
+        if not self._user_was_preexisting:
             # Organizers may attach a SpeakerProfile, not mutate another account.
-            self.instance.event = self.event
-            self.instance.user = self.user
-            self.speaker = self.user
-            result = super().save(**kwargs)
-            for key, value in self.cleaned_data.items():
-                if key.startswith('question_'):
-                    self.save_questions(key, value)
-            return result
+            self.save_account_fields()
 
-        avatar_changed = 'avatar' in self.changed_data
-        old_thumbnails_to_delete = []
-        if avatar_changed:
-            for field_name in ('avatar_thumbnail', 'avatar_thumbnail_tiny'):
-                thumbnail = getattr(self.user, field_name, None)
-                if thumbnail and thumbnail.name:
-                    old_thumbnails_to_delete.append(thumbnail)
-
-        for user_attribute in self.user_fields:
-            value = self.cleaned_data.get(user_attribute)
-            if user_attribute == 'avatar':
-                if value is False:
-                    self.user.avatar = None
-                    self.user.avatar_thumbnail = None
-                    self.user.avatar_thumbnail_tiny = None
-                elif value:
-                    self.user.avatar = value
-                    self.user.avatar_thumbnail = None
-                    self.user.avatar_thumbnail_tiny = None
-            else:
-                setattr(self.user, user_attribute, value)
-
-            # Add thumbnail fields to update_fields when avatar changes
-            update_fields = [user_attribute]
-            if user_attribute == 'avatar':
-                update_fields.extend(['avatar_thumbnail', 'avatar_thumbnail_tiny'])
-            self.user.save(update_fields=update_fields)
-
+        photo_changed = self.save_profile_fields()
         self.instance.event = self.event
         self.instance.user = self.user
         self.speaker = self.user
         result = super().save(**kwargs)
 
-        if avatar_changed:
-            if self.user.avatar:
-                self.user.process_image('avatar', generate_thumbnail=True)
-            for thumbnail in old_thumbnails_to_delete:
-                thumbnail.delete(save=False)
+        if photo_changed and self.instance.has_own_photo:
+            self.instance.process_image('photo', generate_thumbnail=True)
         for key, value in self.cleaned_data.items():
             if key.startswith('question_'):
                 self.save_questions(key, value)
         return result
+
+    def save_account_fields(self):
+        """Save the account email, and an account name for accounts that have none."""
+        update_fields = []
+        if 'email' in self.user_fields:
+            self.user.email = self.cleaned_data.get('email')
+            update_fields.append('email')
+        fullname = self.cleaned_data.get('fullname')
+        if 'fullname' in self.user_fields and fullname and not self.user.fullname:
+            self.user.fullname = fullname
+            update_fields.append('fullname')
+        if update_fields:
+            self.user.save(update_fields=update_fields)
+
+    def save_profile_fields(self):
+        """Copy the name and photo fields onto this event's profile.
+
+        Returns whether the photo changed. Replaced files are deleted by
+        FileCleanupMixin once the save commits.
+        """
+        profile = self.instance
+        for field, profile_field in self.PROFILE_FIELDS.items():
+            if field == 'avatar' or field not in self.fields or field not in self.user_fields:
+                continue
+            setattr(profile, profile_field, self.cleaned_data.get(field))
+        if 'avatar' not in self.fields or 'avatar' not in self.changed_data:
+            return False
+        value = self.cleaned_data.get('avatar')
+        if value is False:
+            profile.photo = None
+        elif value:
+            profile.photo = value
+        else:
+            return False
+        profile.photo_thumbnail = None
+        profile.photo_thumbnail_tiny = None
+        return True
 
     class Meta:
         model = SpeakerProfile

@@ -11,6 +11,7 @@ from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 
+from eventyay.common.image import get_thumbnail, get_thumbnail_field_name, is_svg_filename
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.text.phrases import phrases
@@ -28,6 +29,7 @@ from eventyay.talk_rules.person import (
 from eventyay.talk_rules.submission import orga_can_change_submissions
 from eventyay.base.models.submission import SubmissionStates
 
+from .auth import public_image_url, public_url_for_path
 from .mixins import PretalxModel
 
 
@@ -245,15 +247,97 @@ class SpeakerProfile(PretalxModel):
     def reviewer_answers(self):
         return self.answers.filter(question__is_visible_to_reviewers=True).order_by('question__position')
 
+    def get_display_name(self) -> str:
+        """The speaker's name for this event.
+
+        Falls back to the account name for rows that have no event name yet.
+        """
+        if self.display_name:
+            return self.display_name
+        return self.user.get_display_name() if self.user_id else ''
+
+    @property
+    def public_name(self):
+        """The event name, or the account name, or None when neither is set."""
+        if self.display_name:
+            return self.display_name
+        if self.user_id and self.user.fullname:
+            return self.user.fullname
+        return None
+
+    @property
+    def has_own_photo(self) -> bool:
+        return bool(self.photo) and bool(self.photo.name) and self.photo.name != 'False'
+
+    @property
+    def has_photo(self) -> bool:
+        return self.has_own_photo or bool(self.external_photo_url)
+
+    @property
+    def external_photo_url(self) -> str:
+        """Photo URL from the account's single sign-on profile.
+
+        Used only when this event has no photo of its own and its details
+        were not removed.
+        """
+        if self.removed_at or self.has_own_photo or not self.user_id:
+            return ''
+        return self.user.external_avatar_url
+
+    def get_photo_url(self, thumbnail=None, *, generate_missing=True) -> str:
+        """URL of this event's speaker photo, optionally as a thumbnail.
+
+        With ``generate_missing=False`` no thumbnail is created and no file
+        is touched, which list views rely on.
+        """
+        if not self.has_own_photo:
+            external = self.external_photo_url
+            if not external or external.startswith(('http://', 'https://')):
+                return external
+            return public_url_for_path(external, self.event)
+        image = self.photo
+        if thumbnail and not is_svg_filename(self.photo.name):
+            stored = getattr(self, get_thumbnail_field_name(self.photo, thumbnail), None)
+            if stored and stored.name and Path(stored.name).suffix.lower() == '.webp':
+                image = stored
+            elif generate_missing:
+                image = get_thumbnail(self.photo, thumbnail)
+            else:
+                return ''
+        if not image:
+            return ''
+        return public_image_url(image, self.event)
+
+    def list_photo_urls(self, *, include=True) -> dict:
+        """Photo URLs for public payloads, keyed like the account avatar URLs."""
+        if not include or not self.has_photo:
+            return {
+                'avatar': None,
+                'avatar_thumbnail_default': None,
+                'avatar_thumbnail_tiny': None,
+            }
+        return {
+            'avatar': self.get_photo_url(generate_missing=False) or None,
+            'avatar_thumbnail_default': self.get_photo_url('default', generate_missing=False) or None,
+            'avatar_thumbnail_tiny': self.get_photo_url('tiny', generate_missing=False) or None,
+        }
+
+    def needs_photo_thumbnails(self, payload=None) -> bool:
+        if not self.has_own_photo or is_svg_filename(self.photo.name):
+            return False
+        if payload and payload.get('avatar_thumbnail_tiny') and payload.get('avatar_thumbnail_default'):
+            return False
+        return True
+
     @cached_property
     def avatar(self):
-        if self.event.cfp.request_avatar:
-            return self.user.avatar
+        if self.event.cfp.request_avatar and self.has_own_photo:
+            return self.photo
 
     @cached_property
     def avatar_url(self):
         if self.event.cfp.request_avatar:
-            return self.user.get_avatar_url(event=self.event)
+            return self.get_photo_url()
 
 
 def copy_image_file(source, target) -> bool:
