@@ -1,14 +1,15 @@
 import logging
 import re
+from functools import partial
 from pathlib import Path
 
 from django.core.files.base import ContentFile
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django_scopes import scope, scopes_disabled
+from django_scopes import scope
 
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
 from eventyay.common.text.path import path_with_hash
@@ -142,8 +143,12 @@ class SpeakerProfile(PretalxModel):
         super().save(*args, **kwargs)
         if copy_photo and not self.photo:
             # Copy the file only once the new row is committed. A rolled-back
-            # creation then leaves no unreferenced file behind.
-            transaction.on_commit(self.copy_photo_from_user, robust=True)
+            # creation then leaves no unreferenced file behind. The source is
+            # fixed now, so a later account photo change does not reach it.
+            source = self.user.avatar
+            source_name = source.name if source and source.name and source.name != 'False' else None
+            if source_name:
+                transaction.on_commit(partial(self.copy_photo_from_user, source_name), robust=True)
 
     def copy_from_user(self):
         """Copy the account name onto this profile once, on creation.
@@ -159,17 +164,26 @@ class SpeakerProfile(PretalxModel):
         if not self.photo_license:
             self.photo_license = user.avatar_license
 
-    def copy_photo_from_user(self):
-        """Give this profile its own copy of the account photo, if it has none yet."""
-        avatar = self.user.avatar
-        if self.photo or not avatar or not avatar.name or avatar.name == 'False':
+    def copy_photo_from_user(self, source_name):
+        """Give this profile its own copy of the account photo file ``source_name``.
+
+        Does nothing when the profile already has a photo.
+        """
+        if self.photo or not source_name:
             return
-        if not copy_image_file(avatar, self.photo):
+        source = self.user.avatar.field.attr_class(self.user, self.user.avatar.field, source_name)
+        if not copy_image_file(source, self.photo):
             return
-        with scopes_disabled():
-            updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(
-                models.Q(photo='') | models.Q(photo__isnull=True)
-            ).update(photo=self.photo.name)
+        try:
+            with scope(event=self.event):
+                updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(
+                    models.Q(photo='') | models.Q(photo__isnull=True)
+                ).update(photo=self.photo.name)
+        except DatabaseError:
+            # Nothing refers to the new copy, so remove it before failing.
+            self.photo.storage.delete(self.photo.name)
+            self.photo = None
+            raise
         if not updated:
             # The row changed meanwhile; keep its photo and drop this copy.
             self.photo.storage.delete(self.photo.name)

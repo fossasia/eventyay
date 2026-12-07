@@ -516,6 +516,11 @@ def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_even
         removed = User.objects.create(event=event, token_id='removed', email='removed@example.org')
         profile = SpeakerProfile.objects.create(user=video, event=event)
         removed_profile = SpeakerProfile.objects.create(user=removed, event=event, removed_at=now())
+        # An account the old copy does not contain, named only after the copy was made.
+        untouched = User.objects.create(event=event, token_id='later', email='later@example.org')
+        untouched_profile = SpeakerProfile.objects.create(user=untouched, event=event)
+        untouched.fullname = 'Later Name'
+        untouched.save(update_fields=['fullname'])
         assert profile.display_name is None
 
         groups = event_record_groups(event, now(), restoring=True)
@@ -540,4 +545,6 @@ def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_even
         removed_profile.refresh_from_db()
         assert profile.display_name == 'Video Person'
         assert removed_profile.display_name is None
+        untouched_profile.refresh_from_db()
+        assert untouched_profile.display_name is None
         assert groups_for_snapshot(groups, {name: {} for name in groups}).keys() == groups.keys()

@@ -8,7 +8,7 @@ import pytest
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django_scopes import scopes_disabled
 from PIL import Image
@@ -254,3 +254,41 @@ def test_rolled_back_creation_leaves_no_photo_file(speaker, event, media_root, d
         assert not SpeakerProfile.objects.filter(user=speaker, event=event).exists()
     photo_dir = media_root / 'speaker_photos'
     assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))
+
+
+@pytest.mark.django_db
+def test_photo_copy_uses_the_account_photo_from_creation_time(
+    speaker, event, django_capture_on_commit_callbacks
+):
+    original = speaker.avatar.read()
+    speaker.avatar.close()
+    with scopes_disabled(), django_capture_on_commit_callbacks(execute=False) as callbacks:
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        new_photo = io.BytesIO()
+        Image.new('RGB', (8, 8), color='blue').save(new_photo, format='PNG')
+        speaker.avatar.save('replacement.png', ContentFile(new_photo.getvalue()), save=True)
+    copies = [cb for cb in callbacks if getattr(cb, 'func', None) == profile.copy_photo_from_user]
+    assert len(copies) == 1
+    copies[0]()
+
+    profile.refresh_from_db()
+    with profile.photo.open('rb') as fh:
+        assert fh.read() == original
+
+
+@pytest.mark.django_db
+def test_photo_copy_is_deleted_when_saving_its_name_fails(
+    speaker, event, media_root, monkeypatch, django_capture_on_commit_callbacks
+):
+    with scopes_disabled(), django_capture_on_commit_callbacks(execute=False):
+        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+
+    def fail(*args, **kwargs):
+        raise DatabaseError('update failed')
+
+    monkeypatch.setattr('django.db.models.query.QuerySet.update', fail)
+    with pytest.raises(DatabaseError):
+        profile.copy_photo_from_user(speaker.avatar.name)
+
+    assert not profile.photo
+    assert not list((media_root / 'speaker_photos').rglob('*.*'))

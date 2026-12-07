@@ -160,8 +160,13 @@ def fill_profile_names_from_restored_accounts(groups: SnapshotGroups, data) -> N
     """
     if not isinstance(data, dict) or 'video_speaker_profiles' in data:
         return
+    restored_user_ids = list(data.get('video_users') or {})
+    if not restored_user_ids:
+        return
     profiles, _ = groups['video_speaker_profiles']
-    profiles.filter(removed_at__isnull=True).filter(Q(display_name__isnull=True) | Q(display_name='')).update(
+    profiles.filter(user_id__in=restored_user_ids, removed_at__isnull=True).filter(
+        Q(display_name__isnull=True) | Q(display_name='')
+    ).update(
         display_name=Subquery(User.objects.filter(pk=OuterRef('user_id')).values('fullname')[:1])
     )
 
