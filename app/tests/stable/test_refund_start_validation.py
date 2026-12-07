@@ -6,6 +6,7 @@ from django_scopes import scope
 
 from eventyay.base.models import Order
 
+
 GENERIC_ERROR = 'You need to specify an amount for a partial refund.'
 
 
