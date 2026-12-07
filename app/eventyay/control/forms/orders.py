@@ -605,7 +605,17 @@ class OrderRefundForm(forms.Form):
             ('partial', 'Partial refund'),
         ),
     )
-    partial_amount = RefundAmountField(required=False, max_digits=10, decimal_places=2, localize=True)
+    partial_amount = RefundAmountField(
+        required=False,
+        max_digits=10,
+        decimal_places=2,
+        localize=True,
+        # Same wording as the refund method step, so both steps report a malformed amount alike.
+        error_messages={
+            code: _('You entered an invalid number.')
+            for code in ('invalid', 'max_digits', 'max_decimal_places', 'max_whole_digits')
+        },
+    )
 
     def __init__(self, *args, **kwargs):
         self.order = kwargs.pop('order')
@@ -617,7 +627,9 @@ class OrderRefundForm(forms.Form):
     def clean_partial_amount(self):
         max_amount = self.order.payment_refund_sum
         val = self.cleaned_data.get('partial_amount')
-        if val is not None and (val > max_amount or val <= 0):
+        if val is not None and val <= 0:
+            raise ValidationError(_('You entered an invalid number.'))
+        if val is not None and val > max_amount:
             raise ValidationError(_('The refund amount needs to be positive and less than {}.').format(max_amount))
         return val
 

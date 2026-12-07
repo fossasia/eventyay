@@ -8,6 +8,7 @@ from eventyay.base.models import Order
 
 
 GENERIC_ERROR = 'You need to specify an amount for a partial refund.'
+INVALID_NUMBER = 'You entered an invalid number.'
 
 
 @pytest.fixture
@@ -34,10 +35,12 @@ def _start(client, order, amount):
 @pytest.mark.parametrize(
     ('amount', 'expected'),
     [
-        ('-5', 'The refund amount needs to be positive'),
-        ('0', 'The refund amount needs to be positive'),
-        ('10.555', 'Ensure that there are no more than 2 decimal places.'),
-        ('10,555', 'Enter a number.'),
+        ('-5', INVALID_NUMBER),
+        ('0', INVALID_NUMBER),
+        ('10.555', INVALID_NUMBER),
+        ('10,555', INVALID_NUMBER),
+        ('abc', INVALID_NUMBER),
+        ('11.00', 'The refund amount needs to be positive and less than 10.00.'),
     ],
 )
 def test_invalid_partial_amount_shows_only_its_own_error(organizer_client, paid_order, amount, expected):
@@ -91,7 +94,7 @@ def test_zero_decimal_partial_amount_treats_comma_as_ambiguous(organizer_client,
     event.currency = 'JPY'
     event.save(update_fields=['currency'])
     response = _start(organizer_client, paid_order, '5,5')
-    assert response.context['form'].errors['partial_amount'] == ['Enter a number.']
+    assert response.context['form'].errors['partial_amount'] == [INVALID_NUMBER]
 
 
 @pytest.mark.django_db
@@ -106,7 +109,7 @@ def test_zero_decimal_partial_amount(organizer_client, paid_order):
 
     rejected = _start(organizer_client, paid_order, '5.5')
     form = rejected.context['form']
-    assert form.errors['partial_amount'] == ['Ensure that there are no more than 0 decimal places.']
+    assert form.errors['partial_amount'] == [INVALID_NUMBER]
     assert GENERIC_ERROR not in form.non_field_errors()
 
 
