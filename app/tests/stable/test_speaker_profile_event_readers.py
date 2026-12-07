@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.template import Context, Template
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
@@ -15,6 +16,7 @@ from PIL import Image
 from eventyay.agenda.views.utils import build_speaker_cards
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot
+from eventyay.orga.forms.speaker import SpeakerExportForm
 from eventyay.person.forms.profile import SpeakerProfileForm
 
 
@@ -256,3 +258,78 @@ def test_organizer_adding_existing_speaker_names_them_for_this_event_only(speake
     assert profile.display_name == 'Panel Name'
     assert speaker.fullname == 'Test User'
     assert other_profile.display_name == 'Test User'
+
+
+@pytest.mark.django_db
+def test_profile_form_updates_existing_profile_when_user_is_set_late(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+
+    with scope(event=event):
+        form = SpeakerProfileForm(data={'fullname': 'Late Name', 'biography': 'Late bio'}, event=event)
+        assert form.is_valid(), form.errors
+        form.user = speaker
+        form.save()
+        profiles = list(SpeakerProfile.objects.filter(user=speaker, event=event))
+
+    assert [p.pk for p in profiles] == [profile.pk]
+    assert profiles[0].display_name == 'Late Name'
+    assert profiles[0].biography == 'Late bio'
+
+
+@pytest.mark.django_db
+def test_removed_profile_never_shows_account_name(speaker, event, released_schedule, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = ''
+    profile.removed_at = timezone.now()
+    profile.save()
+
+    with scope(event=event):
+        submission = released_schedule.talks.first().submission
+        data = released_schedule.build_data()
+
+    assert profile.get_display_name() == ''
+    assert profile.public_name is None
+    assert submission.display_speaker_names == ''
+    schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
+    assert schedule_speaker['name'] is None
+
+
+@pytest.mark.django_db
+def test_exports_use_event_name_and_photo_details(speaker, event, released_schedule, profile_for):
+
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.photo_source = 'Event source'
+    profile.photo_license = 'Event license'
+    profile.save()
+
+    with scope(event=event):
+        form = SpeakerExportForm(event=event)
+        speaker._profile = profile
+        submission = released_schedule.talks.first().submission
+        xml_person = Template(
+            '{% load speaker_names %}{% for person in submission.speakers.all %}'
+            '<person>{{ person|event_speaker_name:submission }}</person>{% endfor %}'
+        ).render(Context({'submission': submission}))
+
+    assert form._get_fullname_value(speaker) == 'Stage Name'
+    assert form._get_avatar_source_value(speaker) == 'Event source'
+    assert form._get_avatar_license_value(speaker) == 'Event license'
+    assert xml_person == '<person>Stage Name</person>'
+
+
+@pytest.mark.django_db
+def test_organizer_speaker_list_shows_event_name(client, user, team, speaker, event, released_schedule, profile_for):
+    team.can_change_submissions = True
+    team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    response = client.get(event.orga_urls.speakers, {'sort': 'speaker_name'})
+
+    assert response.status_code == 200
+    body = response.content.decode()
+    assert 'Stage Name' in body

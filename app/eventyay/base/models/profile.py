@@ -250,8 +250,11 @@ class SpeakerProfile(PretalxModel):
     def get_display_name(self) -> str:
         """The speaker's name for this event.
 
-        Falls back to the account name for rows that have no event name yet.
+        Falls back to the account name for rows that have no event name yet,
+        but never for a profile whose details were removed.
         """
+        if self.removed_at:
+            return ''
         if self.display_name:
             return self.display_name
         return self.user.get_display_name() if self.user_id else ''
@@ -259,6 +262,8 @@ class SpeakerProfile(PretalxModel):
     @property
     def public_name(self):
         """The event name, or the account name, or None when neither is set."""
+        if self.removed_at:
+            return None
         if self.display_name:
             return self.display_name
         if self.user_id and self.user.fullname:

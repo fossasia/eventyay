@@ -945,23 +945,39 @@ class Submission(GenerateCode, PretalxModel):
         return self.current_slots
 
     @cached_property
+    def speaker_event_names(self) -> dict:
+        """Each speaker's name for this event, keyed by user id.
+
+        Speakers without an event name are left out. Removed profiles map to ''.
+        """
+        speakers = list(self.speakers.all())
+        if not speakers:
+            return {}
+        from .profile import SpeakerProfile
+
+        with scopes_disabled():
+            rows = SpeakerProfile.objects.filter(event_id=self.event_id, user__in=speakers).values_list(
+                'user_id', 'display_name', 'removed_at'
+            )
+            return {
+                user_id: '' if removed_at else display_name
+                for user_id, display_name, removed_at in rows
+                if removed_at or display_name
+            }
+
+    def speaker_event_name(self, speaker) -> str:
+        """The speaker's name for this event, falling back to the account name."""
+        name = self.speaker_event_names.get(speaker.pk)
+        return speaker.get_display_name() if name is None else name
+
+    @cached_property
     def display_speaker_names(self):
         """Helper method for a consistent speaker name display.
 
         Uses each speaker's name for this event, falling back to the account name.
         """
-        speakers = list(self.speakers.all())
-        if not speakers:
-            return ''
-        from .profile import SpeakerProfile
-
-        with scopes_disabled():
-            names = dict(
-                SpeakerProfile.objects.filter(event_id=self.event_id, user__in=speakers)
-                .exclude(Q(display_name__isnull=True) | Q(display_name=''))
-                .values_list('user_id', 'display_name')
-            )
-        return ', '.join(names.get(speaker.pk) or speaker.get_display_name() for speaker in speakers)
+        names = (self.speaker_event_name(speaker) for speaker in self.speakers.all())
+        return ', '.join(name for name in names if name)
 
     @property
     def display_title(self):
@@ -1162,7 +1178,10 @@ class Submission(GenerateCode, PretalxModel):
             normalized_name = name.strip() if name else ""
             if normalized_name:
                 # The organizer's name for this speaker applies to this event only.
-                SpeakerProfile.objects.filter(user=speaker, event=self.event).update(display_name=normalized_name)
+                profile = SpeakerProfile.objects.filter(user=speaker, event=self.event).first()
+                if profile and profile.display_name != normalized_name:
+                    profile.display_name = normalized_name
+                    profile.save(update_fields=['display_name'])
         except User.DoesNotExist:
             speaker = create_user(email=email, name=name, event=self.event)
             user_created = True

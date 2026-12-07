@@ -6,6 +6,7 @@ import os
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django import forms
 from django.forms import Textarea
+from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
@@ -448,6 +449,13 @@ class SpeakerProfileForm(
             # Organizers may attach a SpeakerProfile, not mutate another account.
             self.save_account_fields()
 
+        if not self.instance.pk and self.user.pk:
+            existing = self.user.profiles.filter(event=self.event).first()
+            if existing:
+                # The user was set after the form was built, as in the CfP flow's
+                # done(). Update their profile instead of adding a second one.
+                construct_instance(self, existing, fields=self._meta.fields, exclude=self._meta.exclude)
+                self.instance = existing
         photo_changed = self.save_profile_fields()
         self.instance.event = self.event
         self.instance.user = self.user

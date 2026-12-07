@@ -1424,7 +1424,7 @@ class Schedule(PretalxModel):
         profile_queryset = SpeakerProfile.objects.filter(
             event=self.event,
             user__in=speakers,
-        ).select_related('user')
+        ).select_related('user', 'event')
         if compact:
             profile_queryset = profile_queryset.defer('biography')
         else:

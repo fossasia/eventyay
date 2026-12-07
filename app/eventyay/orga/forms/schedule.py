@@ -236,7 +236,8 @@ class ScheduleExportForm(ExportForm):
         return codes
 
     def _get_speaker_names_value(self, obj):
-        return [speaker.fullname for speaker in obj.speakers.all() if speaker.fullname]
+        names = (obj.speaker_event_name(speaker) for speaker in obj.speakers.all())
+        return [name for name in names if name]
 
     def _get_room_value(self, obj):
         slot = obj.slot

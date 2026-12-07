@@ -181,6 +181,12 @@ class SpeakerExportForm(ExportForm):
     def _get_avatar_value(self, obj):
         return obj._profile.get_photo_url()
 
+    def _get_avatar_source_value(self, obj):
+        return obj._profile.photo_source if obj._profile.has_photo else ''
+
+    def _get_avatar_license_value(self, obj):
+        return obj._profile.photo_license if obj._profile.has_photo else ''
+
     def _get_biography_value(self, obj):
         return obj._profile.biography
 

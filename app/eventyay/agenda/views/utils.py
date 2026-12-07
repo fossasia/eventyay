@@ -380,7 +380,7 @@ def get_public_featured_speaker_profiles(event, *, limit=None):
     """Return featured speaker profiles in public display order."""
     qs = (
         SpeakerProfile.objects.filter(event=event, is_featured=True)
-        .select_related('user')
+        .select_related('user', 'event')
         .prefetch_related('social_links')
         .order_by(*speaker_profile_display_order())
     )
@@ -396,7 +396,7 @@ def get_featured_speaker_profile_by_code(event, speaker_code):
             user__code__iexact=speaker_code,
             is_featured=True,
         )
-        .select_related('user')
+        .select_related('user', 'event')
         .first()
     )
 
@@ -1274,7 +1274,7 @@ def _ensure_schedule_speakers(data, event, include_featured_speaker_metadata):
     users = User.objects.filter(code__in=needed_codes)
     profiles = {
         profile.user_id: profile
-        for profile in SpeakerProfile.objects.filter(event=event, user__in=users).select_related('user')
+        for profile in SpeakerProfile.objects.filter(event=event, user__in=users).select_related('user', 'event')
     }
     include_avatar, include_biography = speaker_public_field_flags(event)
     missing_thumb_profile_ids = []

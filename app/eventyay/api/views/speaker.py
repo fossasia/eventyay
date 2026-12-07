@@ -33,8 +33,8 @@ from eventyay.talk_rules.submission import (
 class SpeakerSearchFilter(filters.SearchFilter):
     def get_search_fields(self, view, request):
         if view.is_orga:
-            return ('user__fullname', 'user__email')
-        return ('user__fullname',)
+            return ('display_name', 'user__fullname', 'user__email')
+        return ('display_name',)
 
 
 class SpeakerImportRecordSerializer(serializers.Serializer):
@@ -124,7 +124,7 @@ class SpeakerViewSet(
     serializer_class = SpeakerSerializer
     queryset = SpeakerProfile.objects.none()
     lookup_field = 'user__code__iexact'
-    search_fields = ('user__fullname', 'user__email')
+    search_fields = ('display_name', 'user__fullname', 'user__email')
     endpoint = 'speakers'
     allow_public_read = True
     write_permission = 'can_change_submissions'

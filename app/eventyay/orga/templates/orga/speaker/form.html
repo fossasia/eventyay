@@ -43,7 +43,7 @@
         <div class="navigation">
             <div class="navigation-title">
                 <h2 class="d-flex align-items-baseline">
-                    {% include "orga/includes/user_name.html" with user=form.instance.user lightbox=True %}
+                    {% include "orga/includes/user_name.html" with speaker_profile=form.instance lightbox=True %}
                     <span class="ml-2">
                         ({{ submissions.count }} {{ proposal_title }})
                     </span>

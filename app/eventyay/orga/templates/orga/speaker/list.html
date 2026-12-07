@@ -141,7 +141,7 @@
                         {% endif %}
                         <td class="speaker-list-name-cell">
                             <a href="{{ profile.orga_urls.base }}" title="{{ profile.get_display_name }}">
-                                {% include "orga/includes/user_name.html" with user=profile.user %}
+                                {% include "orga/includes/user_name.html" with speaker_profile=profile %}
                             </a>
                         </td>
                         <td class="numeric">{{ profile.accepted_submission_count }}</td>
