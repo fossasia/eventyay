@@ -466,15 +466,19 @@ class PaymentInfoShredder(BaseDataShredder):
 
     @transaction.atomic
     def shred_data(self):
+        # Imported here because the anonymizer module imports this module.
+        from eventyay.base.anonymizer import anonymize_unknown_payment_info
+
         provs = self.event.get_payment_providers()
-        for obj in OrderPayment.objects.filter(order__event=self.event):
+        payments = OrderPayment.objects.filter(order__event=self.event)
+        refunds = OrderRefund.objects.filter(order__event=self.event)
+        for obj in (*payments, *refunds):
             pprov = provs.get(obj.provider)
             if pprov:
                 pprov.shred_payment_info(obj)
-        for obj in OrderRefund.objects.filter(order__event=self.event):
-            pprov = provs.get(obj.provider)
-            if pprov:
-                pprov.shred_payment_info(obj)
+            elif obj.info and obj.info != '{}':
+                obj.info = anonymize_unknown_payment_info(obj.info)
+                obj.save(update_fields=['info'])
 
 
 @receiver(register_data_shredders, dispatch_uid='shredders_builtin')
