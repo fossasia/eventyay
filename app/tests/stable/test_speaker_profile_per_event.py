@@ -194,16 +194,31 @@ def test_unsafe_user_code_stays_inside_the_event_folder(speaker, event):
 
 
 @pytest.mark.django_db
-def test_data_migration_removes_copied_files_when_a_batch_fails(speaker, event, media_root, monkeypatch):
+def test_data_migration_removes_all_copied_files_when_it_fails(
+    speaker, event, other_event, media_root, monkeypatch
+):
     with scopes_disabled():
-        SpeakerProfile.objects.bulk_create([SpeakerProfile(user=speaker, event=event)])
+        SpeakerProfile.objects.bulk_create([
+            SpeakerProfile(user=speaker, event=event),
+            SpeakerProfile(user=speaker, event=other_event),
+        ])
 
-    def failing_bulk_update(*args, **kwargs):
-        raise RuntimeError('database write failed')
+    manager_class = type(SpeakerProfile.objects)
+    real_bulk_update = manager_class.bulk_update
+    calls = []
 
-    monkeypatch.setattr(type(SpeakerProfile.objects), 'bulk_update', failing_bulk_update)
+    def bulk_update_then_fail(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError('database write failed')
+        return real_bulk_update(self, *args, **kwargs)
+
+    monkeypatch.setattr(migration, 'BATCH_SIZE', 1)
+    monkeypatch.setattr(manager_class, 'bulk_update', bulk_update_then_fail)
     with pytest.raises(RuntimeError):
         migration.copy_account_data_to_profiles(apps, None)
 
+    # The migration is atomic, so the saved first batch rolls back too.
+    assert len(calls) == 2
     photo_dir = media_root / 'speaker_photos'
     assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))

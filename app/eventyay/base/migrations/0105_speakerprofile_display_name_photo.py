@@ -39,9 +39,9 @@ def copy_account_data_to_profiles(apps, schema_editor):
     SpeakerProfile = apps.get_model('base', 'SpeakerProfile')
     fields = ['display_name', 'photo', 'photo_source', 'photo_license']
     batch = []
-    # Files copied for the batch that is not saved yet. If that batch fails,
-    # they are deleted so a re-run does not leave unreferenced copies.
-    pending_files = []
+    # The migration is atomic, so a failure rolls back every row it updated.
+    # Delete every file it copied in that case, so a re-run starts clean.
+    copied_files = []
     try:
         with scopes_disabled():
             profiles = (
@@ -64,7 +64,7 @@ def copy_account_data_to_profiles(apps, schema_editor):
                 if not profile.photo and avatar_name and avatar_name != 'False':
                     copied = _copy_photo(avatar_name, profile.event.slug, user.code)
                     if copied:
-                        pending_files.append(copied)
+                        copied_files.append(copied)
                         profile.photo = copied
                         changed = True
                 if not changed:
@@ -72,24 +72,20 @@ def copy_account_data_to_profiles(apps, schema_editor):
                 batch.append(profile)
                 if len(batch) >= BATCH_SIZE:
                     SpeakerProfile.objects.bulk_update(batch, fields)
-                    batch, pending_files = [], []
+                    batch = []
             if batch:
                 SpeakerProfile.objects.bulk_update(batch, fields)
-                batch, pending_files = [], []
+                batch = []
     except BaseException:
-        for name in pending_files:
+        for name in copied_files:
             try:
                 default_storage.delete(name)
             except OSError:
-                logger.warning('Could not delete unsaved speaker photo copy %s', name)
+                logger.warning('Could not delete speaker photo copy %s', name)
         raise
 
 
 class Migration(migrations.Migration):
-    # Copying files can take a while on large installs. Each batch commits on
-    # its own; the field checks above make a re-run continue where it stopped.
-    atomic = False
-
     dependencies = [
         ('base', '0104_remove_user_get_gravatar'),
     ]
