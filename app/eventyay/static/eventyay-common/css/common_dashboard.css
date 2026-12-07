@@ -785,39 +785,6 @@ body:has(.td-dashboard) #page-content {
   font-weight: 700;
   margin-top: auto
 }
-/* Cards in one grid row share their row tracks, so the value, hint and
-   link of every card line up across the row even when one heading wraps
-   to more lines than its neighbours. Each card has four parts (header,
-   value, hint/description, link). The last track takes any spare height
-   so links sit at the bottom. Browsers without subgrid keep the flex
-   layout above. (#7837) */
-@supports (grid-template-rows: subgrid) {
-  .td-kpi-grid,
-  .td-action-grid,
-  .od-kpi-grid {
-    grid-auto-rows: auto auto auto 1fr
-  }
-  .td-kpi-grid > .td-kpi-card,
-  .td-action-grid > .td-action-card,
-  .od-kpi-grid > .od-kpi-card {
-    display: grid;
-    grid-row: span 4;
-    grid-template-rows: subgrid;
-    row-gap: 8px;
-    align-content: start;
-    height: auto
-  }
-  .td-kpi-grid .td-kpi-link,
-  .td-action-grid .td-action-btn,
-  .td-action-grid .td-action-ok,
-  .od-kpi-grid .od-kpi-link {
-    align-self: end
-  }
-  .td-action-grid .td-action-btn,
-  .td-action-grid .td-action-ok {
-    justify-self: start
-  }
-}
 .td-status-card-value {
   display: inline-flex;
   align-items: center;
@@ -3374,6 +3341,39 @@ body:has(.od-dashboard) #page-content {
 }
 .od-kpi-card.od-kpi-muted:hover {
   border-color: var(--od-muted)
+}
+/* Cards in one grid row share their row tracks, so the value, hint and
+   link of every card line up across the row even when one heading wraps
+   to more lines than its neighbours. Each card has four parts (header,
+   value, hint/description, link). The last track takes any spare height
+   so links sit at the bottom. Browsers without subgrid keep the flex
+   layout above. (#7837) */
+@supports (grid-template-rows: subgrid) {
+  .td-kpi-grid,
+  .td-action-grid,
+  .od-kpi-grid {
+    grid-auto-rows: auto auto auto 1fr
+  }
+  .td-kpi-grid > .td-kpi-card,
+  .td-action-grid > .td-action-card,
+  .od-kpi-grid > .od-kpi-card {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 8px;
+    align-content: start;
+    height: auto
+  }
+  .td-kpi-grid .td-kpi-link,
+  .td-action-grid .td-action-btn,
+  .td-action-grid .td-action-ok,
+  .od-kpi-grid .od-kpi-link {
+    align-self: end
+  }
+  .td-action-grid .td-action-btn,
+  .td-action-grid .td-action-ok {
+    justify-self: start
+  }
 }
 .od-panel {
   padding: 0;
