@@ -14,9 +14,8 @@ teleport(to="#room-manage-player", :disabled="!embedInStage")
 		VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
 		.iframe-consent-gate(v-if="consentBlockedUrl && !background")
 			iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
-		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (scheduleAwaitingStream || iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
-			bunt-progress-circular(v-if="scheduleAwaitingStream", size="large")
-			.offline-card(v-else-if="iframeOffline")
+		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
+			.offline-card(v-if="iframeOffline")
 				.mdi.mdi-video-off-outline
 				.offline-title {{ $t('Stream offline') }}
 				.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
@@ -213,6 +212,8 @@ const isVideoCall = computed(() => {
 			'call.janus',
 			'call.jitsi',
 			'call.bigbluebutton',
+			'call.zoom',
+			'call.loungemesh',
 		].includes(module.value?.type)
 	);
 });

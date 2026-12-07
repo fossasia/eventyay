@@ -3,8 +3,9 @@
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
 		organiser-module-nav
-	bunt-progress-circular(size="huge", v-if="!isReady")
-	.unauthorized-notice(v-else-if="!hasAccess")
+	.content-pending(v-if="showConnectionLost && !isReady")
+		connection-lost-prompt(@retry="retryReady")
+	.unauthorized-notice(v-else-if="isReady && !hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
 	.unauthorized-notice(v-else-if="!isPluginEnabled")
 		p {{ $t('The interpretation plugin is not enabled for this event.') }}
@@ -17,11 +18,15 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()
 const iframe = ref(null)
+const showConnectionLost = computed(() => store.state.showConnectionLost)
+
+function retryReady() {}
 
 const isReady = computed(() => Boolean(
 	window.eventyay?.hasOrganiserPermissions ||

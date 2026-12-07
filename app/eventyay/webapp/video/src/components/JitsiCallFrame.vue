@@ -1,22 +1,18 @@
 <template lang="pug">
 .c-jitsi-call-frame(:class="[`size-${size}`]")
-	.loading-state(v-if="loading && !error")
-		bunt-progress-circular(size="huge", :page="true")
-		span.loading-text {{ $t('Connecting to meeting…') }}
-	.error-state(v-else-if="error")
-		.mdi.mdi-alert-circle-outline.state-icon--error
-		p.error-title {{ $t('Could not join meeting room.') }}
-		p.error-detail(v-if="errorMsg") {{ errorMsg }}
-		bunt-button.retry-btn(@click="joinJitsi") {{ $t('Retry') }}
+	call-connection-state(v-if="loading && !error", mode="connecting", :size="size")
+	call-connection-state(v-else-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="joinJitsi")
 	.jitsi-container(ref="jitsiContainer", v-show="!error")
 </template>
 
 <script>
 import api from 'lib/api'
 import {logOperational} from 'lib/operationalLog'
+import CallConnectionState from 'components/CallConnectionState'
 
 export default {
 	name: 'JitsiCallFrame',
+	components: { CallConnectionState },
 	props: {
 		room: {
 			type: Object,
@@ -268,7 +264,7 @@ export default {
 				} else if (serverCode === 'jitsi.concurrent_rooms_exceeded') {
 					this.errorMsg = this.$t('All video rooms included in the organizer\'s plan are in use, including rooms in its other events. Please try again when another room has ended.')
 				} else {
-					this.errorMsg = this.$t('Could not establish connection with meeting server.')
+					this.errorMsg = this.$t('Meeting server is currently unavailable.')
 				}
 				this.$emit('error', err)
 			}
@@ -351,54 +347,6 @@ export default {
 	overflow: hidden
 	background-color: #111827
 
-	.loading-state
-		position: absolute
-		inset: 0
-		z-index: 10
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		background-color: #111827
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.loading-text
-			font-size: 16px
-			color: #94a3b8
-			font-weight: 500
-
-	.error-state
-		flex: auto
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.state-icon--error
-			font-size: 48px
-			color: #ef4444
-
-		.error-title
-			font-size: 18px
-			font-weight: 600
-			color: #f8fafc
-			margin: 0
-
-		.error-detail
-			font-size: 14px
-			color: #94a3b8
-			margin: 0
-
-		.retry-btn
-			background-color: #2185d0
-			color: #ffffff
-			border-radius: 6px
-
 	.jitsi-container
 		flex: auto
 		width: 100%
@@ -411,7 +359,5 @@ export default {
 			height: 100%
 			display: block
 
-	&.size-tiny
-		.loading-state, .error-state
-			display: none
+
 </style>

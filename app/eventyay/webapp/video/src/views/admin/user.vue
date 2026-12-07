@@ -49,7 +49,8 @@
 					.field-row
 						.field-label {{ $t('Moderation state') }}
 						.field-value {{ user.moderation_state || '–' }}
-	bunt-progress-circular(v-else, size="huge")
+	.content-pending(v-else-if="$store.state.showConnectionLost")
+		connection-lost-prompt(@retry="reloadUser")
 	transition(name="prompt")
 		user-action-prompt(v-if="userAction", :action="userAction", :user="user", :closeDelay="0", @close="completedUserAction")
 	transition(name="prompt")
@@ -68,11 +69,12 @@ import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
 import UserActionPrompt from 'components/UserActionPrompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { required } from 'lib/validators'
 
 export default {
-	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, OrganiserModuleNav },
+	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, ConnectionLostPrompt, OrganiserModuleNav },
 	props: {
 		userId: String
 	},
@@ -116,10 +118,17 @@ export default {
 		},
 	},
 	async created() {
-		this.user = await api.call('user.fetch', { id: this.userId })
-		this.originalDisplayName = this.user?.profile?.display_name || null
+		await this.reloadUser()
 	},
 	methods: {
+		async reloadUser() {
+			try {
+				this.user = await api.call('user.fetch', { id: this.userId })
+				this.originalDisplayName = this.user?.profile?.display_name || null
+			} catch (error) {
+				console.error(error)
+			}
+		},
 		async openDM() {
 			await this.$store.dispatch('chat/openDirectMessage', { users: [this.user] })
 		},

@@ -3,7 +3,9 @@
 	.ui-page-header
 		h1 {{ $t('Reports') }}
 		organiser-module-nav
-	scrollbars(y).ui-form-body
+	.content-pending(v-if="showConnectionLost")
+		connection-lost-prompt
+	scrollbars(v-else, y).ui-form-body
 		.report-section
 			.section-header-with-controls
 				.section-title-group
@@ -180,7 +182,7 @@
 		prompt.report-result-prompt(v-if="running || result", @close="clear")
 			.content
 				.status-icon-wrap
-					svg.spinner-svg(v-if="running", viewBox="0 0 50 50", xmlns="http://www.w3.org/2000/svg")
+					svg.spinner-svg(v-if="running", viewBox="0 0 50 50", xmlns="http://www.w3.org/2000/svg", role="status", :aria-label="$t('Loading')")
 						circle.spinner-track(cx="25", cy="25", r="20", fill="none", stroke-width="4")
 						circle.spinner-head(cx="25", cy="25", r="20", fill="none", stroke-width="4")
 					i.mdi.mdi-check-circle-outline(v-else)
@@ -196,11 +198,12 @@ import config from 'config'
 import api from 'lib/api'
 import moment from 'lib/timetravelMoment'
 import Prompt from 'components/Prompt'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { createPopper } from '@popperjs/core'
 
 export default {
-	components: { Prompt, OrganiserModuleNav },
+	components: { Prompt, ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			popperInstance: null,
@@ -225,7 +228,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['world']),
+		...mapState(['world', 'showConnectionLost']),
 		eventTimezone() {
 			const raw = (
 				(typeof window !== 'undefined' && window.eventyay?.eventTimezone) ||
@@ -427,13 +430,13 @@ export default {
 			return ''
 		},
 		questionRooms() {
-			return this.$store.state.rooms.filter((room) => room.modules.some(m => m.type === 'question'))
+			return (this.$store.state.rooms || []).filter((room) => room.modules.some(m => m.type === 'question'))
 		},
 		pollRooms() {
-			return this.$store.state.rooms.filter((room) => room.modules.some(m => m.type === 'poll'))
+			return (this.$store.state.rooms || []).filter((room) => room.modules.some(m => m.type === 'poll'))
 		},
 		channels() {
-			return this.$store.state.rooms.filter((room) => room.modules.some(m => m.type === 'chat.native')).map((room) => {
+			return (this.$store.state.rooms || []).filter((room) => room.modules.some(m => m.type === 'chat.native')).map((room) => {
 				return {
 					id: room.modules.find(m => m.type === 'chat.native').channel_id,
 					name: room.name

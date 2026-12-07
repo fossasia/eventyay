@@ -18,15 +18,22 @@ export default {
 				state.questions = await api.call('question.list', {room: room.id})
 			}
 		},
-		async submitQuestion({state, rootState}, question) {
-			const result = await api.call('question.ask', {room: rootState.activeRoom.id, content: question})
-			if (state.questions.some(q => q.id === result.question.id)) return
-			// add own question to the list since we're not getting a broadcast for own questions waiting in mod queue
-			state.questions.push(result.question)
+		async submitQuestion({ state, rootState, dispatch }, question) {
+			const run = async () => {
+				const result = await api.call('question.ask', { room: rootState.activeRoom.id, content: question })
+				if (state.questions.some(q => q.id === result.question.id)) return
+				// add own question to the list since we're not getting a broadcast for own questions waiting in mod queue
+				state.questions.push(result.question)
+			}
+			const sent = await dispatch('offlineInput/attempt', run, { root: true })
+			return sent
 		},
-		async vote({state, rootState}, question) {
-			await api.call('question.vote', {room: rootState.activeRoom.id, id: question.id, vote: !question.voted})
-			question.voted = !question.voted
+		async vote({ state, rootState, dispatch }, question) {
+			const run = async () => {
+				await api.call('question.vote', { room: rootState.activeRoom.id, id: question.id, vote: !question.voted })
+				question.voted = !question.voted
+			}
+			await dispatch('offlineInput/attempt', run, { root: true })
 		},
 		approveQuestion({state, rootState}, question) {
 			return api.call('question.update', {room: rootState.activeRoom.id, id: question.id, state: 'visible'})

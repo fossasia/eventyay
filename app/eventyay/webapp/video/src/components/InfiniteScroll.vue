@@ -1,7 +1,7 @@
 <template lang="pug">
 .c-infinite-scroll
 	slot(v-if="loading")
-		bunt-progress-circular(size="huge", :page="true")
+		bunt-progress-circular(size="small", role="status", :aria-label="$t('Loading')")
 </template>
 <script>
 export default {

@@ -6,23 +6,25 @@
 	.error(v-if="connected && !canCreate")
 		span {{ $t('You do not have permission to create chat channels.') }}
 	edit-form(v-else-if="config", :config="config", :creating="true")
-	bunt-progress-circular(v-else, size="huge", :page="true")
+	.content-pending(v-else-if="showConnectionLost")
+		connection-lost-prompt(@retry="ensureConfig")
 </template>
 <script>
 import { mapGetters, mapState } from 'vuex'
 import { CHAT_CHANNEL_TYPE_ID, getRoomTypeById } from 'lib/room-types'
 import EditForm from 'views/admin/rooms/EditForm'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { EditForm, OrganiserModuleNav },
+	components: { EditForm, ConnectionLostPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			config: null
 		}
 	},
 	computed: {
-		...mapState(['connected']),
+		...mapState(['connected', 'showConnectionLost']),
 		...mapGetters(['hasPermission']),
 		canCreate() {
 			return this.hasPermission('world:rooms.create.chat')

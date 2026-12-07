@@ -4,8 +4,9 @@
 		h1 {{ $t('Settings') }}
 		organiser-module-nav
 	scrollbars(y)
-		bunt-progress-circular(size="huge", v-if="!loaded && !error")
-		.config-error(v-if="error && !loaded")
+		.content-pending(v-if="showConnectionLost && !loaded && !error")
+			connection-lost-prompt(@retry="retryFetch")
+		.config-error(v-else-if="error && !loaded")
 			.error-message {{ $t('We could not fetch the current configuration.') }}
 			bunt-button.btn-retry(@click="retryFetch") {{ $t('Retry') }}
 		.ui-form-body(v-if="loaded")
@@ -95,10 +96,13 @@ import { useVuelidate } from '@vuelidate/core'
 import api from 'lib/api'
 import i18n from 'i18n'
 import { required, integer, isJson, url } from 'lib/validators'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)
+const connected = computed(() => store.state.connected)
+const showConnectionLost = computed(() => store.state.showConnectionLost)
 
 const videoProviders = computed(() => store.state.world?.video_providers || window.eventyay?.video_providers || {})
 

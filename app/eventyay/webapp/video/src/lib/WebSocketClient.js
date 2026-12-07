@@ -25,6 +25,19 @@ class WebSocketClient extends EventEmitter {
 		}
 		this._config = Object.assign(defaultConfig, config)
 		this._url = url
+		this._autoReconnect = true
+	}
+
+	pauseAutoReconnect() {
+		this._autoReconnect = false
+		if (this._reconnectTimeout) {
+			clearTimeout(this._reconnectTimeout)
+			this._reconnectTimeout = null
+		}
+	}
+
+	resumeAutoReconnect() {
+		this._autoReconnect = true
 	}
 
 	connect() {
@@ -33,7 +46,10 @@ class WebSocketClient extends EventEmitter {
 	}
 
 	reconnect() {
+		if (this._reconnectInFlight) return false
+		this._reconnectInFlight = true
 		this._normalClose = false
+		this._autoReconnect = false
 		if (this._reconnectTimeout) {
 			clearTimeout(this._reconnectTimeout)
 			this._reconnectTimeout = null
@@ -61,6 +77,8 @@ class WebSocketClient extends EventEmitter {
 		}
 		this.emit('reconnecting')
 		this._createSocket()
+		this._reconnectInFlight = true
+		return true
 	}
 
 	close() {
@@ -129,6 +147,7 @@ class WebSocketClient extends EventEmitter {
 
 		socket.addEventListener('close', (event) => {
 			if (this._socket !== socket) return
+			this._reconnectInFlight = false
 			this.socketState = 'closed'
 			this.emit('closed', event.code)
 			if (event.code && event.code !== 1000 && event.code !== 1001) {
@@ -143,7 +162,7 @@ class WebSocketClient extends EventEmitter {
 					req.deferred?.reject(new Error('WebSocket connection closed'))
 				}
 			}
-			if (!this._normalClose) {
+			if (!this._normalClose && this._autoReconnect) {
 				if (this._reconnectTimeout) clearTimeout(this._reconnectTimeout)
 				this._reconnectTimeout = setTimeout(() => {
 					this._reconnectTimeout = null
