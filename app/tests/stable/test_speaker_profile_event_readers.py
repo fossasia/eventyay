@@ -23,7 +23,7 @@ from eventyay.agenda.views.utils import build_speaker_cards
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.api.views.speaker import SpeakerSearchFilter
 from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
-from eventyay.common.image import create_thumbnail
+from eventyay.common.image import create_thumbnail, process_image
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
 from eventyay.orga.views.organizer import speaker_autocomplete_results
@@ -535,7 +535,31 @@ def test_new_photo_is_compressed_before_its_thumbnails_are_made(speaker, event, 
     process_speaker_photo(event.pk, profile.pk)
 
     profile.refresh_from_db()
+    assert profile.photo.name.endswith('.webp')
     assert profile.photo.storage.exists(profile.photo.name)
     for thumbnail in (profile.photo_thumbnail, profile.photo_thumbnail_tiny):
         assert thumbnail.storage.exists(thumbnail.name)
         assert Path(thumbnail.name).stem.startswith(Path(profile.photo.name).stem)
+
+
+@pytest.mark.django_db
+def test_photo_compression_keeps_a_photo_edited_meanwhile(speaker, event, profile_for, media_root, monkeypatch):
+    profile = profile_for(speaker, event)
+    compressed_stem = Path(profile.photo.name).stem
+    newer = default_storage.save('speaker_photos/newer.png', ContentFile(_png_bytes('blue')))
+
+    real_process_image = process_image
+
+    def edit_first(**kwargs):
+        # The speaker saves another photo while this task compresses the first.
+        with scope(event=event):
+            SpeakerProfile.objects.filter(pk=profile.pk).update(photo=newer)
+        return real_process_image(**kwargs)
+
+    monkeypatch.setattr('eventyay.person.tasks.process_image', edit_first)
+    process_speaker_photo(event.pk, profile.pk)
+
+    profile.refresh_from_db()
+    assert profile.photo.name == newer
+    assert default_storage.exists(newer)
+    assert not [path for path in media_root.rglob(f'{compressed_stem}*.webp')]

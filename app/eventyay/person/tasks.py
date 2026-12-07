@@ -102,7 +102,19 @@ def process_speaker_photo(event_id, profile_id):
         profile = SpeakerProfile.objects.filter(event=event, pk=profile_id).first()
         if not profile or not profile.has_own_photo:
             return
-        if not process_image(image=profile.photo, generate_thumbnail=False):
+        storage = profile.photo.storage
+
+        def store_new_name(original_name, new_name):
+            # Only replace the photo this task compressed; a newer edit wins.
+            updated = SpeakerProfile.objects.filter(pk=profile.pk, photo=original_name).update(photo=new_name)
+            unused = original_name if updated else new_name
+            try:
+                storage.delete(unused)
+            except OSError:
+                logger.warning('Could not delete speaker photo %s', unused)
+            return bool(updated)
+
+        if not process_image(image=profile.photo, generate_thumbnail=False, on_rename=store_new_name):
             logger.error('Could not process speaker photo %s', profile.photo.name)
     ensure_speaker_photo_thumbnails(event_id, [profile_id])
 
