@@ -182,7 +182,6 @@ export default {
 			return Math.min(this.currentPage * this.pageSize, this.totalRecords)
 		},
 		rowHeight() {
-			// Keep RecycleScroller item-size aligned with .table-row height (38 desktop / 44 below m).
 			return this.$mq?.below?.m ? 44 : 38
 		}
 	},

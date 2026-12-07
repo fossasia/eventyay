@@ -52,19 +52,15 @@ export default {
 	width: auto
 	max-width: none
 	box-sizing: border-box
-	+below('m')
+	+below('s')
 		display: grid
-		grid-template-columns: repeat(4, minmax(0, 1fr))
+		grid-template-columns: repeat(2, minmax(0, 1fr))
 		grid-auto-flow: row
-		gap: 6px
+		gap: 8px
 		width: 100%
 		max-width: 100%
 		min-width: 0
 		margin-left: 0
-		margin-bottom: 10px
-	+below('s')
-		grid-template-columns: repeat(2, minmax(0, 1fr))
-		gap: 8px
 		margin-bottom: 10px
 
 	a.header-nav.btn
@@ -90,26 +86,20 @@ export default {
 		outline: none
 		transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
 		white-space: nowrap
-		+below('m')
+		+below('s')
 			width: 100%
 			flex: none
 			min-width: 0
 			max-width: none
-			padding: 8px 6px
-			font-size: 13px
-			line-height: 18px
-			gap: 5px
-		+below('s')
 			padding: 10px 8px
 			font-size: 14px
 			line-height: 18px
+			gap: 5px
 
 		i, .fa
 			font-size: 14px
 			color: inherit
 			flex: none
-			+below('m')
-				font-size: 13px
 			+below('s')
 				font-size: 14px
 
@@ -117,7 +107,7 @@ export default {
 			flex: none
 			overflow: visible
 			text-overflow: clip
-			+below('m')
+			+below('s')
 				min-width: 0
 				overflow: hidden
 				text-overflow: ellipsis

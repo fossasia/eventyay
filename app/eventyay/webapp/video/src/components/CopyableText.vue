@@ -76,7 +76,6 @@ export default {
 			return this.showLaunch && !this.launchLabel && !!this.displayValue
 		},
 		launchAccessibleName() {
-			// Voice/control users target the visible label; keep any extra title as a suffix.
 			if (this.launchLabel && this.launchTitle && this.launchTitle !== this.launchLabel) {
 				return `${this.launchLabel} (${this.launchTitle})`
 			}

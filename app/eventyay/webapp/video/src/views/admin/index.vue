@@ -182,8 +182,6 @@ export default {
 			return base.map(room => {
 				const liveRoom = liveById[String(room.id)]
 				if (!liveRoom) return room
-				// Keep config modules from room.config.list, but refresh live metadata
-				// (name/occupancy) without another config fetch when IDs are unchanged.
 				return {
 					...room,
 					name: liveRoom.name ?? room.name,
@@ -308,13 +306,19 @@ export default {
 
 		.navigation
 			display: flex
-			flex-wrap: wrap
-			align-items: center
+			flex-wrap: nowrap
+			align-items: flex-start
 			justify-content: space-between
-			row-gap: 12px
+			gap: 16px
 			width: 100%
-			+below('m')
+			.navigation-button,
+			.c-organiser-module-nav
+				flex: none
+				margin-left: 0
+				margin-top: 8px
+			+below('s')
 				flex-direction: column
+				flex-wrap: nowrap
 				align-items: stretch
 				gap: 12px
 				.navigation-button,
@@ -322,6 +326,7 @@ export default {
 					order: -1
 					width: 100%
 					max-width: 100%
+					margin-top: 0
 					margin-left: 0
 					margin-bottom: 10px
 				.navigation-title h2
