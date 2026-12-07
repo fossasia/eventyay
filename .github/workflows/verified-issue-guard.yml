@@ -3,8 +3,10 @@
 # PRs by bots, owners, members and collaborators.
 #
 # Runs when a pull request is opened, reopened, edited, pushed to, or marked
-# ready for review (via Verified issue guard trigger). A closed PR can be
-# reopened once the issue is verified or the link is fixed.
+# ready for review (via Verified issue guard trigger), or manually via
+# workflow_dispatch to sweep all currently open PRs (with an optional dry_run
+# mode). A closed PR can be reopened once the issue is verified or the link is
+# fixed.
 #
 # Known limitation: linking an issue only through the Development sidebar fires no
 # pull request event, so it is checked on the next edit, push, reopen or
@@ -16,6 +18,12 @@ on:
   workflow_run:
     workflows: ["Verified issue guard trigger"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only log what would happen, do not comment or close"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,16 +32,18 @@ permissions:
   actions: read
 
 concurrency:
-  # One run at a time per PR branch, so a PR is not commented on twice.
-  group: verified-issue-guard-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  # One run at a time per PR branch (or per manual sweep), so a PR is not commented on twice.
+  group: verified-issue-guard-${{ github.event_name == 'workflow_run' && format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) || 'dispatch' }}
   cancel-in-progress: false
 
 jobs:
   guard:
     if: |
       github.repository == 'fossasia/eventyay' &&
-      github.event.workflow_run.conclusion != 'skipped' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Download PR number artifact
+        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -56,9 +67,19 @@ jobs:
             const { resolveWorkflowRunPr } = await import(
               `${process.env.GITHUB_WORKSPACE}/.github/scripts/workflow-run-pr.mjs`
             );
-            const { runVerifiedIssueGuard } = await import(
+            const { runVerifiedIssueGuard, runVerifiedIssueSweep } = await import(
               `${process.env.GITHUB_WORKSPACE}/.github/scripts/verified-issue-guard-lib.mjs`
             );
+
+            if (context.eventName === 'workflow_dispatch') {
+              await runVerifiedIssueSweep({
+                github,
+                context,
+                core,
+                dryRun: String(context.payload.inputs?.dry_run ?? 'false') === 'true',
+              });
+              return;
+            }
 
             const resolved = await resolveWorkflowRunPr({ github, context, core });
             if (resolved.status === 'skipped') return;

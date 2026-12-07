@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseClosingReferences, runVerifiedIssueGuard } from './verified-issue-guard-lib.mjs';
+import {
+  parseClosingReferences,
+  runVerifiedIssueGuard,
+  runVerifiedIssueSweep,
+} from './verified-issue-guard-lib.mjs';
 
 const repo = { owner: 'fossasia', repo: 'eventyay' };
 
@@ -231,13 +235,66 @@ test('ignores references to pull requests and missing issues', async () => {
   assert.deepEqual(calls.closed, []);
 });
 
-for (const pr of [
-  { author_association: 'MEMBER' },
-  { user: { login: 'dependabot[bot]', type: 'Bot' } },
-  { state: 'closed' },
-]) {
-  test(`skips ${JSON.stringify(pr)}`, async () => {
-    const calls = await run({ pr: { body: 'Fixes #1', ...pr }, issues: { 1: { labels: [] } } });
+  for (const pr of [
+    { author_association: 'MEMBER' },
+    { user: { login: 'dependabot[bot]', type: 'Bot' } },
+    { state: 'closed' },
+  ]) {
+    test(`skips ${JSON.stringify(pr)}`, async () => {
+      const calls = await run({ pr: { body: 'Fixes #1', ...pr }, issues: { 1: { labels: [] } } });
+      assert.deepEqual(calls.closed, []);
+    });
+  }
+
+  test('dryRun logs without commenting or closing', async () => {
+    const pr = {
+      number: 10,
+      state: 'open',
+      body: 'Fixes #1',
+      author_association: 'CONTRIBUTOR',
+      user: { login: 'someone', type: 'User' },
+    };
+    const { github, calls } = fakeGithub({ issues: { 1: { labels: ['not verified'] } }, current: pr });
+    const logs = [];
+    const result = await runVerifiedIssueGuard({
+      github,
+      context: { repo },
+      core: { info: (m) => logs.push(m) },
+      pr,
+      dryRun: true,
+    });
+    assert.deepEqual(result, { closed: false, wouldClose: true });
+    assert.deepEqual(calls.comments, []);
     assert.deepEqual(calls.closed, []);
+    assert.ok(logs.some((m) => m.includes('[dry-run] would comment and close')));
   });
-}
+
+  test('runVerifiedIssueSweep checks all open PRs and isolates failures', async () => {
+    const prs = [
+      { number: 1, state: 'open', body: 'Fixes #10', author_association: 'CONTRIBUTOR', user: { login: 'a', type: 'User' } },
+      { number: 2, state: 'open', body: 'Fixes #11', author_association: 'CONTRIBUTOR', user: { login: 'b', type: 'User' } },
+      { number: 3, state: 'open', body: 'Fixes #12', author_association: 'CONTRIBUTOR', user: { login: 'c', type: 'User' } },
+    ];
+    const { github, calls } = fakeGithub({
+      issues: (n) => {
+        if (n === 10) return { labels: ['verified'] };
+        if (n === 11) throw Object.assign(new Error('boom'), { status: 500 });
+        return { labels: ['not verified'] };
+      },
+      onPullGet: () => prs[2],
+    });
+    github.paginate = async () => prs;
+    github.rest.pulls.list = () => {};
+
+    const errors = [];
+    const failed = [];
+    await runVerifiedIssueSweep({
+      github,
+      context: { repo },
+      core: { info: () => {}, error: (m) => errors.push(m), setFailed: (m) => failed.push(m) },
+      dryRun: false,
+    });
+    assert.deepEqual(calls.closed, [3]);
+    assert.equal(errors.length, 1);
+    assert.equal(failed.length, 1);
+  });

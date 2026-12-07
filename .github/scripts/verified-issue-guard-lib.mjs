@@ -98,27 +98,27 @@ async function filterUnverified({ github, owner, repo, issueNumbers }) {
   return unverified;
 }
 
-export async function runVerifiedIssueGuard({ github, context, core, pr }) {
+export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun = false }) {
   const { owner, repo } = context.repo;
   const number = pr.number;
 
   if (pr.state !== 'open' || pr.user?.type === 'Bot' || MAINTAINER_ASSOCIATIONS.includes(pr.author_association)) {
     core.info(`#${number}: skipping (state=${pr.state}, author=${pr.user?.type}/${pr.author_association}).`);
-    return;
+    return { closed: false, wouldClose: false };
   }
 
   const linked = await collectLinkedIssues({ github, owner, repo, body: pr.body, number });
   const unverified = await filterUnverified({ github, owner, repo, issueNumbers: linked });
   if (unverified.length === 0) {
     core.info(`#${number}: no unverified linked issue.`);
-    return;
+    return { closed: false, wouldClose: false };
   }
 
   // Revalidate PR state/body, Development links, and issue labels before acting.
   const { data: current } = await github.rest.pulls.get({ owner, repo, pull_number: number });
   if (current.state !== 'open' || current.body !== pr.body) {
     core.info(`#${number}: changed during the check, leaving it to the next run.`);
-    return;
+    return { closed: false, wouldClose: false };
   }
 
   const currentLinked = await collectLinkedIssues({ github, owner, repo, body: current.body, number });
@@ -130,10 +130,15 @@ export async function runVerifiedIssueGuard({ github, context, core, pr }) {
   });
   if (finalUnverified.length === 0) {
     core.info(`#${number}: unverified linked issue was verified or detached during the check.`);
-    return;
+    return { closed: false, wouldClose: false };
   }
 
   const list = finalUnverified.map((n) => `#${n}`).join(', ');
+  if (dryRun) {
+    core.info(`#${number}: [dry-run] would comment and close, unverified linked issue(s) ${list}.`);
+    return { closed: false, wouldClose: true };
+  }
+
   await github.rest.issues.createComment({
     owner,
     repo,
@@ -150,9 +155,37 @@ export async function runVerifiedIssueGuard({ github, context, core, pr }) {
   const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
   if (beforeClose.state !== 'open' || beforeClose.body !== pr.body) {
     core.info(`#${number}: changed while posting comment, leaving it open for the next run.`);
-    return;
+    return { closed: false, wouldClose: false };
   }
 
   await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
   core.info(`#${number}: closed, unverified linked issue(s) ${list}.`);
+  return { closed: true, wouldClose: true };
+}
+
+export async function runVerifiedIssueSweep({ github, context, core, dryRun = false }) {
+  const { owner, repo } = context.repo;
+  const prs = await github.paginate(github.rest.pulls.list, {
+    owner,
+    repo,
+    state: 'open',
+    per_page: 100,
+  });
+
+  let acted = 0;
+  let failed = 0;
+  for (const pr of prs) {
+    try {
+      const result = await runVerifiedIssueGuard({ github, context, core, pr, dryRun });
+      if (result.wouldClose) acted += 1;
+    } catch (err) {
+      failed += 1;
+      core.error(`#${pr.number}: ${err?.message ?? err}`);
+    }
+  }
+
+  core.info(`Checked ${prs.length} open PR(s): ${dryRun ? 'would close' : 'closed'} ${acted}.`);
+  if (failed > 0) {
+    core.setFailed(`${failed} PR(s) failed during verified-issue sweep.`);
+  }
 }
