@@ -23,6 +23,7 @@ from eventyay.agenda.views.utils import build_speaker_cards
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.api.views.speaker import SpeakerSearchFilter
 from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
+from eventyay.base.services.talkimport import _upsert_session_speaker
 from eventyay.common.image import create_thumbnail, process_image
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
@@ -563,3 +564,188 @@ def test_photo_compression_keeps_a_photo_edited_meanwhile(speaker, event, profil
     assert profile.photo.name == newer
     assert default_storage.exists(newer)
     assert not [path for path in media_root.rglob(f'{compressed_stem}*.webp')]
+
+
+@pytest.mark.django_db
+def test_api_update_does_not_overwrite_concurrent_account_name_or_replaced_photo(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    with scope(event=event):
+        speaker.fullname = ''
+        speaker.save(update_fields=['fullname'])
+        profile.display_name = ''
+        profile.save(update_fields=['display_name'])
+
+    request = Request(APIRequestFactory().patch('/'))
+    request.event = event
+
+    # Case 1: bio-only PATCH must not write back a stale photo filename.
+    bio_serializer = SpeakerUpdateSerializer(
+        instance=profile,
+        data={'biography': 'Updated bio'},
+        partial=True,
+        context={'request': request},
+    )
+    assert bio_serializer.is_valid(), bio_serializer.errors
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo='speaker_photos/replaced.webp')
+        bio_serializer.save()
+    profile.refresh_from_db()
+    assert profile.biography == 'Updated bio'
+    assert profile.photo.name == 'speaker_photos/replaced.webp'
+
+    # Case 2: concurrent account name commit is preserved when event name is saved.
+    name_serializer = SpeakerUpdateSerializer(
+        instance=profile,
+        data={'fullname': 'Stage Name'},
+        partial=True,
+        context={'request': request},
+    )
+    assert name_serializer.is_valid(), name_serializer.errors
+    User.objects.filter(pk=speaker.pk).update(fullname='Concurrent Account Name')
+    with scope(event=event):
+        name_serializer.save()
+    speaker.refresh_from_db()
+    profile.refresh_from_db()
+    assert speaker.fullname == 'Concurrent Account Name'
+    assert profile.display_name == 'Stage Name'
+
+
+@pytest.mark.django_db
+def test_session_import_updates_event_name_without_overwriting_account_name(speaker, event, other_event, profile_for):
+    profile = profile_for(speaker, event)
+    other_profile = profile_for(speaker, other_event)
+    unnamed = User.objects.create_user(email='unnamed-import@example.org', password='x', fullname='')
+
+    with scope(event=event):
+        returned = _upsert_session_speaker(event, speaker.code, 'Stage Name')
+        assert returned == speaker
+        matched_by_event_name = _upsert_session_speaker(event, '', 'Stage Name')
+        assert matched_by_event_name == speaker
+        unnamed_returned = _upsert_session_speaker(event, unnamed.code, 'First Account Name')
+        assert unnamed_returned == unnamed
+        assert unnamed_returned.fullname == 'First Account Name'
+        assert unnamed_returned.event_profile(event).display_name == 'First Account Name'
+
+    speaker.refresh_from_db()
+    profile.refresh_from_db()
+    other_profile.refresh_from_db()
+    unnamed.refresh_from_db()
+    assert speaker.fullname == 'Test User'
+    assert profile.display_name == 'Stage Name'
+    assert other_profile.display_name == 'Test User'
+    assert unnamed.fullname == 'First Account Name'
+
+
+@pytest.mark.django_db
+def test_organizer_speaker_list_sorts_case_insensitively_and_accepts_legacy_sort_key(
+    client, user, team, event, profile_for
+):
+    team.can_change_submissions = True
+    team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+
+    bob = profile_for(User.objects.create_user(email='b@example.org', password='x', fullname='Bob'), event)
+    alice = profile_for(User.objects.create_user(email='a@example.org', password='x', fullname='alice'), event)
+    charlie = profile_for(User.objects.create_user(email='c@example.org', password='x', fullname='Charlie'), event)
+    with scope(event=event):
+        bob.display_name = 'Bob'
+        bob.save(update_fields=['display_name'])
+        alice.display_name = 'alice'
+        alice.save(update_fields=['display_name'])
+        charlie.display_name = 'Charlie'
+        charlie.save(update_fields=['display_name'])
+
+    for sort_param, expected in (
+        ('speaker_name', [alice, bob, charlie]),
+        ('-speaker_name', [charlie, bob, alice]),
+        ('user__fullname', [alice, bob, charlie]),
+        ('-user__fullname', [charlie, bob, alice]),
+    ):
+        response = client.get(f'{event.orga_urls.speakers}?sort={sort_param}')
+        assert response.status_code == 200
+        assert list(response.context['speakers']) == expected
+        expected_active = 'speaker_name' if not sort_param.startswith('-') else '-speaker_name'
+        assert response.context['current_sort'] == expected_active
+
+
+@pytest.mark.django_db
+def test_profile_form_names_reused_unnamed_account_and_keeps_concurrent_photo(event, organizer, profile_for):
+    unnamed = User.objects.create_user(email='reuse-unnamed@example.org', password='x', fullname='')
+    named = User.objects.create_user(email='reuse-named@example.org', password='x', fullname='Account Name')
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk')
+        sub_a = Submission.objects.create(
+            title='Talk A', event=event, submission_type=submission_type, content_locale='en'
+        )
+        sub_a.speakers.add(unnamed)
+        sub_b = Submission.objects.create(
+            title='Talk B', event=event, submission_type=submission_type, content_locale='en'
+        )
+        sub_b.speakers.add(named)
+
+        form_unnamed = SpeakerProfileForm(
+            data={'fullname': 'Stage Unnamed', 'email': unnamed.email, 'biography': 'Bio'},
+            event=event,
+            ignore_first_time_exclude=True,
+        )
+        assert form_unnamed.is_valid(), form_unnamed.errors
+        profile_unnamed = form_unnamed.save()
+
+        form_named = SpeakerProfileForm(
+            data={'fullname': 'Stage Named', 'email': named.email, 'biography': 'Bio'},
+            event=event,
+            ignore_first_time_exclude=True,
+        )
+        assert form_named.is_valid(), form_named.errors
+        profile_named = form_named.save()
+
+    unnamed.refresh_from_db()
+    named.refresh_from_db()
+    assert profile_unnamed.user == unnamed
+    assert profile_named.user == named
+    assert unnamed.fullname == 'Stage Unnamed'
+    assert profile_unnamed.display_name == 'Stage Unnamed'
+    assert named.fullname == 'Account Name'
+    assert profile_named.display_name == 'Stage Named'
+
+    # Name-only edit on an existing profile must not overwrite a concurrent photo replacement.
+    named.avatar.save('named.png', ContentFile(_png_bytes()), save=True)
+    existing = profile_for(named, event)
+    with scope(event=event):
+        edit_form = SpeakerProfileForm(
+            data={'fullname': 'Renamed Only', 'email': named.email, 'biography': 'Updated bio'},
+            event=event,
+            user=named,
+        )
+        assert edit_form.is_valid(), edit_form.errors
+        SpeakerProfile.objects.filter(pk=existing.pk).update(
+            photo='speaker_photos/concurrent.webp',
+            photo_thumbnail='speaker_photos/concurrent_thumb.webp',
+        )
+        edit_form.save()
+
+    existing.refresh_from_db()
+    assert existing.display_name == 'Renamed Only'
+    assert existing.photo.name == 'speaker_photos/concurrent.webp'
+    assert existing.photo_thumbnail.name == 'speaker_photos/concurrent_thumb.webp'
+
+
+@pytest.mark.django_db
+def test_photo_rename_bumps_schedule_cache_even_if_thumbnail_creation_fails(
+    speaker, event, profile_for, monkeypatch
+):
+    profile = profile_for(speaker, event)
+    bumped = []
+
+    def fail_thumbnail(*args, **kwargs):
+        raise OSError('thumbnail failure')
+
+    monkeypatch.setattr('eventyay.person.tasks.create_thumbnail', fail_thumbnail)
+    monkeypatch.setattr('eventyay.person.tasks.bump_schedule_cache_version_on_commit', bumped.append)
+
+    process_speaker_photo(event.pk, profile.pk)
+
+    profile.refresh_from_db()
+    assert profile.photo.name.endswith('.webp')
+    assert bumped == [event.pk]

@@ -363,6 +363,25 @@ class SpeakerProfile(PretalxModel):
             return self.get_photo_url()
 
 
+def give_account_first_name(user, name) -> bool:
+    """Name an account that has no name yet.
+
+    The write is conditional on the stored name still being empty, so a name
+    saved meanwhile by another request is kept. Returns whether it was set.
+    """
+    if not name or not user or not user.pk:
+        return False
+    updated = (
+        type(user)
+        .objects.filter(pk=user.pk)
+        .filter(models.Q(fullname__isnull=True) | models.Q(fullname=''))
+        .update(fullname=name)
+    )
+    if updated:
+        user.fullname = name
+    return bool(updated)
+
+
 def copy_image_file(source, target) -> bool:
     """Copy the file behind ``source`` into a new file for ``target``.
 

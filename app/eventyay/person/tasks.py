@@ -108,6 +108,8 @@ def process_speaker_photo(event_id, profile_id):
             # Only replace the photo this task compressed; a newer edit wins.
             updated = SpeakerProfile.objects.filter(pk=profile.pk, photo=original_name).update(photo=new_name)
             unused = original_name if updated else new_name
+            if updated:
+                bump_schedule_cache_version_on_commit(event.pk)
             try:
                 storage.delete(unused)
             except OSError:

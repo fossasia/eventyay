@@ -35,6 +35,7 @@ from eventyay.base.models import (
     Track,
     User,
 )
+from eventyay.base.models.profile import give_account_first_name
 from eventyay.base.models.question import (
     TalkQuestion,
     TalkQuestionRequired,
@@ -783,7 +784,15 @@ def _find_user_for_speaker(event, ref):
     user = User.objects.filter(email__iexact=ref).first()
     if user:
         return user
-    profile = SpeakerProfile.objects.filter(event=event, user__fullname__iexact=ref).select_related('user').first()
+    profile = (
+        SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
+        .filter(
+            models.Q(display_name__iexact=ref)
+            | (models.Q(display_name__isnull=True) | models.Q(display_name='')) & models.Q(user__fullname__iexact=ref)
+        )
+        .select_related('user')
+        .first()
+    )
     if profile:
         return profile.user
     return None
@@ -844,9 +853,6 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
 
     if user:
         update_fields = []
-        if normalized_name and user.fullname != normalized_name:
-            user.fullname = normalized_name
-            update_fields.append('fullname')
         if (
             normalized_email
             and not user.email
@@ -863,6 +869,7 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
             update_fields.append('code')
         if update_fields:
             user.save(update_fields=update_fields)
+        give_account_first_name(user, normalized_name)
     else:
         fallback_name = normalized_name
         if not fallback_name:
@@ -887,7 +894,10 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
                 pw_reset_time=now() + dt.timedelta(days=60),
             )
 
-    SpeakerProfile.objects.get_or_create(user=user, event=event)
+    profile, _created = SpeakerProfile.objects.get_or_create(user=user, event=event)
+    if normalized_name and not profile.removed_at and profile.display_name != normalized_name:
+        profile.display_name = normalized_name
+        profile.save(update_fields=['display_name'])
     return user
 
 @app.task(base=ProfiledEventTask, bind=True, throws=(ImportExecutionError,))

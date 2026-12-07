@@ -18,7 +18,7 @@ from eventyay.api.serializers.availability import (
 from eventyay.api.serializers.fields import UploadedFileField
 from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.auth import User
-from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.models.profile import SpeakerProfile, give_account_first_name
 from eventyay.base.models.question import TalkQuestionTarget
 from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
@@ -290,19 +290,26 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         # The photo belongs to this event's profile; the account photo is left alone.
         avatar = validated_data.pop('photo', None)
         user_fields = validated_data.pop('user', None) or {}
-        instance = super().update(instance, validated_data)
+        availabilities_data = validated_data.pop('availabilities', None)
+        # Save only the submitted columns, so a photo the background task
+        # replaced meanwhile is not written back from this loaded copy.
+        for key, value in validated_data.items():
+            setattr(instance, key, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        if availabilities_data is not None:
+            self._handle_availabilities(instance, availabilities_data, field='person')
         for key, value in user_fields.items():
             setattr(instance.user, key, value)
             instance.user.save(update_fields=[key])
-        if instance.display_name and not instance.user.fullname:
-            # An account without a name takes its first one from the event, as in the profile form.
-            instance.user.fullname = instance.display_name
-            instance.user.save(update_fields=['fullname'])
+        # An account without a name takes its first one from the event, as in the profile form.
+        give_account_first_name(instance.user, instance.display_name)
         if avatar:
             # Replaced files are deleted by FileCleanupMixin once this commits.
             instance.photo_thumbnail = None
             instance.photo_thumbnail_tiny = None
-            instance.photo.save(Path(avatar.name).name, avatar, save=True)
+            instance.photo.save(Path(avatar.name).name, avatar, save=False)
+            instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
             instance.queue_photo_processing()
         return instance
 

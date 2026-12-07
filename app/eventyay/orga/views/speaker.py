@@ -97,6 +97,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         'has_arrived',
     )
     default_sort_field = 'position'
+    sort_aliases = {'user__fullname': 'speaker_name'}
     secondary_sort = {
         'position': ('speaker_name',),
         'is_featured': ('position', 'speaker_name'),
@@ -123,18 +124,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             if descending
             else OrderBy(F('position'), nulls_last=True)
         )
-        return (direction, 'speaker_name', 'pk')
+        return (direction, 'speaker_name')
 
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
-        sort_key = self.request.GET.get('sort') or ''
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
         plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
         if plain_key == 'position':
-            return qs.order_by(*self._speaker_list_ordering(descending=sort_key.startswith('-')))
+            return self._sort_queryset(qs, list(self._speaker_list_ordering(descending=sort_key.startswith('-'))))
         return super().sort_queryset(qs)
 
     @context
@@ -298,10 +299,12 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
         with transaction.atomic(), scope(event=self.request.event):
             profiles = list(
-                speaker_profiles_for_user(self.request.event, self.request.user)
-                .select_related('user')
-                .annotate(speaker_name=SPEAKER_NAME)
-                .order_by(*self._speaker_list_ordering())
+                self._sort_queryset(
+                    speaker_profiles_for_user(self.request.event, self.request.user)
+                    .select_related('user')
+                    .annotate(speaker_name=SPEAKER_NAME),
+                    list(self._speaker_list_ordering()),
+                )
             )
             profile_by_id = {profile.pk: profile for profile in profiles}
             valid_requested_ids = [pk for pk in requested_ids if pk in profile_by_id]

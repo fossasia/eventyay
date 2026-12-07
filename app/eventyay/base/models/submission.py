@@ -1183,7 +1183,7 @@ class Submission(GenerateCode, PretalxModel):
 
         from .auth import User
         from .mail import MailTemplateRoles
-        from .profile import SpeakerProfile
+        from .profile import SpeakerProfile, give_account_first_name
         from .speaker_invitation import SpeakerInvitation
 
         user_created = False
@@ -1199,10 +1199,8 @@ class Submission(GenerateCode, PretalxModel):
                 if profile and profile.display_name != normalized_name:
                     profile.display_name = normalized_name
                     profile.save(update_fields=['display_name'])
-                if not speaker.fullname:
-                    # An account without a name takes its first one from here.
-                    speaker.fullname = normalized_name
-                    speaker.save(update_fields=['fullname'])
+                # An account without a name takes its first one from here.
+                give_account_first_name(speaker, normalized_name)
         except User.DoesNotExist:
             speaker = create_user(email=email, name=name, event=self.event)
             user_created = True

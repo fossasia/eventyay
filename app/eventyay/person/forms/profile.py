@@ -22,6 +22,7 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.models import Event, SpeakerProfile, TalkQuestion, TalkQuestionTarget, User
 from eventyay.base.models.cfp import default_fields
 from eventyay.base.models.information import SpeakerInformation
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS, give_account_first_name
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.templatetags.filesize import filesize
@@ -445,9 +446,8 @@ class SpeakerProfileForm(
                     self.user.pw_reset_time = now() + dt.timedelta(days=60)
                 self.user.save()
 
-        if not self._user_was_preexisting:
-            # Organizers may attach a SpeakerProfile, not mutate another account.
-            self.save_account_fields()
+        # Organizers may attach an existing account, but only fill in a missing name.
+        self.save_account_fields(name_only=self._user_was_preexisting)
 
         if not self.instance.pk and self.user.pk:
             existing = self.user.profiles.filter(event=self.event).first()
@@ -460,7 +460,19 @@ class SpeakerProfileForm(
         self.instance.event = self.event
         self.instance.user = self.user
         self.speaker = self.user
-        result = super().save(**kwargs)
+        if self.instance.pk and not photo_changed and kwargs.get('commit', True):
+            # Exclude photo columns so a name-only edit never writes back a
+            # photo filename that background processing replaced meanwhile.
+            result = super().save(**{**kwargs, 'commit': False})
+            update_fields = [
+                field.name
+                for field in SpeakerProfile._meta.concrete_fields
+                if not field.primary_key and field.name not in SPEAKER_PHOTO_FIELDS
+            ]
+            result.save(update_fields=update_fields)
+            self.save_m2m()
+        else:
+            result = super().save(**kwargs)
 
         if photo_changed and self.instance.has_own_photo:
             self.instance.queue_photo_processing()
@@ -469,18 +481,17 @@ class SpeakerProfileForm(
                 self.save_questions(key, value)
         return result
 
-    def save_account_fields(self):
-        """Save the account email, and an account name for accounts that have none."""
-        update_fields = []
-        if 'email' in self.user_fields:
+    def save_account_fields(self, *, name_only=False):
+        """Save the account email, and an account name for accounts that have none.
+
+        With ``name_only`` (an existing account attached by an organizer) the
+        email is left alone and only a missing name is filled in.
+        """
+        if 'email' in self.user_fields and not name_only:
             self.user.email = self.cleaned_data.get('email')
-            update_fields.append('email')
-        fullname = self.cleaned_data.get('fullname')
-        if 'fullname' in self.user_fields and fullname and not self.user.fullname:
-            self.user.fullname = fullname
-            update_fields.append('fullname')
-        if update_fields:
-            self.user.save(update_fields=update_fields)
+            self.user.save(update_fields=['email'])
+        if 'fullname' in self.user_fields:
+            give_account_first_name(self.user, self.cleaned_data.get('fullname'))
 
     def save_profile_fields(self):
         """Copy the name and photo fields onto this event's profile.
