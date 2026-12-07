@@ -87,7 +87,7 @@
 						p.help-block(v-if="config.interpretation.use_plugin_streams", style="margin-left: 32px; color: #64748b; font-size: 13px; max-width: 600px; line-height: 1.4;") {{ $t('When enabled, the video room audio translation dropdown reads language streams from this plugin instead of the core video room module.') }}
 			.ui-form-actions
 				.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
-				bunt-button.btn-save(@click="save", :loading="saving", :success-after-loading="false") {{ $t('Save') }}
+				bunt-button.btn-save(@click="save", :loading="saving", :error-message="error") {{ $t('Save') }}
 </template>
 <script setup>
 import { ref, computed, watch, onMounted, getCurrentInstance } from 'vue'

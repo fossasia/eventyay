@@ -275,10 +275,8 @@
 		min-height: 46px
 		min-width: 96px
 		padding: 10px 16px
-		border: 1px solid var(--clr-input-primary-bg, var(--color-primary, #2185d0))
+		border: none
 		box-shadow: none
-		&:hover, &:focus
-			border-color: var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4))
 	.errors
 		order: 1
 		margin-right: auto
@@ -288,40 +286,6 @@
 		line-height: 46px
 		&:empty
 			display: none
-
-.ui-form-actions .bunt-button.btn-save,
-.bunt-button.btn-save,
-button.bunt-button#btn-save,
-#btn-save.bunt-button
-	.bunt-icon.error,
-	.bunt-icon.success,
-	.bunt-icon.mdi-check,
-	.bunt-icon.mdi-replay,
-	i.mdi-check,
-	i.mdi-replay
-		display: none
-		visibility: hidden
-		width: 0
-		height: 0
-		opacity: 0
-	&.loading
-		color: var(--clr-input-primary-fg)
-		background-color: var(--clr-input-primary-bg)
-		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0))
-		.bunt-button-content
-			visibility: hidden
-		.bunt-progress-circular
-			opacity: 1
-		.bunt-progress-circular svg circle
-			stroke: var(--clr-input-primary-fg, #ffffff)
-	&.error,
-	&.success
-		color: var(--clr-input-primary-fg)
-		background-color: var(--clr-input-primary-bg)
-		border-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0))
-		.bunt-button-content
-			visibility: visible
-			opacity: 1
 
 .ui-page-header
 	.search, .bunt-input.search, .search-bar

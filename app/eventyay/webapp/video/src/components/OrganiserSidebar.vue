@@ -56,7 +56,7 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span.room-name(v-html="$emojify(room.name)")
-								span.room-disabled-icon(v-if="isRoomDisabled(room)", :title="$t('This feature is no longer available')", :aria-label="$t('Disabled')")
+								span.room-disabled-icon(v-if="isRoomDisabled(room)", :aria-label="$t('This feature is no longer available')")
 									i.mdi.mdi-cancel(aria-hidden="true")
 							router-link.nav-sub-link.nav-sub-link--add(:to="{name: 'admin:rooms:new'}", @click="onNavClick")
 								span.mdi.mdi-plus(aria-hidden="true")

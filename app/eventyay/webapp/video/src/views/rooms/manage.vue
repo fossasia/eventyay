@@ -6,7 +6,6 @@
 			router-link.btn-room-settings(
 				v-if="hasPermission('room:update')",
 				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
-				:title="$t('Edit Settings')",
 				:aria-label="$t('Edit Settings')"
 			)
 				i.mdi.mdi-cog-outline
@@ -104,7 +103,6 @@
 						bunt-switch(
 							name="schedule-compute-session",
 							v-model="scheduleComputeSession",
-							:tooltip="$t('Compute current session from schedule')",
 							:aria-label="$t('Room schedule auto-compute')"
 						)
 			.split-section.section-polls(v-if="modules['poll']")
@@ -112,16 +110,16 @@
 					h3 {{ $t('Polls') }}
 					.actions
 						bunt-button#btn-create-poll(@click="showCreatePollPrompt") {{ $t('Create Poll') }}
-						bunt-icon-button(@click="showUrlPopup('poll', $event)") presentation
+						bunt-icon-button(@click="showUrlPopup('poll', $event)", :aria-label="$t('Presentation Link')") presentation
 				polls(:module="modules['poll']", @edit="startEditingPoll")
 			.split-section.section-questions(v-if="modules['question']")
 				.header
 					h3 {{ $t('Questions') }}
 					.actions
-						bunt-icon-button(@click="showUrlPopup('question', $event)") presentation
+						bunt-icon-button(@click="showUrlPopup('question', $event)", :aria-label="$t('Presentation Link')") presentation
 						menu-dropdown(v-if="hasPermission('room:question.moderate')", v-model="showingQuestionsMenu", strategy="fixed")
 							template(#button="{toggle}")
-								bunt-icon-button(@click="toggle") dots-vertical
+								bunt-icon-button(@click="toggle", :aria-label="$t('More actions')") dots-vertical
 							template(#menu)
 								.archive-all(@click="requestArchiveAll") {{ $t('Archive All') }}
 				questions(:module="modules['question']")
@@ -143,7 +141,7 @@
 							option(:value="10") 10s
 							option(:value="15") 15s
 							option(:value="0") {{ $t('Off') }}
-					bunt-icon-button(@click="showUrlPopup('chat', $event)", :title="$t('Presentation Link')") presentation
+					bunt-icon-button(@click="showUrlPopup('chat', $event)", :aria-label="$t('Presentation Link')") presentation
 
 			.moderation-queue(v-if="canModerateChat && moderationEnabled && pendingQueue.length > 0")
 				.queue-header
@@ -211,8 +209,7 @@
 								type="text",
 								readonly,
 								:value="roomAttendeeUrl",
-								@click="$event.target.select()",
-								:title="roomAttendeeUrl"
+								@click="$event.target.select()"
 							)
 							button.btn-copy-link(type="button", @click="copyRoomLink")
 								i.mdi(:class="copiedLink ? 'mdi-check' : 'mdi-content-copy'")
@@ -226,7 +223,6 @@
 							bunt-switch(
 								name="server-stream-schedule-compute",
 								v-model="scheduleComputeSession",
-								:tooltip="$t('Compute current session from schedule')",
 								:aria-label="$t('Room Schedule Auto-compute')"
 							)
 				.config-section(v-if="activeConfigList.length > 0")
@@ -1577,6 +1573,7 @@ export default {
 
 					#btn-create-poll
 						themed-button-primary()
+						border: none
 						height: 32px
 						padding: 0 12px
 						font-size: 13px
@@ -2163,7 +2160,7 @@ export default {
 
 	.url-popup
 		z-index: 410
-		width: var(--chatbar-width, 360px)
+		width: 360px
 		max-width: calc(100vw - 32px)
 		.url-popup-content
 			card()
@@ -2177,6 +2174,10 @@ export default {
 			box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15)
 			transform-origin: top right
 			transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1)
+			.c-copyable-text .btn-copy
+				border: none
+				outline: none
+				box-shadow: none
 
 	.url-popup-anim-enter-active, .url-popup-anim-leave-active
 		.url-popup-content
@@ -2224,6 +2225,7 @@ export default {
 		#btn-submit-poll
 			align-self: flex-end
 			themed-button-primary()
+			border: none
 			margin: 16px
 	+below(1800px) // total guess
 		flex-direction: column
