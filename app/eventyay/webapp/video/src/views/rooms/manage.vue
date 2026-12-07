@@ -441,8 +441,6 @@ export default {
 			})
 		},
 		columnMinWidth() {
-			// Force a single stacked column below the shared `m` breakpoint so
-			// secondary panels are not parked off-screen in a horizontal flex row.
 			return this.$mq?.below?.m ? 10000 : 400
 		},
 		roomAttendeeUrl() {
