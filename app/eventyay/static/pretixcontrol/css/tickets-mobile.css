@@ -677,6 +677,11 @@
     border: 0;
   }
 
+  #page-wrapper .table-responsive:has(.vouchers-table) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
   #page-wrapper .vouchers-table {
     table-layout: fixed;
     width: 100%;
