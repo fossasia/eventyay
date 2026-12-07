@@ -676,6 +676,8 @@ export default {
 					&:focus-visible
 						color: #23527c
 						background-color: #eeeeee
+						outline: 2px solid #23527c
+						outline-offset: -2px
 
 			.nav-sub-list
 				display: flex
@@ -730,6 +732,7 @@ export default {
 
 						.mdi
 							font-size: 14px
+							padding-left: 0
 							margin-left: 1.6em
 							margin-right: 6px
 							flex: none

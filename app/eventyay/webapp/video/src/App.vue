@@ -580,9 +580,11 @@ export default {
 		padding-top: 50px
 		z-index: 1
 		transition: padding-left 0.2s cubic-bezier(0.4, 0, 0.2, 1)
-		container-type: inline-size
-		container-name: admin-content
+		// Limit container queries to organiser routes so attendee fixed media
+		// overlays keep the viewport as their containing block.
 		&.is-admin-view
+			container-type: inline-size
+			container-name: admin-content
 			background: #ffffff !important
 		+above('m')
 			padding-left: 250px !important
