@@ -24,6 +24,7 @@ from eventyay.base.models import (
     EventDataRetention,
     Invoice,
     Order,
+    SpeakerProfile,
     User,
     Voucher,
     WaitingListEntry,
@@ -140,6 +141,17 @@ def clean_cart_meta_info(raw_meta: str | None) -> str | None:
     return json.dumps(meta)
 
 
+# Groups added after encrypted copies already existed. A restore skips them when
+# an older copy does not contain them.
+LATER_EVENT_GROUPS = ('video_speaker_profiles',)
+
+
+def groups_for_snapshot(groups: SnapshotGroups, data) -> SnapshotGroups:
+    if not isinstance(data, dict):
+        return groups
+    return {name: group for name, group in groups.items() if name in data or name not in LATER_EVENT_GROUPS}
+
+
 def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool = False) -> SnapshotGroups:
     organizers = User.objects.filter(event_grants__event=event, event_grants__role__in=ORGANIZER_ROLES)
     users = (
@@ -155,6 +167,11 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
     messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
     return {
         'video_users': (users, ('profile', 'token_id', 'client_id', 'fullname', 'email')),
+        # Speaker profiles copy the account name, so clear that copy with the account.
+        'video_speaker_profiles': (
+            SpeakerProfile.objects.filter(event=event, user__in=users),
+            ('display_name',),
+        ),
         'waiting_list': (waiting, ('name_parts', 'name_cached', 'email', 'phone')),
         'vouchers': (vouchers, ('comment',)),
         'voucher_logs': (
@@ -184,6 +201,8 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
 
 
 def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+    profiles, _ = groups['video_speaker_profiles']
+    profiles.update(display_name=None)
     users, _ = groups['video_users']
     video_count = users.update(profile={}, token_id=None, client_id=None, fullname=None, email=None)
     waiting, _ = groups['waiting_list']
@@ -459,7 +478,11 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                     for identifier, snapshot in data.items():
                         handlers[identifier].restore(order, snapshot)
                     Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False, last_modified=now())
-                restore_rows(event_record_groups(event, now(), restoring=True), read_part(run, EVENT_PART))
+                event_data = read_part(run, EVENT_PART)
+                restore_rows(
+                    groups_for_snapshot(event_record_groups(event, now(), restoring=True), event_data),
+                    event_data,
+                )
                 if not snapshot_is_live(run):
                     raise ValidationError(_('The encrypted copy expired during restoration.'))
                 run.restored_at = now()

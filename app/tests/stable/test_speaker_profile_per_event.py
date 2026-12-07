@@ -191,3 +191,19 @@ def test_unsafe_user_code_stays_inside_the_event_folder(speaker, event):
     assert profile.photo.name.startswith('speaker_photos/testevent/')
     assert '..' not in profile.photo.name
     assert profile.photo.name.count('/') == 2
+
+
+@pytest.mark.django_db
+def test_data_migration_removes_copied_files_when_a_batch_fails(speaker, event, media_root, monkeypatch):
+    with scopes_disabled():
+        SpeakerProfile.objects.bulk_create([SpeakerProfile(user=speaker, event=event)])
+
+    def failing_bulk_update(*args, **kwargs):
+        raise RuntimeError('database write failed')
+
+    monkeypatch.setattr(type(SpeakerProfile.objects), 'bulk_update', failing_bulk_update)
+    with pytest.raises(RuntimeError):
+        migration.copy_account_data_to_profiles(apps, None)
+
+    photo_dir = media_root / 'speaker_photos'
+    assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))

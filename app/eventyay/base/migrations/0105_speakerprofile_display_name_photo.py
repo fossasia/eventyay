@@ -39,37 +39,50 @@ def copy_account_data_to_profiles(apps, schema_editor):
     SpeakerProfile = apps.get_model('base', 'SpeakerProfile')
     fields = ['display_name', 'photo', 'photo_source', 'photo_license']
     batch = []
-    with scopes_disabled():
-        profiles = (
-            SpeakerProfile.objects.filter(user__isnull=False)
-            .select_related('user', 'event')
-            .order_by('pk')
-        )
-        for profile in profiles.iterator(chunk_size=BATCH_SIZE):
-            user = profile.user
-            changed = False
-            for target, value in (
-                ('display_name', user.fullname),
-                ('photo_source', user.avatar_source),
-                ('photo_license', user.avatar_license),
-            ):
-                if not getattr(profile, target) and value:
-                    setattr(profile, target, value)
-                    changed = True
-            avatar_name = user.avatar.name if user.avatar else ''
-            if not profile.photo and avatar_name and avatar_name != 'False':
-                copied = _copy_photo(avatar_name, profile.event.slug, user.code)
-                if copied:
-                    profile.photo = copied
-                    changed = True
-            if not changed:
-                continue
-            batch.append(profile)
-            if len(batch) >= BATCH_SIZE:
+    # Files copied for the batch that is not saved yet. If that batch fails,
+    # they are deleted so a re-run does not leave unreferenced copies.
+    pending_files = []
+    try:
+        with scopes_disabled():
+            profiles = (
+                SpeakerProfile.objects.filter(user__isnull=False)
+                .select_related('user', 'event')
+                .order_by('pk')
+            )
+            for profile in profiles.iterator(chunk_size=BATCH_SIZE):
+                user = profile.user
+                changed = False
+                for target, value in (
+                    ('display_name', user.fullname),
+                    ('photo_source', user.avatar_source),
+                    ('photo_license', user.avatar_license),
+                ):
+                    if not getattr(profile, target) and value:
+                        setattr(profile, target, value)
+                        changed = True
+                avatar_name = user.avatar.name if user.avatar else ''
+                if not profile.photo and avatar_name and avatar_name != 'False':
+                    copied = _copy_photo(avatar_name, profile.event.slug, user.code)
+                    if copied:
+                        pending_files.append(copied)
+                        profile.photo = copied
+                        changed = True
+                if not changed:
+                    continue
+                batch.append(profile)
+                if len(batch) >= BATCH_SIZE:
+                    SpeakerProfile.objects.bulk_update(batch, fields)
+                    batch, pending_files = [], []
+            if batch:
                 SpeakerProfile.objects.bulk_update(batch, fields)
-                batch = []
-        if batch:
-            SpeakerProfile.objects.bulk_update(batch, fields)
+                batch, pending_files = [], []
+    except BaseException:
+        for name in pending_files:
+            try:
+                default_storage.delete(name)
+            except OSError:
+                logger.warning('Could not delete unsaved speaker photo copy %s', name)
+        raise
 
 
 class Migration(migrations.Migration):
