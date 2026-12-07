@@ -110,7 +110,7 @@
 									span {{ $t('Edit') }}
 								router-link.btn-table-action(:to="{name: 'room', params: {roomId: room.id}}")
 									i.mdi.mdi-eye-outline(aria-hidden="true")
-									span {{ $t('Preview') }}
+									span {{ $t('Public Preview') }}
 			.empty-state(v-if="!allRooms.length")
 				p {{ $t('No rooms created yet.') }}
 				router-link.btn-primary(:to="{name: 'admin:rooms:index'}", v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode") {{ $t('Create First Room') }}
