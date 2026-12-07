@@ -2,7 +2,7 @@ name: Verified issue guard trigger
 
 on:
   pull_request:
-    types: [opened, reopened, edited, synchronize]
+    types: [opened, reopened, edited, synchronize, ready_for_review]
 
 permissions: {}
 

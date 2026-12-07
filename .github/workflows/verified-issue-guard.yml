@@ -2,12 +2,13 @@
 # (see issue-verification.yml). PRs without a linked issue are left alone, as are
 # PRs by bots, owners, members and collaborators.
 #
-# Runs when a pull request is opened, reopened, edited or pushed to
-# (via Verified issue guard trigger). A closed PR can be reopened once the
-# issue is verified or the link is fixed.
+# Runs when a pull request is opened, reopened, edited, pushed to, or marked
+# ready for review (via Verified issue guard trigger). A closed PR can be
+# reopened once the issue is verified or the link is fixed.
 #
 # Known limitation: linking an issue only through the Development sidebar fires no
-# pull request event, so it is checked on the next edit, push or reopen.
+# pull request event, so it is checked on the next edit, push, reopen or
+# ready-for-review.
 
 name: Verified issue guard
 
