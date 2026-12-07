@@ -1667,7 +1667,7 @@ export default {
 		background-color: $clr-white
 		.manage-room-title
 			display: flex
-			align-items: flex-start
+			align-items: center
 			gap: 8px
 			flex: 1 1 auto
 			min-width: 0
@@ -1676,8 +1676,9 @@ export default {
 			color: #1e293b
 			line-height: 1.25
 			.room-name
-				flex: 1 1 auto
+				flex: 0 1 auto
 				min-width: 0
+				max-width: 100%
 				white-space: normal
 				overflow: hidden
 				word-break: break-word
@@ -1690,10 +1691,11 @@ export default {
 				display: inline-flex
 				align-items: center
 				justify-content: center
+				align-self: center
 				flex: none
-				width: 32px
-				height: 32px
-				margin-top: 2px
+				width: 28px
+				height: 28px
+				margin: 0
 				border-radius: 4px
 				color: #64748b
 				text-decoration: none
@@ -1704,8 +1706,9 @@ export default {
 					background-color: rgba(33, 133, 208, 0.08)
 					text-decoration: none
 				.mdi
-					font-size: 22px
+					font-size: 20px
 					line-height: 1
+					display: block
 		+below('m')
 			flex-direction: column
 			flex-wrap: nowrap
@@ -1724,8 +1727,17 @@ export default {
 				order: 2
 				flex: none
 				width: 100%
+				align-items: center
 				font-size: 20px
 				line-height: 1.3
+				.room-name
+					flex: 1 1 auto
+				.btn-room-settings
+					width: 26px
+					height: 26px
+					margin-left: auto
+					.mdi
+						font-size: 18px
 
 	.no-modules
 		align-items: center
