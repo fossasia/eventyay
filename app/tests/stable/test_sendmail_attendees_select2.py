@@ -64,7 +64,16 @@ def test_attendees_select2_searches_name_email_order_email_and_code(
     url = attendees_select2_url(event)
     response = authenticated_client.get(url, {'query': 'ada@example.org'})
     assert response.status_code == 200
-    assert response.json()['results'] == [{'id': attendee_position.pk, 'text': 'ada@example.org (ABCDE)'}]
+    assert response.json()['results'] == [
+        {
+            'id': attendee_position.pk,
+            'text': 'ada@example.org (ABCDE)',
+            'attendee_name': 'Ada Lovelace',
+            'email': 'ada@example.org',
+            'order_code': 'ABCDE',
+            'ticket_type': 'Ticket',
+        }
+    ]
 
     response = authenticated_client.get(url, {'query': 'Lovelace'})
     assert [result['id'] for result in response.json()['results']] == [attendee_position.pk]
@@ -108,7 +117,14 @@ def test_attendees_select2_name_search_returns_each_matching_position(
         assert response.status_code == 200
         email = (position.attendee_email or '').strip() or order.email
         assert response.json()['results'] == [
-            {'id': position.pk, 'text': f'{email} (ABCDE)'}
+            {
+                'id': position.pk,
+                'text': f'{email} (ABCDE)',
+                'attendee_name': query,
+                'email': email,
+                'order_code': 'ABCDE',
+                'ticket_type': 'Ticket',
+            }
         ]
 
 
