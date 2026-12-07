@@ -81,6 +81,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test WebSocket reconnection
+        run: npm run test:websocket
+
       - name: Build video
         run: npm run build
 

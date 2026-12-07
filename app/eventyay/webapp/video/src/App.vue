@@ -331,9 +331,6 @@ export default {
 				if (this.isOrganizerRouteName(to?.name) || to?.matched?.some(match => this.isOrganizerRouteName(match.name))) {
 					this.backgroundRoom = null
 				}
-				if (!this.connected) {
-					this.$store.dispatch('reconnect')
-				}
 				if (to?.params?.roomId && to.params.roomId !== from?.params?.roomId) {
 					this.$store.commit('clearRoomFatalError', to.params.roomId)
 				}

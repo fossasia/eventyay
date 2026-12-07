@@ -280,8 +280,9 @@ export default new Vuex.Store({
 			state.inviteToken = inviteToken
 		},
 		connect({state, dispatch, commit}) {
-			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
-			api.on('joined', async(serverState) => {
+			const client = initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
+			client.on('joined', async(serverState) => {
+				if (api !== client) return
 				state.connected = true
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
@@ -303,13 +304,15 @@ export default new Vuex.Store({
 				dispatch('schedule/fetch', {root: true})
 				dispatch('refreshStreamPolling')
 			})
-			api.on('closed', (code) => {
+			client.on('closed', (code) => {
+				if (api !== client) return
 				state.connected = false
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
 			})
-			api.on('error', error => {
+			client.on('error', error => {
+				if (api !== client) return
 				switch (error.code) {
 				case 'world.unknown_world':
 				case 'auth.invalid_token':
@@ -319,7 +322,7 @@ export default new Vuex.Store({
 				case 'auth.missing_id_or_token':
 				case 'connection.replaced':
 					state.fatalConnectionError = error
-					api.close()
+					client.close()
 					break
 				case 'server.fatal': {
 					const roomId = state.activeRoom?.id ?? null

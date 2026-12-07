@@ -18,11 +18,10 @@ function getCsrfToken() {
 
 export function initApi({ store, token, clientId, inviteToken }) {
 	if (api) {
-		try { api.close() } catch (e) { /* ignore */ }
+		api.close({silent: true})
 	}
 	api = new WebSocketClient(`${config.api.socket}`, { token, clientId, inviteToken })
 	console.info('[API] websocket URL', config.api.socket)
-	api.connect()
 
 	api.on('error', () => {
 		logOperational({action: 'ws.error', outcome: 'failure', backend: 'live', error_code: 'socket_error'})
@@ -129,5 +128,7 @@ export function initApi({ store, token, clientId, inviteToken }) {
 	}
 
 	window.api = api
+	api.connect()
+	return api
 }
 
