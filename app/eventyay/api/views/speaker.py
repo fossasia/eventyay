@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.utils.functional import cached_property
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -35,6 +36,22 @@ class SpeakerSearchFilter(filters.SearchFilter):
         if view.is_orga:
             return ('display_name', 'user__fullname', 'user__email')
         return ('display_name',)
+
+    def filter_queryset(self, request, queryset, view):
+        if view.is_orga:
+            return super().filter_queryset(request, queryset, view)
+        terms = self.get_search_terms(request)
+        if not terms:
+            return queryset
+        # Match the name the public sees: the event name, or the account name
+        # only where the event has none. Removed profiles never match.
+        no_event_name = Q(display_name__isnull=True) | Q(display_name='')
+        queryset = queryset.filter(removed_at__isnull=True)
+        for term in terms:
+            queryset = queryset.filter(
+                Q(display_name__icontains=term) | (no_event_name & Q(user__fullname__icontains=term))
+            )
+        return queryset
 
 
 class SpeakerImportRecordSerializer(serializers.Serializer):

@@ -4,6 +4,7 @@ import datetime as dt
 import io
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from django.core.files.base import ContentFile
@@ -12,11 +13,15 @@ from django.template import Context, Template
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
 from eventyay.agenda.views.utils import build_speaker_cards
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
+from eventyay.api.views.speaker import SpeakerSearchFilter
 from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot
 from eventyay.orga.forms.speaker import SpeakerExportForm
+from eventyay.orga.views.organizer import speaker_autocomplete_results
 from eventyay.person.forms.profile import SpeakerProfileForm
 
 
@@ -333,3 +338,41 @@ def test_organizer_speaker_list_shows_event_name(client, user, team, speaker, ev
     assert response.status_code == 200
     body = response.content.decode()
     assert 'Stage Name' in body
+
+
+@pytest.mark.django_db
+def test_public_api_search_matches_the_name_the_public_sees(speaker, event, other_event, profile_for, user):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+    view = SimpleNamespace(is_orga=False)
+
+    def search(term):
+        request = Request(APIRequestFactory().get('/', {'search': term}))
+        with scope(event=event):
+            queryset = SpeakerProfile.objects.filter(event=event)
+            return list(SpeakerSearchFilter().filter_queryset(request, queryset, view))
+
+    assert search('Stage') == [profile]
+    assert search('Test User') == []
+
+    profile.display_name = ''
+    profile.save()
+    assert search('Test User') == [profile]
+
+    profile.removed_at = timezone.now()
+    profile.save()
+    assert search('Test User') == []
+
+
+@pytest.mark.django_db
+def test_event_speaker_autocomplete_uses_event_name(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+
+    by_event_name = speaker_autocomplete_results(event=event, search='Stage')
+    by_account_name = speaker_autocomplete_results(event=event, search='Test User')
+
+    assert [item['name'] for item in by_event_name] == ['Stage Name']
+    assert [item['name'] for item in by_account_name] == ['Stage Name']
