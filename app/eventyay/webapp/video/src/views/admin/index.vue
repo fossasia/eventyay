@@ -5,6 +5,7 @@
 			.navigation-title
 				h2 {{ $t('Video dashboard') }}
 				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
+			organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -136,9 +137,11 @@ import moment from 'lib/timetravelMoment'
 import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			configuredRooms: null
@@ -308,6 +311,26 @@ export default {
 			justify-content: space-between
 			gap: 16px
 			width: 100%
+			.navigation-button,
+			.c-organiser-module-nav
+				flex: none
+				margin-left: 0
+				margin-top: 8px
+			+below('s')
+				flex-direction: column
+				flex-wrap: nowrap
+				align-items: stretch
+				gap: 12px
+				.navigation-button,
+				.c-organiser-module-nav
+					order: -1
+					width: 100%
+					max-width: 100%
+					margin-top: 0
+					margin-left: 0
+					margin-bottom: 10px
+				.navigation-title h2
+					padding-top: 0
 
 		.navigation-title
 			flex: 1 1 auto

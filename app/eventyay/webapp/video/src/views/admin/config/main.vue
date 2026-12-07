@@ -2,6 +2,8 @@
 .c-mainconfig
 	.ui-page-header
 		h1 {{ $t('Settings') }}
+		.actions
+			organiser-module-nav
 	scrollbars(y)
 		bunt-progress-circular(size="huge", v-if="!loaded && !error")
 		.config-error(v-if="error && !loaded")
@@ -94,6 +96,7 @@ import { useVuelidate } from '@vuelidate/core'
 import api from 'lib/api'
 import i18n from 'i18n'
 import { required, integer, isJson, url } from 'lib/validators'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)

@@ -105,6 +105,14 @@
 			max-width: 100%
 			font-size: 30px
 			font-weight: 500
+		.navigation-button,
+		.c-organiser-module-nav
+			order: 1
+			flex: none
+			width: 100%
+			max-width: 100%
+			margin: 0 0 10px 0
+			align-self: stretch
 		.header-filters
 			display: contents
 		.search, .bunt-input.search, .search-bar,
@@ -180,6 +188,15 @@
 			font-size: 30px;
 			font-weight: 500;
 		}
+		.ui-page-header .navigation-button,
+		.ui-page-header .c-organiser-module-nav {
+			order: 1;
+			flex: none;
+			width: 100%;
+			max-width: 100%;
+			margin: 0 0 10px 0;
+			align-self: stretch;
+		}
 		.ui-page-header .header-filters {
 			display: contents;
 		}
@@ -193,6 +210,23 @@
 			max-width: 100%;
 			margin: 0;
 		}
+		.ui-page-header .navigation-button,
+		.ui-page-header .c-organiser-module-nav {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-auto-flow: row;
+			gap: 8px;
+		}
+		.ui-page-header .navigation-button a.header-nav.btn,
+		.ui-page-header .c-organiser-module-nav a.header-nav.btn {
+			width: 100%;
+			min-width: 0;
+			padding: 10px 8px;
+			font-size: 14px;
+			line-height: 18px;
+			gap: 5px;
+		}
+
 		.ui-page-header > .c-video-provider-dropdown,
 		.ui-page-header > .btn-create,
 		.ui-page-header > #btn-create {

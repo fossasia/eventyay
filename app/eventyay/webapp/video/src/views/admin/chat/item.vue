@@ -12,6 +12,7 @@
 				bunt-button.btn-edit-settings(v-if="hasPermission('room:update')", @click="showRoomEditPrompt = true")
 					i.mdi.mdi-cog-outline
 					span {{ $t('Edit Settings') }}
+				organiser-module-nav
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
 	bunt-progress-circular(v-else, size="huge")
@@ -29,11 +30,12 @@ import { mapGetters } from 'vuex'
 import api from 'lib/api'
 import Chat from 'components/Chat'
 import RoomEditPrompt from 'components/RoomEditPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { inferType, inferRoomType, isChatManagedRoom, localizeRoomType } from 'lib/room-types'
 
 export default {
 	name: 'AdminChatItem',
-	components: { Chat, RoomEditPrompt },
+	components: { Chat, RoomEditPrompt, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},

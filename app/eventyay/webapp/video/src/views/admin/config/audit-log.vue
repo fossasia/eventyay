@@ -2,6 +2,7 @@
 .c-auditlog
 	.ui-page-header
 		h1 {{ $t('Logs') }}
+		organiser-module-nav
 		.header-filters
 			.search-bar
 				bunt-progress-circular.search-spinner(v-if="loading", size="18", role="status", :aria-label="$t('Loading')")
@@ -134,11 +135,12 @@ import api from 'lib/api'
 import moment from 'moment'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt },
+	components: { Avatar, Prompt, OrganiserModuleNav },
 	data() {
 		return {
 			moment,
