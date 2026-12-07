@@ -321,7 +321,7 @@
                         {% if form.payment_stripe__enabled %}
                             <div class="payment-tile {% if form.payment_stripe__enabled.value %}selected{% endif %}" data-target="#id_payment_stripe__enabled">
                                 <div class="tile-header">
-                                    <i class="fa fa-cc-stripe tile-icon" aria-hidden="true"></i>
+                                    <img src="{% static 'pretixcontrol/img/stripe-logo.svg' %}" class="tile-icon" alt="">
                                     <input type="checkbox" name="payment_stripe__enabled" id="id_payment_stripe__enabled" aria-label="{% trans 'Stripe' %}" {% if form.payment_stripe__enabled.value %}checked{% endif %}>
                                 </div>
                                 <label for="id_payment_stripe__enabled" class="tile-title">{% trans "Stripe" %}</label>

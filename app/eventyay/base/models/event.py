@@ -817,6 +817,8 @@ class Event(
         new_submission = '{submissions}new'
         feedback = '{submissions}feedback/'
         apply_pending = '{submissions}apply-pending/'
+        submission_bulk = '{submissions}bulk/'
+        submission_bulk_confirm = '{submissions}bulk/confirm/'
         speakers = '{base}speakers/'
         new_speaker = '{speakers}new/'
         speaker_vouchers = '{speakers}vouchers/'
@@ -917,6 +919,24 @@ class Event(
         self.settings.ticket_download = True
         self.settings.private_testmode_tickets = False
         self.settings.private_testmode_talks = False
+        self.settings.talks_testmode = False
+
+    def reset_publishing_and_testmode_state(self):
+        """
+        Consolidate draft status initialization: ensure the event is in an
+        unpublished draft state with all public ticketing, talks, and testmode
+        flags disabled.
+        """
+        self.live = False
+        self.testmode = False
+        self.private_testmode = False
+        self.tickets_published = False
+        self.talks_published = False
+        if self.pk:
+            self.settings.flush()
+            self.settings.set('private_testmode_tickets', False)
+            self.settings.set('private_testmode_talks', False)
+            self.settings.set('talks_testmode', False)
 
     @property
     def social_image(self):
@@ -1214,10 +1234,7 @@ class Event(
 
         if other.date_admission:
             self.date_admission = self.date_from + (other.date_admission - other.date_from)
-        self.testmode = other.testmode
-        self.private_testmode = other.private_testmode
-        self.tickets_published = other.tickets_published
-        self.talks_published = other.talks_published
+        self.reset_publishing_and_testmode_state()
         self.save()
         self.log_action('eventyay.object.cloned', data={'source': other.slug, 'source_id': other.pk})
 
@@ -1427,6 +1444,9 @@ class Event(
             'ticket_secrets_eventyay_sig1_pubkey',
             'ticket_secrets_eventyay_sig1_privkey',
             'frontpage_text',
+            'private_testmode_tickets',
+            'private_testmode_talks',
+            'talks_testmode',
         )
         def is_email_key(k):
             return k.startswith('mail_') or k.startswith('smtp_')
@@ -1484,7 +1504,7 @@ class Event(
                     s.save()
 
             self.settings.flush()
-            
+
         if clone_talks:
             from eventyay.base.models.type import SubmissionType
             from eventyay.base.models.track import Track
@@ -1597,16 +1617,24 @@ class Event(
                         self.cfp.save(update_fields=['default_type'])
 
                 with scope(event=other):
-                    source_access_codes = list(other.submitter_access_codes.all())
+                    source_access_codes = list(
+                        other.submitter_access_codes.prefetch_related('tracks', 'submission_types')
+                    )
                 for ac in source_access_codes:
+                    track_ids = [t.pk for t in ac.tracks.all()]
+                    type_ids = [st.pk for st in ac.submission_types.all()]
                     with scope(event=self):
                         ac.pk = None
                         ac.event = self
-                        if ac.track_id:
-                            ac.track = track_map.get(ac.track_id)
-                        if ac.submission_type_id:
-                            ac.submission_type = submission_type_map.get(ac.submission_type_id)
                         ac.save()
+                        mapped_tracks = [track_map[tid] for tid in track_ids if tid in track_map]
+                        mapped_types = [
+                            submission_type_map[tid] for tid in type_ids if tid in submission_type_map
+                        ]
+                        if mapped_tracks:
+                            ac.tracks.set(mapped_tracks)
+                        if mapped_types:
+                            ac.submission_types.set(mapped_types)
                         ac.log_action('eventyay.object.cloned')
 
             if clone_review_settings:

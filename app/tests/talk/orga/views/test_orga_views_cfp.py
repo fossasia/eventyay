@@ -886,7 +886,7 @@ def test_can_send_access_code(orga_client, access_code):
 
 @pytest.mark.django_db
 def test_can_send_special_access_code(orga_client, access_code, track):
-    access_code.track = track
+    access_code.tracks.add(track)
     access_code.valid_until = access_code.event.datetime_from
     access_code.maximum_uses = 3
     access_code.save()
