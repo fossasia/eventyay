@@ -7,7 +7,7 @@ from functools import partial
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import Max, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.dispatch import receiver
 from django.utils.timezone import now
@@ -150,6 +150,20 @@ def groups_for_snapshot(groups: SnapshotGroups, data) -> SnapshotGroups:
     if not isinstance(data, dict):
         return groups
     return {name: group for name, group in groups.items() if name in data or name not in LATER_EVENT_GROUPS}
+
+
+def fill_profile_names_from_restored_accounts(groups: SnapshotGroups, data) -> None:
+    """Fill speaker profile names after restoring a copy made before they existed.
+
+    Such a copy restores the account names but has no profile names. Empty
+    names of profiles that were not removed take the restored account name.
+    """
+    if not isinstance(data, dict) or 'video_speaker_profiles' in data:
+        return
+    profiles, _ = groups['video_speaker_profiles']
+    profiles.filter(removed_at__isnull=True).filter(Q(display_name__isnull=True) | Q(display_name='')).update(
+        display_name=Subquery(User.objects.filter(pk=OuterRef('user_id')).values('fullname')[:1])
+    )
 
 
 def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool = False) -> SnapshotGroups:
@@ -479,10 +493,9 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                         handlers[identifier].restore(order, snapshot)
                     Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False, last_modified=now())
                 event_data = read_part(run, EVENT_PART)
-                restore_rows(
-                    groups_for_snapshot(event_record_groups(event, now(), restoring=True), event_data),
-                    event_data,
-                )
+                event_groups = event_record_groups(event, now(), restoring=True)
+                restore_rows(groups_for_snapshot(event_groups, event_data), event_data)
+                fill_profile_names_from_restored_accounts(event_groups, event_data)
                 if not snapshot_is_live(run):
                     raise ValidationError(_('The encrypted copy expired during restoration.'))
                 run.restored_at = now()

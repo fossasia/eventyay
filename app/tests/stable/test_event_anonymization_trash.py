@@ -36,6 +36,7 @@ from eventyay.base.services.anonymization_trash import (
 from eventyay.base.services.event_anonymization import (
     anonymize_event,
     event_record_groups,
+    fill_profile_names_from_restored_accounts,
     groups_for_snapshot,
     process_order_ids,
     restore_snapshot,
@@ -511,9 +512,32 @@ def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker
 def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_event):
     event = ended_event
     with scope(event=event, organizer=event.organizer):
+        video = User.objects.create(event=event, token_id='attendee', email='video@example.org')
+        removed = User.objects.create(event=event, token_id='removed', email='removed@example.org')
+        profile = SpeakerProfile.objects.create(user=video, event=event)
+        removed_profile = SpeakerProfile.objects.create(user=removed, event=event, removed_at=now())
+        assert profile.display_name is None
+
         groups = event_record_groups(event, now(), restoring=True)
+        # A copy made before speaker profiles held a name: it has no profile group.
         old_copy = {name: {} for name in groups if name != 'video_speaker_profiles'}
+        old_copy['video_users'] = {
+            str(user.pk): {
+                'profile': {},
+                'token_id': user.token_id,
+                'client_id': None,
+                'fullname': name,
+                'email': user.email,
+            }
+            for user, name in ((video, 'Video Person'), (removed, 'Removed Person'))
+        }
         selected = groups_for_snapshot(groups, old_copy)
         assert 'video_speaker_profiles' not in selected
         restore_rows(selected, old_copy)
+        fill_profile_names_from_restored_accounts(groups, old_copy)
+
+        profile.refresh_from_db()
+        removed_profile.refresh_from_db()
+        assert profile.display_name == 'Video Person'
+        assert removed_profile.display_name is None
         assert groups_for_snapshot(groups, {name: {} for name in groups}).keys() == groups.keys()

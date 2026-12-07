@@ -8,6 +8,7 @@ import pytest
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils import timezone
 from django_scopes import scopes_disabled
 from PIL import Image
@@ -46,6 +47,19 @@ def other_event(organizer):
 
 
 @pytest.fixture
+def create_profile(django_capture_on_commit_callbacks):
+    """Create a profile and run its after-commit photo copy."""
+
+    def _create(**kwargs):
+        with scopes_disabled(), django_capture_on_commit_callbacks(execute=True):
+            profile = SpeakerProfile.objects.create(**kwargs)
+        profile.refresh_from_db()
+        return profile
+
+    return _create
+
+
+@pytest.fixture
 def speaker(user):
     user.avatar_source = 'Own photo'
     user.avatar_license = 'CC0'
@@ -55,9 +69,9 @@ def speaker(user):
 
 
 @pytest.mark.django_db
-def test_new_profile_copies_account_name_and_photo_once(speaker, event):
+def test_new_profile_copies_account_name_and_photo_once(create_profile, speaker, event):
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        profile = create_profile(user=speaker, event=event)
 
     assert profile.display_name == 'Test User'
     assert profile.photo_source == 'Own photo'
@@ -73,10 +87,10 @@ def test_new_profile_copies_account_name_and_photo_once(speaker, event):
 
 
 @pytest.mark.django_db
-def test_one_account_can_hold_different_names_per_event(speaker, event, other_event):
+def test_one_account_can_hold_different_names_per_event(create_profile, speaker, event, other_event):
     with scopes_disabled():
-        first = SpeakerProfile.objects.create(user=speaker, event=event)
-        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
+        first = create_profile(user=speaker, event=event)
+        second = create_profile(user=speaker, event=other_event)
         first.display_name = 'Name at first event'
         first.save()
         second.refresh_from_db()
@@ -89,10 +103,12 @@ def test_one_account_can_hold_different_names_per_event(speaker, event, other_ev
 
 
 @pytest.mark.django_db
-def test_deleting_one_profile_keeps_other_photo_files(speaker, event, other_event, django_capture_on_commit_callbacks):
+def test_deleting_one_profile_keeps_other_photo_files(
+    create_profile, speaker, event, other_event, django_capture_on_commit_callbacks,
+):
     with scopes_disabled():
-        first = SpeakerProfile.objects.create(user=speaker, event=event)
-        second = SpeakerProfile.objects.create(user=speaker, event=other_event)
+        first = create_profile(user=speaker, event=event)
+        second = create_profile(user=speaker, event=other_event)
     first_name, second_name = first.photo.name, second.photo.name
     assert first_name != second_name
 
@@ -105,10 +121,10 @@ def test_deleting_one_profile_keeps_other_photo_files(speaker, event, other_even
 
 
 @pytest.mark.django_db
-def test_missing_account_photo_file_is_skipped(speaker, event):
+def test_missing_account_photo_file_is_skipped(create_profile, speaker, event):
     default_storage.delete(speaker.avatar.name)
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        profile = create_profile(user=speaker, event=event)
 
     assert not profile.photo
     assert profile.display_name == 'Test User'
@@ -149,9 +165,11 @@ def test_data_migration_keeps_existing_values_and_skips_missing_files(speaker, e
 
 
 @pytest.mark.django_db
-def test_photo_files_survive_until_the_delete_commits(speaker, event, django_capture_on_commit_callbacks):
+def test_photo_files_survive_until_the_delete_commits(
+    create_profile, speaker, event, django_capture_on_commit_callbacks,
+):
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        profile = create_profile(user=speaker, event=event)
     name = profile.photo.name
 
     with scopes_disabled(), django_capture_on_commit_callbacks(execute=False) as callbacks:
@@ -164,9 +182,9 @@ def test_photo_files_survive_until_the_delete_commits(speaker, event, django_cap
 
 
 @pytest.mark.django_db
-def test_queryset_delete_removes_photo_files(speaker, event, django_capture_on_commit_callbacks):
+def test_queryset_delete_removes_photo_files(create_profile, speaker, event, django_capture_on_commit_callbacks):
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        profile = create_profile(user=speaker, event=event)
         name = profile.photo.name
         with django_capture_on_commit_callbacks(execute=True):
             SpeakerProfile.objects.filter(pk=profile.pk).delete()
@@ -174,20 +192,20 @@ def test_queryset_delete_removes_photo_files(speaker, event, django_capture_on_c
 
 
 @pytest.mark.django_db
-def test_placeholder_avatar_value_is_not_copied(user, event):
+def test_placeholder_avatar_value_is_not_copied(create_profile, user, event):
     user.avatar = 'False'
     user.save()
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=user, event=event)
+        profile = create_profile(user=user, event=event)
     assert not profile.photo
 
 
 @pytest.mark.django_db
-def test_unsafe_user_code_stays_inside_the_event_folder(speaker, event):
+def test_unsafe_user_code_stays_inside_the_event_folder(create_profile, speaker, event):
     speaker.code = '../x/y'
     speaker.save()
     with scopes_disabled():
-        profile = SpeakerProfile.objects.create(user=speaker, event=event)
+        profile = create_profile(user=speaker, event=event)
     assert profile.photo.name.startswith('speaker_photos/testevent/')
     assert '..' not in profile.photo.name
     assert profile.photo.name.count('/') == 2
@@ -220,5 +238,19 @@ def test_data_migration_removes_all_copied_files_when_it_fails(
 
     # The migration is atomic, so the saved first batch rolls back too.
     assert len(calls) == 2
+    photo_dir = media_root / 'speaker_photos'
+    assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))
+
+
+
+@pytest.mark.django_db
+def test_rolled_back_creation_leaves_no_photo_file(speaker, event, media_root, django_capture_on_commit_callbacks):
+    with scopes_disabled(), django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(RuntimeError), transaction.atomic():
+            SpeakerProfile.objects.create(user=speaker, event=event)
+            raise RuntimeError('import row rejected')
+
+    with scopes_disabled():
+        assert not SpeakerProfile.objects.filter(user=speaker, event=event).exists()
     photo_dir = media_root / 'speaker_photos'
     assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))

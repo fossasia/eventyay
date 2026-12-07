@@ -8,7 +8,7 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
 from eventyay.common.text.path import path_with_hash
@@ -136,13 +136,19 @@ class SpeakerProfile(PretalxModel):
         voucher_cancel = '{base}voucher/cancel'
 
     def save(self, *args, **kwargs):
-        if self._state.adding and self.user_id and not self.removed_at:
+        copy_photo = self._state.adding and self.user_id and not self.removed_at
+        if copy_photo:
             self.copy_from_user()
         super().save(*args, **kwargs)
+        if copy_photo and not self.photo:
+            # Copy the file only once the new row is committed. A rolled-back
+            # creation then leaves no unreferenced file behind.
+            transaction.on_commit(self.copy_photo_from_user, robust=True)
 
     def copy_from_user(self):
-        """Copy the account name and photo onto this profile once, on creation.
+        """Copy the account name onto this profile once, on creation.
 
+        The photo follows in copy_photo_from_user() after the row commits.
         Later changes to the account never reach an existing profile.
         """
         user = self.user
@@ -152,8 +158,22 @@ class SpeakerProfile(PretalxModel):
             self.photo_source = user.avatar_source
         if not self.photo_license:
             self.photo_license = user.avatar_license
-        if not self.photo and user.avatar and user.avatar.name and user.avatar.name != 'False':
-            copy_image_file(user.avatar, self.photo)
+
+    def copy_photo_from_user(self):
+        """Give this profile its own copy of the account photo, if it has none yet."""
+        avatar = self.user.avatar
+        if self.photo or not avatar or not avatar.name or avatar.name == 'False':
+            return
+        if not copy_image_file(avatar, self.photo):
+            return
+        with scopes_disabled():
+            updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(
+                models.Q(photo='') | models.Q(photo__isnull=True)
+            ).update(photo=self.photo.name)
+        if not updated:
+            # The row changed meanwhile; keep its photo and drop this copy.
+            self.photo.storage.delete(self.photo.name)
+            self.photo = None
 
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the
