@@ -40,45 +40,45 @@
                 <tr>
                     <th>
                         {% if request.GET.sort == 'name' %}
-                            <a href="{% querystring sort='-name' %}">{% translate 'Session type' %}</a>
+                            {% translate 'Session type' %}
                             <a href="{% querystring sort='name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
                             <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
                         {% elif request.GET.sort == '-name' %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Session type' %}</a>
+                            {% translate 'Session type' %}
                             <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
                             <a href="{% querystring sort='-name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
                         {% else %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Session type' %}</a>
+                            {% translate 'Session type' %}
                             <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
                             <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
                         {% endif %}
                     </th>
                     <th class="numeric">
                         {% if request.GET.sort == '-proposals' %}
-                            <a href="{% querystring sort='proposals' %}">{% translate 'Proposals' %}</a>
+                            {% translate 'Proposals' %}
                             <a href="{% querystring sort='-proposals' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='proposals' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% elif request.GET.sort == 'proposals' %}
-                            <a href="{% querystring sort='-proposals' %}">{% translate 'Proposals' %}</a>
+                            {% translate 'Proposals' %}
                             <a href="{% querystring sort='-proposals' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='proposals' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% else %}
-                            <a href="{% querystring sort='-proposals' %}">{% translate 'Proposals' %}</a>
+                            {% translate 'Proposals' %}
                             <a href="{% querystring sort='-proposals' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='proposals' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% endif %}
                     </th>
                     <th class="numeric">
                         {% if request.GET.sort == '-default_duration' %}
-                            <a href="{% querystring sort='default_duration' %}">{% translate 'Default duration' %}</a>
+                            {% translate 'Default duration' %}
                             <a href="{% querystring sort='-default_duration' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% elif request.GET.sort == 'default_duration' %}
-                            <a href="{% querystring sort='-default_duration' %}">{% translate 'Default duration' %}</a>
+                            {% translate 'Default duration' %}
                             <a href="{% querystring sort='-default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='default_duration' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% else %}
-                            <a href="{% querystring sort='-default_duration' %}">{% translate 'Default duration' %}</a>
+                            {% translate 'Default duration' %}
                             <a href="{% querystring sort='-default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
                             <a href="{% querystring sort='default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
                         {% endif %}
