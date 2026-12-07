@@ -157,3 +157,14 @@ def test_shred_do_view_check_url_and_error_url_preserve_file(rf, event):
         'control:event.shredder.start',
         kwargs={'organizer': event.organizer.slug, 'event': event.slug},
     )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_event_settings_loads_danger_zone_navigation_script(organizer_client, event):
+    url = reverse('eventyay_common:event.update', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    response = organizer_client.get(url)
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'id="danger-zone-tab"' in content
+    assert 'eventyay-common/js/danger-zone-navigation.js' in content
