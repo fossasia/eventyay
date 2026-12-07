@@ -13,7 +13,7 @@
 		bunt-button.btn-copy(@click="copy", :class="{'is-copied': copied}")
 			i.mdi(:class="copied ? 'mdi-check' : 'mdi-content-copy'")
 			span {{ copied ? $t('Copied!') : $t('Copy') }}
-		a.btn-launch(v-if="showLaunch && launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :aria-label="launchTitle || $t('Open in new tab')")
+		a.btn-launch(v-if="showLaunch && launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :aria-label="launchAccessibleName")
 			i.mdi.mdi-open-in-new
 			span {{ launchLabel }}
 </template>
@@ -74,6 +74,13 @@ export default {
 		},
 		showLaunchHeader() {
 			return this.showLaunch && !this.launchLabel && !!this.displayValue
+		},
+		launchAccessibleName() {
+			// Voice/control users target the visible label; keep any extra title as a suffix.
+			if (this.launchLabel && this.launchTitle && this.launchTitle !== this.launchLabel) {
+				return `${this.launchLabel} (${this.launchTitle})`
+			}
+			return this.launchLabel || this.launchTitle || this.$t('Open in new tab')
 		}
 	},
 	methods: {
@@ -230,11 +237,13 @@ export default {
 			box-sizing: border-box
 			transition: background-color 0.15s ease, transform 0.1s ease
 
-			&:hover, &:focus, &:focus-visible
+			&:hover
 				opacity: 0.92
-				border: none
-				outline: none
-				box-shadow: none
+
+			&:focus-visible
+				opacity: 1
+				outline: 2px solid var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4))
+				outline-offset: 2px
 
 			&.is-copied
 				background-color: $clr-success
