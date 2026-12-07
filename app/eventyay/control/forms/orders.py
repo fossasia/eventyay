@@ -556,6 +556,16 @@ class OrderPositionMailForm(OrderMailForm):
         self.fields['sendto'].initial = position.attendee_email
 
 
+class RefundAmountField(forms.DecimalField):
+    """Decimal field that accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY)."""
+
+    def to_python(self, value):
+        value = super().to_python(value)
+        if value is not None and self.decimal_places == 0 and value == value.to_integral_value():
+            value = value.quantize(Decimal('1'))
+        return value
+
+
 class OrderRefundForm(forms.Form):
     action = forms.ChoiceField(
         required=False,
@@ -579,7 +589,7 @@ class OrderRefundForm(forms.Form):
             ('partial', 'Partial refund'),
         ),
     )
-    partial_amount = forms.DecimalField(required=False, max_digits=10, decimal_places=2, localize=True)
+    partial_amount = RefundAmountField(required=False, max_digits=10, decimal_places=2, localize=True)
 
     def __init__(self, *args, **kwargs):
         self.order = kwargs.pop('order')
@@ -597,7 +607,8 @@ class OrderRefundForm(forms.Form):
 
     def clean(self):
         data = self.cleaned_data
-        if data.get('mode') == 'partial' and not data.get('partial_amount'):
+        # A rejected amount already carries its own error; do not hide it behind a generic one.
+        if data.get('mode') == 'partial' and not data.get('partial_amount') and 'partial_amount' not in self.errors:
             raise ValidationError(_('You need to specify an amount for a partial refund.'))
         return data
 

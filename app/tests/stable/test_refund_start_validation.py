@@ -1,0 +1,102 @@
+from decimal import Decimal
+
+import pytest
+from django.test import override_settings
+from django_scopes import scope
+
+from eventyay.base.models import Order
+
+GENERIC_ERROR = 'You need to specify an amount for a partial refund.'
+
+
+@pytest.fixture
+def paid_order(event):
+    with scope(event=event, organizer=event.organizer):
+        order = Order.objects.create(event=event, status=Order.STATUS_PAID, total=10)
+        order.payments.create(provider='manual', amount=10, state='confirmed')
+        yield order
+
+
+def _url(order):
+    event = order.event
+    return f'/control/event/{event.organizer.slug}/{event.slug}/orders/{order.code}/refund'
+
+
+def _start(client, order, amount):
+    return client.post(
+        _url(order), {'start-mode': 'partial', 'start-partial_amount': amount, 'start-action': 'do_nothing'}
+    )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize(
+    ('amount', 'expected'),
+    [
+        ('-5', 'The refund amount needs to be positive'),
+        ('0', 'The refund amount needs to be positive'),
+        ('10.555', 'Ensure that there are no more than 2 decimal places.'),
+        ('10,50', 'Enter a number.'),
+    ],
+)
+def test_invalid_partial_amount_shows_only_its_own_error(organizer_client, paid_order, amount, expected):
+    response = _start(organizer_client, paid_order, amount)
+    form = response.context['form']
+    assert 'pretixcontrol/order/refund_start.html' in [t.name for t in response.templates]
+    assert any(expected in e for e in form.errors['partial_amount'])
+    assert GENERIC_ERROR not in form.non_field_errors()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_missing_partial_amount_shows_generic_error(organizer_client, paid_order):
+    response = _start(organizer_client, paid_order, '')
+    assert GENERIC_ERROR in response.context['form'].non_field_errors()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_partial_amount_uses_german_decimal_comma(organizer_client, paid_order, user):
+    user.locale = 'de'
+    user.save(update_fields=['locale'])
+    response = _start(organizer_client, paid_order, '5,50')
+    assert response.context['refund_amount'] == Decimal('5.50')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_zero_decimal_partial_amount(organizer_client, paid_order):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+
+    accepted = _start(organizer_client, paid_order, '5.00')
+    assert accepted.context['refund_amount'] == Decimal('5')
+
+    rejected = _start(organizer_client, paid_order, '5.5')
+    form = rejected.context['form']
+    assert form.errors['partial_amount'] == ['Ensure that there are no more than 0 decimal places.']
+    assert GENERIC_ERROR not in form.non_field_errors()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_client, paid_order):
+    url = _url(paid_order)
+    data = {'start-mode': 'full', 'start-action': 'do_nothing', 'start-partial_amount': '10.00'}
+    first_tab = organizer_client.post(url, data)
+    second_tab = organizer_client.post(url, data)
+
+    organizer_client.post(
+        url,
+        {**data, 'perform': 'on', 'refund_revision': first_tab.context['refund_revision'], 'refund-manual': '10.00'},
+    )
+    response = organizer_client.post(
+        url,
+        {**data, 'perform': 'on', 'refund_revision': second_tab.context['refund_revision'], 'refund-manual': '10.00'},
+        follow=True,
+    )
+
+    messages = [str(m) for m in response.context['messages']]
+    assert 'The refund history changed. Review the current balance before continuing.' in messages
+    assert paid_order.refunds.count() == 1
