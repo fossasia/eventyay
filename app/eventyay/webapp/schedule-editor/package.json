@@ -27,7 +27,7 @@
     "moment": "^2.31.0",
     "moment-timezone": "^0.6.6",
     "process": "^0.11.10",
-    "vue": "^3.5.46",
+    "vue": "^3.5.47",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -43,11 +43,11 @@
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "i18next-conv": "^17.0.0",
     "pug": "^3.0.4",
     "postcss-syntax": "^0.36.2",
-    "stylelint": "^18.1.0",
+    "stylelint": "^18.2.0",
     "stylelint-config-standard": "^41.1.0",
     "stylelint-stylus": "^1.0.0",
     "stylus": "^0.64.0",
