@@ -68,13 +68,13 @@
     "webrtc-adapter": "^9.0.6"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue-macros/reactivity-transform": "^3.1.2",
     "@vue/language-plugin-pug": "^3.3.14",
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "i18next-conv": "^17.0.0",
     "pug": "^3.0.4",
     "rollup-plugin-visualizer": "^7.3.0",
@@ -83,7 +83,7 @@
     "vite": "^8.4.0",
     "vite-plugin-eslint": "^1.8.1",
     "vite-plugin-pwa": "^1.3.0",
-    "vue-eslint-parser": "^10.5.0"
+    "vue-eslint-parser": "^10.5.1"
   },
   "overrides": {
     "@humanfs/node": "^0.16.8",
