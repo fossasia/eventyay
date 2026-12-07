@@ -36,7 +36,7 @@ def _start(client, order, amount):
         ('-5', 'The refund amount needs to be positive'),
         ('0', 'The refund amount needs to be positive'),
         ('10.555', 'Ensure that there are no more than 2 decimal places.'),
-        ('10,50', 'Enter a number.'),
+        ('10,555', 'Enter a number.'),
     ],
 )
 def test_invalid_partial_amount_shows_only_its_own_error(organizer_client, paid_order, amount, expected):
@@ -61,6 +61,36 @@ def test_partial_amount_uses_german_decimal_comma(organizer_client, paid_order, 
     user.save(update_fields=['locale'])
     response = _start(organizer_client, paid_order, '5,50')
     assert response.context['refund_amount'] == Decimal('5.50')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_partial_amount_accepts_decimal_comma_in_english_ui(organizer_client, paid_order):
+    response = _start(organizer_client, paid_order, '5,50')
+    assert response.context['refund_amount'] == Decimal('5.50')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_method_accepts_decimal_comma_in_english_ui(organizer_client, paid_order):
+    url = _url(paid_order)
+    data = {'start-mode': 'partial', 'start-partial_amount': '5,50', 'start-action': 'do_nothing'}
+    revision = organizer_client.post(url, data).context['refund_revision']
+    response = organizer_client.post(
+        url, {**data, 'perform': 'on', 'refund_revision': revision, 'refund-manual': '5,50'}
+    )
+    assert response.status_code == 302
+    assert paid_order.refunds.get().amount == Decimal('5.50')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_zero_decimal_partial_amount_treats_comma_as_ambiguous(organizer_client, paid_order):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+    response = _start(organizer_client, paid_order, '5,5')
+    assert response.context['form'].errors['partial_amount'] == ['Enter a number.']
 
 
 @pytest.mark.django_db

@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -8,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.template.defaultfilters import floatformat
 from django.urls import reverse
+from django.utils import formats
 from django.utils.timezone import make_aware, now
 from django.utils.translation import (
     gettext_lazy as _,
@@ -557,9 +559,19 @@ class OrderPositionMailForm(OrderMailForm):
 
 
 class RefundAmountField(forms.DecimalField):
-    """Decimal field that accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY)."""
+    """
+    Decimal field for refund amounts.
+
+    It accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY) and a decimal comma
+    (``10,50``) even when the UI language uses a decimal point, as long as the comma cannot be a thousands
+    separator: it is followed by fewer than three digits, which must also fit the currency's decimal places.
+    """
 
     def to_python(self, value):
+        if isinstance(value, str) and formats.get_format('DECIMAL_SEPARATOR') != ',':
+            match = re.fullmatch(r'\s*(-?\d+),(\d{1,2})\s*', value)
+            if match and len(match.group(2)) <= (self.decimal_places or 0):
+                value = f'{match.group(1)}.{match.group(2)}'
         value = super().to_python(value)
         if value is not None and self.decimal_places == 0 and value.is_finite() and value == value.to_integral_value():
             try:
