@@ -1,5 +1,5 @@
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from django import forms
@@ -561,8 +561,12 @@ class RefundAmountField(forms.DecimalField):
 
     def to_python(self, value):
         value = super().to_python(value)
-        if value is not None and self.decimal_places == 0 and value == value.to_integral_value():
-            value = value.quantize(Decimal('1'))
+        if value is not None and self.decimal_places == 0 and value.is_finite() and value == value.to_integral_value():
+            try:
+                value = value.quantize(Decimal('1'))
+            except InvalidOperation:
+                # Too many digits to quantize; leave it for the max_digits validator to reject.
+                pass
         return value
 
 

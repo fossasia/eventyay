@@ -81,6 +81,38 @@ def test_zero_decimal_partial_amount(organizer_client, paid_order):
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('amount', ['1e28', 'Infinity'])
+def test_zero_decimal_partial_amount_rejects_unquantizable_values(organizer_client, paid_order, amount):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+
+    response = _start(organizer_client, paid_order, amount)
+    form = response.context['form']
+    assert response.status_code == 200
+    assert form.errors['partial_amount']
+    assert GENERIC_ERROR not in form.non_field_errors()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_zero_decimal_refund_method_rejects_unquantizable_value(organizer_client, paid_order):
+    event = paid_order.event
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+    url = _url(paid_order)
+    data = {'start-mode': 'full', 'start-action': 'do_nothing'}
+    revision = organizer_client.post(url, data).context['refund_revision']
+
+    response = organizer_client.post(
+        url, {**data, 'perform': 'on', 'refund_revision': revision, 'refund-manual': '1e28'}
+    )
+    assert response.status_code == 200
+    assert not paid_order.refunds.exists()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_client, paid_order):
     url = _url(paid_order)
     data = {'start-mode': 'full', 'start-action': 'do_nothing', 'start-partial_amount': '10.00'}
