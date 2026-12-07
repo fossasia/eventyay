@@ -1216,12 +1216,6 @@ class OrderRefundView(OrderView):
 
         revision = self._refund_revision()
         if 'perform' in self.request.POST:
-            if self.request.POST.get('refund_revision') != revision:
-                messages.error(
-                    self.request,
-                    _('The refund history changed. Review the current balance before continuing.'),
-                )
-                return self._redirect_back()
             refund_selected = Decimal('0.00')
             refunds = []
             completed_giftcard = None
@@ -1594,6 +1588,15 @@ class OrderRefundView(OrderView):
     @transaction.atomic
     def post(self, *args, **kwargs):
         self.order = get_object_or_404(self.request.event.orders.select_for_update(), code=self.kwargs['code'].upper())
+        if (
+            'perform' in self.request.POST
+            and self.request.POST.get('refund_revision') != self._refund_revision()
+        ):
+            messages.error(
+                self.request,
+                _('The refund history changed. Review the current balance before continuing.'),
+            )
+            return self._redirect_back()
         if self.start_form.is_valid():
             return self.choose_form()
         return self.get(*args, **kwargs)
