@@ -664,9 +664,10 @@ var form_handlers = function (el) {
                     primary.textContent = res.attendee_name || res.email || res.text;
                     var secondary = document.createElement('span');
                     secondary.className = 'attendee-result__secondary';
+                    var orderLabel = gettext('Order');
                     secondary.textContent = res.attendee_name
-                        ? res.email + ' · Order ' + res.order_code + ' · ' + res.ticket_type
-                        : 'No name · Order ' + res.order_code + ' · ' + res.ticket_type;
+                        ? res.email + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type
+                        : gettext('No name') + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type;
                     result.append(primary, secondary);
                     return result;
                 }
