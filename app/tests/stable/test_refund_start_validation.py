@@ -203,3 +203,45 @@ def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_c
     messages = [str(m) for m in response.context['messages']]
     assert 'The refund history changed. Review the current balance before continuing.' in messages
     assert paid_order.refunds.count() == 1
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('partial_amount', ['', '0', '-5', '11.00', 'abc', '10.555', '1,000'])
+def test_full_refund_skips_partial_amount_validation(organizer_client, paid_order, partial_amount):
+    response = organizer_client.post(
+        _url(paid_order),
+        {'start-mode': 'full', 'start-partial_amount': partial_amount, 'start-action': 'do_nothing'},
+    )
+    assert response.status_code == 200
+    assert 'pretixcontrol/order/refund_choose.html' in [t.name for t in response.templates]
+    assert response.context['refund_amount'] == Decimal('10.00')
+    assert not response.context['start_form'].errors
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_full_refund_completes_with_invalid_partial_amount_in_post(organizer_client, paid_order):
+    url = _url(paid_order)
+    data = {'start-mode': 'full', 'start-partial_amount': 'abc', 'start-action': 'do_nothing'}
+    revision = organizer_client.post(url, data).context['refund_revision']
+    response = organizer_client.post(
+        url,
+        {**data, 'perform': 'on', 'refund_revision': revision, 'refund-manual': '10.00'},
+    )
+    assert response.status_code == 302
+    assert paid_order.refunds.get().amount == Decimal('10.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_full_refund_with_invalid_action_preserves_partial_amount_field_state(organizer_client, paid_order):
+    response = organizer_client.post(
+        _url(paid_order),
+        {'start-mode': 'full', 'start-partial_amount': 'abc', 'start-action': 'invalid_action'},
+    )
+    assert response.status_code == 200
+    form = response.context['form']
+    assert 'action' in form.errors
+    assert 'partial_amount' not in form.errors
+    assert not form.fields['partial_amount'].disabled

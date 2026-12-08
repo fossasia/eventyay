@@ -637,7 +637,32 @@ class OrderRefundForm(forms.Form):
         if self.order.status == Order.STATUS_CANCELED:
             del self.fields['action']
 
+    def _submitted_mode(self):
+        mode_field = self.fields['mode']
+        return mode_field.widget.value_from_datadict(self.data, self.files, self.add_prefix('mode'))
+
+    def full_clean(self):
+        if not self.is_bound or self._submitted_mode() == 'partial':
+            return super().full_clean()
+
+        partial_field = self.fields['partial_amount']
+        was_disabled = partial_field.disabled
+        had_initial = 'partial_amount' in self.initial
+        prev_initial = self.initial.get('partial_amount')
+        partial_field.disabled = True
+        self.initial['partial_amount'] = None
+        try:
+            return super().full_clean()
+        finally:
+            partial_field.disabled = was_disabled
+            if had_initial:
+                self.initial['partial_amount'] = prev_initial
+            else:
+                self.initial.pop('partial_amount', None)
+
     def clean_partial_amount(self):
+        if self.cleaned_data.get('mode') != 'partial':
+            return None
         max_amount = self.order.payment_refund_sum
         val = self.cleaned_data.get('partial_amount')
         if val is not None and val <= 0:
