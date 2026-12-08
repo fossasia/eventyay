@@ -6,8 +6,10 @@ import re
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from bs4 import BeautifulSoup
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -30,7 +32,7 @@ from eventyay.agenda.views.utils import (
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.api.views.speaker import SpeakerSearchFilter
 from eventyay.base.models import CachedFile, Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
-from eventyay.base.services.talkimport import _upsert_session_speaker
+from eventyay.base.services.talkimport import _upsert_session_speaker, import_speaker_records
 from eventyay.common.image import create_thumbnail, process_image
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
@@ -843,3 +845,54 @@ def test_rendering_a_speaker_name_does_not_write_back_the_loaded_profile(
     assert loaded.photo.url.rsplit('/', 1)[-1] in html
     assert profile.display_name == 'Saved Meanwhile'
     assert profile.photo_thumbnail_tiny
+
+
+def _import_with_photo_url(event, acting_user, email, name, **requests_get):
+    record = {
+        'email': email,
+        'full_name': name,
+        'biography': 'Bio',
+        'avatar_url': 'https://example.com/photo.png',
+        'avatar_source': 'Studio',
+        'avatar_license': 'CC0',
+    }
+    with patch('eventyay.base.services.talkimport.requests.get', **requests_get):
+        return import_speaker_records(event, [record], acting_user)
+
+
+@pytest.mark.django_db
+def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event, user):
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green')])
+    account_photo = speaker.avatar.name
+    with scopes_disabled():
+        newcomer = User.objects.create_user(email='newcomer@example.com', password='x', fullname='Account Name')
+
+    result = _import_with_photo_url(event, user, newcomer.email, 'Event Name', return_value=response)
+
+    assert result['errors'] == []
+    newcomer.refresh_from_db()
+    speaker.refresh_from_db()
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=newcomer, event=event)
+    assert (profile.display_name, profile.photo_source, profile.photo_license) == ('Event Name', 'Studio', 'CC0')
+    assert profile.has_own_photo
+    assert newcomer.fullname == 'Account Name'
+    assert not newcomer.avatar
+    assert speaker.avatar.name == account_photo
+
+
+@pytest.mark.django_db
+def test_failed_photo_import_does_not_change_another_events_speaker(event, other_event, user):
+    with scopes_disabled():
+        shared = User.objects.create_user(email='shared@example.com', password='x', fullname='Shared Speaker')
+        other_profile = SpeakerProfile.objects.create(user=shared, event=other_event)
+
+    result = _import_with_photo_url(
+        event, user, shared.email, 'Shared Speaker', side_effect=requests.exceptions.ConnectionError('down')
+    )
+
+    assert result['errors'] == []
+    other_profile.user.refresh_from_db()
+    assert other_profile.user.external_avatar_url == ''
+    assert not other_profile.has_photo
