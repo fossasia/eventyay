@@ -324,6 +324,7 @@ def test_retry_can_drop_unwritten_copy_and_continue(
         run.refresh_from_db()
         assert run.snapshot_path and run.snapshot_key
 
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', False)
     url = reverse('control:event.anonymize', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(url, {'name': str(event.name), 'invoices_downloaded': 'on'}).status_code == 302

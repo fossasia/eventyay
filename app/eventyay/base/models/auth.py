@@ -1212,9 +1212,7 @@ the eventyay team"""
 
         :type event: :class:`~eventyay.base.models.event.Event`
         """
-        if permissions := self.event_permission_cache.get(event.pk):
-            return permissions
-        if self.is_administrator:
+        if getattr(self, 'admin_mode_active', False):
             return {
                 'can_create_events',
                 'can_change_teams',
@@ -1223,6 +1221,8 @@ the eventyay team"""
                 'can_change_submissions',
                 'is_reviewer',
             }
+        if permissions := self.event_permission_cache.get(event.pk):
+            return permissions
         permissions = set()
         teams = event.teams.filter(members__in=[self])
         if teams:
