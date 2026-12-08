@@ -40,14 +40,12 @@ class SpeakerSearchFilter(filters.SearchFilter):
     def filter_queryset(self, request, queryset, view):
         if view.is_orga:
             return super().filter_queryset(request, queryset, view)
-        terms = self.get_search_terms(request)
-        if not terms:
-            return queryset
-        # Match the name the public sees: the event name, or the account name
-        # only where the event has none. Removed profiles never match.
-        no_event_name = Q(display_name__isnull=True) | Q(display_name='')
+        # The public never gets removed profiles, with or without a search term.
         queryset = queryset.filter(removed_at__isnull=True)
-        for term in terms:
+        # Match the name the public sees: the event name, or the account name
+        # only where the event has none.
+        no_event_name = Q(display_name__isnull=True) | Q(display_name='')
+        for term in self.get_search_terms(request):
             queryset = queryset.filter(
                 Q(display_name__icontains=term) | (no_event_name & Q(user__fullname__icontains=term))
             )

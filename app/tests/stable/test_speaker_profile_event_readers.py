@@ -2,27 +2,33 @@
 
 import datetime as dt
 import io
+import re
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from bs4 import BeautifulSoup
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.template import Context, Template
 from django.test import RequestFactory
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
+from kombu.exceptions import OperationalError
 from PIL import Image
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
 from eventyay.agenda.views.speaker import SpeakerList as PublicSpeakerList
-from eventyay.agenda.views.utils import build_speaker_cards
+from eventyay.agenda.views.utils import (
+    build_speaker_cards,
+    get_featured_speaker_profile_by_code,
+    get_public_featured_speaker_profiles,
+)
 from eventyay.api.serializers.speaker import SpeakerSerializer, SpeakerUpdateSerializer
 from eventyay.api.views.speaker import SpeakerSearchFilter
-from eventyay.base.models import Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
+from eventyay.base.models import CachedFile, Event, Room, SpeakerProfile, Submission, SubmissionType, TalkSlot, User
 from eventyay.base.services.talkimport import _upsert_session_speaker
 from eventyay.common.image import create_thumbnail, process_image
 from eventyay.orga.forms.schedule import ScheduleExportForm
@@ -30,7 +36,7 @@ from eventyay.orga.forms.speaker import SpeakerExportForm
 from eventyay.orga.views.organizer import speaker_autocomplete_results
 from eventyay.person.forms.profile import SpeakerProfileForm
 from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speaker_photo
-from eventyay.schedule.exporters import FrabJsonExporter
+from eventyay.schedule.exporters import FrabJsonExporter, FrabXmlExporter
 
 
 def _png_bytes(color='red'):
@@ -235,17 +241,23 @@ def test_api_reads_and_writes_event_name_and_photo(speaker, event, profile_for):
 
     with scope(event=event):
         assert SpeakerSerializer(profile).data['fullname'] == 'Stage Name'
-        serializer = SpeakerUpdateSerializer(profile, data={'fullname': 'API Name'}, partial=True)
-        assert serializer.is_valid(), serializer.errors
-        assert 'display_name' in serializer.validated_data
-        # Uploads arrive through the cached-file API; pass the resolved file directly.
-        serializer.update(
-            profile,
-            {
-                **serializer.validated_data,
-                'photo': SimpleUploadedFile('api.png', _png_bytes('green'), content_type='image/png'),
-            },
+        request = Request(APIRequestFactory().patch('/'))
+        request.user = speaker
+        upload = CachedFile.objects.create(
+            expires=timezone.now() + timedelta(days=1),
+            filename='api.png',
+            type='image/png',
+            session_key=f'api-upload-{type(speaker)}-{speaker.pk}',
         )
+        upload.file.save('api.png', ContentFile(_png_bytes('green')))
+        serializer = SpeakerUpdateSerializer(
+            profile,
+            data={'fullname': 'API Name', 'avatar': f'file:{upload.pk}'},
+            partial=True,
+            context={'request': request, 'event': event},
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
 
     profile.refresh_from_db()
     speaker.refresh_from_db()
@@ -324,16 +336,12 @@ def test_exports_use_event_name_and_photo_details(speaker, event, released_sched
     with scope(event=event):
         form = SpeakerExportForm(event=event)
         speaker._profile = profile
-        submission = released_schedule.talks.first().submission
-        xml_person = Template(
-            '{% load speaker_names %}{% for person in submission.speakers.all %}'
-            '<person>{{ person|event_speaker_name:submission }}</person>{% endfor %}'
-        ).render(Context({'submission': submission}))
+        *_file_info, xml = FrabXmlExporter(event, schedule=released_schedule).render()
 
     assert form._get_fullname_value(speaker) == 'Stage Name'
     assert form._get_avatar_source_value(speaker) == 'Event source'
     assert form._get_avatar_license_value(speaker) == 'Event license'
-    assert xml_person == '<person>Stage Name</person>'
+    assert re.findall(r'<person id=[^>]*>([^<]*)</person>', xml) == ['Stage Name']
 
 
 @pytest.mark.django_db
@@ -349,8 +357,10 @@ def test_organizer_speaker_list_shows_event_name(client, user, team, speaker, ev
     response = client.get(event.orga_urls.speakers, {'sort': 'speaker_name'})
 
     assert response.status_code == 200
-    body = response.content.decode()
-    assert 'Stage Name' in body
+    table = BeautifulSoup(response.content.decode(), 'html.parser').select_one('.speaker-list-table')
+    rows = table.select('tbody tr')
+    assert any('Stage Name' in row.get_text() for row in rows)
+    assert not any('Test User' in row.get_text() for row in rows)
 
 
 @pytest.mark.django_db
@@ -749,3 +759,67 @@ def test_photo_rename_bumps_schedule_cache_even_if_thumbnail_creation_fails(
     profile.refresh_from_db()
     assert profile.photo.name.endswith('.webp')
     assert bumped == [event.pk]
+
+
+@pytest.mark.django_db
+def test_removed_speaker_is_left_out_of_public_lists(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    profile.is_featured = True
+    profile.removed_at = timezone.now()
+    profile.save()
+    request = Request(APIRequestFactory().get('/'))
+
+    with scope(event=event):
+        listed = SpeakerSearchFilter().filter_queryset(
+            request, SpeakerProfile.objects.filter(event=event), SimpleNamespace(is_orga=False)
+        )
+        assert not listed.exists()
+        assert get_public_featured_speaker_profiles(event) == []
+        assert get_featured_speaker_profile_by_code(event, speaker.code) is None
+
+
+@pytest.mark.django_db
+def test_stale_profile_form_does_not_undo_a_removal_or_feature(speaker, event, profile_for):
+    profile_for(speaker, event)
+    removed_at = timezone.now()
+
+    with scope(event=event):
+        data = {'fullname': 'Edited', 'biography': 'Bio', 'email': speaker.email}
+        form = SpeakerProfileForm(data=data, event=event, user=speaker)
+        assert form.is_valid(), form.errors
+        SpeakerProfile.objects.filter(event=event, user=speaker).update(removed_at=removed_at, is_featured=True)
+        form.save()
+        profile = SpeakerProfile.objects.get(event=event, user=speaker)
+
+    assert profile.display_name == 'Edited'
+    assert profile.removed_at == removed_at
+    assert profile.is_featured
+
+
+@pytest.mark.django_db
+def test_photo_save_survives_an_unavailable_task_broker(
+    speaker, event, profile_for, monkeypatch, django_capture_on_commit_callbacks
+):
+    profile = profile_for(speaker, event)
+
+    def unavailable(*args, **kwargs):
+        raise OperationalError('broker is down')
+
+    monkeypatch.setattr(process_speaker_photo, 'apply_async', unavailable)
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        profile.queue_photo_processing()
+
+    assert len(callbacks) == 1
+
+
+@pytest.mark.django_db
+def test_import_finds_speaker_by_account_name_when_event_name_differs(speaker, event, profile_for):
+    profile = profile_for(speaker, event)
+    profile.display_name = 'Stage Name'
+    profile.save()
+    accounts = User.objects.count()
+
+    with scope(event=event):
+        assert _upsert_session_speaker(event, '', 'Test User') == speaker
+
+    assert User.objects.count() == accounts

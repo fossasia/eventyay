@@ -202,7 +202,8 @@ class SpeakerProfile(PretalxModel):
         from eventyay.person.tasks import process_speaker_photo
 
         event_id, profile_id = self.event_id, self.pk
-        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]))
+        # The row is already saved, so a broker outage is logged and does not fail the request.
+        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]), robust=True)
 
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the

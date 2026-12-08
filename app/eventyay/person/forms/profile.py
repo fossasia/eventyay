@@ -460,26 +460,34 @@ class SpeakerProfileForm(
         self.instance.event = self.event
         self.instance.user = self.user
         self.speaker = self.user
-        if self.instance.pk and not photo_changed and kwargs.get('commit', True):
-            # Exclude photo columns so a name-only edit never writes back a
-            # photo filename that background processing replaced meanwhile.
+        commit = kwargs.get('commit', True)
+        if self.instance.pk and commit:
+            # Write only what this form edits. A form opened earlier must not undo
+            # a removal, a featured flag or a photo that changed meanwhile.
             result = super().save(**{**kwargs, 'commit': False})
-            update_fields = [
-                field.name
-                for field in SpeakerProfile._meta.concrete_fields
-                if not field.primary_key and field.name not in SPEAKER_PHOTO_FIELDS
-            ]
-            result.save(update_fields=update_fields)
+            result.save(update_fields=self.get_update_fields(photo_changed=photo_changed))
             self.save_m2m()
         else:
             result = super().save(**kwargs)
 
-        if photo_changed and self.instance.has_own_photo:
+        if commit and photo_changed and self.instance.has_own_photo:
             self.instance.queue_photo_processing()
         for key, value in self.cleaned_data.items():
             if key.startswith('question_'):
                 self.save_questions(key, value)
         return result
+
+    def get_update_fields(self, *, photo_changed):
+        """The profile columns this form edits, for saving an existing profile."""
+        fields = [name for name in self._meta.fields if name in self.fields]
+        fields += [
+            profile_field
+            for field, profile_field in self.PROFILE_FIELDS.items()
+            if field != 'avatar' and field in self.fields and field in self.user_fields
+        ]
+        if photo_changed:
+            fields += SPEAKER_PHOTO_FIELDS
+        return [*fields, 'updated']
 
     def save_account_fields(self, *, name_only=False):
         """Save the account email, and an account name for accounts that have none.

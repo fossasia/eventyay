@@ -379,7 +379,7 @@ def build_speaker_cards(profiles, event):
 def get_public_featured_speaker_profiles(event, *, limit=None):
     """Return featured speaker profiles in public display order."""
     qs = (
-        SpeakerProfile.objects.filter(event=event, is_featured=True)
+        SpeakerProfile.objects.filter(event=event, is_featured=True, removed_at__isnull=True)
         .select_related('user', 'event')
         .prefetch_related('social_links')
         .order_by(*speaker_profile_display_order())
@@ -395,6 +395,7 @@ def get_featured_speaker_profile_by_code(event, speaker_code):
             event=event,
             user__code__iexact=speaker_code,
             is_featured=True,
+            removed_at__isnull=True,
         )
         .select_related('user', 'event')
         .first()
@@ -417,7 +418,7 @@ def load_public_featured_speaker_profiles(user, event, *, limit=None):
 
 
 def public_featured_speaker_profiles_queryset(event):
-    return SpeakerProfile.objects.filter(event=event, is_featured=True).select_related(
+    return SpeakerProfile.objects.filter(event=event, is_featured=True, removed_at__isnull=True).select_related(
         'user',
         'event',
         'event__organizer',
