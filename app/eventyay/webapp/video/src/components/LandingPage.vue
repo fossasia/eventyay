@@ -493,7 +493,8 @@ export default {
 		flex-direction: column
 		justify-content: flex-end
 		width: 100%
-		padding: 24px 0 0
+		padding: 0
+		padding-top: 50px
 		box-sizing: border-box
 	.event-home-back
 		align-self: flex-start
