@@ -12,6 +12,7 @@
 				)
 				span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
 		bunt-icon-button(@click="startCall", :aria-label="$t('start video call')") phone_outline
+		organiser-module-nav(v-if="isOrganizerArea")
 	.main
 		media-source-placeholder.channel-call(v-if="hasCall")
 		chat(:mode="hasCall ? 'compact' : 'standalone'", :module="{channel_id: channelId}", :showUserlist="false")
@@ -21,9 +22,10 @@ import { mapState } from 'vuex'
 import api from 'lib/api'
 import Chat from 'components/Chat'
 import MediaSourcePlaceholder from 'components/MediaSourcePlaceholder'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { Chat, MediaSourcePlaceholder },
+	components: { Chat, MediaSourcePlaceholder, OrganiserModuleNav },
 	props: {
 		channelId: String
 	},
@@ -38,6 +40,9 @@ export default {
 		...mapState('chat', ['joinedChannels', 'call']),
 		hasCall() {
 			return this.call && this.call.channel === this.channelId
+		},
+		isOrganizerArea() {
+			return Boolean(window.eventyay?.isOrganizerArea)
 		},
 		channel() {
 			return this.joinedChannels?.find(channel => channel.id === this.channelId)
