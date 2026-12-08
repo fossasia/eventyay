@@ -2,8 +2,13 @@
 
 import re
 
+from eventyay.base.models import Event
 from eventyay.multidomain.urlreverse import eventreverse, mainreverse
 from eventyay.presale.style import SYSTEM_FONTS, get_fonts, get_font_stylesheet, resolve_font
+
+_VALID_VIDEO_HEADER_PATTERNS = frozenset(
+    key for key, _label in Event.HEADER_PATTERN_CHOICES if key
+)
 
 _VALID_HEX_6 = re.compile(r'^#[0-9a-f]{6}$')
 
@@ -80,6 +85,20 @@ def resolve_custom_video_navigation_background(event):
     return normalized
 
 
+def video_header_theme_for_event(event):
+    """Pattern and large-logo flag the Video landing band shares with the start page."""
+    display_settings = event.display_settings
+    pattern = ''
+    if isinstance(display_settings, dict):
+        candidate = display_settings.get('header_pattern') or ''
+        if candidate in _VALID_VIDEO_HEADER_PATTERNS:
+            pattern = candidate
+    return {
+        'pattern': pattern,
+        'logo_large': bool(event.settings.get('logo_image_large')),
+    }
+
+
 def build_video_theme_for_event(event):
     """
     Theme payload for the video SPA injection and world.config.get.
@@ -143,5 +162,6 @@ def build_video_theme_for_event(event):
         navigation['organizer_presale_url'] = str(eventreverse(organizer, 'presale:organizer.index'))
     out['navigation'] = navigation
     out['typography'] = build_video_typography_for_event(event)
+    out['header'] = video_header_theme_for_event(event)
 
     return out

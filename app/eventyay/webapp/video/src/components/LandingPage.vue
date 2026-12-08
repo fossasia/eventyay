@@ -1,6 +1,8 @@
 <template lang="pug">
-.c-landing-page(:style="landingStyle", :class="{'has-header-image': hasHeaderBackground}")
-	.landing-top-bg
+.c-landing-page(:style="landingStyle")
+	.landing-top-bg.header(:class="headerPatternClass")
+		img.landing-header-image(v-if="heroBackgroundImage", :src="heroBackgroundImage", alt="")
+		.header-image-overlay
 	.landing-scroll(v-scrollbar.y="")
 		header.landing-header
 			a.event-home-back(
@@ -15,7 +17,7 @@
 					span.event-home-back-label(aria-hidden="true") {{ homeBackLink.label }}
 			.event-hero
 				.event-hero-overlay
-					.event-brand
+					.event-brand(:class="eventBrandClass")
 						.event-logo(v-if="heroImage")
 							a(:href="presaleHomeUrl")
 								img#event-logo.hero-logo(:src="heroImage", :alt="eventTitle")
@@ -83,6 +85,7 @@ import SpeakersList from '@schedule/components/SpeakersList.vue'
 import MarkdownContent from 'components/MarkdownContent'
 import RichTextContent from 'components/RichTextContent'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import '../../../../static/common/css/headers-uncompressed.css'
 
 export default {
 	components: { MarkdownContent, Session, RichTextContent, SpeakersList },
@@ -147,22 +150,37 @@ export default {
 				return '/media/'
 			}
 		},
+		eventHeaderTheme() {
+			return config?.theme?.header || {}
+		},
+		headerPatternClass() {
+			const pattern = this.eventHeaderTheme.pattern
+			return pattern ? String(pattern) : ''
+		},
+		logoLarge() {
+			return !!this.eventHeaderTheme.logo_large
+		},
+		eventBrandClass() {
+			return {
+				'event-brand--has-logo': !!this.heroImage,
+				'event-brand--logo-large': this.logoLarge && !!this.heroImage,
+			}
+		},
 		heroImage() {
-			return this.resolveMediaUrl(
-				this.landingConfig.header_image
+			const eventLogo = this.resolveMediaUrl(
+				config?.visibleLogoUrl
 				|| this.world?.visible_logo_url
-				|| config?.visibleLogoUrl
 			)
+			if (eventLogo) return eventLogo
+			return this.resolveMediaUrl(this.landingConfig.header_image)
 		},
 		heroBackgroundImage() {
-			return this.resolveMediaUrl(
-				this.landingConfig.header_background_image
+			const eventHeaderImage = this.resolveMediaUrl(
+				config?.visibleHeaderImageUrl
 				|| this.world?.visible_header_image_url
-				|| config?.visibleHeaderImageUrl
 			)
-		},
-		hasHeaderBackground() {
-			return !!this.heroBackgroundImage
+			if (eventHeaderImage) return eventHeaderImage
+			return this.resolveMediaUrl(this.landingConfig.header_background_image)
 		},
 		eventTimezone() {
 			return this.world?.timezone
@@ -192,7 +210,8 @@ export default {
 			return {
 				'--landing-hero-background-color': headerBackground,
 				'--landing-hero-text-color': headerText,
-				'--landing-hero-background-image': this.heroBackgroundImage ? `url('${this.heroBackgroundImage}')` : 'none'
+				'--landing-hero-band-height': '320px',
+				'--landing-hero-band-height-mobile': '480px',
 			}
 		},
 		presaleHomeUrl() {
@@ -439,19 +458,23 @@ export default {
 		top: 0
 		left: 0
 		right: 0
-		height: calc(320px - 48px)
+		height: var(--landing-hero-band-height, 320px)
 		z-index: 0
 		pointer-events: none
+		display: flex
+		overflow: hidden
 		background-color: var(--landing-hero-background-color)
-		background-image: var(--landing-hero-background-image)
-		background-repeat: no-repeat
-		background-size: cover
-		background-position: center
-	&.has-header-image .landing-top-bg::after
-		content: ''
-		position: absolute
-		inset: 0
-		background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 40%, rgba(0,0,0,0.15) 100%)
+		.landing-header-image
+			position: absolute
+			inset: 0
+			width: 100%
+			height: 100%
+			object-fit: cover
+		.header-image-overlay
+			position: absolute
+			inset: 0
+			background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 40%, rgba(0,0,0,0.15) 100%)
+			pointer-events: none
 	.landing-scroll
 		flex: auto
 		min-height: 0
@@ -459,21 +482,24 @@ export default {
 		position: relative
 		z-index: 1
 		overflow-x: hidden
+		width: 100%
+		max-width: 1600px
+		margin: 1.5rem auto 0
+		padding-left: 15px
+		padding-right: 15px
+		box-sizing: border-box
 	.landing-header
 		display: flex
 		flex-direction: column
 		justify-content: flex-end
 		width: 100%
-		max-width: 1600px
-		margin: 0 auto
-		padding: calc(1.5rem + 24px) 15px 0
-		padding-left: calc(15px + 1.75rem)
+		padding: 24px 0 0
 		box-sizing: border-box
 	.event-home-back
 		align-self: flex-start
 		display: inline-block
 		margin: 0 0 6px
-		padding-left: 0
+		padding-left: 16px
 		box-sizing: border-box
 		text-decoration: none
 		color: var(--landing-hero-text-color, var(--color-header-text, #fff))
@@ -524,14 +550,17 @@ export default {
 		display: flex
 		align-items: center
 		margin: 1rem 0 3.5rem
-		min-height: 100px
+		min-height: 0
+		max-width: 100%
 	.event-hero-overlay
-		display: flex
+		display: inline-flex
 		width: 100%
 		padding: 0
 		box-sizing: border-box
-		min-height: 100px
+		min-width: 0
+		max-width: 100%
 		align-items: center
+		position: relative
 	.event-brand
 		display: flex
 		align-items: center
@@ -539,7 +568,19 @@ export default {
 		flex-wrap: nowrap
 		text-align: left
 		min-width: 0
+		max-width: 100%
 		width: 100%
+		padding-left: 16px
+		&:not(.event-brand--has-logo)
+			column-gap: 0
+		&:not(.event-brand--logo-large) .event-logo
+			flex: 0 0 auto
+			max-width: 220px
+			min-width: 0
+		&.event-brand--logo-large .event-logo
+			flex: 0 0 auto
+			max-width: 65%
+			min-width: 0
 	.event-logo a
 		display: block
 		text-decoration: none
@@ -575,16 +616,15 @@ export default {
 	.hero-logo,
 	#event-logo
 		height: auto
-		max-height: 140px
-		max-width: 240px
+		max-height: 160px
+		max-width: 100%
 		width: auto
 		object-fit: contain
 	.content-card
 		position: relative
 		z-index: 2
 		width: 100%
-		max-width: 1600px
-		margin: 0 auto
+		margin: 0
 		background-color: $clr-white
 		box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2)
 		border-radius: 4px 4px 0 0
@@ -596,11 +636,16 @@ export default {
 		flex-direction: column
 		width: 100%
 		min-width: 0
-		padding: 24px
+		padding: 16px
 		box-sizing: border-box
-	.rich-text-content, .c-markdown-content
-		max-width: 960px
-		margin: 0 auto
+		.rich-text-content, .c-markdown-content
+			max-width: none !important
+			width: 100%
+			margin: 0 !important
+			p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, pre, li
+				margin-left: 0 !important
+				margin-right: 0 !important
+				max-width: none !important
 	.landing-section
 		margin-top: 30px
 		&:first-child
@@ -699,13 +744,15 @@ export default {
 
 	+below('s')
 		.landing-top-bg
-			height: calc(480px - 48px)
-		.landing-header
-			padding-left: 12px
+			height: var(--landing-hero-band-height-mobile, 480px)
+		.landing-scroll
+			margin-top: 0
+			padding-left: 0
 			padding-right: 0
+		.landing-header
 			padding-top: 24px
 		.event-home-back
-			padding-left: 0
+			padding-left: 12px
 		.event-home-back .event-home-back-icon
 			font-size: 19px
 		.event-home-back .event-home-back-label
@@ -717,7 +764,10 @@ export default {
 			min-height: auto
 			flex-direction: column
 			display: flex
+			padding-left: 12px
+			padding-right: 12px
 		.event-brand
+			padding-left: 0
 			display: flex
 			flex-direction: column
 			gap: 1rem
@@ -731,7 +781,7 @@ export default {
 			max-width: min(72vw, 280px)
 			max-height: 120px
 		.content
-			padding: 16px 8px
+			padding: 0.15rem 12px 12px
 		.section-header h3
 			font-size: 20px
 
