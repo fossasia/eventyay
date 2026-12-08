@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
 	applyTextDirection,
+	directionLanguage,
 	headerDateLocale,
 	namesWithLiveTitle,
 	pickEventTitle,
@@ -34,6 +35,34 @@ test('unlinked content language selects the event title', () => {
 	assert.equal(locale, 'de')
 	assert.equal(pickEventTitle(names, locale), 'Sommerfest')
 	assert.equal(headerDateLocale('en', lines), 'en')
+})
+
+test('a linked language outside the event locales uses the event default', () => {
+	const locale = titleLocale({
+		requestedLanguage: 'fr',
+		eventLanguage: 'de',
+		eventLocale: 'en',
+		linked: true,
+		eventLocales: ['en', 'de'],
+	})
+	assert.equal(locale, 'en')
+})
+
+test('an unlinked language keeps the event content language', () => {
+	const locale = titleLocale({
+		requestedLanguage: 'fr',
+		eventLanguage: 'de',
+		eventLocale: 'en',
+		linked: false,
+		eventLocales: ['en', 'de'],
+	})
+	assert.equal(locale, 'de')
+})
+
+test('direction follows the catalog that loaded, including an English fallback', () => {
+	assert.equal(directionLanguage('ar', 'ar'), 'ar')
+	assert.equal(directionLanguage('en', 'ar'), 'en')
+	assert.equal(directionLanguage('en', 'en-us'), 'en-us')
 })
 
 test('linked languages use the requested regional locale for the title', () => {

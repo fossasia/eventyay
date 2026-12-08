@@ -263,7 +263,8 @@ export default {
 		titleLanguage() {
 			return titleLocale({
 				requestedLanguage: this.requestedLanguage,
-				eventLanguage: config?.eventLanguage || config?.eventLocale,
+				eventLanguage: config?.eventLanguage,
+				eventLocale: config?.eventLocale,
 				linked: config?.eventLanguageLinked !== false,
 				eventLocales: config?.eventLocales,
 			})

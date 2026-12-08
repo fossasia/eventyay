@@ -3,7 +3,7 @@ import i18next from 'i18next'
 import config from 'config'
 import {createVueI18nRuntime} from '../../i18n/vue-runtime.js'
 import {notifyLocaleChange, toDjangoLanguage} from '../../i18n/index.js'
-import {applyTextDirection} from 'lib/header-locale'
+import {applyTextDirection, directionLanguage} from 'lib/header-locale'
 
 export default i18next
 export {notifyLocaleChange}
@@ -44,8 +44,9 @@ function rememberRequestedLanguage(language) {
 
 export async function changeLanguage(language) {
 	rememberRequestedLanguage(language)
-	const active = await runtime.changeLanguage(getRequestedLanguage())
-	applyTextDirection(getRequestedLanguage(), config.rtlLocales)
+	const requested = getRequestedLanguage()
+	const active = await runtime.changeLanguage(requested)
+	applyTextDirection(directionLanguage(active, requested), config.rtlLocales)
 	return active
 }
 

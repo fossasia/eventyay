@@ -11,12 +11,23 @@ export function headerDateLocale(requestedLanguage, lines) {
 	return ''
 }
 
-export function titleLocale({requestedLanguage, eventLanguage, linked, eventLocales}) {
+export function titleLocale({requestedLanguage, eventLanguage, eventLocale, linked, eventLocales}) {
 	const ui = normalizeLocale(requestedLanguage)
 	const locales = (eventLocales || []).map(normalizeLocale)
 	const content = normalizeLocale(eventLanguage)
+	const fallback = normalizeLocale(eventLocale)
 	if (linked && ui && locales.includes(ui)) return ui
-	return content || ui
+	if (!linked) return content || ui
+	return fallback || content || ui
+}
+
+export function directionLanguage(active, requested) {
+	const requestedCode = normalizeLocale(requested)
+	const activeCode = normalizeLocale(active)
+	if (activeCode === 'en' && (requestedCode === 'en' || requestedCode.startsWith('en-'))) {
+		return requestedCode || activeCode
+	}
+	return activeCode || requestedCode
 }
 
 export function pickEventTitle(names, locale) {
