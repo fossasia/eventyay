@@ -343,7 +343,7 @@ Full Stack Development
 .. code-block:: bash
 
    cd app
-   make run
+   python manage.py runserver
 
 2. **Start Video Frontend**:
 

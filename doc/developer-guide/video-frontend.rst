@@ -969,7 +969,7 @@ Running Development Server
 
    # Start backend first
    cd app
-   make run
+   python manage.py runserver
    
    # In another terminal, start frontend
   cd app/eventyay/webapp/video
