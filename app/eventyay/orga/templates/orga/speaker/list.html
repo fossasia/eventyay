@@ -276,7 +276,8 @@
         <dialog id="speaker-voucher-bulk-confirm"
                 class="orga-confirm-dialog speaker-voucher-bulk-dialog"
                 aria-labelledby="speaker-voucher-bulk-confirm-title"
-                data-vouchers-remaining="{{ voucher_batch_remaining }}">
+                data-vouchers-remaining="{{ voucher_batch_remaining }}"
+                data-batch-total="{{ voucher_batch_total }}">
             <h4 id="speaker-voucher-bulk-confirm-title">{% translate "Send speaker vouchers?" %}</h4>
             <dl class="speaker-voucher-confirm-summary" id="speaker-voucher-bulk-summary-list">
                 <dt>{% translate "Voucher batch" %}</dt>
@@ -287,6 +288,8 @@
                 <dd id="speaker-voucher-bulk-resend-count">0</dd>
                 <dt>{% translate "Vouchers used" %}</dt>
                 <dd id="speaker-voucher-bulk-used-count">0</dd>
+                <dt id="speaker-voucher-bulk-create-label" class="d-none">{% translate "New codes to create" %}</dt>
+                <dd id="speaker-voucher-bulk-create-count" class="d-none">0</dd>
                 <dt>{% translate "Vouchers remaining after send" %}</dt>
                 <dd id="speaker-voucher-bulk-remaining-count">0</dd>
             </dl>
