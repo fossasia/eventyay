@@ -298,6 +298,9 @@ def w_order_info(sender: Event, request, order: Order, **kwargs):
     ):
         return
 
+    from eventyay.base.services.video_join import position_belongs_to_user
+    from eventyay.eventyay_common.utils import normalize_email_for_token
+
     positions = [p for p in order.positions.filter(product__admission=True, addon_to__isnull=True)]
     positions = [
         p
@@ -313,11 +316,27 @@ def w_order_info(sender: Event, request, order: Order, **kwargs):
     if not positions:
         return
 
+    join_position = None
+    if request.user.is_authenticated:
+        user_email = normalize_email_for_token(request.user.email)
+        eligible_for_user = [p for p in positions if position_belongs_to_user(p, user_email)]
+        if eligible_for_user:
+            eligible_for_user.sort(
+                key=lambda p: (
+                    0 if normalize_email_for_token(p.attendee_email) == user_email else 1,
+                    p.positionid,
+                )
+            )
+            join_position = eligible_for_user[0]
+    else:
+        join_position = positions[0]
+
     template = get_template('pretix_venueless/order_info.html')
     ctx = {
         'order': order,
         'event': sender,
         'positions': positions,
+        'join_position': join_position,
     }
     return template.render(ctx, request=request)
 
