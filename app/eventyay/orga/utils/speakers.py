@@ -30,7 +30,7 @@ class SubmissionSpeaker:
     profile: SpeakerProfile | None
     email: str
     name: str
-    avatar: object
+    avatar_thumbnail_url: str
     avatar_url: str
     avatar_source: str
     avatar_license: str
@@ -99,7 +99,7 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
                     profile=profile,
                     email=speaker.email,
                     name=profile.get_display_name(),
-                    avatar=profile.photo if profile.has_own_photo else None,
+                    avatar_thumbnail_url=profile.preview_photo_url('default'),
                     avatar_url=profile.get_photo_url(),
                     avatar_source=profile.photo_source,
                     avatar_license=profile.photo_license,

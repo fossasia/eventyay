@@ -293,3 +293,30 @@ def test_import_speaker_records_keeps_account_details_of_existing_speaker(_event
     assert user.fullname == 'Account Name'
     assert not user.avatar
     assert not user.avatar_license
+
+
+@pytest.mark.django_db
+def test_failed_download_does_not_change_another_events_speaker(_event):
+    """A dead URL imported for one event leaves the account and other events alone."""
+    import requests as req
+
+    with scopes_disabled():
+        other = Event.objects.create(
+            name='Other',
+            slug='othertest',
+            date_from=_event.date_from,
+            date_to=_event.date_to,
+            organizer=_event.organizer,
+        )
+        profile = _new_profile(_event, 'shared@test.com', 'Shared Speaker')
+        other_profile = SpeakerProfile.objects.create(user=profile.user, event=other)
+
+        with patch(
+            'eventyay.base.services.talkimport.requests.get',
+            side_effect=req.exceptions.ConnectionError('Connection refused'),
+        ):
+            assert _set_external_avatar_url(profile, 'https://dead-server.example.com/b.jpg') == []
+
+        other_profile.user.refresh_from_db()
+        assert other_profile.user.external_avatar_url == ''
+        assert not other_profile.has_photo

@@ -5,7 +5,7 @@
     {% if not request.event or request.event.cfp.request_avatar %}
       {% if speaker_profile.has_photo %}
         {% if lightbox %}<a href="{{ speaker_profile.avatar_url }}" data-lightbox>{% endif %}
-        <img loading="lazy" src="{% if speaker_profile.has_own_photo %}{{ speaker_profile.photo|thumbnail:'tiny' }}{% else %}{{ speaker_profile.avatar_url }}{% endif %}">
+        <img loading="lazy" src="{{ speaker_profile.tiny_photo_url }}">
         {% if lightbox %}</a>{% endif %}
       {% endif %}
     {% endif %}

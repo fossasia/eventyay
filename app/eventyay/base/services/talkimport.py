@@ -18,7 +18,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
 from django.utils.timezone import is_naive, make_aware, now
 from django.utils.translation import gettext as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.i18n import language
 from eventyay.base.import_utils import normalize_header_value
@@ -1017,7 +1017,8 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
     """Download ``avatar_url`` as this event's speaker photo.
 
     Returns the profile fields to save. An existing event photo is kept. If the
-    download fails, the URL is stored on the account, which the event falls back to.
+    download fails, the URL is stored on an account that has no photo and no other
+    event, which the event falls back to. Other accounts are left unchanged.
     """
     avatar_url = _normalize_avatar_url(avatar_url)
     if not avatar_url or profile.has_own_photo:
@@ -1065,14 +1066,18 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         log_event('talk', 'connection.get', OUTCOME_FAILURE, error_code='avatar_download', backend='talkimport')
         logger.warning('Could not download avatar for user %s', user.pk)
         # Fall back: store the external URL in profile so it can still be displayed
+        # The account URL shows on every event without its own photo.
+        with scopes_disabled():
+            in_other_events = SpeakerProfile.objects.filter(user=user).exclude(event=profile.event).exists()
+        if user.has_avatar or in_other_events:
+            return []
         account_data = dict(user.profile or {})
         avatar = account_data.get('avatar')
         avatar = dict(avatar) if isinstance(avatar, dict) else {}
-        if avatar.get('url') != avatar_url:
-            avatar['url'] = avatar_url
-            account_data['avatar'] = avatar
-            user.profile = account_data
-            user.save(update_fields=['profile'])
+        avatar['url'] = avatar_url
+        account_data['avatar'] = avatar
+        user.profile = account_data
+        user.save(update_fields=['profile'])
         return []
 
     filename = f'avatar_{user.code or user.pk}{ext}'

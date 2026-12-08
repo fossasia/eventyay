@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.template.loader import render_to_string
 from django.test import RequestFactory
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
@@ -823,3 +824,22 @@ def test_import_finds_speaker_by_account_name_when_event_name_differs(speaker, e
         assert _upsert_session_speaker(event, '', 'Test User') == speaker
 
     assert User.objects.count() == accounts
+
+
+@pytest.mark.django_db
+def test_rendering_a_speaker_name_does_not_write_back_the_loaded_profile(
+    speaker, event, profile_for, django_capture_on_commit_callbacks
+):
+    profile = profile_for(speaker, event)
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo_thumbnail=None, photo_thumbnail_tiny=None)
+        loaded = SpeakerProfile.objects.get(pk=profile.pk)
+        SpeakerProfile.objects.filter(pk=profile.pk).update(display_name='Saved Meanwhile')
+
+        with django_capture_on_commit_callbacks(execute=True):
+            html = render_to_string('orga/includes/user_name.html', {'speaker_profile': loaded})
+
+    profile.refresh_from_db()
+    assert loaded.photo.url.rsplit('/', 1)[-1] in html
+    assert profile.display_name == 'Saved Meanwhile'
+    assert profile.photo_thumbnail_tiny

@@ -88,6 +88,12 @@ def enqueue_missing_photo_thumbnails(event_id, profile_ids):
         ensure_speaker_photo_thumbnails.delay(event_id, ids[offset : offset + AVATAR_THUMB_BATCH])
 
 
+def enqueue_photo_thumbnails(event_id, profile_id):
+    """Queue one profile's missing thumbnails, at most once per minute."""
+    if cache.add(f'eagenda:enqueue-photo-thumbs:{event_id}:{profile_id}', 1, AVATAR_THUMB_ENQUEUE_TTL):
+        ensure_speaker_photo_thumbnails.delay(event_id, [profile_id])
+
+
 @app.task(name='eventyay.person.process_speaker_photo')
 def process_speaker_photo(event_id, profile_id):
     """Compress a new speaker photo, then build thumbnails from the result.

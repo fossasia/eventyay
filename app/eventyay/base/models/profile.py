@@ -332,6 +332,26 @@ class SpeakerProfile(PretalxModel):
             return ''
         return public_image_url(image, self.event)
 
+    def preview_photo_url(self, size) -> str:
+        """Thumbnail URL for a page, or the full photo while the thumbnail is missing.
+
+        Rendering never writes the profile row, which would undo a concurrent
+        edit. A missing thumbnail is queued for the background task instead.
+        """
+        url = self.get_photo_url(size, generate_missing=False)
+        if url:
+            return url
+        if self.needs_photo_thumbnails():
+            # Celery task module; imported here because it imports this module.
+            from eventyay.person.tasks import enqueue_photo_thumbnails
+
+            transaction.on_commit(partial(enqueue_photo_thumbnails, self.event_id, self.pk), robust=True)
+        return self.get_photo_url()
+
+    @property
+    def tiny_photo_url(self) -> str:
+        return self.preview_photo_url('tiny')
+
     def list_photo_urls(self, *, include=True) -> dict:
         """Photo URLs for public payloads, keyed like the account avatar URLs."""
         if not include or not self.has_photo:
