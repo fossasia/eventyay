@@ -237,6 +237,7 @@ def test_data_migration_removes_all_copied_files_when_it_fails(
         migration.copy_account_data_to_profiles(apps, None)
 
     # The migration is atomic, so the saved first batch rolls back too.
+    assert migration.Migration.atomic
     assert len(calls) == 2
     photo_dir = media_root / 'speaker_photos'
     assert not photo_dir.exists() or not any(path.is_file() for path in photo_dir.rglob('*'))

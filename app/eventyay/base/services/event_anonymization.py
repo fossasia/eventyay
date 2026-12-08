@@ -29,8 +29,10 @@ from eventyay.base.models import (
     Voucher,
     WaitingListEntry,
 )
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
+    delete_speaker_photos_on_commit,
     initialize_snapshot,
     purge_snapshot,
     read_part,
@@ -186,10 +188,10 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
     messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
     return {
         'video_users': (users, ('profile', 'token_id', 'client_id', 'fullname', 'email')),
-        # Speaker profiles copy the account name, so clear that copy with the account.
+        # Speaker profiles copy the account name and photo, so clear those copies with the account.
         'video_speaker_profiles': (
             SpeakerProfile.objects.filter(event=event, user__in=users),
-            ('display_name',),
+            ('display_name', *SPEAKER_PHOTO_FIELDS, 'photo_source', 'photo_license'),
         ),
         'waiting_list': (waiting, ('name_parts', 'name_cached', 'email', 'phone')),
         'vouchers': (vouchers, ('comment',)),
@@ -219,9 +221,14 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
     }
 
 
-def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+def speaker_photo_rows(groups: SnapshotGroups) -> list[dict]:
     profiles, _ = groups['video_speaker_profiles']
-    profiles.update(display_name=None)
+    return list(profiles.values(*SPEAKER_PHOTO_FIELDS))
+
+
+def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+    profiles, fields = groups['video_speaker_profiles']
+    profiles.update(**dict.fromkeys(fields))
     users, _ = groups['video_users']
     video_count = users.update(profile={}, token_id=None, client_id=None, fullname=None, email=None)
     waiting, _ = groups['waiting_list']
@@ -412,7 +419,10 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
                         continue
                     groups = event_record_groups(locked_event, now())
                     if should_save_snapshot(run):
+                        # The files stay until the copy expires, so a restore can bring them back.
                         save_part(run, EVENT_PART, snapshot_rows(groups))
+                    else:
+                        delete_speaker_photos_on_commit(speaker_photo_rows(groups))
                     run.counts.update(anonymize_event_records(groups))
                     run.status = run.Status.COMPLETED
                     run.finished = now()
