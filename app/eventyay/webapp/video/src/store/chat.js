@@ -183,8 +183,9 @@ export default {
 			}
 		},
 		sendMessage({ state, dispatch }, { content }) {
+			const channel = state.channel
 			const run = () => api.call('chat.send', {
-				channel: state.channel,
+				channel,
 				event_type: 'channel.message',
 				content
 			})
@@ -201,8 +202,9 @@ export default {
 			})
 		},
 		editMessage({ state, dispatch }, { message, content }) {
+			const channel = state.channel
 			const run = () => api.call('chat.send', {
-				channel: state.channel,
+				channel,
 				event_type: 'channel.message',
 				replaces: message.event_id,
 				content

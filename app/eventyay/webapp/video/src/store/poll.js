@@ -29,8 +29,9 @@ export default {
 			// TODO error handling
 		},
 		async vote({ state, rootState, dispatch }, { poll, option }) {
+			const roomId = rootState.activeRoom.id
 			const run = async () => {
-				await api.call('poll.vote', { room: rootState.activeRoom.id, id: poll.id, options: [option.id] })
+				await api.call('poll.vote', { room: roomId, id: poll.id, options: [option.id] })
 				poll.answers = [option.id]
 			}
 			const sent = await dispatch('offlineInput/attempt', run, { root: true })
