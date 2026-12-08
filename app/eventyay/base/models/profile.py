@@ -3,7 +3,7 @@ import re
 from functools import partial
 from pathlib import Path
 
-from django.core.files.base import ContentFile
+from django.core.files import File
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
@@ -263,12 +263,13 @@ def copy_image_file(source, target) -> bool:
     Returns False when the source file cannot be read.
     """
     try:
-        with source.storage.open(source.name, 'rb') as fh:
-            content = fh.read()
-    except (FileNotFoundError, OSError):
+        handle = source.storage.open(source.name, 'rb')
+    except OSError:
         logger.warning('Could not copy speaker photo %s: file is missing', source.name)
         return False
-    target.save(Path(source.name).name, ContentFile(content), save=False)
+    # Storage reads the file in chunks, so a large photo is never held in memory.
+    with handle:
+        target.save(Path(source.name).name, File(handle), save=False)
     return True
 
 

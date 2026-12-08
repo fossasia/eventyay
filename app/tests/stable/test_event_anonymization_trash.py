@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from django.core.files.storage import FileSystemStorage, default_storage
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
@@ -548,3 +548,49 @@ def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_even
         untouched_profile.refresh_from_db()
         assert untouched_profile.display_name is None
         assert groups_for_snapshot(groups, {name: {} for name in groups}).keys() == groups.keys()
+
+
+def make_video_speaker(event, django_capture_on_commit_callbacks):
+    user = User.objects.create(event=event, token_id='speaker', fullname='Video Speaker')
+    user.avatar.save('video.png', ContentFile(b'account photo'))
+    with django_capture_on_commit_callbacks(execute=True):
+        profile = SpeakerProfile.objects.create(user=user, event=event, photo_source='Me', photo_license='CC0')
+    profile.refresh_from_db()
+    assert profile.photo and default_storage.exists(profile.photo.name)
+    return user, profile
+
+
+@pytest.mark.parametrize('outcome', ['no_copy', 'restored', 'expired'])
+def test_speaker_photo_is_cleared_and_its_file_removed_once_unrestorable(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks, outcome
+):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        _user, profile = make_video_speaker(event, django_capture_on_commit_callbacks)
+        photo_name = profile.photo.name
+        run = EventAnonymizationRun.objects.create(event=event, trigger='manual', keep_trash=outcome != 'no_copy')
+
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+
+        profile.refresh_from_db()
+        assert not profile.photo and profile.photo_source is None and profile.photo_license is None
+        # With a copy, the file stays for as long as a restore is possible.
+        assert default_storage.exists(photo_name) == (outcome != 'no_copy')
+        if outcome == 'no_copy':
+            return
+
+        if outcome == 'restored':
+            admin = User.objects.create_user('admin@example.org', is_staff=True)
+            with django_capture_on_commit_callbacks(execute=True):
+                restore_snapshot(event, run.pk, admin)
+        else:
+            EventAnonymizationRun.objects.filter(pk=run.pk).update(snapshot_expires=now() - timedelta(seconds=1))
+            with django_capture_on_commit_callbacks(execute=True):
+                purge_expired_snapshots(sender=None)
+
+        profile.refresh_from_db()
+        assert default_storage.exists(photo_name) == (outcome == 'restored')
+        assert (profile.photo.name == photo_name) == (outcome == 'restored')
+        assert (profile.photo_license == 'CC0') == (outcome == 'restored')

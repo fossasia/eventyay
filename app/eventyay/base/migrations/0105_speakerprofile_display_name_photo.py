@@ -2,7 +2,7 @@ import logging
 import re
 from pathlib import Path
 
-from django.core.files.base import ContentFile
+from django.core.files import File
 from django.core.files.storage import default_storage
 from django.db import migrations, models
 from django_scopes import scopes_disabled
@@ -23,16 +23,16 @@ def _safe_part(value, fallback):
 def _copy_photo(avatar_name, event_slug, user_code):
     """Copy an account photo into a new per-event file and return its name."""
     try:
-        with default_storage.open(avatar_name, 'rb') as fh:
-            content = fh.read()
-    except (FileNotFoundError, OSError):
+        handle = default_storage.open(avatar_name, 'rb')
+    except OSError:
         logger.warning('Speaker photo %s is missing; profile keeps no photo', avatar_name)
         return None
     extension = Path(avatar_name).suffix
     event_part = _safe_part(event_slug, 'event')
     code_part = _safe_part(user_code, 'speaker')
     name = path_with_hash(f'{event_part}/{code_part}{extension}', base_path='speaker_photos')
-    return default_storage.save(name, ContentFile(content))
+    with handle:
+        return default_storage.save(name, File(handle))
 
 
 def copy_account_data_to_profiles(apps, schema_editor):
