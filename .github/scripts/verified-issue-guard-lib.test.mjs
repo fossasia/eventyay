@@ -235,8 +235,16 @@ test('ignores references to pull requests and missing issues', async () => {
   assert.deepEqual(calls.closed, []);
 });
 
+  test('closes a PR by a MEMBER when linked to an unverified issue', async () => {
+    const calls = await run({
+      pr: { body: 'Fixes #1', author_association: 'MEMBER' },
+      issues: { 1: { labels: ['not verified'] } },
+    });
+    assert.deepEqual(calls.closed, [10]);
+    assert.deepEqual(calls.updates, [{ pull_number: 10, state: 'closed' }]);
+  });
+
   for (const pr of [
-    { author_association: 'MEMBER' },
     { user: { login: 'dependabot[bot]', type: 'Bot' } },
     { state: 'closed' },
   ]) {
