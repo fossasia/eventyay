@@ -481,6 +481,20 @@ def test_ticket_page_shows_compact_upcoming_and_buyable_variants(client, event, 
     assert 'Upcoming blue shirt should stay hidden' not in html
 
 
+def _phase_spans_multiple_years(tz, boundaries) -> bool:
+    years = {now().astimezone(tz).year}
+    for avail_from, avail_until in boundaries:
+        if avail_from:
+            years.add(avail_from.astimezone(tz).year)
+        if avail_until:
+            local_until = avail_until.astimezone(tz)
+            if local_until.hour == 0 and local_until.minute == 0:
+                years.add((local_until.date() - timedelta(days=1)).year)
+            else:
+                years.add(local_until.year)
+    return len(years) > 1
+
+
 @pytest.mark.django_db
 def test_ticket_page_sales_date_format_day_month_and_midnight(client, event, variation_cart_setup):
     """Sale labels use day+month; until at 00:00 shows the previous day without time."""
@@ -492,25 +506,21 @@ def test_ticket_page_sales_date_format_day_month_and_midnight(client, event, var
             hour=0, minute=0, second=0, microsecond=0
         )
         from_with_time = until_midnight + timedelta(days=2, hours=9)
-        variation_cart_setup.shirt_red.available_from = now() - timedelta(days=1)
+        red_from = now() - timedelta(days=1)
+        variation_cart_setup.shirt_red.available_from = red_from
         variation_cart_setup.shirt_red.available_until = until_midnight
         variation_cart_setup.shirt_red.save()
         variation_cart_setup.shirt_blue.available_from = from_with_time
         variation_cart_setup.shirt_blue.available_until = None
         variation_cart_setup.shirt_blue.save()
+        include_year = _phase_spans_multiple_years(
+            tz, [(red_from, until_midnight), (from_with_time, None)]
+        )
         expected_until = format_variation_sales_date(
-            until_midnight,
-            tz,
-            until=True,
-            include_year=(until_midnight.astimezone(tz).date() - timedelta(days=1)).year != now().astimezone(tz).year
-            or from_with_time.astimezone(tz).year != now().astimezone(tz).year,
+            until_midnight, tz, until=True, include_year=include_year
         )
         expected_from = format_variation_sales_date(
-            from_with_time,
-            tz,
-            until=False,
-            include_year=(until_midnight.astimezone(tz).date() - timedelta(days=1)).year != now().astimezone(tz).year
-            or from_with_time.astimezone(tz).year != now().astimezone(tz).year,
+            from_with_time, tz, until=False, include_year=include_year
         )
 
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
@@ -611,17 +621,9 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         q_prev.products.add(product)
         q_prev.variations.add(created[prev_name])
 
-        phase_years = {now().astimezone(tz).year}
-        for _value, avail_from, avail_until in specs:
-            if avail_from:
-                phase_years.add(avail_from.astimezone(tz).year)
-            if avail_until:
-                local_until = avail_until.astimezone(tz)
-                if local_until.hour == 0 and local_until.minute == 0:
-                    phase_years.add((local_until.date() - timedelta(days=1)).year)
-                else:
-                    phase_years.add(local_until.year)
-        include_year = len(phase_years) > 1
+        include_year = _phase_spans_multiple_years(
+            tz, [(avail_from, avail_until) for _value, avail_from, avail_until in specs]
+        )
         expected_until = format_variation_sales_date(
             future_until_midnight, tz, until=True, include_year=include_year
         )
