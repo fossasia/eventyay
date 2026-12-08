@@ -91,7 +91,7 @@ def video_header_theme_for_event(event):
     pattern = ''
     if isinstance(display_settings, dict):
         candidate = display_settings.get('header_pattern') or ''
-        if candidate in _VALID_VIDEO_HEADER_PATTERNS:
+        if isinstance(candidate, str) and candidate in _VALID_VIDEO_HEADER_PATTERNS:
             pattern = candidate
     return {
         'pattern': pattern,
