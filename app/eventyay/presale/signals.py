@@ -3,7 +3,9 @@ from django.template.loader import get_template
 from django.utils.timezone import now
 
 from eventyay.base.models import Event, Order
+from eventyay.base.services.video_join import position_belongs_to_user
 from eventyay.base.signals import EventPluginSignal, event_copy_data, product_copy_data
+from eventyay.eventyay_common.utils import normalize_email_for_token
 
 
 global_html_head = Signal()
@@ -298,9 +300,6 @@ def w_order_info(sender: Event, request, order: Order, **kwargs):
     ):
         return
 
-    from eventyay.base.services.video_join import position_belongs_to_user
-    from eventyay.eventyay_common.utils import normalize_email_for_token
-
     positions = [p for p in order.positions.filter(product__admission=True, addon_to__isnull=True)]
     positions = [
         p
@@ -369,7 +368,9 @@ def w_pos_info(sender: Event, request, order: Order, position, **kwargs):
         positions = [position]
 
     user_email = request.user.email if request and request.user.is_authenticated else None
-    join_position = position if (user_email is None or position_belongs_to_user(position, user_email)) else None
+    join_position = (
+        position if (positions and (user_email is None or position_belongs_to_user(position, user_email))) else None
+    )
 
     template = get_template('pretix_venueless/order_info.html')
     ctx = {

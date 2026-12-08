@@ -33,11 +33,13 @@ from eventyay.agenda.feedback_access import (
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.services.video_join import (
     build_ticket_video_jwt,
+    position_belongs_to_user,
     record_video_join_checkin,
     resolve_email_video_uid,
     select_video_position_for_user,
     video_settings_configured,
 )
+from eventyay.eventyay_common.utils import normalize_email_for_token
 from eventyay.agenda.views.utils import (
     WipAgendaPreviewPageMixin,
     build_enriched_schedule_json,
@@ -756,7 +758,23 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             position, order = select_video_position_for_user(event, request.user.email)
             if position is None and order is not None and is_meetup_event(event):
                 with scope(organizer=event.organizer, event=event):
-                    position = order.positions.first()
+                    user_email = normalize_email_for_token(request.user.email)
+                    owned = [
+                        p
+                        for p in sorted(
+                            order.positions.select_related('order', 'product').all(),
+                            key=lambda p: p.positionid,
+                        )
+                        if position_belongs_to_user(p, user_email)
+                    ]
+                    if owned:
+                        owned.sort(
+                            key=lambda p: (
+                                0 if normalize_email_for_token(p.attendee_email) == user_email else 1,
+                                p.positionid,
+                            )
+                        )
+                        position = owned[0]
             if position is None:
                 log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
                 return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.NOT_ALLOWED)

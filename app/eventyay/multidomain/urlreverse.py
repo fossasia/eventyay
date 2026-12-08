@@ -173,7 +173,8 @@ def build_join_video_url(event: Event, order: Order) -> str:
     eligible = [
         p
         for p in positions
-        if is_position_video_eligible(event, p) and (not buyer_email or position_belongs_to_user(p, buyer_email))
+        if is_position_video_eligible(event, p, ignore_start=True)
+        and (not buyer_email or position_belongs_to_user(p, buyer_email))
     ]
     if eligible:
         own_pos = next(

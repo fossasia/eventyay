@@ -253,3 +253,25 @@ class MultiAttendeeVideoJoinTest(TestCase):
             sync_video_traits_for_platform_users(self.orga, [staff_user], force_reload=False)
             video_user.refresh_from_db()
             self.assertIn(f'eventyay-video-event-{self.event.slug}-video-moderator', video_user.traits)
+
+    def test_position_detail_video_panel_and_future_start_email_link(self):
+        self.event.tickets_published = True
+        self.event.save(update_fields=['tickets_published'])
+        self.event.settings.set('venueless_show_public_link', True)
+        self.client.force_login(self.buyer)
+        pos_url = (
+            f'/{self.orga.slug}/{self.event.slug}/ticket/{self.order.code}/'
+            f'{self.pos_buyer.positionid}/{self.pos_buyer.web_secret}/'
+        )
+        resp = self.client.get(pos_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, '/venueless/')
+
+        self.event.settings.set(
+            'venueless_start',
+            (now() + datetime.timedelta(hours=2)).isoformat(),
+        )
+        with scopes_disabled():
+            future_url = build_join_video_url(self.event, self.order)
+            claims = _decode_redirect_token(future_url)
+            self.assertEqual(claims['uid'], encode_normalized_email('buyer@example.com'))
