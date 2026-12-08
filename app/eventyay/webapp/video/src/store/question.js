@@ -19,8 +19,9 @@ export default {
 			}
 		},
 		async submitQuestion({ state, rootState, dispatch }, question) {
+			const roomId = rootState.activeRoom.id
 			const run = async () => {
-				const result = await api.call('question.ask', { room: rootState.activeRoom.id, content: question })
+				const result = await api.call('question.ask', { room: roomId, content: question })
 				if (state.questions.some(q => q.id === result.question.id)) return
 				// add own question to the list since we're not getting a broadcast for own questions waiting in mod queue
 				state.questions.push(result.question)
@@ -29,9 +30,11 @@ export default {
 			return sent
 		},
 		async vote({ state, rootState, dispatch }, question) {
+			const roomId = rootState.activeRoom.id
+			const voted = !question.voted
 			const run = async () => {
-				await api.call('question.vote', { room: rootState.activeRoom.id, id: question.id, vote: !question.voted })
-				question.voted = !question.voted
+				await api.call('question.vote', { room: roomId, id: question.id, vote: voted })
+				question.voted = voted
 			}
 			await dispatch('offlineInput/attempt', run, { root: true })
 		},

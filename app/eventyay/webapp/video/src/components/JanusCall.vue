@@ -363,13 +363,6 @@ export default {
 		min-height: 0
 		position: relative
 		width: 100%
-		margin: 20px auto
-		padding: 14px 20px
-		background: #fee2e2
-		border: 1px solid #fca5a5
-		color: #b91c1c
-		border-radius: 8px
-		font-size: 14px
 
 	.call-status-screen
 		flex: auto

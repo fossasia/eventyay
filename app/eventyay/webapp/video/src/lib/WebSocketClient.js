@@ -312,6 +312,7 @@ class WebSocketClient extends EventEmitter {
 	_handleJoined(message) {
 		clearTimeout(this._joinTimeout)
 		this._joinTimeout = null
+		this._reconnectInFlight = false
 		this.emit('joined', message[1])
 		// start pinging
 		const socket = this._socket

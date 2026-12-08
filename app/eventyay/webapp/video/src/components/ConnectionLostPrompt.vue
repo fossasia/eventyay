@@ -16,6 +16,7 @@ const store = useStore()
 const emit = defineEmits(['retry'])
 const showRetrying = ref(false)
 const attemptFailed = ref(false)
+const reloadAfterReconnect = ref(false)
 const reconnecting = computed(() => store.state.reconnecting)
 const busy = computed(() => showRetrying.value || reconnecting.value)
 let feedbackTimer = null
@@ -24,13 +25,24 @@ watch(reconnecting, (now, was) => {
 	if (was && !now && !showRetrying.value && !store.state.connected) attemptFailed.value = true
 })
 
+watch(() => store.state.connected, (now) => {
+	if (!now || !reloadAfterReconnect.value) return
+	reloadAfterReconnect.value = false
+	emit('retry')
+}, { flush: 'sync' })
+
 function retry() {
 	if (busy.value) return
 	attemptFailed.value = false
 	showRetrying.value = true
 	clearTimeout(feedbackTimer)
 	store.dispatch('offlineInput/retry').then((ok) => {
-		if (ok) emit('retry')
+		if (ok) {
+			reloadAfterReconnect.value = false
+			emit('retry')
+		} else {
+			reloadAfterReconnect.value = true
+		}
 	})
 	feedbackTimer = setTimeout(() => {
 		showRetrying.value = false

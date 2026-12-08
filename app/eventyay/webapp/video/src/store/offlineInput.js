@@ -28,23 +28,25 @@ export default {
 			}
 			const run = state.pendingRun
 			if (!run) return true
+			commit('clear')
 			try {
 				await run()
-				commit('clear')
 				return true
 			} catch (error) {
 				console.error('Failed to resend offline input', error)
+				if (!state.pendingRun) commit('setPending', run)
 				return false
 			}
 		},
 		async flush({ state, rootState, commit }) {
 			if (!rootState.connected || !state.pendingRun) return
 			const run = state.pendingRun
+			commit('clear')
 			try {
 				await run()
-				commit('clear')
 			} catch (error) {
 				console.error('Failed to resend offline input', error)
+				if (!state.pendingRun) commit('setPending', run)
 			}
 		},
 		dismiss({ commit }) {
