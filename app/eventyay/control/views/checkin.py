@@ -131,10 +131,11 @@ class CheckInListShow(EventPermissionRequiredMixin, PaginationMixin, ListView):
             messages.error(request, _('You do not have permission to perform this action.'))
             return redirect(
                 reverse(
-                    'control:event.orders.checkins',
+                    'control:event.orders.checkinlists.show',
                     kwargs={
                         'event': self.request.event.slug,
                         'organizer': self.request.event.organizer.slug,
+                        'list': self.list.pk,
                     },
                 )
                 + '?'
