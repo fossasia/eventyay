@@ -22,6 +22,13 @@ def test_build_video_theme_header_unknown_pattern(event):
     assert theme['header']['logo_large'] is False
 
 
+def test_build_video_theme_header_pattern_not_a_string(event):
+    event.display_settings = {'header_pattern': ['pcb']}
+
+    theme = build_video_theme_for_event(event)
+    assert theme['header']['pattern'] == ''
+
+
 def test_build_video_theme_header_null_display_settings(event):
     event.display_settings = None
 

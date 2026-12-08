@@ -781,6 +781,12 @@ export default {
 		#event-logo
 			max-width: min(72vw, 280px)
 			max-height: 120px
+		.event-brand.event-brand--logo-large .event-logo
+			max-width: 92vw
+		.event-brand.event-brand--logo-large .hero-logo,
+		.event-brand.event-brand--logo-large #event-logo
+			max-width: 92vw
+			max-height: 168px
 		.content
 			padding: 0.15rem 12px 12px
 		.section-header h3
@@ -789,4 +795,7 @@ export default {
 	@media (max-width: 576px)
 		.event-hero-text .event-title
 			font-size: 1.6rem
+		.event-brand.event-brand--logo-large .hero-logo,
+		.event-brand.event-brand--logo-large #event-logo
+			max-height: 150px
 </style>
