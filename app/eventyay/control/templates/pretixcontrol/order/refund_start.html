@@ -59,4 +59,18 @@
             <div class="clearfix"></div>
         </div>
     </form>
+    <script>
+        (function () {
+            const partialAmount = document.getElementById('{{ form.partial_amount.id_for_label }}');
+            const partialMode = document.querySelector(
+                'input[name="{{ form.prefix }}-mode"][value="partial"]'
+            );
+
+            if (partialAmount && partialMode) {
+                partialAmount.addEventListener('focus', function () {
+                    partialMode.checked = true;
+                });
+            }
+        })();
+    </script>
 {% endblock %}
