@@ -936,7 +936,9 @@ class SpeakerVoucherPermissionMixin(EventPermissionRequired):
         event = getattr(request, 'event', None)
         if not event or not hasattr(request, 'user'):
             return False
-        return request.user.has_perm(self.permission_required, event)
+        return request.user.has_perm(self.permission_required, event) and request.user.has_event_permission(
+            event.organizer, event, 'can_change_vouchers', request
+        )
 
 
 class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):

@@ -66,6 +66,7 @@ def organiser(instance_identifier):
             can_change_organizer_settings=True,
             can_change_event_settings=True,
             can_change_submissions=True,
+            can_change_vouchers=True,
         )
         Team.objects.create(
             name='Organisers and reviewers',
@@ -1328,3 +1329,24 @@ def test_speakers_list_voucher_column_query_count_is_bounded(
     assert 'speaker-voucher-cell' in response.text
     # Bound avoids per-row refresh_claimed_status / refresh_from_db on the Speakers list.
     assert len(ctx.captured_queries) < 80
+
+
+@pytest.mark.django_db
+def test_bulk_send_requires_voucher_permission(
+    client, event, speaker, confirmed_submission, speaker_voucher_settings, speaker_voucher_batch
+):
+    with scopes_disabled():
+        user = User.objects.create_user(email='talkonly@orga.org', password='orgapassw0rd')
+        team = event.organiser.teams.create(
+            name='Talk only', all_events=True, can_change_submissions=True, can_change_vouchers=False
+        )
+        team.members.add(user)
+    client.force_login(user)
+
+    assert client.get(event.orga_urls.speaker_vouchers).status_code == 404
+    response = client.post(event.orga_urls.speaker_vouchers_send)
+
+    assert response.status_code == 404
+    with scope(organizer=event.organizer, event=event):
+        assert Voucher.objects.filter(event=event, tag='speakers').count() == len(speaker_voucher_batch)
+        assert not SpeakerVoucher.objects.filter(event=event).exists()
