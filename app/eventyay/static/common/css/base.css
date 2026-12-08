@@ -399,6 +399,94 @@ a {
   }
 }
 
+.alert.alert-dismissible:has(> .flash-message-text) {
+  margin: 16px;
+  padding: 16px;
+  border: 2px solid var(--highlight-color);
+  color: var(--highlight-color-text);
+  background: var(--color-bg);
+  border-radius: var(--size-border-radius);
+  box-shadow: var(--shadow-light);
+}
+
+.alert.alert-dismissible:has(> .flash-message-text).alert-success {
+  --highlight-color: var(--color-pretalx);
+  --highlight-color-text: color-mix(in srgb, var(--color-pretalx), black 40%);
+}
+
+.alert.alert-dismissible:has(> .flash-message-text).alert-danger {
+  --highlight-color: #b23e65;
+  --highlight-color-text: color-mix(in srgb, #b23e65, black 40%);
+}
+
+.alert.alert-dismissible:has(> .flash-message-text)::before {
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  min-width: 64px;
+  padding: 0;
+  margin: -16px;
+  margin-right: 16px;
+  background-color: var(--highlight-color);
+  font-family: "FontAwesome";
+  font-size: 20px;
+  line-height: 1.42857143;
+}
+
+.alert.alert-dismissible:has(> .flash-message-text) > .flash-message-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.alert.alert-dismissible:has(> .flash-message-text) > button.close {
+  order: 1;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  float: none;
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  min-width: 24px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  background-color: transparent;
+  color: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: none;
+  text-shadow: none;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.alert.alert-dismissible:has(> .flash-message-text) > button.close:hover,
+.alert.alert-dismissible:has(> .flash-message-text) > button.close:focus {
+  background: transparent;
+  background-color: transparent;
+  border: 0;
+  color: inherit;
+  opacity: 1;
+  box-shadow: none;
+}
+
+.alert.alert-dismissible:has(> .flash-message-text) > button.close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+html.rtl .alert.alert-dismissible:has(> .flash-message-text) {
+  padding: 16px;
+}
+
 .badge {
   display: inline-block;
   line-height: 1.5;
