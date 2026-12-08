@@ -2,7 +2,6 @@
 // The labels are set by .github/workflows/issue-verification.yml.
 
 const VERIFIED_LABEL = 'verified';
-const MAINTAINER_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 
 // Single left-to-right pass so delimiters inside code are not treated as HTML comments or nested fences.
 const MASK_PATTERN = new RegExp(
@@ -102,7 +101,7 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   const { owner, repo } = context.repo;
   const number = pr.number;
 
-  if (pr.state !== 'open' || pr.user?.type === 'Bot' || MAINTAINER_ASSOCIATIONS.includes(pr.author_association)) {
+  if (pr.state !== 'open' || pr.user?.type === 'Bot') {
     core.info(`#${number}: skipping (state=${pr.state}, author=${pr.user?.type}/${pr.author_association}).`);
     return { closed: false, wouldClose: false };
   }
