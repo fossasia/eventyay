@@ -184,6 +184,24 @@ def test_zero_decimal_refund_method_rejects_unquantizable_value(organizer_client
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('amount', ['abc', '-5', '11.00', '1e28', 'Infinity'])
+def test_full_refund_ignores_partial_amount(organizer_client, paid_order, amount):
+    response = organizer_client.post(
+        _url(paid_order),
+        {
+            'start-mode': 'full',
+            'start-partial_amount': amount,
+            'start-action': 'do_nothing',
+        },
+    )
+
+    assert response.status_code == 200
+    assert not response.context['start_form'].errors
+    assert response.context['refund_amount'] == Decimal('10.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_client, paid_order):
     url = _url(paid_order)
     data = {'start-mode': 'full', 'start-action': 'do_nothing', 'start-partial_amount': '10.00'}
