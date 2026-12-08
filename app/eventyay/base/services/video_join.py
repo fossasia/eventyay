@@ -204,14 +204,15 @@ def build_ticket_video_jwt(
     if position.company:
         profile['fields']['company'] = position.company
 
-    for a in position.answers.filter(question_id__in=event.settings.venueless_questions).select_related('question'):
-        profile['fields'][a.question.identifier] = a.answer
+    with scope(organizer=event.organizer, event=event):
+        for a in position.answers.filter(question_id__in=event.settings.venueless_questions).select_related('question'):
+            profile['fields'][a.question.identifier] = a.answer
 
-    uid_token = resolve_position_video_uid(position)
-    iat = dt.datetime.now(dt.UTC)
-    exp = iat + dt.timedelta(days=30)
+        uid_token = resolve_position_video_uid(position, event=event)
+        iat = dt.datetime.now(dt.UTC)
+        exp = iat + dt.timedelta(days=30)
 
-    addons = list(position.addons.all())
+        addons = list(position.addons.select_related('product').all())
     traits = (
         {
             'attendee',

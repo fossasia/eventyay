@@ -275,3 +275,43 @@ class MultiAttendeeVideoJoinTest(TestCase):
             future_url = build_join_video_url(self.event, self.order)
             claims = _decode_redirect_token(future_url)
             self.assertEqual(claims['uid'], encode_normalized_email('buyer@example.com'))
+
+    def test_meetup_online_video_join_requires_eligible_owned_position(self):
+        with scopes_disabled():
+            self.event.settings.set('event_type', 'meetup')
+            meetup_user = User.objects.create_user(email='meetup@example.com', password='pw')
+            meetup_order = Order.objects.create(
+                status=Order.STATUS_PAID,
+                event=self.event,
+                email='meetup@example.com',
+                datetime=now(),
+                expires=now() + datetime.timedelta(days=11),
+                total=Decimal('0'),
+                locale='en',
+            )
+            merch_pos = OrderPosition.objects.create(
+                order=meetup_order,
+                positionid=1,
+                product=self.merch,
+                price=Decimal('0'),
+                attendee_email='meetup@example.com',
+            )
+
+        self.client.force_login(meetup_user)
+        join_url = reverse(
+            'agenda:event.onlinevideo.join',
+            kwargs={'organizer': self.orga.slug, 'event': self.event.slug},
+        )
+        self.assertEqual(self.client.get(join_url).status_code, 403)
+
+        with scopes_disabled():
+            merch_pos.delete()
+            OrderPosition.objects.create(
+                order=meetup_order,
+                positionid=1,
+                product=self.standard,
+                price=Decimal('0'),
+                attendee_email='meetup@example.com',
+            )
+        resp_ok = self.client.get(join_url)
+        self.assertEqual(resp_ok.status_code, 302)

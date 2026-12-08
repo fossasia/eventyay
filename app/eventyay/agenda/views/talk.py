@@ -33,6 +33,7 @@ from eventyay.agenda.feedback_access import (
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.services.video_join import (
     build_ticket_video_jwt,
+    is_position_video_eligible,
     position_belongs_to_user,
     record_video_join_checkin,
     resolve_email_video_uid,
@@ -762,10 +763,10 @@ class OnlineVideoJoin(EventPermissionRequired, View):
                     owned = [
                         p
                         for p in sorted(
-                            order.positions.select_related('order', 'product').all(),
+                            order.positions.select_related('order', 'order__event', 'product').all(),
                             key=lambda p: p.positionid,
                         )
-                        if position_belongs_to_user(p, user_email)
+                        if is_position_video_eligible(event, p) and position_belongs_to_user(p, user_email)
                     ]
                     if owned:
                         owned.sort(
