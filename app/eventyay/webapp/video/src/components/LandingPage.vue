@@ -85,7 +85,20 @@ import SpeakersList from '@schedule/components/SpeakersList.vue'
 import MarkdownContent from 'components/MarkdownContent'
 import RichTextContent from 'components/RichTextContent'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
-import '../../../../static/common/css/headers-uncompressed.css'
+
+// The production frontend image only contains the webapp tree, so this shared
+// pattern stylesheet is loaded from Django static files, the same way fonts are.
+function ensureHeaderPatternsLoaded() {
+	if (typeof document === 'undefined') return
+	if (document.head.querySelector('link[data-eventyay-header-patterns]')) return
+	const patternsLink = document.createElement('link')
+	patternsLink.rel = 'stylesheet'
+	patternsLink.href = '/static/common/css/headers-uncompressed.css'
+	patternsLink.dataset.eventyayHeaderPatterns = '1'
+	document.head.appendChild(patternsLink)
+}
+
+ensureHeaderPatternsLoaded()
 
 export default {
 	components: { MarkdownContent, Session, RichTextContent, SpeakersList },
