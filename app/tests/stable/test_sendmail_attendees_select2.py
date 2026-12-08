@@ -209,5 +209,66 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
     assert filters.individual_attendees == [attendee_position.pk, buyer_position.pk]
     assert recipients == {
         'attendee@example.org': {attendee_position.pk},
+        'buyer@example.org': {buyer_position.pk},
+    }
+
+
+@pytest.mark.django_db
+def test_attendees_mode_keeps_order_fallback_alongside_attendee_email(
+    authenticated_client, allow_all_entitlements, team, user, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    event.settings.attendee_emails_asked = True
+    with scope(event=event, organizer=event.organizer):
+        attendee_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_email='attendee@example.org',
+        )
+        buyer_position = OrderPosition.objects.create(order=order, product=product, price=13)
+        empty_email_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_email='',
+        )
+
+    recipients_url = reverse(
+        'control:event.mail.recipients',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    preview = authenticated_client.get(
+        recipients_url,
+        {
+            'recipients': 'attendees',
+            'order_status': [order.status],
+            'products': [product.pk],
+        },
+    )
+    assert preview.status_code == 200
+    assert preview.json()['count'] == 2
+
+    sendmail_url = reverse(
+        'control:event.mail.send',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    response = authenticated_client.post(
+        sendmail_url,
+        {
+            'recipients': 'attendees',
+            'order_status': [order.status],
+            'products': [product.pk],
+            'subject_0': 'All attendees',
+            'text_0': 'Hello attendees',
+        },
+    )
+    assert response.status_code == 302
+    with scope(event=event, organizer=event.organizer):
+        queued_mail = EmailQueue.objects.get(event=event, composing_for=ComposingFor.ATTENDEES)
+        recipients = {recipient.email: set(recipient.positions) for recipient in queued_mail.recipients.all()}
+
+    assert recipients == {
+        'attendee@example.org': {attendee_position.pk},
         'buyer@example.org': {buyer_position.pk, empty_email_position.pk},
     }

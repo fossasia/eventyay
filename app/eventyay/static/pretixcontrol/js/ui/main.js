@@ -686,7 +686,17 @@ var form_handlers = function (el) {
                 if ($s.attr('data-select2-format') !== 'attendee' || !res.id) {
                     return res.text;
                 }
-                return (res.attendee_name || res.email || res.text) + ' · ' + res.order_code + ' · ' + res.ticket_type;
+                if (!res.order_code && !res.ticket_type) {
+                    return res.text;
+                }
+                var parts = [res.attendee_name || res.email || res.text];
+                if (res.order_code) {
+                    parts.push(res.order_code);
+                }
+                if (res.ticket_type) {
+                    parts.push(res.ticket_type);
+                }
+                return parts.join(' · ');
             },
         }).on("select2:select", function () {
             // Allow continuing to select

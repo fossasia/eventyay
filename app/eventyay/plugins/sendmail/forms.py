@@ -44,7 +44,6 @@ from eventyay.plugins.sendmail.models import (
     EmailQueue,
     EmailQueueToUser,
     TicketMailTemplate,
-    normalize_recipient_email,
 )
 
 
@@ -620,24 +619,13 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
             if recipients_mode == 'individual'
             else None
         )
-        selected_groups = None
-        if individual_positions is not None:
-            selected_groups = {
-                (order.pk, normalize_recipient_email(pos.attendee_email, order.email))
-                for order in orders
-                for pos in order.all_positions.all()
-                if pos.pk in individual_positions and not pos.canceled
-            }
         recipients = {}
 
         for order in orders:
             for pos in order.all_positions.all():
                 if pos.canceled:
                     continue
-                if selected_groups is not None and (
-                    order.pk,
-                    normalize_recipient_email(pos.attendee_email, order.email),
-                ) not in selected_groups:
+                if individual_positions is not None and pos.pk not in individual_positions:
                     continue
                 attendee_email = (pos.attendee_email or '').strip().lower()
                 if attendee_email:
