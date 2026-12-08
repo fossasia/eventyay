@@ -28,7 +28,7 @@ from eventyay.agenda.views.utils import build_public_schedule_exporters
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
-from eventyay.base.services.video_theme import build_video_theme_for_event
+from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
@@ -239,6 +239,8 @@ class VideoSPAView(View):
                 },
                 'eventTimezone': get_event_timezone_name(event),
                 'eventTitle': str(event.name),
+                **public_video_header_context(event),
+                'rtlLocales': sorted(settings.LANGUAGES_RTL),
                 'visibleLogoUrl': event.visible_logo_url or '',
                 'visibleHeaderImageUrl': event.visible_header_image_url or '',
                 'showDateTo': bool(event.settings.show_date_to),

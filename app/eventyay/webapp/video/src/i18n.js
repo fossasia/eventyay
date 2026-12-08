@@ -30,7 +30,23 @@ const runtime = createVueI18nRuntime({
 
 export const translate = runtime.translate
 export const localize = runtime.localize
-export const changeLanguage = runtime.changeLanguage
+
+function applyTextDirection(language) {
+	if (typeof document === 'undefined') return
+	const code = String(language || '').toLowerCase().replace(/_/g, '-')
+	const rtl = new Set((config.rtlLocales || []).map(item => String(item).toLowerCase()))
+	const base = code.split('-')[0]
+	const isRtl = rtl.has(code) || rtl.has(base)
+	document.documentElement.dir = isRtl ? 'rtl' : 'ltr'
+	document.documentElement.lang = code || 'en'
+	document.documentElement.classList.toggle('rtl', isRtl)
+}
+
+export async function changeLanguage(language) {
+	const active = await runtime.changeLanguage(language)
+	applyTextDirection(active || language)
+	return active
+}
 
 function getStoredLanguage() {
 	try {
@@ -143,4 +159,5 @@ export async function init(app) {
 		console.error('Failed to initialize Video translations', error)
 	}
 	runtime.install(app)
+	applyTextDirection(i18next.language || getInitialLanguage())
 }

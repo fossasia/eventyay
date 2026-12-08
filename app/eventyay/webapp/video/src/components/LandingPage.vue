@@ -1,5 +1,5 @@
 <template lang="pug">
-.c-landing-page(:style="landingStyle")
+.c-landing-page(:style="landingStyle", :dir="textDirection", :lang="headerLanguage")
 	.landing-top-bg.header(:class="headerPatternClass")
 		img.landing-header-image(v-if="heroBackgroundImage", :src="heroBackgroundImage", alt="")
 		.header-image-overlay
@@ -251,15 +251,48 @@ export default {
 				ariaLabel: this.$t('Home')
 			}
 		},
+		headerLanguage() {
+			return this.$i18n?.language || config?.locale || 'en'
+		},
+		textDirection() {
+			const code = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
+			const rtl = new Set((config?.rtlLocales || []).map(item => String(item).toLowerCase()))
+			const base = code.split('-')[0]
+			return rtl.has(code) || rtl.has(base) ? 'rtl' : 'ltr'
+		},
+		localizedEventTitle() {
+			const names = config?.eventNames || {}
+			const keys = Object.keys(names)
+			if (!keys.length) return ''
+			const ui = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
+			const locales = (config?.eventLocales || []).map(code => String(code).toLowerCase())
+			const pick = (code) => {
+				if (!code) return ''
+				return names[code] || names[code.split('-')[0]] || ''
+			}
+			if (ui && locales.includes(ui) && pick(ui)) return pick(ui)
+			const eventLocale = String(config?.eventLocale || '').toLowerCase()
+			if (eventLocale && pick(eventLocale)) return pick(eventLocale)
+			if (pick(ui)) return pick(ui)
+			if (names.en) return names.en
+			return Object.values(names).find(Boolean) || ''
+		},
 		eventTitle() {
+			const localized = this.localizedEventTitle
+			if (localized) return localized
 			if (this.world?.title) return this.world.title
 			if (config?.eventTitle) return config.eventTitle
 			const name = this.eventMeta?.name
 			if (typeof name === 'string') return name
 			if (name && typeof name === 'object') {
-				return name[this.$i18n?.language] || name.en || Object.values(name)[0] || ''
+				return name[this.headerLanguage] || name.en || Object.values(name)[0] || ''
 			}
 			return ''
+		},
+		publicHeaderLine() {
+			const lines = config?.publicHeaderLines || {}
+			const ui = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
+			return lines[ui] || lines[ui.split('-')[0]] || lines[config?.locale] || lines.en || null
 		},
 		eventDateRange() {
 			if (this.eventDateFrom) {
@@ -283,14 +316,17 @@ export default {
 			return config?.showTimes ?? true
 		},
 		eventStartLine() {
+			if (this.publicHeaderLine?.start) return this.publicHeaderLine.start
 			if (!this.eventDateRange) return ''
 			return this.formatEventDateTime(this.eventDateRange.start)
 		},
 		showEventEndLine() {
+			if (this.publicHeaderLine) return Boolean(this.publicHeaderLine.end)
 			if (!this.eventDateRange || !this.showDateTo) return false
 			return !this.eventDateRange.start.isSame(this.eventDateRange.end, 'day')
 		},
 		eventEndLine() {
+			if (this.publicHeaderLine) return this.publicHeaderLine.end || ''
 			if (!this.showEventEndLine) return ''
 			return this.$t('To {{- date}}', { date: this.formatEventDateTime(this.eventDateRange.end) })
 		},
