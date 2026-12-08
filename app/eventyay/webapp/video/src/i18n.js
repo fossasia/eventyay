@@ -3,6 +3,7 @@ import i18next from 'i18next'
 import config from 'config'
 import {createVueI18nRuntime} from '../../i18n/vue-runtime.js'
 import {notifyLocaleChange, toDjangoLanguage} from '../../i18n/index.js'
+import {applyTextDirection} from 'lib/header-locale'
 
 export default i18next
 export {notifyLocaleChange}
@@ -31,20 +32,20 @@ const runtime = createVueI18nRuntime({
 export const translate = runtime.translate
 export const localize = runtime.localize
 
-function applyTextDirection(language) {
-	if (typeof document === 'undefined') return
-	const code = String(language || '').toLowerCase().replace(/_/g, '-')
-	const rtl = new Set((config.rtlLocales || []).map(item => String(item).toLowerCase()))
-	const base = code.split('-')[0]
-	const isRtl = rtl.has(code) || rtl.has(base)
-	document.documentElement.dir = isRtl ? 'rtl' : 'ltr'
-	document.documentElement.lang = code || 'en'
-	document.documentElement.classList.toggle('rtl', isRtl)
+let requestedLanguage = ''
+
+export function getRequestedLanguage() {
+	return requestedLanguage || getInitialLanguage()
+}
+
+function rememberRequestedLanguage(language) {
+	requestedLanguage = toDjangoLanguage(language) || requestedLanguage
 }
 
 export async function changeLanguage(language) {
-	const active = await runtime.changeLanguage(language)
-	applyTextDirection(active || language)
+	rememberRequestedLanguage(language)
+	const active = await runtime.changeLanguage(getRequestedLanguage())
+	applyTextDirection(getRequestedLanguage(), config.rtlLocales)
 	return active
 }
 
@@ -153,11 +154,12 @@ function getInitialLanguage() {
 }
 
 export async function init(app) {
+	rememberRequestedLanguage(getInitialLanguage())
 	try {
-		await runtime.init({lng: getInitialLanguage()})
+		await runtime.init({lng: getRequestedLanguage()})
 	} catch (error) {
 		console.error('Failed to initialize Video translations', error)
 	}
 	runtime.install(app)
-	applyTextDirection(i18next.language || getInitialLanguage())
+	applyTextDirection(getRequestedLanguage(), config.rtlLocales)
 }

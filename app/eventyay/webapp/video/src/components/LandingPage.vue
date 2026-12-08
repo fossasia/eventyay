@@ -85,6 +85,7 @@ import SpeakersList from '@schedule/components/SpeakersList.vue'
 import MarkdownContent from 'components/MarkdownContent'
 import RichTextContent from 'components/RichTextContent'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { headerDateLocale, namesWithLiveTitle, pickEventTitle, textDirectionState, titleLocale } from 'lib/header-locale'
 
 // The production frontend image only contains the webapp tree, so this shared
 // pattern stylesheet is loaded from Django static files, the same way fonts are.
@@ -109,7 +110,9 @@ export default {
 		return {
 			moment,
 			eventMeta: null,
-			homeBackExpanded: false
+			homeBackExpanded: false,
+			patchedTitle: '',
+			patchedTitleLanguage: ''
 		}
 	},
 	computed: {
@@ -251,29 +254,32 @@ export default {
 				ariaLabel: this.$t('Home')
 			}
 		},
+		requestedLanguage() {
+			return this.$store?.state?.userLocale || config?.uiLanguage || this.$i18n?.language || config?.locale || 'en'
+		},
 		headerLanguage() {
-			return this.$i18n?.language || config?.locale || 'en'
+			return this.requestedLanguage
+		},
+		titleLanguage() {
+			return titleLocale({
+				requestedLanguage: this.requestedLanguage,
+				eventLanguage: config?.eventLanguage || config?.eventLocale,
+				linked: config?.eventLanguageLinked !== false,
+				eventLocales: config?.eventLocales,
+			})
 		},
 		textDirection() {
-			const code = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
-			const rtl = new Set((config?.rtlLocales || []).map(item => String(item).toLowerCase()))
-			const base = code.split('-')[0]
-			return rtl.has(code) || rtl.has(base) ? 'rtl' : 'ltr'
+			return textDirectionState(this.requestedLanguage, config?.rtlLocales).dir
 		},
 		localizedEventTitle() {
-			const names = config?.eventNames || {}
-			const keys = Object.keys(names)
-			if (!keys.length) return ''
-			const ui = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
-			const locales = (config?.eventLocales || []).map(code => String(code).toLowerCase())
-			const pick = (code) => {
-				if (!code) return ''
-				return names[code] || names[code.split('-')[0]] || ''
-			}
-			if (ui && locales.includes(ui) && pick(ui)) return pick(ui)
-			const eventLocale = String(config?.eventLocale || '').toLowerCase()
-			if (eventLocale && pick(eventLocale)) return pick(eventLocale)
-			if (pick(ui)) return pick(ui)
+			const names = namesWithLiveTitle(config?.eventNames, {
+				liveTitle: this.patchedTitle,
+				loadedTitle: config?.eventTitle,
+				language: this.patchedTitleLanguage,
+			})
+			if (!Object.keys(names).length) return ''
+			const selected = pickEventTitle(names, this.titleLanguage)
+			if (selected) return selected
 			if (names.en) return names.en
 			return Object.values(names).find(Boolean) || ''
 		},
@@ -291,8 +297,8 @@ export default {
 		},
 		publicHeaderLine() {
 			const lines = config?.publicHeaderLines || {}
-			const ui = String(this.headerLanguage || '').toLowerCase().replace(/_/g, '-')
-			return lines[ui] || lines[ui.split('-')[0]] || lines[config?.locale] || lines.en || null
+			const locale = headerDateLocale(this.requestedLanguage, lines)
+			return lines[locale] || lines[config?.locale] || lines.en || null
 		},
 		eventDateRange() {
 			if (this.eventDateFrom) {
@@ -375,6 +381,17 @@ export default {
 				const isLive = !!session && hasVideo
 				return { room, session, hasVideo, isLive }
 			})
+		},
+	},
+	watch: {
+		'world.title'(title) {
+			const loaded = config?.eventTitle || ''
+			if (!title || title === loaded) return
+			const language = this.titleLanguage
+			if (!this.patchedTitle || language === this.patchedTitleLanguage) {
+				this.patchedTitle = title
+				this.patchedTitleLanguage = language
+			}
 		},
 	},
 	async mounted() {
