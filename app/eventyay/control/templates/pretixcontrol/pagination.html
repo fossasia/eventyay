@@ -5,7 +5,7 @@
         {% if is_paginated %}
             {% if page_obj.has_previous %}
                 <li>
-                    <a href="?{% url_replace request 'page' page_obj.previous_page_number %}{% if pagination_hash %}#{{ pagination_hash }}{% endif %}">
+                    <a href="?{% url_replace request 'page_size' page_size 'page' page_obj.previous_page_number %}{% if pagination_hash %}#{{ pagination_hash }}{% endif %}">
                         <span>&laquo;</span>
                     </a>
                 </li>
@@ -17,7 +17,7 @@
             </a></li>
             {% if page_obj.has_next %}
                 <li>
-                        <a href="?{% url_replace request 'page' page_obj.next_page_number %}{% if pagination_hash %}#{{ pagination_hash }}{% endif %}">
+                        <a href="?{% url_replace request 'page_size' page_size 'page' page_obj.next_page_number %}{% if pagination_hash %}#{{ pagination_hash }}{% endif %}">
                         <span>&raquo;</span>
                     </a>
                 </li>
