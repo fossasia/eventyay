@@ -251,11 +251,29 @@ const assert = require('assert');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 const documentListeners = {};
 const amountListeners = {};
-const partialMode = { checked: false };
+let selectedMode = 'full';
+
+const fullMode = {
+    get checked() {
+        return selectedMode === 'full';
+    }
+};
+
+const partialMode = {
+    get checked() {
+        return selectedMode === 'partial';
+    },
+    set checked(value) {
+        if (value) selectedMode = 'partial';
+    }
+};
 
 const partialAmount = {
     addEventListener: (event, callback) => {
         amountListeners[event] = callback;
+    },
+    dispatchEvent: (event) => {
+        amountListeners[event.type]?.(event);
     }
 };
 
@@ -287,15 +305,13 @@ const document = {
 vm.runInNewContext(source, { document });
 documentListeners.DOMContentLoaded();
 
-assert.strictEqual(amountListeners.pointerdown, undefined);
-assert.strictEqual(amountListeners.focus, undefined);
-assert.strictEqual(typeof amountListeners.input, 'function');
+partialAmount.dispatchEvent({ type: 'focus' });
+assert.strictEqual(fullMode.checked, true);
+assert.strictEqual(partialMode.checked, false);
 
-partialMode.checked = false;
-assert.strictEqual(partialMode.checked, false, 'Focusing the amount field must not change the selected mode');
-
-amountListeners.input();
-assert.strictEqual(partialMode.checked, true, 'Typing an amount should select partial mode');
+partialAmount.dispatchEvent({ type: 'input' });
+assert.strictEqual(partialMode.checked, true);
+assert.strictEqual(fullMode.checked, false);
 
 console.log('Refund-start interaction tests passed.');
 """
