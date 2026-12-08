@@ -847,8 +847,8 @@ def test_variation_sales_date_localization_and_year():
     dt_next_year_midnight = datetime.datetime(2027, 2, 14, 0, 0, tzinfo=tz)
 
     with translation.override('en'):
-        assert format_variation_sales_date(dt, tz) == 'February 13, 18:00'
-        assert format_variation_sales_date(dt_next_year, tz, include_year=True) == 'Feb. 13, 2027, 18:00'
+        assert format_variation_sales_date(dt, tz) == '13 February, 18:00'
+        assert format_variation_sales_date(dt_next_year, tz, include_year=True) == '13 February 2027, 18:00'
     with translation.override('de'):
         assert format_variation_sales_date(dt, tz) == '13. Februar, 18:00'
         assert format_variation_sales_date(dt_next_year_midnight, tz, until=True, include_year=True) == '13. Februar 2027'

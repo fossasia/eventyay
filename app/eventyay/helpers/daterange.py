@@ -33,8 +33,15 @@ def format_variation_sales_date(dt, tz, *, until=False, include_year=False) -> s
         display_date = local.date()
         show_time = not (is_midnight or is_end_of_day)
 
-    fmt = 'DATE_FORMAT' if include_year else 'MONTH_DAY_FORMAT'
-    date_str = date_format(display_date, fmt)
+    language = get_language() or 'en'
+    if language.startswith('de'):
+        date_str = _date(display_date, 'j. F Y' if include_year else 'j. F')
+    elif language.startswith('en'):
+        # Preserve day + full month style ("15 December" / "15 December 2026")
+        date_str = _date(display_date, 'j F Y' if include_year else 'j F')
+    else:
+        fmt = 'DATE_FORMAT' if include_year else 'MONTH_DAY_FORMAT'
+        date_str = date_format(display_date, fmt)
 
     if not show_time:
         return date_str
