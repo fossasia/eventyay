@@ -16,7 +16,7 @@ from django.utils.decorators import method_decorator
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
 from django.utils.timezone import now
-from django.utils.translation import gettext as _, pgettext
+from django.utils.translation import get_language, gettext as _, pgettext
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import View
@@ -239,7 +239,7 @@ class VideoSPAView(View):
                 },
                 'eventTimezone': get_event_timezone_name(event),
                 'eventTitle': str(event.name),
-                'uiLanguage': getattr(request, 'ui_language', None) or request.LANGUAGE_CODE or '',
+                'uiLanguage': getattr(request, 'ui_language', None) or get_language() or '',
                 'eventLanguage': getattr(request, 'event_language', None) or event.locale or '',
                 'eventLanguageLinked': bool(getattr(request, 'event_language_enforce_ui', True)),
                 **public_video_header_context(event),
