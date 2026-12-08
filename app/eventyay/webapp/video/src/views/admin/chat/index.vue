@@ -8,7 +8,7 @@
 				:to="{name: 'admin:chat:new'}"
 			) {{ $t('Create a new channel') }}
 			bunt-input.search(name="search", :placeholder="$t('Search channels')", icon="search", v-model="search")
-			organiser-module-nav
+		organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})

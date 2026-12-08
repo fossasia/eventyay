@@ -1524,10 +1524,11 @@ export default {
 	.media .manage-room-header
 		display: flex
 		align-items: center
-		height: 56px
+		flex-wrap: wrap
+		height: auto
 		min-height: 56px
 		box-sizing: border-box
-		padding: 0 16px
+		padding: 8px 16px
 		gap: 8px
 		border-bottom: border-separator()
 		background-color: $clr-white

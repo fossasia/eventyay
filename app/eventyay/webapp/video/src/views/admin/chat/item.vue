@@ -12,7 +12,7 @@
 				bunt-button.btn-edit-settings(v-if="hasPermission('room:update')", @click="showRoomEditPrompt = true")
 					i.mdi.mdi-cog-outline
 					span {{ $t('Edit Settings') }}
-				organiser-module-nav
+			organiser-module-nav
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
 	bunt-progress-circular(v-else, size="huge")

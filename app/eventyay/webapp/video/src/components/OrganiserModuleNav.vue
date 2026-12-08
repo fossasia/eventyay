@@ -143,4 +143,12 @@ export default {
 
 			i, .fa
 				color: #ffffff
+
+.ui-page-header > .navigation-button.c-organiser-module-nav,
+.manage-room-header > .navigation-button.c-organiser-module-nav
+	flex: 1 1 100%
+	width: 100%
+	max-width: 100%
+	margin: 0 0 8px
+	justify-content: flex-end
 </style>

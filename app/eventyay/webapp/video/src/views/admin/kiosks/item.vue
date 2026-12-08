@@ -4,9 +4,9 @@
 	template(v-else-if="kiosk")
 		.ui-page-header
 			h1 {{ kiosk.profile.display_name }}
+			organiser-module-nav
 			.actions
 				bunt-button.btn-delete-kiosk(@click="showDeletePrompt = true") delete
-				organiser-module-nav
 		.scroll-wrapper(v-scrollbar.y="")
 			.ui-form-body
 				copyable-text(

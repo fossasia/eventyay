@@ -2,9 +2,9 @@
 .c-admin-announcements
 	.ui-page-header
 		h1 {{ $t('Announcements') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
-			organiser-module-nav
 	.page-content(v-if="announcements")
 		.announcements-list
 			.header
