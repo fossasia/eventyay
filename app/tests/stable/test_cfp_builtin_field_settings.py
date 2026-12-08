@@ -443,10 +443,13 @@ def test_builtin_field_settings_avatar_atomic_save(event, monkeypatch):
     form = CfPBuiltinFieldSettingsForm(event=event, field_key='avatar', data=post_data)
     assert form.is_valid()
 
-    def failing_save(*args, **kwargs):
-        raise RuntimeError('Simulated database write failure')
+    real_save = event.cfp.save
 
-    monkeypatch.setattr(event.cfp, 'save', failing_save)
+    def save_then_fail(*args, **kwargs):
+        real_save(*args, **kwargs)
+        raise RuntimeError('Simulated failure after the database write')
+
+    monkeypatch.setattr(event.cfp, 'save', save_then_fail)
     with pytest.raises(RuntimeError):
         form.save()
 
