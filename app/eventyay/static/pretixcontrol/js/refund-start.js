@@ -11,9 +11,11 @@ function initRefundStart() {
     );
 
     if (partialAmount && partialMode) {
-        partialAmount.addEventListener('focus', () => {
+        const selectPartialMode = () => {
             partialMode.checked = true;
-        });
+        };
+
+        partialAmount.addEventListener('input', selectPartialMode);
     }
 }
 
