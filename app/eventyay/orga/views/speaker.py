@@ -212,6 +212,10 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             qs = self.filter_queryset(qs)
 
             question = self.request.GET.get('question')
+            try:
+    question = int(question) if question is not None else None
+except (TypeError, ValueError):
+    question = None
             unanswered = self.request.GET.get('unanswered')
             answer = self.request.GET.get('answer')
             option = self.request.GET.get('answer__options')
