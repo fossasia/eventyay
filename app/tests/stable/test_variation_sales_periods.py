@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from bs4 import BeautifulSoup
 from django.urls import reverse
+from django.utils import translation
 from django.utils.timezone import now
 from django_scopes import scope
 
@@ -832,3 +833,20 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
     for var_row in wrapper.select('article.variation-compact'):
         assert var_row.select_one('.price small') is None
         assert var_row.select_one('.price del') is None
+
+
+def test_variation_sales_date_localization_and_year():
+    """Verify full localized date strings with and without year in the CI-executed suite."""
+    tz = ZoneInfo('Europe/Berlin')
+    dt = datetime.datetime(2026, 2, 13, 18, 0, tzinfo=tz)
+    dt_next_year = datetime.datetime(2027, 2, 13, 18, 0, tzinfo=tz)
+    dt_next_year_midnight = datetime.datetime(2027, 2, 14, 0, 0, tzinfo=tz)
+
+    with translation.override('en'):
+        assert format_variation_sales_date(dt, tz) == 'February 13, 18:00'
+        assert format_variation_sales_date(dt_next_year, tz, include_year=True) == 'Feb. 13, 2027, 18:00'
+    with translation.override('de'):
+        assert format_variation_sales_date(dt, tz) == '13. Februar, 18:00'
+        assert format_variation_sales_date(dt_next_year_midnight, tz, until=True, include_year=True) == '13. Februar 2027'
+    with translation.override('es'):
+        assert format_variation_sales_date(dt, tz) == '13 de febrero, 18:00'

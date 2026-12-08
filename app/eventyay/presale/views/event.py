@@ -558,7 +558,7 @@ def get_grouped_products(
                     priced_vars = [v for v in product.available_variations if v.display_price.gross]
                     if priced_vars:
                         tax_configs = {(v.display_price.rate, str(v.display_price.name)) for v in priced_vars}
-                        first_rate, _ = next(iter(tax_configs))
+                        first_rate = next(iter(tax_configs))[0]
                         if len(tax_configs) == 1 and first_rate:
                             product.shared_tax_info = priced_vars[0].display_price
                             rate_str = floatformat(product.shared_tax_info.rate, -2)
