@@ -5,7 +5,7 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import CharField, Q, Value
+from django.db.models import CharField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -77,9 +77,9 @@ def preview_validation_error(form) -> JsonResponse:
 
 @event_permission_required('can_change_orders')
 def attendees_select2(request, **kwargs):
-    query = request.GET.get('query', '')
+    query = request.GET.get('query', '').strip()
     try:
-        page = int(request.GET.get('page', '1'))
+        page = max(int(request.GET.get('page', '1')), 1)
     except ValueError:
         page = 1
 

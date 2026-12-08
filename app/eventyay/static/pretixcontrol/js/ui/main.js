@@ -752,6 +752,7 @@ var form_handlers = function (el) {
                 $s.val(selected.slice(0, -1));
                 $searchField.val('');
                 $s.trigger('change');
+                $s[0].dispatchEvent(new Event('change', { bubbles: true }));
                 $searchField[0].dispatchEvent(new Event('input', { bubbles: true }));
                 sizeAttendeeSearch();
             }, true);

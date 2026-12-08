@@ -212,6 +212,13 @@ def test_specific_attendees_keep_order_fallback_for_other_positions(
         'buyer@example.org': {buyer_position.pk},
     }
 
+    outbox_url = reverse(
+        'control:event.mail.outbox',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    outbox_response = authenticated_client.get(outbox_url)
+    assert outbox_response.status_code == 200
+
 
 @pytest.mark.django_db
 def test_attendees_mode_keeps_order_fallback_alongside_attendee_email(
@@ -272,3 +279,24 @@ def test_attendees_mode_keeps_order_fallback_alongside_attendee_email(
         'attendee@example.org': {attendee_position.pk},
         'buyer@example.org': {buyer_position.pk, empty_email_position.pk},
     }
+
+
+@pytest.mark.django_db
+def test_attendees_select2_clamps_non_positive_page_and_strips_query(
+    authenticated_client, team, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    with scope(event=event, organizer=event.organizer):
+        position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_name_parts={'_legacy': 'Grace Hopper'},
+            attendee_email='grace@example.org',
+        )
+
+    url = attendees_select2_url(event)
+    for page in ('0', '-1', 'invalid'):
+        response = authenticated_client.get(url, {'query': '  grace@example.org  ', 'page': page})
+        assert response.status_code == 200
+        assert [result['id'] for result in response.json()['results']] == [position.pk]
