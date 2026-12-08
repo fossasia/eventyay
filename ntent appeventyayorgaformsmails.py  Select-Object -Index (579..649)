@@ -1,0 +1,21 @@
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m563[m[36m:[mdef ordered_session_fields(submission_form, [1;31mquestion[ms_form, event, *, include_session_videos):
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m564[m[36m:[m    """Session fields in CfP order, with custom [1;31mquestion[ms placed among them."""
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m600[m[36m:[m        [1;31mquestion[m_name = name if name.startswith('[1;31mquestion[m_') else f'[1;31mquestion[m_{name}'
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m601[m[36m:[m        append_form_field([1;31mquestion[ms_form, [1;31mquestion[m_name)
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m611[m[36m:[m    for name in [1;31mquestion[ms_form.fields:
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m612[m[36m:[m        append_form_field([1;31mquestion[ms_form, name)
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m623[m[36m:[m    """Speaker fields in CfP order, with custom [1;31mquestion[ms placed among them."""
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m655[m[36m:[m        [1;31mquestion[m_name = name if name.startswith('[1;31mquestion[m_') else f'[1;31mquestion[m_{name}'
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m656[m[36m:[m        append_field([1;31mquestion[m_name)
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m708[m[36m:[m            self._[1;31mquestion[ms_form,
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m753[m[36m:[m                include_speaker_[1;31mquestion[ms=True,
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m799[m[36m:[m    def _[1;31mquestion[ms_form(self):
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m815[m[36m:[m        # When creating a new submission, filter out track/type specific [1;31mquestion[ms
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m817[m[36m:[m            kwargs['skip_limited_[1;31mquestion[ms'] = True
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m821[m[36m:[m    def [1;31mquestion[ms_form(self):
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m822[m[36m:[m        return self._[1;31mquestion[ms_form
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m953[m[36m:[m        self._[1;31mquestion[ms_form.submission = form.instance
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m954[m[36m:[m        if not self._[1;31mquestion[ms_form.is_valid():
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m976[m[36m:[m                self._[1;31mquestion[ms_form.save()
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m993[m[36m:[m                            self.new_speaker_form.save_speaker_[1;31mquestion[ms(speaker)
+[35mapp/eventyay/orga/views/submission.py[m[36m:[m[32m1003[m[36m:[m                            self.new_speaker_form.save_speaker_[1;31mquestion[ms(speaker)
