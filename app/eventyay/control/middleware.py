@@ -54,14 +54,14 @@ class PermissionMiddleware:
     )
 
     EXCEPTIONS_2FA = (
-        'eventyay_common:account.2fa',
-        'eventyay_common:account.2fa.add',
-        'eventyay_common:account.2fa.enable',
-        'eventyay_common:account.2fa.disable',
-        'eventyay_common:account.2fa.regenemergency',
-        'eventyay_common:account.2fa.confirm.totp',
-        'eventyay_common:account.2fa.confirm.webauthn',
-        'eventyay_common:account.2fa.delete',
+        'account.2fa',
+        'account.2fa.add-device',
+        'account.2fa.enable',
+        'account.2fa.disable',
+        'account.2fa.regenemergency',
+        'account.2fa.confirm.totp',
+        'account.2fa.confirm.webauthn',
+        'account.2fa.delete',
         'auth.logout',
         'user.reauth',
     )
