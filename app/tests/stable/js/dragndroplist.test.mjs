@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const MESSAGE = 'The new order could not be saved. Please try again.'
-const UNCONFIRMED = 'The new order could not be confirmed. Reload the page to see the saved order.'
+const UNCONFIRMED = 'The new order could not be confirmed. Reload the page to see the saved order before reordering again.'
 const timeout = () => new DOMException('The operation timed out.', 'TimeoutError')
 const URL_ = '/control/event/org/ev/questions/reorder'
 
@@ -28,14 +28,21 @@ console.error = () => {}
 
 // The file has no package.json declaring it a module, so load its source as an ES module.
 const source = await readFile(new URL('../../../eventyay/static/pretixcontrol/js/ui/dragndroplist.js', import.meta.url), 'utf8')
-const { createOrderSaver } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { createLock, createOrderSaver } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 function fakeSortable(order) {
+    const classes = new Set()
     return {
         order: [...order],
         sorted: [],
+        options: {},
+        classes,
+        el: { classList: { add: (name) => classes.add(name) } },
+        option(name, value) {
+            this.options[name] = value
+        },
         toArray() {
             return [...this.order]
         },
@@ -153,9 +160,15 @@ test('a failure drops orders queued behind it instead of sending them', { timeou
     assert.deepEqual(alerts, [MESSAGE])
 })
 
-test('a save the server stored but answered too late for keeps the new order on screen', { timeout: 5000 }, async () => {
-    const sortable = fakeSortable(['a', 'b'])
-    const save = createOrderSaver(URL_, sortable)
+function lockedList(order) {
+    const lock = createLock()
+    const sortable = fakeSortable(order)
+    lock.lists.push(sortable)
+    return { lock, sortable, save: createOrderSaver(URL_, sortable, lock) }
+}
+
+test('a save the server stored but answered too late for keeps the new order and locks the list', { timeout: 5000 }, async () => {
+    const { lock, sortable, save } = lockedList(['a', 'b'])
     let serverOrder = ['a', 'b']
 
     const done = drop(sortable, save, ['b', 'a'])
@@ -168,12 +181,14 @@ test('a save the server stored but answered too late for keeps the new order on 
     assert.deepEqual(sortable.sorted, [], 'no rollback when the outcome is unknown')
     assert.deepEqual(sortable.order, serverOrder)
     assert.deepEqual(alerts, [UNCONFIRMED])
+    assert.equal(lock.locked, true)
+    assert.equal(sortable.options.disabled, true)
+    assert.ok(sortable.classes.has('dnd-sort-locked'))
 
-    const retry = drop(sortable, save, ['a', 'b'])
+    // A drag that was already under way when the list locked finishes, but nothing is sent.
+    await drop(sortable, save, ['a', 'b'])
     await settle()
-    assert.equal(requests.length, 2, 'the saver is released after a timeout')
-    requests[1].resolve({ ok: true, status: 200 })
-    await retry
+    assert.equal(requests.length, 1)
 })
 
 test('network errors and gateway errors are unknown outcomes, Django errors are rejections', { timeout: 5000 }, async () => {
@@ -200,53 +215,87 @@ test('network errors and gateway errors are unknown outcomes, Django errors are 
     }
 })
 
-test('after an unknown outcome a queued drop is still sent, and the user is still told to check', { timeout: 5000 }, async () => {
-    const sortable = fakeSortable(['a', 'b', 'c'])
-    const save = createOrderSaver(URL_, sortable)
+test('a late first commit cannot overwrite a newer order, and a reload reconciles the page', { timeout: 5000 }, async () => {
+    const { sortable, save } = lockedList(['a', 'b', 'c'])
+    // The server applies each write when it commits, in commit order.
+    let serverOrder = ['a', 'b', 'c']
+    const commit = (request) => {
+        serverOrder = request.ids
+    }
 
     const done = drop(sortable, save, ['b', 'a', 'c'])
     await settle()
     drop(sortable, save, ['c', 'b', 'a'])
     requests[0].reject(timeout())
-    await settle()
-
-    assert.equal(requests.length, 2)
-    assert.deepEqual(requests[1].ids, ['c', 'b', 'a'], 'the full current order is sent')
-    requests[1].resolve({ ok: true, status: 200 })
     await done
 
-    // A late commit of the timed-out request could still overwrite the queued order on the server.
+    assert.equal(requests.length, 1, 'the queued order is not sent while the first write may still land')
     assert.deepEqual(alerts, [UNCONFIRMED])
-    assert.deepEqual(sortable.sorted, [])
+
+    // The timed-out request is still running on the server and commits now.
+    commit(requests[0])
+    assert.deepEqual(serverOrder, ['b', 'a', 'c'])
+
+    // Reloading renders the server's order; sorting and saving work normally again.
+    requests = []
+    alerts.length = 0
+    const reloaded = lockedList(serverOrder)
+    assert.deepEqual(reloaded.sortable.toArray(), serverOrder)
+    const next = drop(reloaded.sortable, reloaded.save, ['c', 'b', 'a'])
+    await settle()
+    commit(requests[0])
+    requests[0].resolve({ ok: true, status: 200 })
+    await next
+    assert.deepEqual(serverOrder, ['c', 'b', 'a'])
+    assert.deepEqual(alerts, [])
 })
 
-test('a rejection after an unknown outcome does not roll back to a guessed order', { timeout: 5000 }, async () => {
-    const sortable = fakeSortable(['a', 'b', 'c'])
-    const save = createOrderSaver(URL_, sortable)
+test('an unknown outcome locks every list that posts to the same URL', { timeout: 5000 }, async () => {
+    const lock = createLock()
+    const customer = fakeSortable(['order_email', 'order_phone'])
+    const attendee = fakeSortable(['company', '1', '2'])
+    lock.lists.push(customer, attendee)
+    const saveCustomer = createOrderSaver(URL_, customer, lock)
+    const saveAttendee = createOrderSaver(URL_, attendee, lock)
 
-    const first = drop(sortable, save, ['b', 'a', 'c'])
+    const attendeeDone = drop(attendee, saveAttendee, ['1', 'company', '2'])
     await settle()
-    requests[0].reject(timeout())
-    await first
+    drop(attendee, saveAttendee, ['2', '1', 'company'])
+    const customerDone = drop(customer, saveCustomer, ['order_phone', 'order_email'])
+    await settle()
+    assert.equal(requests.length, 2)
 
-    const second = drop(sortable, save, ['c', 'b', 'a'])
-    await settle()
-    requests[1].resolve({ ok: false, status: 404 })
-    await second
+    requests[1].reject(timeout())
+    await customerDone
+    for (const sortable of [customer, attendee]) {
+        assert.equal(sortable.options.disabled, true)
+        assert.ok(sortable.classes.has('dnd-sort-locked'))
+    }
 
-    assert.deepEqual(sortable.sorted, [])
-    assert.deepEqual(sortable.order, ['c', 'b', 'a'])
-    assert.deepEqual(alerts, [UNCONFIRMED, UNCONFIRMED])
+    // The attendee list's request in flight completes, but its queued order is not sent.
+    requests[0].resolve({ ok: true, status: 200 })
+    await attendeeDone
+    await drop(attendee, saveAttendee, ['company', '1', '2'])
+    await settle()
+    assert.equal(requests.length, 2)
+    assert.deepEqual(alerts, [UNCONFIRMED])
+})
 
-    // A later confirmed save makes rollbacks possible again.
-    const third = drop(sortable, save, ['a', 'b', 'c'])
+test('rejections roll back and keep the list usable; only unknown outcomes lock it', { timeout: 5000 }, async () => {
+    const { lock, sortable, save } = lockedList(['a', 'b', 'c'])
+
+    const rejected = drop(sortable, save, ['c', 'b', 'a'])
     await settle()
-    requests[2].resolve({ ok: true, status: 200 })
-    await third
-    const fourth = drop(sortable, save, ['c', 'a', 'b'])
-    await settle()
-    requests[3].resolve({ ok: false, status: 400 })
-    await fourth
+    requests[0].resolve({ ok: false, status: 404 })
+    await rejected
     assert.deepEqual(sortable.order, ['a', 'b', 'c'])
-    assert.deepEqual(alerts.at(-1), MESSAGE)
+    assert.equal(lock.locked, false)
+    assert.equal(sortable.options.disabled, undefined)
+
+    const saved = drop(sortable, save, ['b', 'a', 'c'])
+    await settle()
+    assert.equal(requests.length, 2)
+    requests[1].resolve({ ok: true, status: 200 })
+    await saved
+    assert.deepEqual(alerts, [MESSAGE])
 })
