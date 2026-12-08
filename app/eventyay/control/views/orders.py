@@ -5,7 +5,7 @@ import mimetypes
 import os
 import re
 from datetime import datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from functools import partial
 from typing import TypedDict
 from urllib.parse import quote, urlencode
@@ -29,7 +29,7 @@ from django.db.models import (
     Subquery,
     Sum,
 )
-from django.forms import DecimalField, formset_factory
+from django.forms import formset_factory
 from django.http import (
     FileResponse,
     Http404,
@@ -39,7 +39,6 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import formats
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme as is_safe_url
 from django.utils.timezone import make_aware, now
@@ -166,6 +165,7 @@ from eventyay.control.forms.orders import (
     OrderRefundForm,
     OtherOperationsForm,
     ReactivateOrderForm,
+    RefundAmountField,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
@@ -1153,22 +1153,9 @@ class OrderPaymentConfirm(OrderView):
         )
 
 
-def _clean_refund_amount(amount_field: DecimalField, raw_value: str) -> Decimal:
-    """Validate a typed refund amount, normalizing redundant trailing zeros on zero-decimal currencies."""
-    value = formats.sanitize_separators(raw_value or '0')
-    if amount_field.decimal_places == 0:
-        try:
-            parsed = Decimal(str(value).strip())
-        except (InvalidOperation, ValueError, TypeError):
-            parsed = None
-        if parsed is not None and parsed.is_finite():
-            try:
-                quantized = parsed.quantize(Decimal('1'))
-            except InvalidOperation:
-                quantized = None
-            if quantized is not None and parsed == quantized:
-                value = str(quantized)
-    return amount_field.clean(value)
+def _clean_refund_amount(amount_field: RefundAmountField, raw_value: str) -> Decimal:
+    """Validate a typed refund amount, treating an empty input as zero."""
+    return amount_field.clean(raw_value or '0')
 
 
 class OrderRefundView(OrderView):
@@ -1216,19 +1203,16 @@ class OrderRefundView(OrderView):
 
         revision = self._refund_revision()
         if 'perform' in self.request.POST:
-            if self.request.POST.get('refund_revision') != revision:
-                messages.error(
-                    self.request,
-                    _('The refund history changed. Review the current balance before continuing.'),
-                )
-                return self._redirect_back()
             refund_selected = Decimal('0.00')
             refunds = []
             completed_giftcard = None
 
             is_valid = True
-            amount_field = DecimalField(
-                min_value=0, max_digits=10, decimal_places=self.start_form.fields['partial_amount'].decimal_places,
+            amount_field = RefundAmountField(
+                min_value=0,
+                max_digits=10,
+                decimal_places=self.start_form.fields['partial_amount'].decimal_places,
+                localize=True,
             )
             manual_value = Decimal('0.00')
             try:
@@ -1594,6 +1578,14 @@ class OrderRefundView(OrderView):
     @transaction.atomic
     def post(self, *args, **kwargs):
         self.order = get_object_or_404(self.request.event.orders.select_for_update(), code=self.kwargs['code'].upper())
+        # Check for a stale page before validating the amount step: a refund made meanwhile (another tab or a
+        # repeated click) can lower the refundable balance below the amount the page still carries.
+        if 'perform' in self.request.POST and self.request.POST.get('refund_revision') != self._refund_revision():
+            messages.error(
+                self.request,
+                _('The refund history changed. Review the current balance before continuing.'),
+            )
+            return self._redirect_back()
         if self.start_form.is_valid():
             return self.choose_form()
         return self.get(*args, **kwargs)
