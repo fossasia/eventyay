@@ -49,7 +49,6 @@ from eventyay.base.meetup import (
     is_meetup_event,
 )
 from eventyay.control.forms.global_settings import StripeKeyValidator
-from eventyay.control.forms.ticketing_retention import KEEP_TRASH_LABEL
 from eventyay.consts import SizeKey
 from eventyay.base.models import Event, Organizer, TaxRule, Team
 from eventyay.base.models.event import EventMetaValue, SubEvent
@@ -2208,28 +2207,7 @@ def can_change_run_keep_trash(run) -> bool:
 
 
 class EventAnonymizeForm(EventDeleteForm):
-    keep_trash = forms.BooleanField(
-        required=False,
-        help_text=_('Only a platform administrator can restore the original identity data during this period.'),
-    )
     invoices_downloaded = forms.BooleanField(
         label=_('I have downloaded the invoices I need'),
         error_messages={'required': _('Please confirm that you have downloaded the invoices you need.')},
     )
-
-    def __init__(self, *args, run=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        platform_settings = GlobalSettingsObject().settings
-        if not platform_settings.ticketing_retention_allow_trash:
-            self.fields.pop('keep_trash')
-        else:
-            self.fields['keep_trash'].label = KEEP_TRASH_LABEL % {
-                'days': platform_settings.ticketing_retention_trash_days
-            }
-            if run is not None:
-                self.fields['keep_trash'].initial = run.keep_trash
-                if not can_change_run_keep_trash(run):
-                    self.fields['keep_trash'].disabled = True
-                    self.fields['keep_trash'].help_text = _(
-                        'This choice cannot be changed after anonymization has already made progress.'
-                    )

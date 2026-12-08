@@ -15,7 +15,7 @@
         </a>
     </h1>
     <form method="post" href="">
-        {% bootstrap_form_errors form %}
+        {% bootstrap_form_errors form error_types='all' %}
         <fieldset class="form-inline form-order-change">
             <legend>{% trans "How much do you want to refund?" %}</legend>
             <div class="radio">
