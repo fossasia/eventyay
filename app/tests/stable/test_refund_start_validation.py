@@ -98,7 +98,7 @@ def test_zero_decimal_partial_amount_treats_comma_as_ambiguous(organizer_client,
 
 
 @pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver')
+@override_settings(SITE_URL='https://testserver', USE_THOUSAND_SEPARATOR=False)
 @pytest.mark.parametrize(
     ('locale', 'amount', 'expected'),
     [
@@ -106,6 +106,10 @@ def test_zero_decimal_partial_amount_treats_comma_as_ambiguous(organizer_client,
         ('en', '1.000', None),
         ('de', '1000,00', Decimal('1000')),
         ('en', '1000.00', Decimal('1000')),
+        ('de', '1.000', None),
+        ('de', '+1.000', None),
+        ('de', '1000.00', Decimal('1000')),
+        ('en', '+1000.00', Decimal('1000')),
     ],
 )
 def test_zero_decimal_partial_amount_does_not_read_thousands_group_as_trailing_zeros(

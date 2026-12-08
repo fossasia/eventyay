@@ -565,8 +565,8 @@ class RefundAmountField(forms.DecimalField):
     It accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY) and a decimal comma
     (``10,50``) even when the UI language uses a decimal point, as long as the comma cannot be a thousands
     separator: it is followed by fewer than three digits, which must also fit the currency's decimal places.
-    Exactly three digits after the decimal separator are never dropped as trailing zeros, since ``1,000`` or
-    ``1.000`` most likely means a thousand, not one unit.
+    Exactly three digits after a dot or comma are never dropped as trailing zeros, whatever the UI language,
+    since ``1,000`` or ``1.000`` most likely means a thousand, not one unit.
     """
 
     def to_python(self, value):
@@ -577,7 +577,7 @@ class RefundAmountField(forms.DecimalField):
                 value = f'{match.group(1)}.{match.group(2)}'
         looks_like_thousands = (
             isinstance(value, str)
-            and re.fullmatch(r'\s*-?\d+' + re.escape(decimal_separator) + r'\d{3}\s*', value) is not None
+            and re.fullmatch(r'\s*[+-]?\d+[.,]\d{3}\s*', value) is not None
         )
         value = super().to_python(value)
         if (
