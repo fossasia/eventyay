@@ -826,6 +826,10 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
     assert wrapper.select_one('.variation-toggle') is None
     assert 'Hide variants' not in wrapper.get_text()
     assert wrapper.select_one('.headline > .price') is None
+    headline_title = wrapper.select_one('.headline h4')
+    assert headline_title is not None
+    assert headline_title.find('a') is None
+    assert wrapper.select_one('.quota-left') is None
 
     tax_groups = wrapper.select('.variation-group-tax')
     assert len(tax_groups) == 1

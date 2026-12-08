@@ -1,44 +1,37 @@
 .product-row {
     border-top: 1px solid $table-border-color;
-
     .addons &:first-child {
         border-top: 2px solid $table-border-color;
     }
-
     .addons &:last-child {
         border-bottom: 2px solid $table-border-color;
     }
 
-    &:last-child {}
-
-    p {
+    &:last-child {
+    }
+    p  {
         margin-bottom: 0;
     }
 
     .input-product-count {
         text-align: center;
     }
-
     .input-group-price {
         margin-bottom: 3px;
     }
-
     .input-product-price {
         text-align: center;
     }
-
     .availability-box {
         text-align: center;
 
         &.gone {
             color: $alert-danger-text;
         }
-
         &.unavailable {
             color: $alert-warning-text;
         }
     }
-
     .item-checkbox-label {
         display: block;
     }
@@ -56,7 +49,6 @@
 
     .radio-box {
         text-align: center;
-
         label {
             display: block;
             width: 100%;
@@ -64,34 +56,28 @@
             margin: 0;
         }
     }
-
     &.variation label {
         font-weight: normal;
     }
-
     h4 {
         font-size: inherit;
         margin: 0;
         line-height: inherit;
         font-weight: bold;
-
         a {
             font-weight: bold;
         }
     }
-
     h5 {
         font-size: inherit;
         font-weight: inherit;
         margin: 0;
         line-height: inherit;
     }
-
     .price del {
         color: $text-muted;
         display: block;
     }
-
     .price ins {
         color: $brand-success;
         font-size: 18px;
@@ -101,7 +87,7 @@
 }
 
 .product-row.simple,
-.item-with-variations>.headline,
+.item-with-variations > .headline,
 .product-row.variation-compact {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(9rem, auto) minmax(7rem, 16.6667%);
@@ -109,11 +95,11 @@
     column-gap: 12px;
     width: 100%;
 
-    >.clearfix {
+    > .clearfix {
         display: none;
     }
 
-    >[class*="col-"] {
+    > [class*="col-"] {
         float: none;
         width: auto;
         max-width: none;
@@ -121,19 +107,19 @@
         padding-right: 0;
     }
 
-    >.col-md-8,
-    >.col-xs-12:first-child {
+    > .col-md-8,
+    > .col-xs-12:first-child {
         grid-column: 1;
         min-width: 0;
     }
 
-    >.price {
+    > .price {
         grid-column: 2;
         text-align: right;
     }
 
-    >.variation-toggle-box,
-    >.availability-box {
+    > .variation-toggle-box,
+    > .availability-box {
         grid-column: 3;
         text-align: right;
         display: flex;
@@ -150,7 +136,7 @@
     text-align: center;
 }
 
-.item-with-variations>.headline {
+.item-with-variations > .headline {
     padding-bottom: 6px;
 
     &::-webkit-details-marker {
@@ -171,20 +157,19 @@
     }
 }
 
+.item-with-variations.item-with-variations--permanent > .headline h4 {
+    font-size: inherit;
+    font-weight: bold;
+    color: var(--color-text, #{$text-color});
+}
+
 .product-row.variation-compact {
     align-items: center;
     position: relative;
-    margin-left: 16px;
-    width: calc(100% - 16px);
-    padding: 6px 0 6px 12px;
+    padding: 6px 8px;
     border-top-color: transparent;
     border-radius: var(--size-border-radius, #{$border-radius-base});
     color: var(--color-text, #0d0f10);
-
-    &:not(.variation-active):nth-of-type(even) {
-        background-color: rgba(0, 0, 0, 0.025);
-        background-color: var(--color-grey-lightest, rgba(0, 0, 0, 0.025));
-    }
 
     &.variation-active {
         background-color: rgba($brand-primary, 0.06);
@@ -279,13 +264,13 @@
     }
 
     // Quota sits inside .variation-heading (full-width flex wrap) — only 0.1rem gap
-    .variation-heading>.quota-left {
+    .variation-heading > .quota-left {
         flex: 0 0 100%;
         margin: 0;
         line-height: 1.2;
     }
 
-    .variation-heading>.quota-left>small {
+    .variation-heading > .quota-left > small {
         font-size: 12px;
         color: var(--color-text, #0d0f10);
     }
@@ -380,9 +365,8 @@
 }
 
 @media (max-width: $screen-xs-max) {
-
     .product-row.simple,
-    .item-with-variations>.headline,
+    .item-with-variations > .headline,
     .product-row.variation-compact {
         grid-template-columns: minmax(0, 1fr) auto minmax(4.5rem, auto);
         column-gap: 8px;
@@ -397,28 +381,21 @@
 .radio .variation-description {
     padding-left: 20px;
 }
-
 .variation-description {
     color: lighten($text-color, 25%);
 }
-
 .voucher-row {
     margin-top: 10px;
 }
-
 .toggle-variation-description {
     cursor: pointer;
 }
-
 #voucher-toggle {
     display: none;
 }
-
-.item-with-variations .product-row.headline,
-.product-row.simple {
+.item-with-variations .product-row.headline, .product-row.simple {
     border-top: 2px solid $table-border-color;
 }
-
 .item-with-variations:last-child {
     border-bottom: 2px solid $table-border-color;
 }
@@ -442,12 +419,9 @@
     .count form {
         display: inline;
     }
-
-    .price,
-    .count {
+    .price, .count {
         text-align: right;
     }
-
     .price small,
     .availability-box small {
         display: block;
@@ -458,11 +432,9 @@
         border-top: 1px solid $table-border-color;
     }
 }
-
 .panel-contact dl {
     margin-bottom: 0;
 }
-
 .panel-primary .panel-heading a {
     color: white;
 }
@@ -470,11 +442,9 @@
 .checkout-action-row {
     padding-top: 15px;
 }
-
 section.front-page {
     margin-top: 30px;
 }
-
 .offline-banner {
     background: $brand-danger;
     color: white;
@@ -487,16 +457,13 @@ section.front-page {
         color: white;
     }
 }
-
 .offline-banner-absolute {
     position: absolute;
     top: 0;
 }
-
 .event-logo-img-placement {
     margin: 0 12%;
 }
-
 .event-logo-image {
     max-height: 140px;
     max-width: 240px;
@@ -516,23 +483,21 @@ section.front-page {
 #questions_group .panel-title a {
     line-height: 22px;
 }
-
 #questions_group .card-title a {
     line-height: 22px;
 }
-
 .card-title {
     margin-top: 0;
     margin-bottom: 0;
     font-size: ceil(($font-size-base * 1.125));
     color: inherit;
-
-    >a,
-    >small,
-    >.small,
-    >small>a,
-    >.small>a {
-        color: inherit;
+  
+    > a,
+    > small,
+    > .small,
+    > small > a,
+    > .small > a {
+      color: inherit;
     }
 }
 
@@ -542,9 +507,9 @@ section.front-page {
     background-color: #ececec;
     border: 1px solid #e5e5e5;
     @include border-top-radius(($panel-border-radius - 1));
-
-    >.dropdown .dropdown-toggle {
-        color: inherit;
+  
+    > .dropdown .dropdown-toggle {
+      color: inherit;
     }
 }
 
@@ -558,20 +523,16 @@ section.front-page {
 }
 
 @media (max-width: $screen-sm-max) {
-
-    .page-header h1 small,
-    h1.content-header small {
+    .page-header h1 small, h1.content-header small {
         display: block;
         white-space: normal;
     }
-
     // Keep this row inside the mobile event-page container without changing Bootstrap rows elsewhere.
     .front-page .order-status-row {
         margin-left: 0;
         margin-right: 0;
     }
-
-    .row-voucher>div:first-child {
+    .row-voucher > div:first-child {
         margin-bottom: 15px;
     }
 }
@@ -586,38 +547,30 @@ section.front-page {
     .row {
         margin: 0;
     }
-
     a.subevent-row {
         display: block;
         color: $text-color;
         padding: 3px 0;
     }
-
     a.subevent-row:nth-child(2n) {
         background-color: $gray-lighter;
     }
-
     a.subevent-row:hover {
         text-decoration: none;
         background-color: darken($gray-lighter, 10%);
     }
-
-    .subevent-row .row>div {
+    .subevent-row .row > div {
         padding: 5px;
-        min-height: 35px;
-        /* label height */
+        min-height: 35px; /* label height */
         vertical-align: middle;
     }
 }
-
 .subevent-toggle {
     display: none;
 }
-
 h2.subevent-head {
     margin-top: 10px;
 }
-
 .cancel-fee-slider {
     display: flex;
     flex-direction: row;
@@ -626,7 +579,6 @@ h2.subevent-head {
     .slider-selection {
         background: $brand-success;
     }
-
     .slider-handle {
         @include slider_background-image($brand-success, darken($brand-success, 5%), mix($brand-success, darken($brand-success, 5%)));
     }
@@ -639,44 +591,34 @@ h2.subevent-head {
     input {
         flex: 0;
     }
-
-    &>div {
+    & > div {
         flex: 1;
         font-weight: bold;
     }
-
-    &>div:first-child {
+    & > div:first-child {
         text-align: right;
         padding-right: 20px;
     }
-
-    &>div:last-child {
+    & > div:last-child {
         text-align: left;
         padding-left: 20px;
     }
 }
-
 #cancel-fee-custom-link {
     margin-bottom: 20px;
 }
-
 .info-download {
     margin-top: 15px;
 }
-
 .refund-gift-card-code {
     font-size: 24px;
     font-family: $font-family-monospace;
     padding: 8px 0;
 }
-
-.banner-bottom,
-.site-notice-bottom {
+.banner-bottom, .site-notice-bottom {
     padding-top: 15px;
 }
-
-.banner-top,
-.site-notice-top {
+.banner-top, .site-notice-top {
     padding-bottom: 15px;
 }
 
