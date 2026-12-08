@@ -828,7 +828,7 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
 
     tax_groups = wrapper.select('.variation-group-tax')
     assert len(tax_groups) == 1
-    assert 'Prices include 7% VAT.' in tax_groups[0].get_text()
+    assert 'incl. 7% VAT' in tax_groups[0].get_text()
     for var_row in wrapper.select('article.variation-compact'):
         assert var_row.select_one('.price small') is None
         assert var_row.select_one('.price del') is None
