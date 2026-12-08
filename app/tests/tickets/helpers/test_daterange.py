@@ -128,3 +128,17 @@ def test_variation_sales_date_uses_event_timezone():
     until_utc = datetime(2026, 2, 13, 23, 0, tzinfo=utc)
     with translation.override('en'):
         assert format_variation_sales_date(until_utc, berlin, until=True) == '13 February'
+
+
+def test_variation_sales_date_include_year():
+    tz = ZoneInfo('Europe/Berlin')
+    with translation.override('en'):
+        dt = datetime(2027, 2, 13, 18, 0, tzinfo=tz)
+        result = format_variation_sales_date(dt, tz, include_year=True)
+        assert '2027' in result
+        assert '18:00' in result
+    with translation.override('de'):
+        dt = datetime(2027, 2, 13, 0, 0, tzinfo=tz)
+        result = format_variation_sales_date(dt, tz, until=True, include_year=True)
+        assert '2027' in result
+        assert '12' in result

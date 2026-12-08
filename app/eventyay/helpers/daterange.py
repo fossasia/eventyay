@@ -7,13 +7,14 @@ from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 
 
-def format_variation_sales_date(dt, tz, *, until=False) -> str:
+def format_variation_sales_date(dt, tz, *, until=False, include_year=False) -> str:
     """
     Format a variation ``available_from`` / ``available_until`` for the ticket list.
 
-    Uses day + full month (no weekday/year), in the active language. Times use
-    ``TIME_FORMAT`` and are omitted at 00:00 and 23:59. For ``until`` values at
-    local midnight, show the previous calendar day (last full day to buy).
+    Uses day + full month in the active language, or Django's localized
+    ``DATE_FORMAT`` when ``include_year`` is True. Times use ``TIME_FORMAT``
+    and are omitted at 00:00 and 23:59. For ``until`` values at local midnight,
+    show the previous calendar day (last full day to buy).
     """
     if dt is None:
         return ''
@@ -32,12 +33,15 @@ def format_variation_sales_date(dt, tz, *, until=False) -> str:
         display_date = local.date()
         show_time = not (is_midnight or is_end_of_day)
 
-    language = get_language() or 'en'
-    if language.startswith('de'):
-        date_str = _date(display_date, 'j. F')
+    if include_year:
+        date_str = date_format(display_date, 'DATE_FORMAT')
     else:
-        # Match public-page month style ("27 November") without weekday/year
-        date_str = _date(display_date, 'j F')
+        language = get_language() or 'en'
+        if language.startswith('de'):
+            date_str = _date(display_date, 'j. F')
+        else:
+            # Match public-page month style ("27 November") without weekday/year
+            date_str = _date(display_date, 'j F')
 
     if not show_time:
         return date_str

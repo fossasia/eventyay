@@ -470,9 +470,11 @@ def test_ticket_page_shows_compact_upcoming_and_buyable_variants(client, event, 
     assert f'name="variation_{shirt_id}_{red_id}"' in html
     assert f'name="variation_{shirt_id}_{blue_id}"' not in html
     assert 'variation-upcoming' in html
+    assert 'variation-active' in html
     assert 'variation-compact' in html
     assert 'variation-sales-date--active' in html
-    assert 'input-product-count--compact' in html
+    assert 'input-product-count--compact' not in html
+    assert 'input-product-count' in html
     assert 'variation-toggle' in html
     assert 'Buyable red shirt details' in html
     assert 'Upcoming blue shirt should stay hidden' not in html
@@ -495,16 +497,28 @@ def test_ticket_page_sales_date_format_day_month_and_midnight(client, event, var
         variation_cart_setup.shirt_blue.available_from = from_with_time
         variation_cart_setup.shirt_blue.available_until = None
         variation_cart_setup.shirt_blue.save()
-        expected_until = format_variation_sales_date(until_midnight, tz, until=True)
-        expected_from = format_variation_sales_date(from_with_time, tz, until=False)
+        expected_until = format_variation_sales_date(
+            until_midnight,
+            tz,
+            until=True,
+            include_year=(until_midnight.astimezone(tz).date() - timedelta(days=1)).year != now().astimezone(tz).year
+            or from_with_time.astimezone(tz).year != now().astimezone(tz).year,
+        )
+        expected_from = format_variation_sales_date(
+            from_with_time,
+            tz,
+            until=False,
+            include_year=(until_midnight.astimezone(tz).date() - timedelta(days=1)).year != now().astimezone(tz).year
+            or from_with_time.astimezone(tz).year != now().astimezone(tz).year,
+        )
 
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
     assert response.status_code == 200
     html = response.content.decode()
     assert f'On sale until {expected_until}' in html
     assert f'From {expected_from}' in html
-    assert ',' in expected_from  # time shown for 09:00
-    assert ',' not in expected_until  # midnight → date only, previous day
+    assert ':' in expected_from  # time shown for 09:00
+    assert ':' not in expected_until  # midnight → date only, previous day
 
 
 def _compact_row_by_name(soup, name: str):
@@ -596,8 +610,19 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         q_prev.products.add(product)
         q_prev.variations.add(created[prev_name])
 
-        expected_until = format_variation_sales_date(future_until_midnight, tz, until=True)
-        expected_from = format_variation_sales_date(future_from, tz, until=False)
+        include_year = len({
+            now().astimezone(tz).year,
+            past_until.year,
+            (future_until_midnight.date() - timedelta(days=1)).year,
+            future_from.year,
+            future_until_later.year,
+        }) > 1
+        expected_until = format_variation_sales_date(
+            future_until_midnight, tz, until=True, include_year=include_year
+        )
+        expected_from = format_variation_sales_date(
+            future_from, tz, until=False, include_year=include_year
+        )
         product_id = product.id
         row_ids = {name: var.id for name, var in created.items()}
 
@@ -764,3 +789,35 @@ def test_ticket_page_sold_out_waiting_list_stays_inline(client, event, variation
     assert box is not None
     assert 'Waiting list' in box.get_text()
     assert box.find('br') is None
+
+
+@pytest.mark.django_db
+def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_shared_tax(
+    client, event, variation_cart_setup
+):
+    """When show_variations_expanded is True: no Hide variants toggle, no duplicate headline price, shared tax below."""
+    from eventyay.base.models import TaxRule
+
+    with scope(organizer=event.organizer, event=event):
+        event.settings.set('show_variations_expanded', True)
+        tax_rule = TaxRule.objects.create(event=event, name='VAT', rate=Decimal('7.00'))
+        variation_cart_setup.shirt.tax_rule = tax_rule
+        variation_cart_setup.shirt.save(update_fields=['tax_rule'])
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+
+    wrapper = soup.select_one(f'#item-{variation_cart_setup.shirt.id}')
+    assert wrapper is not None
+    assert wrapper.name == 'div'
+    assert 'item-with-variations--permanent' in wrapper.get('class', [])
+    assert wrapper.select_one('.variation-toggle') is None
+    assert 'Hide variants' not in wrapper.get_text()
+    assert wrapper.select_one('.headline > .price') is None
+
+    tax_group = wrapper.select_one('.variation-group-tax')
+    assert tax_group is not None
+    assert 'Prices include 7% VAT.' in tax_group.get_text()
+    for var_row in wrapper.select('article.variation-compact'):
+        assert var_row.select_one('.price small') is None

@@ -295,22 +295,23 @@ header .header-row-right {
 }
 
 /* Compact ticket variants (custom theme overlay) */
+.product-row.simple,
 .item-with-variations > .headline,
 .product-row.variation-compact {
     display: grid;
-    grid-template-columns: minmax(0, 8fr) minmax(5.5rem, 2fr) minmax(3.75rem, 2fr);
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, auto) minmax(7rem, 16.6667%);
+    align-items: start;
+    column-gap: 12px;
     width: 100%;
 }
 
-/* Keep the name and "N currently available" packed at the top when the price is two lines. */
 .product-row.variation-compact {
-    align-items: start;
+    align-items: center;
 }
 
 .item-with-variations > .headline {
     text-align: left;
-    padding-bottom: 4px;
+    padding-bottom: 6px;
 }
 
 .item-with-variations > .headline::-webkit-details-marker {
@@ -329,11 +330,13 @@ header .header-row-right {
     color: var(--color-text, #0d0f10);
 }
 
+.product-row.simple > .clearfix,
 .item-with-variations > .headline > .clearfix,
 .product-row.variation-compact > .clearfix {
     display: none;
 }
 
+.product-row.simple > [class*="col-"],
 .item-with-variations > .headline > [class*="col-"],
 .product-row.variation-compact > [class*="col-"] {
     float: none;
@@ -343,6 +346,8 @@ header .header-row-right {
     padding-right: 0;
 }
 
+.product-row.simple > .col-md-8,
+.product-row.simple > .col-xs-12:first-child,
 .item-with-variations > .headline > .col-md-8,
 .item-with-variations > .headline > .col-xs-12:first-child,
 .product-row.variation-compact > .col-md-8,
@@ -351,17 +356,29 @@ header .header-row-right {
     min-width: 0;
 }
 
+.product-row.simple > .price,
 .item-with-variations > .headline > .price,
 .product-row.variation-compact > .price {
     grid-column: 2;
     text-align: right;
-    padding-right: 8px;
 }
 
+.product-row.simple > .availability-box,
 .item-with-variations > .headline > .variation-toggle-box,
 .product-row.variation-compact > .availability-box {
     grid-column: 3;
     text-align: right;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+}
+
+.product-row .input-product-count {
+    width: 100%;
+    height: 34px;
+    border-radius: var(--size-border-radius, 4px);
+    display: block;
+    text-align: center;
 }
 
 .variation-toggle-box {
@@ -414,30 +431,19 @@ header .header-row-right {
 
 .product-row.variation-compact {
     position: relative;
-    padding: 4px 0 4px 22px;
+    padding: 6px 8px;
     border-top-color: transparent;
+    border-radius: var(--size-border-radius, 4px);
     color: var(--color-text, #0d0f10);
 }
 
-/* Elbow aims at the variant name (first line), not mid-row when quota is shown. */
-.product-row.variation-compact::before {
-    content: '';
-    position: absolute;
-    top: -2px;
-    left: 4px;
-    width: 14px;
-    height: 14px;
-    border-left: 2px solid var(--color-primary);
-    border-bottom: 2px solid var(--color-primary);
+.product-row.variation-compact.variation-active {
+    background-color: color-mix(in srgb, var(--color-primary, #2185d0) 6%, transparent);
 }
 
-.product-row.variation-compact:not(:last-child)::after {
-    content: '';
-    position: absolute;
-    top: 12px;
-    bottom: -2px;
-    left: 4px;
-    border-left: 2px solid var(--color-primary);
+.product-row.variation-compact.variation-active h5,
+.product-row.variation-compact.variation-active h5 label {
+    font-weight: 700;
 }
 
 .product-row.variation-compact > .price {
@@ -465,6 +471,12 @@ header .header-row-right {
     line-height: 1.2;
 }
 
+.product-row.variation-compact.variation-upcoming,
+.product-row.variation-compact.variation-expired {
+    padding-top: 3px;
+    padding-bottom: 3px;
+}
+
 .product-row.variation-compact.variation-upcoming h5,
 .product-row.variation-compact.variation-expired h5,
 .product-row.variation-compact.variation-upcoming h5 label,
@@ -473,34 +485,47 @@ header .header-row-right {
 .product-row.variation-compact.variation-expired h5 span,
 .product-row.variation-compact.variation-upcoming > .price,
 .product-row.variation-compact.variation-expired > .price {
-    color: #767676;
+    font-weight: normal;
+    color: var(--color-text-muted, #6c757d);
 }
 
-/* Discounted: crossed-out Original above, Default price bold success (match classic) */
+/* Discounted: crossed-out comparison price and current price on the same line */
 .product-row.variation-compact .price del {
-    display: block !important;
+    display: inline !important;
+    margin-right: 0.4rem;
     font-size: 14px;
     font-weight: normal;
-    color: #767676;
-    line-height: 1.2;
+    color: var(--color-text-muted, #6c757d);
 }
 
 .product-row.variation-compact .price ins {
-    display: block !important;
-    font-size: 18px;
+    display: inline !important;
+    font-size: 15px;
     font-weight: bold;
     margin-right: 0;
     color: var(--color-success, #50a167);
     text-decoration: none;
-    line-height: 1.2;
 }
 
 .product-row.variation-compact .price .variation-price-inline {
-    white-space: normal;
+    display: inline-flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: 0 0.5rem;
+    white-space: nowrap;
 }
 
 .product-row.variation-compact .price small {
-    display: none;
+    display: block;
+    font-size: 12px;
+    color: var(--color-text-muted, #6c757d);
+}
+
+.variation-group-tax {
+    padding: 8px 0 4px;
+    font-size: 14px;
+    color: var(--color-text-muted, #6c757d);
 }
 
 .variation-heading {
@@ -511,14 +536,19 @@ header .header-row-right {
 }
 
 .variation-sales-date {
-    font-size: 12px;
-    font-weight: 500;
-    color: #767676;
+    font-size: 13px;
+    font-weight: normal;
+    color: var(--color-text-muted, #6c757d);
     white-space: nowrap;
 }
 
 .variation-sales-date--active {
-    color: #2e7d32;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: color-mix(in srgb, var(--color-success, #50a167) 12%, transparent);
+    color: var(--color-success-text-dark, var(--color-success, #50a167));
 }
 
 .product-row.variation-compact .variation-description {
@@ -551,20 +581,17 @@ header .header-row-right {
     white-space: nowrap;
 }
 
-.input-product-count--compact,
-.variation-option .input-product-count--compact {
-    width: 3.5em;
-    max-width: 56px;
-    height: 28px;
-    padding: 1px 4px;
-    display: inline-block;
-}
-
 @media (max-width: 767px) {
+    .product-row.simple,
     .item-with-variations > .headline,
     .product-row.variation-compact {
-        grid-template-columns: minmax(0, 1fr) minmax(4.5rem, auto) minmax(3.25rem, auto);
+        grid-template-columns: minmax(0, 1fr) auto minmax(4.5rem, auto);
         column-gap: 8px;
+    }
+
+    .product-row.variation-compact .price .variation-price-inline {
+        flex-wrap: wrap;
+        white-space: normal;
     }
 }
 
