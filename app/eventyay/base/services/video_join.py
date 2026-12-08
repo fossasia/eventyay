@@ -5,6 +5,7 @@ import logging
 from urllib.parse import urlparse, urlunparse
 
 import jwt
+from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils.timezone import now
@@ -13,9 +14,9 @@ from django_scopes import scope
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Checkin, CheckinList, Event, Order, OrderPosition
-from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
-from eventyay.base.services.checkin import CheckInError, perform_checkin
-from eventyay.eventyay_common.utils import encode_normalized_email, normalize_email_for_token
+from eventyay.base.models.auth import User as VideoUser
+from eventyay.base.services.checkin import CheckInError, RequiredQuestionsError, perform_checkin
+from eventyay.eventyay_common.utils import email_token_candidates, encode_normalized_email, normalize_email_for_token
 
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ def select_video_position_for_user(
     if event.settings.venueless_allow_pending:
         allowed_statuses.append(Order.STATUS_PENDING)
 
-    with scope(organizer=event.organizer):
+    with scope(organizer=event.organizer, event=event):
         filters = Q(event=event) & Q(status__in=allowed_statuses)
         if normalized_user:
             filters &= Q(email__iexact=normalized_user) | Q(all_positions__attendee_email__iexact=normalized_user)
@@ -153,7 +154,11 @@ def select_video_position_for_user(
                 continue
             if normalize_email_for_token(pos.attendee_email) == normalized_user:
                 return pos, order
-            if unassigned_fallback is None:
+            if (
+                unassigned_fallback is None
+                and not normalize_email_for_token(pos.attendee_email)
+                and normalize_email_for_token(pos.order.email) == normalized_user
+            ):
                 unassigned_fallback = (pos, order)
 
     if unassigned_fallback is not None:
@@ -161,13 +166,28 @@ def select_video_position_for_user(
     return None, None
 
 
-def resolve_position_video_uid(position: OrderPosition) -> str:
+def resolve_email_video_uid(event: Event, raw_email: str | None) -> str:
+    """Return the Video JWT ``uid`` for ``raw_email``, preserving any existing legacy VideoUser."""
+    candidates = email_token_candidates(raw_email)
+    if not candidates:
+        return ''
+    if len(candidates) > 1:
+        with scope(organizer=event.organizer, event=event):
+            has_normalized = VideoUser.objects.filter(event=event, token_id=candidates[0], deleted=False).exists()
+            if (
+                not has_normalized
+                and VideoUser.objects.filter(event=event, token_id=candidates[1], deleted=False).exists()
+            ):
+                return candidates[1]
+    return candidates[0]
+
+
+def resolve_position_video_uid(position: OrderPosition, *, event: Event | None = None) -> str:
     """Return the Video JWT ``uid`` for ``position``, isolating distinct attendees."""
-    effective_email = normalize_email_for_token(position.attendee_email) or normalize_email_for_token(
-        position.order.email
-    )
-    if effective_email:
-        return encode_normalized_email(effective_email)
+    raw_email = (position.attendee_email or '').strip() or (position.order.email or '').strip()
+    if raw_email:
+        target_event = event or position.order.event
+        return resolve_email_video_uid(target_event, raw_email) or encode_normalized_email(raw_email)
     return position.pseudonymization_id
 
 
@@ -254,7 +274,7 @@ def build_video_redirect_url(
 def record_video_join_checkin(event: Event, position: OrderPosition, include_pending: bool) -> None:
     """Record video-join check-in without blocking repeat JWT redirects."""
     list_name = gettext('Eventyay Video')
-    with scope(organizer=event.organizer):
+    with scope(organizer=event.organizer, event=event):
         if Checkin.objects.filter(
             position_id=position.pk,
             list__event=event,
@@ -263,26 +283,29 @@ def record_video_join_checkin(event: Event, position: OrderPosition, include_pen
         ).exists():
             return
 
-        cl = CheckinList.objects.get_or_create(
-            event=event,
-            subevent=position.subevent,
-            name=list_name,
-            defaults={
-                'all_products': True,
-                'include_pending': include_pending,
-            },
-        )[0]
-        try:
-            perform_checkin(position, cl, {})
-        except CheckInError:
-            logger.exception('Error during Eventyay Video check-in')
-        except Exception:
-            log_event(
-                'tickets',
-                'checkin.error',
-                OUTCOME_FAILURE,
-                error_code='video_checkin',
-                event_id=event.pk,
-                position_id=position.pk,
+        with transaction.atomic():
+            cl = (
+                CheckinList.objects.filter(
+                    event=event,
+                    subevent=position.subevent,
+                    name=list_name,
+                )
+                .order_by('pk')
+                .first()
             )
+            if cl is None:
+                cl = CheckinList.objects.create(
+                    event=event,
+                    subevent=position.subevent,
+                    name=list_name,
+                    all_products=True,
+                    include_pending=include_pending,
+                )
+            elif cl.include_pending != include_pending:
+                cl.include_pending = include_pending
+                cl.save(update_fields=['include_pending'])
+
+        try:
+            perform_checkin(position, cl, {}, ignore_unpaid=include_pending)
+        except (CheckInError, RequiredQuestionsError):
             logger.exception('Error during Eventyay Video check-in')

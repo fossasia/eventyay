@@ -30,13 +30,14 @@ from eventyay.agenda.feedback_access import (
     get_feedback_anonymous_mode,
     user_can_give_feedback,
 )
+from eventyay.base.meetup import is_meetup_event
 from eventyay.base.services.video_join import (
     build_ticket_video_jwt,
     record_video_join_checkin,
+    resolve_email_video_uid,
     select_video_position_for_user,
     video_settings_configured,
 )
-from eventyay.eventyay_common.utils import encode_normalized_email
 from eventyay.agenda.views.utils import (
     WipAgendaPreviewPageMixin,
     build_enriched_schedule_json,
@@ -752,7 +753,10 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             or request.user.is_superuser
         )
         if not is_schedule_orga:
-            position, _order = select_video_position_for_user(event, request.user.email)
+            position, order = select_video_position_for_user(event, request.user.email)
+            if position is None and order is not None and is_meetup_event(event):
+                with scope(organizer=event.organizer, event=event):
+                    position = order.positions.first()
             if position is None:
                 log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
                 return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.NOT_ALLOWED)
@@ -783,7 +787,7 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             'aud': event.settings.venueless_audience,
             'exp': exp,
             'iat': iat,
-            'uid': encode_normalized_email(request.user.email),
+            'uid': resolve_email_video_uid(event, request.user.email),
             'profile': profile,
             'traits': [
                 'attendee',

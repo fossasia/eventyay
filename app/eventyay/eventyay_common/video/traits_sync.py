@@ -14,7 +14,7 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models.auth import User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
-from eventyay.eventyay_common.utils import encode_email
+from eventyay.eventyay_common.utils import email_token_candidates
 from eventyay.eventyay_common.video.permissions import (
     collect_user_video_traits,
     managed_video_trait_values,
@@ -66,6 +66,7 @@ def check_has_active_staff_session(
         try:
             with scopes_disabled():
                 from eventyay.base.models.auth import StaffSession
+
                 qs = StaffSession.objects.filter(
                     user=user,
                     date_end__isnull=True,
@@ -137,11 +138,7 @@ def apply_live_team_video_traits(
             return traits
 
         with scopes_disabled():
-            platform_user = (
-                User.objects.filter(event__isnull=True, email__iexact=email)
-                .order_by('id')
-                .first()
-            )
+            platform_user = User.objects.filter(event__isnull=True, email__iexact=email).order_by('id').first()
         if not platform_user:
             return traits
 
@@ -191,7 +188,8 @@ def sync_video_traits_for_platform_users(
         email = (getattr(platform_user, 'email', None) or '').strip()
         if not email:
             continue
-        users_by_token[encode_email(email).upper()] = platform_user
+        for tok in email_token_candidates(email):
+            users_by_token[tok.upper()] = platform_user
     if not users_by_token:
         return
 
@@ -234,9 +232,7 @@ def sync_video_traits_for_platform_users(
             current_traits.append('admin')
 
         platform_user._teamcache = {}
-        permission_set = platform_user.get_event_permission_set(
-            video_user.event.organizer, video_user.event
-        )
+        permission_set = platform_user.get_event_permission_set(video_user.event.organizer, video_user.event)
         new_traits = replace_managed_video_traits(
             video_user.event.slug,
             current_traits,

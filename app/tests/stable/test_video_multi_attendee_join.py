@@ -20,7 +20,10 @@ from eventyay.base.models import (
 from eventyay.base.models import Product as Item
 from eventyay.base.models.auth import User as VideoUser
 from eventyay.base.services.user import build_admin_ticket_rows_by_token, get_user
+from eventyay.base.services.video_join import record_video_join_checkin, resolve_email_video_uid
 from eventyay.eventyay_common.utils import encode_email, encode_normalized_email
+from eventyay.eventyay_common.video.traits_sync import sync_video_traits_for_platform_users
+from eventyay.multidomain.urlreverse import build_join_video_url
 
 
 User = get_user_model()
@@ -194,7 +197,10 @@ class MultiAttendeeVideoJoinTest(TestCase):
     def test_legacy_mixed_case_token_id_preserved(self):
         with scopes_disabled():
             mixed_user = User.objects.create_user(email='MixedCase@Example.com', password='pw')
+            User.objects.filter(pk=mixed_user.pk).update(email='MixedCase@Example.com')
+            mixed_user.refresh_from_db()
             legacy_uid = encode_email(mixed_user.email)
+            self.assertNotEqual(legacy_uid, encode_normalized_email(mixed_user.email))
             existing_video = VideoUser.objects.create(
                 event=self.event,
                 token_id=legacy_uid,
@@ -202,3 +208,48 @@ class MultiAttendeeVideoJoinTest(TestCase):
             )
             resolved = get_user(event=self.event, with_platform_user=mixed_user)
             self.assertEqual(resolved.pk, existing_video.pk)
+            self.assertEqual(resolve_email_video_uid(self.event, mixed_user.email), legacy_uid)
+
+    def test_email_link_selects_buyers_own_position_and_pending_checkin_recorded(self):
+        with scopes_disabled():
+            url = build_join_video_url(self.event, self.order)
+            claims = _decode_redirect_token(url)
+            self.assertEqual(claims['uid'], encode_normalized_email('buyer@example.com'))
+            self.assertIn(f'eventyay-video-product-{self.standard.pk}', claims['traits'])
+            self.assertNotIn(f'eventyay-video-product-{self.vip.pk}', claims['traits'])
+
+            pending_order = Order.objects.create(
+                status=Order.STATUS_PENDING,
+                event=self.event,
+                email='pending@example.com',
+                datetime=now(),
+                expires=now() + datetime.timedelta(days=11),
+                total=Decimal('10'),
+                locale='en',
+            )
+            pending_pos = OrderPosition.objects.create(
+                order=pending_order,
+                positionid=1,
+                product=self.standard,
+                price=Decimal('10'),
+                attendee_email='pending@example.com',
+            )
+            record_video_join_checkin(self.event, pending_pos, include_pending=True)
+            self.assertTrue(Checkin.objects.filter(position=pending_pos, type=Checkin.TYPE_ENTRY).exists())
+
+    def test_team_trait_sync_resolves_normalized_video_users(self):
+        with scopes_disabled():
+            staff_user = User.objects.create_user(email='MixedStaff@Example.com', password='pw')
+            User.objects.filter(pk=staff_user.pk).update(email='MixedStaff@Example.com')
+            staff_user.refresh_from_db()
+            team = Team.objects.create(organizer=self.orga, name='VideoMods', can_video_moderate=True, all_events=True)
+            team.members.add(staff_user)
+            video_user = VideoUser.objects.create(
+                event=self.event,
+                token_id=f'{encode_normalized_email(staff_user.email)}:orga',
+                traits=['attendee', f'eventyay-video-event-{self.event.slug}-organizer'],
+                profile={'display_name': 'Staff'},
+            )
+            sync_video_traits_for_platform_users(self.orga, [staff_user], force_reload=False)
+            video_user.refresh_from_db()
+            self.assertIn(f'eventyay-video-event-{self.event.slug}-video-moderator', video_user.traits)

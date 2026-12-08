@@ -35,7 +35,7 @@
                     </p>
                 {% endif %}
                 {% with join_pos=join_position|default:positions.0 %}
-                    {% if join_position is not None or not request.user.is_authenticated %}
+                    {% if join_position is not None or not request.user.is_authenticated and join_pos %}
                         <div class="form-inline text-center">
                             <div class="form-group" style="display: inline-block; margin-right: 10px;">
                                 <form method="post" target="_blank"

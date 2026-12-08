@@ -14,7 +14,7 @@ from django.db.transaction import atomic
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
-from eventyay.eventyay_common.utils import encode_email
+from eventyay.eventyay_common.utils import email_token_candidates, encode_email, encode_normalized_email
 from eventyay.features.live.channels import GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
 from eventyay.base.models import AuditLog
@@ -473,15 +473,11 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                         email = (candidate_email or "").strip()
                         if not email:
                             continue
-                        matched_hash = None
                         for h in _order_email_hash_keys(email):
                             if h in uncached and h not in hash_to_email:
-                                matched_hash = h
-                                break
-                        if matched_hash:
-                            hash_to_email[matched_hash] = email
-                            _cache_email_hash_hits(event_id, email)
-                            uncached.discard(matched_hash)
+                                hash_to_email[h] = email
+                                _cache_email_hash_hits(event_id, email)
+                                uncached.discard(h)
                     if not uncached:
                         break
         _set_hash_cache_values(
@@ -530,11 +526,11 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                         attendee_matches[att_key] = _make_ticket_row(
                             pos.order.code, pos.secret, pos.attendee_email
                         )
-                    if ord_key and ord_key not in order_matches:
+                    if not att_key and ord_key and ord_key not in order_matches:
                         order_matches[ord_key] = _make_ticket_row(
                             pos.order.code,
                             pos.secret,
-                            (pos.attendee_email or "").strip() or pos.order.email,
+                            pos.order.email,
                         )
                 for e in emails:
                     key = e.strip().lower()
@@ -759,7 +755,6 @@ def get_user(
             is_platform_event_admin,
         )
         from eventyay.eventyay_common.video.permissions import video_attendee_trait
-        from eventyay.eventyay_common.utils import email_token_candidates, encode_normalized_email
 
         candidates = email_token_candidates(with_platform_user.email)
         token_id = candidates[0] if candidates else encode_normalized_email(with_platform_user.email)

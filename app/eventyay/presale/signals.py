@@ -368,11 +368,15 @@ def w_pos_info(sender: Event, request, order: Order, position, **kwargs):
     else:
         positions = [position]
 
+    user_email = request.user.email if request and request.user.is_authenticated else None
+    join_position = position if (user_email is None or position_belongs_to_user(position, user_email)) else None
+
     template = get_template('pretix_venueless/order_info.html')
     ctx = {
         'order': order,
         'event': sender,
         'positions': positions,
+        'join_position': join_position,
     }
     return template.render(ctx, request=request)
 
