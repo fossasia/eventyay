@@ -29,10 +29,12 @@ from django.db.models import (
 from django.db.models.expressions import OrderBy
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import floatformat
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.formats import get_format
 from django.utils.timezone import now
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from django.views import View
@@ -479,6 +481,20 @@ def get_grouped_products(
                         else None
                     )
 
+                if var.original_price:
+                    orig_amt = (
+                        var.original_price.net
+                        if event.settings.display_net_prices
+                        else var.original_price.gross
+                    )
+                    curr_amt = (
+                        var.display_price.net
+                        if event.settings.display_net_prices
+                        else var.display_price.gross
+                    )
+                    if orig_amt <= curr_amt:
+                        var.original_price = None
+
                 display_add_to_cart = display_add_to_cart or var.order_max > 0
 
             product.original_price = (
@@ -527,16 +543,31 @@ def get_grouped_products(
                 product.min_price = min(price_values)
                 product.max_price = max(price_values)
 
+                product.shared_tax_info = None
+                product.shared_tax_note = None
                 if product.includes_mixed_tax_rate:
                     product.shared_tax_info = True
+                    product.shared_tax_note = (
+                        gettext('Prices exclude taxes.')
+                        if event.settings.display_net_prices
+                        else gettext('Prices include taxes.')
+                    )
                 else:
                     priced_vars = [v for v in product.available_variations if v.display_price.gross]
-                    if len(priced_vars) == len(product.available_variations) and priced_vars:
+                    if priced_vars:
                         tax_configs = {(v.display_price.rate, str(v.display_price.name)) for v in priced_vars}
                         first_rate, _ = next(iter(tax_configs))
-                        product.shared_tax_info = priced_vars[0].display_price if len(tax_configs) == 1 and first_rate else None
-                    else:
-                        product.shared_tax_info = None
+                        if len(tax_configs) == 1 and first_rate:
+                            product.shared_tax_info = priced_vars[0].display_price
+                            tax_ctx = {
+                                'rate': floatformat(product.shared_tax_info.rate, -2),
+                                'name': product.shared_tax_info.name,
+                            }
+                            product.shared_tax_note = (
+                                gettext('Prices exclude %(rate)s%% %(name)s.') % tax_ctx
+                                if event.settings.display_net_prices
+                                else gettext('Prices include %(rate)s%% %(name)s.') % tax_ctx
+                            )
 
             product._remove = not bool(product.available_variations)
 

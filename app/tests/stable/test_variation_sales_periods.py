@@ -17,6 +17,7 @@ from eventyay.base.models import (
     ProductCategory,
     ProductVariation,
     Quota,
+    TaxRule,
 )
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.helpers.daterange import format_variation_sales_date
@@ -610,13 +611,17 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         q_prev.products.add(product)
         q_prev.variations.add(created[prev_name])
 
-        include_year = len({
-            now().astimezone(tz).year,
-            past_until.year,
-            (future_until_midnight.date() - timedelta(days=1)).year,
-            future_from.year,
-            future_until_later.year,
-        }) > 1
+        phase_years = {now().astimezone(tz).year}
+        for _value, avail_from, avail_until in specs:
+            if avail_from:
+                phase_years.add(avail_from.astimezone(tz).year)
+            if avail_until:
+                local_until = avail_until.astimezone(tz)
+                if local_until.hour == 0 and local_until.minute == 0:
+                    phase_years.add((local_until.date() - timedelta(days=1)).year)
+                else:
+                    phase_years.add(local_until.year)
+        include_year = len(phase_years) > 1
         expected_until = format_variation_sales_date(
             future_until_midnight, tz, until=True, include_year=include_year
         )
@@ -796,13 +801,16 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
     client, event, variation_cart_setup
 ):
     """When show_variations_expanded is True: no Hide variants toggle, no duplicate headline price, shared tax below."""
-    from eventyay.base.models import TaxRule
-
     with scope(organizer=event.organizer, event=event):
         event.settings.set('show_variations_expanded', True)
         tax_rule = TaxRule.objects.create(event=event, name='VAT', rate=Decimal('7.00'))
         variation_cart_setup.shirt.tax_rule = tax_rule
         variation_cart_setup.shirt.save(update_fields=['tax_rule'])
+        # Make one variation free and set a non-discounted original_price <= default_price on the other
+        variation_cart_setup.shirt_blue.default_price = Decimal('0.00')
+        variation_cart_setup.shirt_blue.save(update_fields=['default_price'])
+        variation_cart_setup.shirt_red.original_price = Decimal('5.00')
+        variation_cart_setup.shirt_red.save(update_fields=['original_price'])
 
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
     assert response.status_code == 200
@@ -816,8 +824,9 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
     assert 'Hide variants' not in wrapper.get_text()
     assert wrapper.select_one('.headline > .price') is None
 
-    tax_group = wrapper.select_one('.variation-group-tax')
-    assert tax_group is not None
-    assert 'Prices include 7% VAT.' in tax_group.get_text()
+    tax_groups = wrapper.select('.variation-group-tax')
+    assert len(tax_groups) == 1
+    assert 'Prices include 7% VAT.' in tax_groups[0].get_text()
     for var_row in wrapper.select('article.variation-compact'):
         assert var_row.select_one('.price small') is None
+        assert var_row.select_one('.price del') is None
