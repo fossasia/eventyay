@@ -533,6 +533,12 @@ td > .dl-horizontal {
         color: var(--color-text, #0d0f10);
     }
 }
+/* Saving was unconfirmed: sorting stays off until the page is reloaded. */
+.dnd-sort-locked .dnd-sort-handle,
+.dnd-sort-locked .dnd-sort-handle:hover {
+    cursor: auto;
+    color: var(--color-grey-light, #dae0e4);
+}
 .dnd-sort-label {
     display: flex;
     align-items: center;

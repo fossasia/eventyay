@@ -42,20 +42,39 @@ async function postOrder(url, ids) {
 }
 
 /**
+ * Shared by every list that posts to the same URL. Once engaged, those lists stop sorting and
+ * saving until the page is reloaded.
+ */
+function createLock() {
+    return {
+        locked: false,
+        lists: [],
+        engage() {
+            this.locked = true
+            for (const sortable of this.lists) {
+                sortable.option('disabled', true)
+                sortable.el.classList.add('dnd-sort-locked')
+            }
+        },
+    }
+}
+
+/**
  * Saves one request at a time, sending the order captured at the latest drop, so an older
  * request can never overwrite a newer one. If the server rejects a save, the rows go back to
- * the last saved order. If the outcome is unknown, the rows stay as they are and the user is
- * asked to reload to check the saved order. A queued drop is still sent: every request carries
- * the full order. That usually brings the server back in line, but a late commit of the timed-out
- * request could still overwrite it, so the user is told either way.
+ * the last saved order. If the outcome is unknown, the request may still commit on the server
+ * after any newer write, so nothing else is sent: the lock stops every list that shares the URL
+ * and the user is asked to reload to see the saved order.
  */
-function createOrderSaver(url, sortable) {
-    // null while the server's order is unknown, so there is nothing safe to roll back to.
+function createOrderSaver(url, sortable, lock = createLock()) {
     let savedOrder = sortable.toArray()
     let pendingOrder = null
     let saving = false
 
     return async function save() {
+        if (lock.locked) {
+            return
+        }
         // Snapshot now: the DOM read after an await may include a drag that is still in progress.
         pendingOrder = sortable.toArray()
         if (saving) {
@@ -63,36 +82,45 @@ function createOrderSaver(url, sortable) {
         }
         saving = true
         try {
-            while (pendingOrder) {
+            while (pendingOrder && !lock.locked) {
                 const order = pendingOrder
                 pendingOrder = null
                 const result = await postOrder(url, order)
                 if (result === SAVED) {
                     savedOrder = order
-                } else if (result === REJECTED && savedOrder) {
+                } else if (result === REJECTED) {
                     pendingOrder = null
                     sortable.sort(savedOrder)
                     alert(gettext('The new order could not be saved. Please try again.'))
                 } else {
-                    savedOrder = null
-                    alert(gettext('The new order could not be confirmed. Reload the page to see the saved order.'))
+                    pendingOrder = null
+                    lock.engage()
+                    alert(gettext('The new order could not be confirmed. Reload the page to see the saved order before reordering again.'))
                 }
             }
         } finally {
+            pendingOrder = null
             saving = false
         }
     }
 }
 
 function initDragAndDropLists() {
+    const locks = new Map()
     document.querySelectorAll('[data-dnd-url]').forEach((container) => {
+        const url = container.dataset.dndUrl
+        if (!locks.has(url)) {
+            locks.set(url, createLock())
+        }
+        const lock = locks.get(url)
         const sortable = Sortable.create(container, {
             handle: '.dnd-sort-handle',
             dataIdAttr: 'data-dnd-id',
             animation: 150,
             ghostClass: 'dnd-sort-ghost',
         })
-        sortable.option('onSort', createOrderSaver(container.dataset.dndUrl, sortable))
+        lock.lists.push(sortable)
+        sortable.option('onSort', createOrderSaver(url, sortable, lock))
     })
 }
 
@@ -102,4 +130,4 @@ if (document.readyState === 'loading') {
     initDragAndDropLists()
 }
 
-export { createOrderSaver }
+export { createLock, createOrderSaver }
