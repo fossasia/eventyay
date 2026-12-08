@@ -3,10 +3,17 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from kombu.exceptions import OperationalError as KombuOperationalError
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
-from eventyay.base.services.mail import SendMailException
+from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
+from eventyay.common.exceptions import SendMailException
+from eventyay.common.signals import process_scheduled_emails
+from eventyay.event.services import task_periodic_event_services
+from eventyay.event.stages import _build_stage_check_cache
 
 
 @pytest.mark.django_db
@@ -115,7 +122,69 @@ def test_send_orga_mail_persists_when_broker_rejects(event, team, user):
     with scope(event=event):
         mail = QueuedMail.objects.get(event=event, to=user.email)
         assert mail.sent is None
+        assert mail.scheduled_at is not None
         assert 'Hi durable' in mail.text
+
+    with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
+        process_scheduled_emails(sender=None)
+        apply_async.assert_called_once()
+
+    with scope(event=event):
+        mail.refresh_from_db()
+        assert mail.sent is not None
+
+
+@pytest.mark.django_db
+def test_deliver_orga_mails_catches_transport_errors_and_propagates_unexpected(event, team, user):
+    mail = MagicMock(pk=1, to=user.email)
+    mail.send.side_effect = KombuOperationalError('broker down')
+    event.deliver_orga_mails([mail])
+
+    unexpected = MagicMock(pk=2, to=user.email)
+    unexpected.send.side_effect = RuntimeError('bug')
+    with pytest.raises(RuntimeError, match='bug'):
+        event.deliver_orga_mails([unexpected])
+
+
+@pytest.mark.django_db
+def test_periodic_event_services_does_not_mark_sent_without_recipients(event, organizer):
+    event.email = None
+    event.save(update_fields=['email'])
+    Team.objects.filter(organizer=organizer).delete()
+    event.settings.mail_reply_to = ''
+    event.settings.mail_from = ''
+    organizer.settings.set('contact_mail', '')
+
+    with scope(event=event):
+        ActivityLog.objects.create(event=event, content_object=event, action_type='test')
+
+    task_periodic_event_services(event.slug)
+    event = event.__class__.objects.get(pk=event.pk)
+    assert not event.settings.sent_mail_event_created
+
+    organizer.settings.set('contact_mail', 'orga@example.com')
+    task_periodic_event_services(event.slug)
+    event = event.__class__.objects.get(pk=event.pk)
+    assert event.settings.sent_mail_event_created
+    with scope(event=event):
+        assert QueuedMail.objects.filter(event=event, to='orga@example.com', sent__isnull=False).exists()
+
+
+@pytest.mark.django_db
+def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
+    event.send_orga_mail('System notice')
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+    with scope(event=event):
+        speaker_mail = QueuedMail.objects.create(
+            event=event,
+            subject='Speaker update',
+            text='Hello speaker',
+            sent=now(),
+        )
+        speaker_mail.to_users.add(user)
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
 
 
 @pytest.mark.django_db
@@ -149,10 +218,18 @@ def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, 
     url = f'/{event.organizer.slug}/{event.slug}/me/submissions/{submission.code}/withdraw'
 
     # Persist for real inside the withdraw transaction; stub only delivery.
-    with patch('eventyay.base.models.event.Event.deliver_orga_mails') as deliver_mock:
+    with (
+        CaptureQueriesContext(connection) as queries,
+        patch('eventyay.base.models.event.Event.deliver_orga_mails') as deliver_mock,
+    ):
         response = client.post(url)
         assert response.status_code == 302
         assert deliver_mock.called
+
+    select_for_update_sql = [
+        query['sql'] for query in queries if 'FOR UPDATE' in query['sql'] and 'base_submission' in query['sql']
+    ]
+    assert any('FOR UPDATE OF' in sql for sql in select_for_update_sql)
 
     with scope(event=event):
         submission.refresh_from_db()

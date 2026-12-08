@@ -202,7 +202,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             pending_mails = []
             with transaction.atomic():
                 locked = (
-                    Submission.objects.select_for_update()
+                    Submission.objects.select_for_update(of=('self',))
                     .select_related('event')
                     .filter(pk=obj.pk)
                     .first()

@@ -13,9 +13,11 @@ from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 from asgiref.sync import sync_to_async
+from celery.exceptions import CeleryError
 from channels.db import database_sync_to_async
 import icalendar
 import jwt
+from kombu.exceptions import KombuError
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.exceptions import MultipleObjectsReturned, SuspiciousFileOperation, ValidationError
@@ -50,6 +52,7 @@ from eventyay.base.plugins import get_all_plugins
 from eventyay.base.reldate import RelativeDateWrapper
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.validators import EventSlugBanlistValidator
+from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash, resolve_media_path as _resolve_media_path
 from eventyay.common.text.phrases import phrases
@@ -2447,6 +2450,7 @@ class Event(
                 formatted_text = str(text)
 
             subject = _('News from your content system')
+            scheduled_at = now()
             mails = []
             for recipient in recipients:
                 mail = QueuedMail(
@@ -2455,6 +2459,7 @@ class Event(
                     text=formatted_text,
                     to=recipient,
                     locale=self.locale,
+                    scheduled_at=scheduled_at,
                 )
                 mail.save()
                 mails.append(mail)
@@ -2470,9 +2475,7 @@ class Event(
             for mail in mails:
                 try:
                     mail.send()
-                except Exception:
-                    # Broad on purpose: Celery/kombu rejections are not SendMailException,
-                    # and the row must remain unsent for later outbox retry.
+                except (SendMailException, KombuError, CeleryError, OSError):
                     logger.exception(
                         'Failed to deliver organizer notice pk=%s to %s',
                         mail.pk,
@@ -2483,6 +2486,7 @@ class Event(
         mails = self.create_orga_mails(text, stats=stats, **kwargs)
         if mails:
             self.deliver_orga_mails(mails)
+        return mails
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:
