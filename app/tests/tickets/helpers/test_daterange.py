@@ -91,8 +91,8 @@ def test_variation_sales_date_day_month_english():
     tz = ZoneInfo('Europe/Berlin')
     with translation.override('en'):
         dt = datetime(2026, 2, 13, 18, 0, tzinfo=tz)
-        assert format_variation_sales_date(dt, tz) == '13 February, 18:00'
-        assert format_variation_sales_date(dt, tz, until=True) == '13 February, 18:00'
+        assert format_variation_sales_date(dt, tz) == 'February 13, 18:00'
+        assert format_variation_sales_date(dt, tz, until=True) == 'February 13, 18:00'
 
 
 def test_variation_sales_date_day_month_german():
@@ -102,20 +102,27 @@ def test_variation_sales_date_day_month_german():
         assert format_variation_sales_date(dt, tz) == '13. Februar, 18:00'
 
 
+def test_variation_sales_date_day_month_spanish():
+    tz = ZoneInfo('Europe/Berlin')
+    with translation.override('es'):
+        dt = datetime(2026, 2, 13, 18, 0, tzinfo=tz)
+        assert format_variation_sales_date(dt, tz) == '13 de febrero, 18:00'
+
+
 def test_variation_sales_date_omits_midnight_and_end_of_day():
     tz = ZoneInfo('Europe/Berlin')
     with translation.override('en'):
         midnight = datetime(2026, 2, 16, 0, 0, tzinfo=tz)
         end_of_day = datetime(2026, 2, 13, 23, 59, tzinfo=tz)
-        assert format_variation_sales_date(midnight, tz) == '16 February'
-        assert format_variation_sales_date(end_of_day, tz, until=True) == '13 February'
+        assert format_variation_sales_date(midnight, tz) == 'February 16'
+        assert format_variation_sales_date(end_of_day, tz, until=True) == 'February 13'
 
 
 def test_variation_sales_date_until_midnight_uses_previous_day():
     tz = ZoneInfo('Europe/Berlin')
     with translation.override('en'):
         until = datetime(2026, 2, 14, 0, 0, tzinfo=tz)
-        assert format_variation_sales_date(until, tz, until=True) == '13 February'
+        assert format_variation_sales_date(until, tz, until=True) == 'February 13'
     with translation.override('de'):
         until = datetime(2026, 2, 14, 0, 0, tzinfo=tz)
         assert format_variation_sales_date(until, tz, until=True) == '13. Februar'
@@ -127,7 +134,7 @@ def test_variation_sales_date_uses_event_timezone():
     # 23:00 UTC on 13 Feb is 00:00 Europe/Berlin on 14 Feb
     until_utc = datetime(2026, 2, 13, 23, 0, tzinfo=utc)
     with translation.override('en'):
-        assert format_variation_sales_date(until_utc, berlin, until=True) == '13 February'
+        assert format_variation_sales_date(until_utc, berlin, until=True) == 'February 13'
 
 
 def test_variation_sales_date_include_year():

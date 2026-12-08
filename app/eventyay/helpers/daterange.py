@@ -11,10 +11,10 @@ def format_variation_sales_date(dt, tz, *, until=False, include_year=False) -> s
     """
     Format a variation ``available_from`` / ``available_until`` for the ticket list.
 
-    Uses day + full month in the active language, or Django's localized
-    ``DATE_FORMAT`` when ``include_year`` is True. Times use ``TIME_FORMAT``
-    and are omitted at 00:00 and 23:59. For ``until`` values at local midnight,
-    show the previous calendar day (last full day to buy).
+    Uses Django's localized ``MONTH_DAY_FORMAT`` (or ``DATE_FORMAT`` when
+    ``include_year`` is True). Times use ``TIME_FORMAT`` and are omitted at
+    00:00 and 23:59. For ``until`` values at local midnight, show the previous
+    calendar day (last full day to buy).
     """
     if dt is None:
         return ''
@@ -33,15 +33,8 @@ def format_variation_sales_date(dt, tz, *, until=False, include_year=False) -> s
         display_date = local.date()
         show_time = not (is_midnight or is_end_of_day)
 
-    if include_year:
-        date_str = date_format(display_date, 'DATE_FORMAT')
-    else:
-        language = get_language() or 'en'
-        if language.startswith('de'):
-            date_str = _date(display_date, 'j. F')
-        else:
-            # Match public-page month style ("27 November") without weekday/year
-            date_str = _date(display_date, 'j F')
+    fmt = 'DATE_FORMAT' if include_year else 'MONTH_DAY_FORMAT'
+    date_str = date_format(display_date, fmt)
 
     if not show_time:
         return date_str
