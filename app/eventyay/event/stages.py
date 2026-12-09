@@ -3,6 +3,7 @@ import datetime as dt
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
@@ -146,15 +147,18 @@ def _build_stage_check_cache(event):
         cache['has_first_schedule'] = current_schedule is not None or bool(
             wip_schedule and wip_schedule.talks.filter(start__isnull=False).exists()
         )
-        with override(event.locale):
-            orga_notice_subject = str(_('News from your content system'))
+        orga_notice_subjects = set()
+        for language_code in {code for code, _name in settings.LANGUAGES} | {event.locale, 'en'}:
+            if language_code:
+                with override(language_code):
+                    orga_notice_subjects.add(str(_('News from your content system')))
         cache['has_sent_mails'] = (
             event.queued_mails.filter(sent__isnull=False)
             .exclude(
                 template__isnull=True,
                 to_users__isnull=True,
                 submissions__isnull=True,
-                subject=orga_notice_subject,
+                subject__in=orga_notice_subjects,
             )
             .exists()
         )

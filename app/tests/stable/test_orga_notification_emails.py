@@ -3,11 +3,14 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from kombu.exceptions import OperationalError as KombuOperationalError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils.functional import lazy
 from django.utils.timezone import now
+from django.utils.translation import get_language, override
+from django.utils.translation import gettext as real_gettext
 from django_scopes import scope
+from kombu.exceptions import OperationalError as KombuOperationalError
 
 from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
 from eventyay.common.exceptions import SendMailException
@@ -173,6 +176,55 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
 @pytest.mark.django_db
 def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
     event.send_orga_mail('System notice')
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+    with scope(event=event):
+        speaker_mail = QueuedMail.objects.create(
+            event=event,
+            subject='Speaker update',
+            text='Hello speaker',
+            sent=now(),
+        )
+        speaker_mail.to_users.add(user)
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
+
+
+@pytest.mark.django_db
+def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes(event, team, user, monkeypatch):
+    en_subject = 'News from your content system'
+    de_subject = 'Neuigkeiten aus Ihrem Content-System'
+
+    def fake_gettext(message):
+        if message == 'News from your content system':
+            return de_subject if get_language() == 'de' else en_subject
+        return real_gettext(message)
+
+    fake_lazy = lazy(fake_gettext, str)
+    monkeypatch.setattr('eventyay.base.models.event._', fake_lazy)
+    monkeypatch.setattr('eventyay.event.stages._', fake_lazy)
+
+    event.locale = 'en'
+    event.save(update_fields=['locale'])
+
+    event.send_orga_mail('System notice')
+    with scope(event=event):
+        en_mail = QueuedMail.objects.get(event=event, locale='en')
+        assert en_mail.subject == en_subject
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+    event.locale = 'de'
+    event.save(update_fields=['locale'])
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+    with override('de'):
+        event.send_orga_mail('System notice in German')
+    with scope(event=event):
+        de_mail = QueuedMail.objects.get(event=event, locale='de')
+        assert de_mail.subject == de_subject
+        assert de_mail.subject != en_mail.subject
+    event.locale = 'en'
+    event.save(update_fields=['locale'])
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
 
     with scope(event=event):
