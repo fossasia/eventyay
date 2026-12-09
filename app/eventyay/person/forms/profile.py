@@ -40,6 +40,7 @@ from eventyay.common.forms.mixins import (
     QuestionFieldsMixin,
     ReadOnlyFlag,
     RequestRequire,
+    add_word_counter_attrs,
 )
 from eventyay.common.forms.renderers import InlineFormLabelRenderer, InlineFormRenderer
 from eventyay.common.forms.widgets import (
@@ -239,6 +240,8 @@ class SpeakerProfileForm(
                     field.widget.attrs['minlength'] = min_value
                 if max_value and count_chars:
                     field.widget.attrs['maxlength'] = max_value
+                if not count_chars:
+                    add_word_counter_attrs(field.widget, min_value, max_value)
                 field.validators.append(
                     partial(
                         self.validate_field_length,
@@ -249,8 +252,9 @@ class SpeakerProfileForm(
                 )
                 field.original_help_text = getattr(field, 'original_help_text', field.help_text)
                 field.added_help_text = self.get_help_text('', min_value, max_value, count_length_in)
+                # The model's help_text is a lazy translation, which str.join() rejects.
                 field.help_text = ' '.join(
-                    part for part in (field.original_help_text, field.added_help_text) if part
+                    str(part) for part in (field.original_help_text, field.added_help_text) if part
                 )
 
         if not (_cfp and _cfp.request_avatar):

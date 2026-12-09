@@ -30,6 +30,7 @@ from eventyay.common.exceptions import SendMailException
 from eventyay.common.signals import process_scheduled_emails
 from eventyay.event.services import task_periodic_event_services
 from eventyay.event.stages import _build_stage_check_cache
+from eventyay.orga.forms.mails import MailDetailForm
 
 
 @pytest.mark.django_db
@@ -400,6 +401,7 @@ def test_mail_detail_unchanged_automatic_notice_stays_excluded_after_send(event,
 
     [notice] = event.create_orga_mails('System notice')
     scheduled_local = localtime(notice.scheduled_at)
+    initial_text = MailDetailForm(instance=notice).initial['text']
 
     with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
         response = client.post(
@@ -407,7 +409,7 @@ def test_mail_detail_unchanged_automatic_notice_stays_excluded_after_send(event,
             {
                 'to': notice.to,
                 'subject': notice.subject,
-                'text': notice.text,
+                'text': initial_text,
                 'scheduled_at_0': scheduled_local.strftime('%Y-%m-%d'),
                 'scheduled_at_1': scheduled_local.strftime('%H:%M:%S'),
                 'form': 'send',
@@ -484,13 +486,14 @@ def test_mail_detail_schedule_only_edit_preserves_is_system_notice(event, team, 
 
     [notice] = event.create_orga_mails('System notice')
     new_scheduled_at = localtime(notice.scheduled_at + timedelta(hours=1))
+    initial_text = MailDetailForm(instance=notice).initial['text']
 
     response = client.post(
         notice.urls.edit,
         {
             'to': notice.to,
             'subject': notice.subject,
-            'text': notice.text,
+            'text': initial_text,
             'scheduled_at_0': new_scheduled_at.strftime('%Y-%m-%d'),
             'scheduled_at_1': new_scheduled_at.strftime('%H:%M:%S'),
             'form': 'save',
