@@ -380,9 +380,10 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
                     .select_related('user')
                     .first()
                 )
-            if existing_profile and existing_profile.user.fullname:
+            existing_name = existing_profile.public_name if existing_profile else None
+            if existing_name:
                 self.data = self.data.copy()
-                self.data[name_key] = existing_profile.user.fullname
+                self.data[name_key] = existing_name
         if (
             'biography' in self.fields
             and self.fields['biography'].required
