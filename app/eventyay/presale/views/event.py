@@ -152,7 +152,9 @@ def get_grouped_products(
     if not allow_addons:
         # Read sale deadlines from the primary so organizer edits take effect immediately.
         variations = variations.using(DEFAULT_DB_ALIAS).filter(
-            Q(available_until__isnull=True) | Q(available_until__gte=now_dt)
+            Q(available_until__isnull=True)
+            | Q(available_until__gte=now_dt)
+            | Q(product__start_next_variation_on_sellout=True)
         )
 
     requires_seat = Exists(SeatCategoryMapping.objects.filter(product_id=OuterRef('pk'), subevent=subevent))
@@ -279,6 +281,11 @@ def get_grouped_products(
                 for q in v._subevent_quotas:
                     if q.pk not in quota_cache:
                         quotas_to_compute.append(q)
+            if not allow_addons:
+                # Ended phases can still supply quota data for the next phase.
+                product.available_variations = [
+                    v for v in product.available_variations if not v.available_until or v.available_until >= now_dt
+                ]
         else:
             for q in product._subevent_quotas:
                 if q.pk not in quota_cache:

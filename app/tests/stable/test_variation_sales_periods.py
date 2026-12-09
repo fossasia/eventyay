@@ -22,6 +22,7 @@ from eventyay.base.models import (
     TaxRule,
 )
 from eventyay.base.services.cart import CartError, CartManager
+from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.helpers.daterange import format_variation_sales_date
 
 
@@ -608,7 +609,7 @@ def _row_has_quantity(article, product_id: int, var_id: int) -> bool:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('expanded', [False, True])
-def test_ticket_page_variation_sales_state_matrix(client, event, expanded):
+def test_ticket_page_variation_sales_state_matrix(client, event, expanded, monkeypatch):
     """
     Available from/until → label, colour class, and quantity (Hong Phuc matrix).
 
@@ -660,7 +661,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event, expanded):
             ('Row7', future_from, None),
             ('Row8', future_from, future_until_later),
             # Row9: opens early after sold-out previous while from is still future
-            ('Early Bird sold out', None, None),
+            ('Early Bird sold out', None, past_until),
             ('Row9', future_from, future_until_midnight),
         ]
 
@@ -696,8 +697,17 @@ def test_ticket_page_variation_sales_state_matrix(client, event, expanded):
         product_id = product.id
         row_ids = {name: var.id for name, var in created.items()}
 
+    computed_batches = []
+    compute = QuotaAvailability.compute
+
+    def record_batch(availability, *args, **kwargs):
+        compute(availability, *args, **kwargs)
+        computed_batches.append(set(availability.results))
+
+    monkeypatch.setattr(QuotaAvailability, 'compute', record_batch)
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
     assert response.status_code == 200
+    assert any({quota, q_prev} <= batch for batch in computed_batches)
     soup = BeautifulSoup(response.content, 'html.parser')
 
     assert soup.select_one(f'#item-{product_id}').name == ('div' if expanded else 'details')
@@ -705,6 +715,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event, expanded):
     assert soup.select_one(f'#item-{ended_single.pk}') is None
     assert _compact_row_by_name(soup, 'Row3') is None
     assert _compact_row_by_name(soup, 'Row6') is None
+    assert _compact_row_by_name(soup, prev_name) is None
 
     cases = [
         ('Row1', '', True, None),
