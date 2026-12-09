@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,25 +21,52 @@ DESKTOP_COLUMN_CLASSES = (
     'vouchers-col-date',
     'vouchers-col-actions',
 )
+WINDOWS_CHROME_REL_PATH = Path('Google') / 'Chrome' / 'Application' / 'chrome.exe'
+DEFAULT_BROWSER_PATHS = (
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+    r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+)
+WINDOWS_PROGRAM_DIRS = (
+    'PROGRAMFILES',
+    'ProgramFiles',
+    'PROGRAMFILES(X86)',
+    'ProgramFiles(x86)',
+    'LOCALAPPDATA',
+    'LocalAppData',
+)
+
+
+def _candidate_browser_paths() -> list[str]:
+    """Return platform-standard Chrome and Chromium executable paths."""
+    candidates: list[str] = list(DEFAULT_BROWSER_PATHS[:2])
+    for env_var in WINDOWS_PROGRAM_DIRS:
+        base = os.environ.get(env_var, '').strip()
+        if base:
+            candidate = str(Path(base) / WINDOWS_CHROME_REL_PATH)
+            if candidate not in candidates:
+                candidates.append(candidate)
+    for default_path in DEFAULT_BROWSER_PATHS[2:]:
+        if default_path not in candidates:
+            candidates.append(default_path)
+    return candidates
 
 
 def _find_browser() -> str | None:
-    return (
-        shutil.which('google-chrome')
-        or shutil.which('chromium')
-        or shutil.which('chrome.exe')
-        or next(
-            (
-                candidate
-                for candidate in (
-                    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-                    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-                )
-                if Path(candidate).is_file()
-            ),
-            None,
-        )
-    )
+    """Locate Chrome or Chromium via CHROME_BIN, PATH, or standard install paths."""
+    chrome_bin = os.environ.get('CHROME_BIN', '').strip()
+    if chrome_bin:
+        if Path(chrome_bin).is_file():
+            return chrome_bin
+        return shutil.which(chrome_bin)
+
+    for binary in ('google-chrome', 'chromium', 'chromium-browser', 'chrome', 'chrome.exe'):
+        resolved = shutil.which(binary)
+        if resolved:
+            return resolved
+
+    return next((candidate for candidate in _candidate_browser_paths() if Path(candidate).is_file()), None)
 
 
 def _run_chrome_measure(
@@ -89,11 +117,7 @@ def _build_voucher_page(*, has_subevents: bool, wrapper_style: str) -> str:
         table_class += ' vouchers-table-subevents'
 
     colspan = 8 if has_subevents else 7
-    date_header = (
-        '<th class="vouchers-col-date">Date <a href="#">v</a> <a href="#">^</a></th>'
-        if has_subevents
-        else ''
-    )
+    date_header = '<th class="vouchers-col-date">Date <a href="#">v</a> <a href="#">^</a></th>' if has_subevents else ''
     empty_date_cell = '<td></td>' if has_subevents else ''
     member_date_cell = '<td>Main Conference Day 1 – Dec 26, 2026</td>' if has_subevents else ''
 
@@ -168,6 +192,61 @@ def _build_voucher_page(*, has_subevents: bool, wrapper_style: str) -> str:
       </div>
     </div>
     """
+
+
+def test_find_browser_honors_chrome_bin_override(monkeypatch, tmp_path):
+    """CHROME_BIN overrides PATH and standard paths when pointing to a valid executable or command."""
+    custom_chrome = tmp_path / 'custom-chrome'
+    custom_chrome.write_text('', encoding='utf-8')
+    monkeypatch.setattr(
+        shutil,
+        'which',
+        {'custom-chrome': '/usr/bin/custom-chrome', 'google-chrome': '/usr/bin/google-chrome'}.get,
+    )
+
+    monkeypatch.setenv('CHROME_BIN', str(custom_chrome))
+    assert _find_browser() == str(custom_chrome)
+
+    monkeypatch.setenv('CHROME_BIN', 'custom-chrome')
+    assert _find_browser() == '/usr/bin/custom-chrome'
+
+    monkeypatch.setenv('CHROME_BIN', str(tmp_path / 'missing-chrome'))
+    assert _find_browser() is None
+
+
+@pytest.mark.parametrize('env_var', ['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'])
+def test_find_browser_discovers_windows_env_install_paths(monkeypatch, tmp_path, env_var):
+    """Windows Chrome installs under Program Files, Program Files (x86), or LocalAppData are discovered."""
+    monkeypatch.delenv('CHROME_BIN', raising=False)
+    for var in WINDOWS_PROGRAM_DIRS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(shutil, 'which', lambda _name: None)
+
+    chrome_exe = tmp_path / WINDOWS_CHROME_REL_PATH
+    chrome_exe.parent.mkdir(parents=True, exist_ok=True)
+    chrome_exe.write_text('', encoding='utf-8')
+    monkeypatch.setenv(env_var, str(tmp_path))
+    monkeypatch.setattr(Path, 'is_file', lambda self: self == chrome_exe)
+
+    assert _find_browser() == str(chrome_exe)
+
+
+@pytest.mark.parametrize(
+    'expected_path',
+    [
+        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+    ],
+)
+def test_find_browser_includes_default_windows_install_paths(monkeypatch, expected_path):
+    """Standard Windows Program Files install paths are checked even without env overrides."""
+    monkeypatch.delenv('CHROME_BIN', raising=False)
+    for var in WINDOWS_PROGRAM_DIRS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(shutil, 'which', lambda _name: None)
+    monkeypatch.setattr(Path, 'is_file', lambda self, target=expected_path: str(self) == target)
+
+    assert _find_browser() == expected_path
 
 
 def test_voucher_list_declares_fixed_desktop_column_widths():
