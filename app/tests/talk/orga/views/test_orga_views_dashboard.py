@@ -336,4 +336,3 @@ def test_event_dashboard_renders_action_cards_by_role(orga_client, orga_user, re
     assert len(review_soup.select('.td-attention-layout > .td-action-grid > .td-action-card')) == 2
     assert review_soup.select_one('.td-attention-layout > .td-action-grid + .td-upcoming-card') is not None
 
-
