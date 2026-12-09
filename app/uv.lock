@@ -1212,7 +1212,7 @@ wheels = [
 [[package]]
 name = "eventyay-business"
 version = "1.0.0"
-source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#7126552336a523de5041a33e438148f4b94d18f5" }
+source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#24a519a435f9d3e18d08761fd876fe8225db6655" }
 dependencies = [
     { name = "unilimit" },
 ]
