@@ -196,7 +196,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             # commit so a broker failure cannot drop the notice or leave the
             # proposal stuck in accepted.
             pending_mails = []
-            with transaction.atomic():
+            with scope(event=request.event), transaction.atomic():
                 locked = (
                     Submission.objects.select_for_update(of=('self',))
                     .select_related('event')
