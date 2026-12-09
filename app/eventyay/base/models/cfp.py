@@ -1,11 +1,14 @@
 import datetime as dt
 
+from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
@@ -15,13 +18,22 @@ from eventyay.common.urls import EventUrls
 from .mixins import PretalxModel
 
 
+# Log actions written when a speaker creates a proposal through the CfP,
+# including the names used by older pretalx data.
+PROPOSAL_CREATE_ACTIONS = (
+    'eventyay.submission.create',
+    'pretalx.submission.create',
+    'pretalx.submission.make_submitted',
+)
+
+
 def default_settings():
     return {
         'flow': {},
         'count_length_in': 'chars',
         'show_deadline': True,
         'hide_after_deadline': False,
-        'cfp_enable_gravatar': True,
+        'max_proposals_per_speaker': None,
     }
 
 
@@ -283,9 +295,57 @@ class CfP(PretalxModel):
         return max(deadlines) if deadlines else None
 
     @property
-    def enable_gravatar(self) -> bool:
-        """Check if Gravatar is enabled for this event's CfP."""
-        return self.settings.get('cfp_enable_gravatar', True)
+    def max_proposals_per_speaker(self):
+        """How many proposals one speaker may submit through the public CfP.
+
+        ``None`` means there is no limit.
+        """
+        return self.settings.get('max_proposals_per_speaker') or None
+
+    def own_proposal_states(self, user) -> list[str]:
+        """Return the states of the proposals in this event that ``user`` submitted themselves.
+
+        Drafts, withdrawn and deleted proposals are left out, and so are
+        proposals the user only joined as co-speaker or that an organizer
+        created for them: only proposals the user created through the CfP have
+        a non-organizer ``create`` log entry by them.
+        """
+        from .log import LogEntry
+        from .submission import Submission, SubmissionStates
+
+        if not getattr(user, 'is_authenticated', False):
+            return []
+        created_ids = LogEntry.objects.filter(
+            event=self.event,
+            content_type=ContentType.objects.get_for_model(Submission),
+            action_type__in=PROPOSAL_CREATE_ACTIONS,
+            user=user,
+            is_orga_action=False,
+        ).values_list('object_id', flat=True)
+        with scope(event=self.event):
+            return list(
+                Submission.objects.filter(event=self.event, speakers=user, pk__in=list(created_ids))
+                .exclude(state=SubmissionStates.WITHDRAWN)
+                .values_list('state', flat=True)
+            )
+
+    def count_own_proposals(self, user) -> int:
+        return len(self.own_proposal_states(user))
+
+    def proposal_limit_reached(self, user) -> bool:
+        limit = self.max_proposals_per_speaker
+        return limit is not None and self.count_own_proposals(user) >= limit
+
+    def lock_speaker_for_limit(self, user):
+        """Lock the speaker's user row so that parallel submissions by them are counted one by one.
+
+        Both CfP submit paths (the wizard and submitting a draft) take this
+        lock before any other row lock, so they cannot deadlock each other.
+        ``no_key=True`` keeps inserts that reference the user (log entries,
+        speaker roles) from waiting on it.
+        """
+        if self.max_proposals_per_speaker and getattr(user, 'pk', None):
+            get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first()
 
 
 @receiver(post_save, sender=CfP)

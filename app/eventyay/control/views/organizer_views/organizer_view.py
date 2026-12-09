@@ -50,12 +50,14 @@ from eventyay.control.signals import nav_organizer
 from eventyay.control.tasks import delete_organizer_data
 from eventyay.control.views import PaginationMixin
 from eventyay.eventyay_common.organizer_dashboard import build_organizer_dashboard_overview
+from eventyay.eventyay_common.permissions import get_cloneable_event_ids
 from eventyay.eventyay_common.views.organizer_analytics import OrganizerAnalyticsView
 from eventyay.helpers.stripe_utils import (
     create_setup_intent,
     get_payment_method_info,
     get_stripe_customer_id,
     get_stripe_publishable_key,
+    stripe_object_to_dict,
     update_payment_info,
 )
 from eventyay.presale.style import regenerate_organizer_css
@@ -405,23 +407,8 @@ class OrganizerDetail(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixin
         ctx['meta_fields'] = [self.filter_form[f'meta_{p.name}'] for p in self.organizer.meta_properties.all()]
         ctx['event_series_creation_enabled'] = is_event_series_creation_enabled(self.request)
         ctx['meetup_creation_enabled'] = is_meetup_creation_enabled(self.request)
-        ctx['cloneable_event_ids'] = self._cloneable_event_ids(ctx.get('events') or [])
+        ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx.get('events') or ())
         return ctx
-
-    def _cloneable_event_ids(self, events):
-        if 'can_create_events' not in self.request.orgapermset:
-            return frozenset()
-        
-        if not events:
-            return frozenset()
-            
-        return frozenset(
-            self.request.user.get_events_with_permission(
-                'can_change_event_settings', request=self.request
-            )
-            .filter(pk__in=[event.pk for event in events])
-            .values_list('pk', flat=True)
-        )
 
 
 class OrganizerDetailViewMixin:
@@ -529,7 +516,9 @@ class BillingSettings(FormView, OrganizerPermissionRequiredMixin):
 def setup_intent(request, organizer):
     try:
         stripe_customer_id = get_stripe_customer_id(organizer)
-        payment_method_info = get_payment_method_info(stripe_customer_id)
+        payment_method = get_payment_method_info(stripe_customer_id)
+        # StripeObject is not a dict since stripe 15, so it cannot be rendered as JSON.
+        payment_method_info = None if payment_method is None else stripe_object_to_dict(payment_method)
         client_secret = create_setup_intent(stripe_customer_id)
 
         return Response(
