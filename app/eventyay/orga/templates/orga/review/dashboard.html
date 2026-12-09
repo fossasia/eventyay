@@ -3,6 +3,7 @@
 {% load compress %}
 {% load staff_session %}
 {% load i18n %}
+{% load orga_sort %}
 {% load review_score %}
 {% load rules %}
 {% load static %}
@@ -87,11 +88,11 @@
                             <th class="col-score-avg numeric">
                                 {% if request.event.review_settings.aggregate_method == "median" %}
                                     {% translate "Median" %}
+                                    {% sort_links 'score' _('median score') 'number' up_key='-score' down_key='score' %}
                                 {% else %}
                                     {% translate "Average" %}
+                                    {% sort_links 'score' _('average score') 'number' up_key='-score' down_key='score' %}
                                 {% endif %}
-                                <a href="{% querystring sort="score" %}"><i class="fa fa-caret-down" title="{% translate "Sort (high-low)" %}"></i></a>
-                                <a href="{% querystring sort="-score" %}"><i class="fa fa-caret-up" title="{% translate "Sort (low-high)" %}"></i></a>
                             </th>
                             {% for category in independent_categories %}
                                 <th class="col-score-avg numeric"> {{ category.name }}</th>
@@ -109,8 +110,7 @@
                         {% endif %}
                         <th class="col-review-count numeric">
                             {% translate "Reviews" %}
-                            <a href="{% querystring sort="count" %}"><i class="fa fa-caret-down" title="{% translate "Sort (high-low)" %}"></i></a>
-                            <a href="{% querystring sort="-count" %}"><i class="fa fa-caret-up" title="{% translate "Sort (low-high)" %}"></i></a>
+                            {% sort_links 'count' _('reviews') 'number' up_key='-count' down_key='count' %}
                         </th>
                         <th>{% translate "Title" %}</th>
                         {% if can_view_speakers %}<th class="col-speakers">{{ phrases.schedule.speakers }}</th>{% endif %}

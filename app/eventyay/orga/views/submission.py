@@ -1177,15 +1177,18 @@ class SubmissionList(EventPermissionRequired, BaseSubmissionList):
 
     @context
     def current_sort(self) -> str:
-        sort_key = self.request.GET.get('sort')
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
-            return self.default_sort_field
-        if sort_key.lstrip('-') == 'speakers' and not self.can_view_speakers:
-            return self.default_sort_field
+            return ''
+        plain_key = sort_key.lstrip('-')
+        if plain_key == 'speakers':
+            return sort_key if self.can_view_speakers else ''
+        if plain_key not in self.sortable_fields:
+            return ''
         return sort_key
 
     def sort_queryset(self, qs):
-        sort_key = self.request.GET.get('sort') or ''
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if sort_key.lstrip('-') != 'speakers' or not self.can_view_speakers:
             return super().sort_queryset(qs)
         # Sort by the first speaker shown in the Speakers column, so a session with

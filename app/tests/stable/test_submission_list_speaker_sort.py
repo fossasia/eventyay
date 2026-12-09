@@ -154,7 +154,7 @@ class TestSessionListSpeakerSort:
     def test_active_sort_link_is_marked(self, orga_client: Client, event, sessions) -> None:
         response = orga_client.get(event.orga_urls.submissions, {'sort': '-speakers'})
 
-        assert _active_sort_hrefs(response) == ['?sort=-speakers']
+        assert _active_sort_hrefs(response) == ['?']
 
     def test_sort_links_reset_page_and_keep_filters(self, orga_client: Client, event, sessions) -> None:
         response = orga_client.get(event.orga_urls.submissions, {'q': 'talk', 'page': '1', 'sort': 'title'})
@@ -200,9 +200,9 @@ class TestSessionListSpeakerSort:
         thead = _thead(response)
         assert 'sort=-speakers' not in thead
         assert 'sort=speakers' not in thead
-        assert _active_sort_hrefs(response) == ['?sort=state']
+        assert _active_sort_hrefs(response) == []
 
-    def test_default_sort_marks_state(self, orga_client, event, sessions) -> None:
+    def test_default_sort_leaves_no_arrow_active(self, orga_client, event, sessions) -> None:
         response = orga_client.get(event.orga_urls.submissions)
 
-        assert _active_sort_hrefs(response) == ['?sort=state']
+        assert _active_sort_hrefs(response) == []

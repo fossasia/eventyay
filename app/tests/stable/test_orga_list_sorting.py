@@ -20,7 +20,7 @@ def orga_client(client: Client, user: User, team) -> Client:
 
 def assert_active_sort_link(response: HttpResponse, sort_key: str, icon: str) -> None:
     pattern = (
-        rf'<a href="\?sort={re.escape(sort_key)}" '
+        r'<a href="\?" '
         rf'class="sort-link sort-active" aria-current="true"[^>]*><i class="fa {re.escape(icon)}"'
     )
     assert re.search(pattern, response.text)
