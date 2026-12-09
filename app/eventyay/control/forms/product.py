@@ -198,6 +198,21 @@ class QuestionForm(I18nModelForm):
             raise ValidationError(_('Dependencies between questions are not supported during check-in.'))
         return d
 
+    def save(self, commit: bool = True) -> Question:
+        if self.instance.pk is None:
+            return super().save(commit=commit)
+        instance = super().save(commit=False)
+        if commit:
+            # Write only the fields this form edits, so that values it does not show, such as an
+            # identifier or hidden flag changed through the API in the meantime, are not reverted.
+            update_fields = [f.name for f in instance._meta.concrete_fields if f.name in self._meta.fields]
+            if not instance.identifier:
+                # Question.save() generates the identifier; make sure it is written too.
+                update_fields.append('identifier')
+            instance.save(update_fields=update_fields)
+            self.save_m2m()
+        return instance
+
     class Meta:
         model = Question
         localized_fields = '__all__'

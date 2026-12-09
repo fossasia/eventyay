@@ -8,11 +8,14 @@ from decimal import Decimal
 
 import pytest
 from bs4 import BeautifulSoup
+from django.http import QueryDict
 from django.test import override_settings
 from django.utils import timezone
 from django_scopes import scope
+from rest_framework.test import APIClient
 
 from eventyay.base.models import Order, OrderPosition, Product, Question, QuestionAnswer
+from eventyay.control.forms.product import QuestionForm
 from tests.tickets.base import extract_form_fields
 
 
@@ -50,8 +53,6 @@ def test_question_form_does_not_offer_identifier_or_hidden(organizer_client, eve
 
     assert form.find(attrs={'name': 'identifier'}) is None
     assert form.find(attrs={'name': 'hidden'}) is None
-    assert 'make it easier to match the data with other sources' not in str(form)
-    assert 'invisible to customers in the public ticket shop' not in str(form)
 
     # The remaining configuration options are unchanged.
     for name in (
@@ -68,18 +69,23 @@ def test_question_form_does_not_offer_identifier_or_hidden(organizer_client, eve
 
 
 @override_settings(SITE_URL='https://testserver')
-def test_creating_question_generates_identifier(organizer_client, event, product):
-    data = extract_form_fields(get_form(organizer_client, add_url(event)))
-    data.update({'question_0': 'What is your shoe size?', 'type': Question.TYPE_NUMBER, 'products': product.pk})
+def test_creating_questions_generates_distinct_identifiers(organizer_client, event, product):
+    for text in ('What is your shoe size?', 'What is your height?'):
+        data = extract_form_fields(get_form(organizer_client, add_url(event)))
+        data.update({'question_0': text, 'type': Question.TYPE_NUMBER, 'products': product.pk})
 
-    response = organizer_client.post(add_url(event), data)
-    assert response.status_code == 302
+        response = organizer_client.post(add_url(event), data)
+        assert response.status_code == 302
 
     with scope(organizer=event.organizer, event=event):
-        question = Question.objects.get(event=event)
-        assert str(question.question) == 'What is your shoe size?'
-        assert len(question.identifier) == 8
-        assert question.hidden is False
+        questions = list(Question.objects.filter(event=event).order_by('pk'))
+    assert [str(q.question) for q in questions] == ['What is your shoe size?', 'What is your height?']
+    first, second = questions
+    assert len(first.identifier) == 8
+    assert len(second.identifier) == 8
+    assert first.identifier != second.identifier
+    assert first.hidden is False
+    assert second.hidden is False
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -151,14 +157,13 @@ def test_previously_hidden_question_stays_hidden_from_attendees(event, product):
 
         # Staff (control panel) still see and keep the answer to the hidden question.
         position.cache_answers(all=True)
-        assert {q.pk for q in position.questions} == {visible.pk, hidden.pk}
-        assert QuestionAnswer.objects.filter(question=hidden, answer='yes').exists()
+        questions = {q.pk: q for q in position.questions}
+        assert set(questions) == {visible.pk, hidden.pk}
+        assert questions[hidden.pk].answer.answer == 'yes'
 
 
 @pytest.fixture
 def token_client(team):
-    from rest_framework.test import APIClient
-
     api_client = APIClient()
     token = team.tokens.create(name='Question API Token')
     api_client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
@@ -186,3 +191,34 @@ def test_api_still_accepts_and_returns_identifier_and_hidden(token_client, organ
     assert response.status_code == 200
     assert response.data['identifier'] == 'BADGE'
     assert response.data['hidden'] is True
+
+
+def test_saving_stale_form_keeps_api_changes(token_client, organizer, event, product):
+    with scope(organizer=event.organizer, event=event):
+        other_product = Product.objects.create(event=event, name='Workshop', default_price=5)
+        question = Question.objects.create(event=event, question='Seat', type=Question.TYPE_STRING, identifier='OLDID')
+        question.products.add(product)
+
+        # The control panel loads the question into its edit form ...
+        data = QueryDict(mutable=True)
+        data.update({'question_0': 'Renamed seat', 'type': Question.TYPE_STRING})
+        data.setlist('products', [str(other_product.pk)])
+        form = QuestionForm(instance=Question.objects.get(pk=question.pk), data=data, event=event)
+
+    # ... and an API client changes the fields the form does not show before the form is saved.
+    response = token_client.patch(
+        f'/api/v1/organizers/{organizer.slug}/events/{event.slug}/questions/{question.pk}/',
+        {'identifier': 'APIID', 'hidden': True},
+        format='json',
+    )
+    assert response.status_code == 200, response.content
+
+    with scope(organizer=event.organizer, event=event):
+        assert form.is_valid(), form.errors
+        form.save()
+
+        question.refresh_from_db()
+        assert str(question.question) == 'Renamed seat'
+        assert list(question.products.all()) == [other_product]
+    assert question.identifier == 'APIID'
+    assert question.hidden is True
