@@ -1,7 +1,6 @@
 import stripe
 
-from eventyay.base.apps import STRIPE_API_VERSION
-
 
 def test_stripe_api_version_is_pinned():
-    assert stripe.api_version == STRIPE_API_VERSION
+    # Literal on purpose: changing the version needs a review of the billing code.
+    assert stripe.api_version == '2024-11-20.acacia'
