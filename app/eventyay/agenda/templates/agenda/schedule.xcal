@@ -1,5 +1,6 @@
 <?xml version='1.0' encoding='utf-8' ?>
 {% load presale_locale %}
+{% load speaker_names %}
 <iCalendar xmlns:pentabarf='http://pentabarf.org' xmlns:xCal='urn:ietf:params:xml:ns:xcal'>
     <vcalendar>
         <version>2.0</version>
@@ -27,7 +28,7 @@
             <url>{{ url }}{{ talk.submission.urls.public }}</url>
             <location>{{ room.name|event_localize }}</location>
             {% for person in talk.submission.speakers.all %}
-            <attendee>{{ person.get_display_name }}</attendee>
+            <attendee>{{ person|event_speaker_name:talk.submission }}</attendee>
             {% endfor %}
         </vevent>
         {% endfor %}{% endfor %}{% endfor %}
