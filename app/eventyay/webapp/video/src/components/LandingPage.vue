@@ -656,6 +656,7 @@ export default {
 		color: var(--landing-hero-text-color, var(--color-header-text, #fff))
 		display: flex
 		flex-direction: column
+		flex: 1 1 0%
 		gap: 2px
 		min-width: 0
 	.event-hero-text .event-title
@@ -684,7 +685,7 @@ export default {
 	.hero-logo,
 	#event-logo
 		height: auto
-		max-height: 160px
+		max-height: 140px
 		max-width: 100%
 		width: auto
 		object-fit: contain
