@@ -373,8 +373,8 @@ def test_variation_not_yet_available(client, event, variation_cart_setup):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('min_count', [0, 1])
-def test_checkout_keeps_reserved_ended_addon(client, event, variation_cart_setup, min_count):
+@pytest.mark.parametrize(('min_count', 'ticket_count'), [(0, 2), (1, 1)])
+def test_checkout_keeps_reserved_ended_addon(client, event, variation_cart_setup, min_count, ticket_count):
     setup = variation_cart_setup
     event_url = f'/{event.organizer.slug}/{event.slug}/'
     with scope(organizer=event.organizer, event=event):
@@ -387,10 +387,14 @@ def test_checkout_keeps_reserved_ended_addon(client, event, variation_cart_setup
             min_count=min_count,
             max_count=1,
         )
-    client.post(f'{event_url}cart/add', {f'item_{setup.ticket.pk}': '1'}, secure=True)
+    client.post(f'{event_url}cart/add', {f'item_{setup.ticket.pk}': str(ticket_count)}, secure=True)
     cart_id = client.session[f'current_cart_event_{event.pk}']
     with scope(organizer=event.organizer, event=event):
-        base_position = CartPosition.objects.get(event=event, cart_id=cart_id, product=setup.ticket)
+        base_positions = list(
+            CartPosition.objects.filter(event=event, cart_id=cart_id, product=setup.ticket).order_by('pk')
+        )
+        assert len(base_positions) == ticket_count
+        base_position = base_positions[0]
         reserved = CartPosition.objects.create(
             event=event,
             cart_id=cart_id,
@@ -410,9 +414,13 @@ def test_checkout_keeps_reserved_ended_addon(client, event, variation_cart_setup
     field = soup.select_one(f'input[name="{prefix}_{setup.shirt_red.pk}"]')
     assert field is not None and field.has_attr('checked')
     assert soup.select_one(f'input[name="{prefix}_{setup.shirt_blue.pk}"]') is None
+    if ticket_count == 2:
+        unreserved = f'cp_{base_positions[1].pk}_variation_{setup.shirt.pk}_{setup.shirt_red.pk}'
+        assert soup.select_one(f'input[name="{unreserved}"]') is None
 
     response = client.post(url, {field['name']: field['value']}, secure=True)
     assert response.status_code == 302
+    assert response.url == f'{event_url}checkout/questions/'
     with scope(organizer=event.organizer, event=event):
         assert CartPosition.objects.filter(pk=reserved.pk).exists()
 
