@@ -134,7 +134,7 @@
                                             draggable="true"
                                             class="dragsort-button dragsort-handle"
                                             title="{% translate 'Move item' %}"
-                                            aria-label="{% blocktranslate trimmed with name=profile.user.get_display_name %}Move {{ name }}{% endblocktranslate %}">
+                                            aria-label="{% blocktranslate trimmed with name=profile.get_display_name %}Move {{ name }}{% endblocktranslate %}">
                                         {% include 'orga/includes/drag_handle_icon.html' %}
                                     </button>
                                 {% else %}
