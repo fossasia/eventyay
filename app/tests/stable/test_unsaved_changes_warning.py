@@ -1,0 +1,38 @@
+from pathlib import Path
+
+import pytest
+from django.test import override_settings
+from django.urls import reverse
+
+APP_DIR = Path(__file__).resolve().parents[2] / "eventyay"
+FORM_TOOLS_JS = APP_DIR / "static" / "common" / "js" / "formTools.js"
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL="https://testserver")
+def test_event_settings_loads_unsaved_changes_detector(organizer_client, event):
+    url = reverse(
+        "eventyay_common:event.update",
+        kwargs={"organizer": event.organizer.slug, "event": event.slug},
+    )
+    response = organizer_client.get(url)
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert "common/js/formTools.js" in content
+    # The old plugin warned about script-made field changes.
+    assert "are-you-sure" not in content
+
+
+def test_are_you_sure_plugin_is_removed():
+    assert not (APP_DIR / "static" / "are-you-sure" / "jquery.are-you-sure.js").exists()
+    assert "are-you-sure" not in FORM_TOOLS_JS.read_text()
+
+
+def test_detector_has_single_baseline_code_path():
+    source = FORM_TOOLS_JS.read_text()
+    # One baseline function, one unload handler and one save path.
+    assert source.count("const takeBaseline = ") == 1
+    assert source.count("const isDirty = ") == 1
+    assert source.count("window.addEventListener('beforeunload', handleUnload)") == 1
+    # Danger-zone links must be able to accept the current values.
+    assert "window.eventyayFormChanges = { markClean: takeBaseline }" in source

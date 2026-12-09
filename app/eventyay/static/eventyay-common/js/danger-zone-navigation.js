@@ -1,5 +1,7 @@
 const clearDirtyForms = () => {
-    document.querySelectorAll('form.dirty').forEach((form) => {
+    document.querySelectorAll('form').forEach((form) => {
+        // formTools keeps the unsaved state, so ask it to accept the current values.
+        window.eventyayFormChanges?.markClean(form)
         form.classList.remove('dirty')
     })
 }

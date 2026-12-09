@@ -752,14 +752,19 @@ const initSelect = (element) => {
 /* Unsaved-changes detection: compare submitted values against a baseline. */
 const originalData = new WeakMap()
 const trackedForms = new Set()
-const submittedForms = new WeakSet()
+const initializedForms = new WeakSet()
+const userEditedForms = new WeakSet()
 
 const UNSAVED_IGNORED_TYPES = new Set(['submit', 'button', 'reset', 'image'])
 const UNSAVED_IGNORED_SELECTOR = '[data-no-unsaved-warning], [data-ays-ignore], .ays-ignore'
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 
 const readFieldValue = (element) => {
     if (element.type === 'checkbox' || element.type === 'radio') return element.checked
-    if (element.type === 'file') return element.files ? element.files.length : 0
+    if (element.type === 'file') {
+        // A count misses a swap of one file for another, so keep file details.
+        return Array.from(element.files || [], (file) => `${file.name}:${file.size}:${file.lastModified}`)
+    }
     if (element.tagName === 'SELECT' && element.multiple) {
         return Array.from(element.selectedOptions, (option) => option.value)
     }
@@ -768,14 +773,15 @@ const readFieldValue = (element) => {
 
 /* Read a form as the browser would submit it. */
 const readFormState = (form) => {
-    const state = {}
+    // Null prototype: a field called __proto__ must become an own key.
+    const state = Object.create(null)
     Array.from(form.elements).forEach((element) => {
         if (!element.name || element.name === 'csrfmiddlewaretoken') return
         if (UNSAVED_IGNORED_TYPES.has(element.type)) return
         if (element.matches(UNSAVED_IGNORED_SELECTOR)) return
         // Disabled fields count too: scripts disable fields after load.
         const value = readFieldValue(element)
-        if (!(element.name in state)) {
+        if (!hasOwn(state, element.name)) {
             state[element.name] = value
         } else if (Array.isArray(state[element.name])) {
             state[element.name].push(value)
@@ -790,12 +796,11 @@ const isDirty = (form) => {
     if (!form) return false
     const original = originalData.get(form)
     if (!original) return false
-    if (submittedForms.has(form)) return false
     const current = readFormState(form)
     const names = new Set([...Object.keys(original), ...Object.keys(current)])
     for (const name of names) {
         // A removed field cannot carry a change.
-        if (!(name in current)) continue
+        if (!hasOwn(current, name)) continue
         if (JSON.stringify(original[name]) !== JSON.stringify(current[name])) return true
     }
     return false
@@ -803,6 +808,8 @@ const isDirty = (form) => {
 
 const handleUnload = (event) => {
     for (const form of trackedForms) {
+        // A detached form was replaced by a script, so it cannot be edited.
+        if (!form.isConnected) continue
         if (isDirty(form)) {
             event.preventDefault()
             // Browsers that ignore preventDefault() still read returnValue.
@@ -816,6 +823,11 @@ const takeBaseline = (form) => {
     originalData.set(form, readFormState(form))
 }
 
+// Saved values become the new baseline, so a later edit warns again.
+const markFormSaved = (form) => {
+    if (form) takeBaseline(form)
+}
+
 /* Run the callback after widgets write their initial values. */
 const afterWidgetSetup = (callback) => {
     const run = () => setTimeout(callback, 0)
@@ -826,8 +838,6 @@ const afterWidgetSetup = (callback) => {
     }
 }
 
-const userEditedForms = new WeakSet()
-
 const markFormEdited = (event) => {
     // Trusted events only: scripted writes are not user edits.
     if (event.isTrusted) userEditedForms.add(event.currentTarget)
@@ -835,7 +845,12 @@ const markFormEdited = (event) => {
 
 // Make sure the main form doesn't have unsaved changes before leaving
 const initFormChanges = (form) => {
+    if (!form || initializedForms.has(form)) return
+    initializedForms.add(form)
     trackedForms.add(form)
+
+    // Snapshot now, so an early edit still has a baseline to compare with.
+    if (!originalData.has(form)) takeBaseline(form)
 
     const baselineIfUntouched = () => {
         if (!userEditedForms.has(form)) takeBaseline(form)
@@ -846,13 +861,28 @@ const initFormChanges = (form) => {
     form.addEventListener('input', markFormEdited, true)
     form.addEventListener('change', markFormEdited, true)
 
-    // A saved form must not warn.
-    form.addEventListener('submit', () => submittedForms.add(form))
+    // A save must not warn, and later edits must warn again.
+    form.addEventListener('submit', () => markFormSaved(form))
     form.addEventListener('reset', () => {
-        submittedForms.delete(form)
         userEditedForms.delete(form)
         afterWidgetSetup(() => takeBaseline(form))
     })
+}
+
+// Scripts can replace a form: track the new one as well.
+const watchNewForms = () => {
+    if (typeof MutationObserver !== 'function' || !document.body) return
+    const register = (node) => {
+        if (!(node instanceof Element)) return
+        if (node.matches('form[method=post]')) initFormChanges(node)
+        node.querySelectorAll('form[method=post]').forEach((form) => initFormChanges(form))
+    }
+    const observer = new MutationObserver((mutations) => {
+        mutations.forEach((mutation) => {
+            Array.from(mutation.addedNodes).forEach(register)
+        })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
 }
 
 const initFormButton = (form) => {
@@ -923,9 +953,8 @@ const initTextarea = (element, other, limit) => {
         element.addEventListener("keydown", (ev) => {
             if (ev.key === "Enter" && ev.ctrlKey) {
                 ev.preventDefault()
-                // We need to remove the "are you sure" dialog that will show now otherwise
-                window.removeEventListener("beforeunload", handleUnload)
-                element.form.removeEventListener("submit", handleUnload)
+                // submit() sends the form without a submit event, so save here.
+                markFormSaved(element.form)
                 element.form.submit()
             }
         })
@@ -1014,12 +1043,15 @@ onReady(() => {
         .querySelectorAll("select.enhanced")
         .forEach((element) => initSelect(element))
     window.addEventListener('beforeunload', handleUnload)
+    // Danger-zone links clear the warning through this hook.
+    window.eventyayFormChanges = { markClean: takeBaseline }
     document
         .querySelectorAll("form[method=post]")
         .forEach((form) => {
             initFormChanges(form)
             initFormButton(form)
         })
+    watchNewForms()
     document.querySelectorAll("form textarea").forEach(element => initTextarea(element))
     initDateFields()
 })
