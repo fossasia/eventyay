@@ -5,7 +5,8 @@ from bs4 import BeautifulSoup
 from django.urls import reverse
 from django_scopes import scope
 
-from eventyay.base.models import StaffSession, Team
+from eventyay.base.models import Team
+from eventyay.base.models.auth import StaffSession
 
 APP_DIR = Path(__file__).resolve().parents[2]
 APP_BAR_VUE = APP_DIR / 'eventyay' / 'webapp' / 'video' / 'src' / 'components' / 'AppBar.vue'
@@ -137,6 +138,8 @@ def test_staff_inactive_admin_mode_moved_to_profile_dropdown_with_dashboard_link
 def test_staff_active_admin_session_remains_prominent_in_navbar(
     staff_client, staff_user, organizer, event, allow_all_entitlements, url_name, needs_event
 ):
+    if needs_event:
+        _assign_staff_event_access(organizer, staff_user)
     _start_staff_session(staff_client, staff_user)
     url = (
         reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug})
