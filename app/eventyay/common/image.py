@@ -2,11 +2,9 @@ import logging
 import os
 import re
 import tempfile
-from functools import partial
 from io import BytesIO
 from pathlib import Path
 
-from csp.decorators import csp_update
 from defusedxml import ElementTree as DefusedElementTree
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -90,13 +88,6 @@ def invalidate_speaker_avatar_caches(user):
     for event in events:
         clear_schedule_caches(event, speaker=user)
 
-gravatar_csp = partial(
-    csp_update,
-    {
-        'img-src': 'https://www.gravatar.com',
-        'connect-src': 'https://www.gravatar.com',
-    },
-)
 
 
 def is_svg_filename(filename):
