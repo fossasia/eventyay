@@ -54,9 +54,18 @@ $(document).ready(function () {
                 if (data?.payment_method_info) {
                     paymentInformation.style.display = 'block';
                     changeCardBtn.style.display = 'block';
-                    document.getElementsByClassName('card-number')[0].innerText = `** ** **** ${data?.payment_method_info.card?.last4}`;
-                    document.getElementsByClassName('logo')[0].innerText = (data?.payment_method_info.card?.brand).toUpperCase();
-                    document.getElementsByClassName('expiration')[0].innerText = `${data?.payment_method_info.card?.exp_month}/${data?.payment_method_info.card?.exp_year}`;
+                    const method = data.payment_method_info;
+                    const card = method.card;
+                    if (card) {
+                        document.getElementsByClassName('card-number')[0].innerText = `** ** **** ${card.last4}`;
+                        document.getElementsByClassName('logo')[0].innerText = (card.brand || '').toUpperCase();
+                        document.getElementsByClassName('expiration')[0].innerText = `${card.exp_month}/${card.exp_year}`;
+                    } else {
+                        // Other saved methods (e.g. SEPA debit) have no card details.
+                        document.getElementsByClassName('card-number')[0].innerText = '';
+                        document.getElementsByClassName('logo')[0].innerText = (method.type || '').replace(/_/g, ' ').toUpperCase();
+                        document.getElementsByClassName('expiration')[0].innerText = '';
+                    }
                 } else {
                     paymentElement = elements.create('payment', {
                         layout: 'tabs',
