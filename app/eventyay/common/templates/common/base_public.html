@@ -307,28 +307,30 @@
                         {% endblocktranslate %}
                     </div>
                 {% endif %}
-                {% include "common/powered_by.html" %}
-                {% if current_event %}
-                    {% if current_event.show_contact_form %}
-                        ·
-                        <button type="button" class="contact-organizer-btn">{% translate "Contact event organizer" %}</button>
-                    {% endif %}
-                {% elif request.organizer and request.organizer.settings.contact_mail %}
-                    ·
-                    <a href="mailto:{{ request.organizer.settings.contact_mail }}">{% translate "Contact event organizer" %}</a>
-                {% endif %}
-                {% if current_event and current_event.display_settings.imprint_url %}
-                    ·
-                    <a href="{{ current_event.display_settings.imprint_url }}" target="_blank" rel="noopener">{% translate "Imprint" %}</a>
-                {% elif request.organizer and request.organizer.settings.imprint_url %}
-                    ·
-                    <a href="{% safelink request.organizer.settings.imprint_url %}" target="_blank" rel="noopener">{% translate "Imprint" %}</a>
-                {% endif %}
-                {% for footer in footer_links %}
-                    ·
-                    <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
-                {% endfor %}
                 {% include "common/includes/core_footer.html" %}
+                <div class="footer-attribution">
+                    {% include "common/powered_by.html" %}
+                    {% if current_event %}
+                        {% if current_event.show_contact_form %}
+                            ·
+                            <button type="button" class="contact-organizer-btn">{% translate "Contact event organizer" %}</button>
+                        {% endif %}
+                    {% elif request.organizer and request.organizer.settings.contact_mail %}
+                        ·
+                        <a href="mailto:{{ request.organizer.settings.contact_mail }}">{% translate "Contact event organizer" %}</a>
+                    {% endif %}
+                    {% if current_event and current_event.display_settings.imprint_url %}
+                        ·
+                        <a href="{{ current_event.display_settings.imprint_url }}" target="_blank" rel="noopener">{% translate "Imprint" %}</a>
+                    {% elif request.organizer and request.organizer.settings.imprint_url %}
+                        ·
+                        <a href="{% safelink request.organizer.settings.imprint_url %}" target="_blank" rel="noopener">{% translate "Imprint" %}</a>
+                    {% endif %}
+                    {% for footer in footer_links %}
+                        ·
+                        <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
+                    {% endfor %}
+                </div>
             </footer>
             {% endblock %}
         </div>
