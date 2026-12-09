@@ -131,7 +131,7 @@ def test_speaker_profile_form_clean_avatar_without_new_upload(user, event):
     with scope(event=event):
         profile, _ = SpeakerProfile.objects.get_or_create(user=user, event=event)
         existing_avatar = _create_test_image()
-        profile.avatar.save('avatar.png', existing_avatar)
+        profile.photo.save('avatar.png', existing_avatar)
         
         form = SpeakerProfileForm(
             user=user,
@@ -144,7 +144,7 @@ def test_speaker_profile_form_clean_avatar_without_new_upload(user, event):
         form.is_valid()
         cleaned_avatar = form.cleaned_data.get('avatar')
 
-        assert cleaned_avatar == profile.avatar
+        assert cleaned_avatar == profile.photo
 
 
 def _create_truncated_jpeg():

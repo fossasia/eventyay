@@ -1,12 +1,14 @@
-{% extends "pretixcontrol/event/base.html" %}
+{% extends 'eventyay_common/event/base.html' %}
 {% load i18n %}
 {% load bootstrap3 %}
-{% load order_overview %}
 {% block title %}{% trans "Data shredder" %}{% endblock %}
 {% block content %}
-    <h1>
-        {% trans "Data shredder" %}
-    </h1>
+    {% trans "Data shredder" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+    <div class="row"><div class="col-xs-12">
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a>
+    </div>
     <form action="{% url "control:event.shredder.shred" event=request.event.slug organizer=request.organizer.slug %}"
           method="post" class="form-horizontal" data-asynctask>
         {% csrf_token %}
@@ -61,4 +63,5 @@
             </button>
         </div>
     </form>
+    </div></div>
 {% endblock %}
