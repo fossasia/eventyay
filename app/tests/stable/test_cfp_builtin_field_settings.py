@@ -1,11 +1,19 @@
+from copy import deepcopy
+from importlib import import_module
+from types import SimpleNamespace
+
 import pytest
+from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import override
 from django_scopes import scopes_disabled
 
+from eventyay.base.models import CfP, Event
 from eventyay.base.models.cfp import default_fields
 from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
 from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm
@@ -261,6 +269,68 @@ def test_speaker_photo_source_and_license_public_visibility(event):
     event.cfp.refresh_from_db()
     assert event.cfp.is_field_public('avatar_source') is True
     assert event.cfp.is_field_public('avatar_license') is False
+
+
+@pytest.mark.django_db
+def test_avatar_attribution_public_migration_backfill(organizer):
+    migration = import_module('eventyay.base.migrations.0107_default_avatar_attribution_public')
+    now = timezone.now()
+
+    events = Event.objects.bulk_create([
+        Event(
+            organizer=organizer,
+            name=f'Migration test event {index}',
+            slug=f'migration-test-event-{index}',
+            date_from=now,
+            date_to=now,
+            currency='USD',
+            locale='en',
+        )
+        for index in range(1001)
+    ])
+
+    cfps = []
+    for index, event in enumerate(events):
+        fields = deepcopy(default_fields())
+        fields['avatar_source']['public'] = False
+        fields['avatar_license']['public'] = False
+        fields['custom_unrelated'] = {'visibility': 'optional', 'public': False, 'marker': index}
+        cfps.append(CfP(event=event, fields=fields, settings={'migration_marker': index}))
+    CfP.objects.bulk_create(cfps)
+
+    boundary_cfps = list(CfP.objects.filter(event__slug__startswith='migration-test-event-').order_by('pk'))
+    assert len(boundary_cfps) == 1001
+
+    schema_editor = SimpleNamespace(connection=connection)
+    migration.make_avatar_attribution_public(apps, schema_editor)
+
+    boundary_cfps = list(
+        CfP.objects.filter(event__slug__startswith='migration-test-event-').order_by('pk')
+    )
+    for cfp in (boundary_cfps[998], boundary_cfps[999], boundary_cfps[1000]):
+        marker = cfp.settings['migration_marker']
+        assert cfp.fields['avatar_source']['public'] is True
+        assert cfp.fields['avatar_license']['public'] is True
+        assert cfp.fields['custom_unrelated'] == {
+            'visibility': 'optional',
+            'public': False,
+            'marker': marker,
+        }
+
+    first_snapshot = {
+        cfp.pk: (deepcopy(cfp.fields), deepcopy(cfp.settings))
+        for cfp in boundary_cfps
+    }
+    migration.make_avatar_attribution_public(apps, schema_editor)
+
+    rerun_cfps = list(
+        CfP.objects.filter(event__slug__startswith='migration-test-event-').order_by('pk')
+    )
+    second_snapshot = {
+        cfp.pk: (deepcopy(cfp.fields), deepcopy(cfp.settings))
+        for cfp in rerun_cfps
+    }
+    assert second_snapshot == first_snapshot
 
 
 def test_profile_step_social_links_context(event, rf):
