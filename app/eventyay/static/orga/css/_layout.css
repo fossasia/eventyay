@@ -3826,7 +3826,8 @@ table thead .sort-link.sort-active {
 }
 
 /* Match Featured column: large square form-check boxes from common checkbox styles. */
-.speaker-list-table .checkbox-column {
+.speaker-list-table .checkbox-column,
+.submission-bulk-form .checkbox-column {
   width: 3rem;
   min-width: 3rem;
   max-width: 3.5rem;
@@ -3836,14 +3837,16 @@ table thead .sort-link.sort-active {
   text-align: center;
 }
 
-.speaker-list-table .checkbox-column .form-check {
+.speaker-list-table .checkbox-column .form-check,
+.submission-bulk-form .checkbox-column .form-check {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin: 0;
 }
 
-.speaker-list-table .checkbox-column input[type="checkbox"] {
+.speaker-list-table .checkbox-column input[type="checkbox"],
+.submission-bulk-form .checkbox-column input[type="checkbox"] {
   margin: 0;
   flex-shrink: 0;
 }
@@ -4171,4 +4174,30 @@ button.btn-speaker-not-arrived {
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.submission-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+  background: var(--color-grey-lightest);
+  border-radius: var(--size-border-radius, 4px);
+}
+
+.submission-bulk-bar select {
+  width: auto;
+  max-width: 100%;
+}
+
+.submission-bulk-bar__clear {
+  margin-left: auto;
+}
+
+@media (max-width: 768px) {
+  .submission-bulk-bar__clear {
+    margin-left: 0;
+  }
 }
