@@ -925,7 +925,11 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
     path_converter = 'str'
 
     def get_queryset(self):
-        return self.request.event.submitter_access_codes.all().order_by('valid_until')
+        return (
+            self.request.event.submitter_access_codes.all()
+            .prefetch_related('tracks', 'submission_types')
+            .order_by('valid_until')
+        )
 
     def get_generic_title(self, instance=None):
         if instance:
@@ -939,7 +943,7 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
         if track := self.request.GET.get('track'):
             if track := self.request.event.tracks.filter(pk=track).first():
                 kwargs['initial'] = kwargs.get('initial', {})
-                kwargs['initial']['track'] = track
+                kwargs['initial']['tracks'] = [track]
         return kwargs
 
     def delete_handler(self, request, *args, **kwargs):
@@ -1074,8 +1078,6 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
             field_entry.pop('request', None)
 
         with transaction.atomic():
-            if field_key == 'avatar':
-                event.cfp.settings['cfp_enable_gravatar'] = True
             if field_key in default_fields():
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()

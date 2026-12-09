@@ -8,26 +8,31 @@ function setImage(url) {
     imageWrapper.classList.remove('d-none');
 }
 
+const uncheckAvatarCheckbox = (element) => {
+    const checkbox = element.closest('.avatar-form').querySelector('input[type=checkbox]');
+    if (checkbox) checkbox.checked = false;
+}
+
 const updateFileInput = (ev) => {
     const imageSelected = ev.target.value !== '';
 
     if (imageSelected) {
-        ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+        uncheckAvatarCheckbox(ev.target);
         const files = ev.target.files;
         if (files) {
             const reader = new FileReader();
             reader.onload = (e) => setImage(e.target.result);
             reader.readAsDataURL(files[0]);
-            ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+            uncheckAvatarCheckbox(ev.target);
         } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
             setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-            ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+            uncheckAvatarCheckbox(ev.target);
         } else {
             ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
         }
     } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
         setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-        ev.target.closest('.avatar-form').querySelector('input[type=checkbox]').checked = false;
+        uncheckAvatarCheckbox(ev.target);
     } else {
         ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
     }
@@ -44,56 +49,6 @@ const updateCheckbox = (ev) => {
     }
 }
 
-const updateGravatarInput = async (ev) => {
-    const checkbox = ev.target;
-    const form = checkbox.closest('.avatar-form');
-    const gravatarHash = form.querySelector('img').dataset.gravatar;
-    const avatarUrl = form.querySelector('img').dataset.avatar;
-    const imagePreview = form.querySelector('.form-image-preview');
-
-    if (checkbox.checked) {
-        const helpText = form.querySelector(".form-text");
-        if (!helpText.dataset.originalText) {
-            helpText.dataset.originalText = helpText.innerText;
-        }
-
-        checkbox.disabled = true;
-        helpText.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Checking for Gravatar...';
-
-        const gravatarCheckUrl = `https://www.gravatar.com/avatar/${gravatarHash}?d=404`;
-        try {
-            const response = await fetch(gravatarCheckUrl);
-            if (response.status === 404) {
-                checkbox.checked = false;
-                helpText.classList.add("text-warning");
-                helpText.classList.remove("text-muted");
-                helpText.innerText = "We couldn't find a Gravatar image associated with your email address.";
-                checkbox.parentElement.querySelector("label").classList.add("text-muted");
-            } else {
-                checkbox.disabled = false;
-                helpText.innerText = helpText.dataset.originalText;
-                form.querySelector('input[type=file]').value = '';
-                setImage(`https://www.gravatar.com/avatar/${gravatarHash}?s=512`);
-                form.querySelector(".avatar-upload").classList.add("d-none");
-            }
-        } catch (error) {
-            checkbox.checked = false;
-            checkbox.disabled = false;
-            helpText.classList.add("text-warning");
-            helpText.classList.remove("text-muted");
-            helpText.innerText = "Failed to check Gravatar. Please try again later.";
-        }
-    }
-    if (!checkbox.checked) {
-        form.querySelector(".avatar-upload").classList.remove("d-none")
-        if (avatarUrl) {
-            setImage(avatarUrl);
-        } else {
-            imagePreview.classList.add('d-none');
-        }
-    }
-}
-
 const initFileInput = function () {
     document.querySelectorAll(".avatar-form").forEach(form => {
         const preview = form.querySelector(".form-image-preview");
@@ -107,9 +62,6 @@ const initFileInput = function () {
         
         document.querySelectorAll('.avatar-upload input[type=file]').forEach((element) => {
             element.addEventListener('change', updateFileInput)
-        })
-        document.querySelectorAll('#id_get_gravatar').forEach((checkbox) => {
-            checkbox.addEventListener('change', updateGravatarInput)
         })
         document.querySelectorAll('.avatar-upload input[type=checkbox]').forEach((element) => {
             element.addEventListener('change', updateCheckbox)
