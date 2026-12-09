@@ -8932,19 +8932,6 @@ msgstr "ไม่รองรับโดยแอปเช็คอินทุ
 msgid "Hidden field"
 msgstr "ฟิลด์ที่ถูกซ่อน"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"ฟิลด์นี้และฟิลด์ป้อนข้อมูลจะไม่ปรากฏแก่ลูกค้าในร้านตั๋วสาธารณะ ฟีเจอร์นี้มีไว้สำหรับการใช้งานภายในเท่า"
-"นั้น เฉพาะพนักงานที่ล็อกอินในแผงควบคุมเท่านั้นที่จะเห็นและกรอกฟิลด์นี้ จุดประสงค์เพื่อบันทึกภายในหรือเ"
-"ก็บข้อมูลติดตามที่ลูกค้าไม่จำเป็นต้องเห็น เช่น การจัดที่นั่งภายใน สถานะ VIP หรือบันทึกภายใน"
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "พิมพ์คำตอบบนใบแจ้งหนี้"

@@ -8977,21 +8977,6 @@ msgstr "सभी प्रश्न प्रकारों के लिए �
 msgid "Hidden field"
 msgstr "छिपा हुआ फ़ील्ड"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"यह फ़ील्ड और इसका इनपुट फ़ील्ड सार्वजनिक टिकट शॉप में ग्राहकों को दिखाई नहीं देता। यह "
-"सुविधा आंतरिक उपयोग के लिए है। केवल कंट्रोल पैनल में लॉग इन किए हुए स्टाफ सदस्य ही इस "
-"फ़ील्ड को देख और भर सकते हैं। इसका उद्देश्य आंतरिक नोट्स लेना या ऐसी जानकारी ट्रैक करना है "
-"जिसे ग्राहक को देखने की आवश्यकता नहीं है, जैसे आंतरिक सीट आवंटन, VIP स्थिति, या आंतरिक "
-"नोट्स।"
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "इनवॉइस पर उत्तर प्रिंट करें"

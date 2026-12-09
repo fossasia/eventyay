@@ -8829,19 +8829,6 @@ msgstr "并非所有签到应用都支持所有问题类型。"
 msgid "Hidden field"
 msgstr "隐藏字段"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"此字段及其输入框在公开票务商店中对客户不可见。此功能用于内部使用。只有登录控"
-"制面板的工作人员可以看到并填写此字段。用于内部记录或跟踪客户无需看到的信息，"
-"例如内部座位分配、VIP 状态或内部备注。"
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "在发票上打印答案"

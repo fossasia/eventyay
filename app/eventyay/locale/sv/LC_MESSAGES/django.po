@@ -8886,22 +8886,6 @@ msgstr "Stöds inte av alla incheckningsappar för alla frågetyper."
 msgid "Hidden field"
 msgstr "Dolt fält"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Det här fältet och dess inmatningsfält är osynliga för kunder i den "
-"offentliga biljettbutiken. Funktionen är avsedd för internt bruk. Endast "
-"personal som är inloggad i kontrollpanelen kan se och fylla i fältet. Syftet "
-"är intern anteckning eller spårning av information som kunden inte behöver "
-"se, till exempel intern platsanvisning, VIP-status eller interna "
-"anteckningar."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Skriv ut svaret på fakturor"

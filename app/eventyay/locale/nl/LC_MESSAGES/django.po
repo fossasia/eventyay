@@ -9243,22 +9243,6 @@ msgstr "Niet al onze incheckapps ondersteunen dit voor alle vraagsoorten."
 msgid "Hidden field"
 msgstr "Verborgen veld"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Dit veld en het invoerveld zijn onzichtbaar voor klanten in de openbare "
-"ticketshop. Deze functie is bedoeld voor intern gebruik. Alleen medewerkers "
-"die zijn ingelogd in het controlepaneel kunnen dit veld zien en invullen. "
-"Het doel is interne notities of het bijhouden van informatie die de klant "
-"niet hoeft te zien, zoals interne stoeltoewijzing, VIP-status of interne "
-"notities."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Print antwoord op facturen"

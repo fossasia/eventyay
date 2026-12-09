@@ -9125,22 +9125,6 @@ msgstr "Nem minden bejelentkezési alkalmazás támogatja minden kérdéstípusn
 msgid "Hidden field"
 msgstr "Rejtett mező"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Ez a mező és a hozzá tartozó beviteli mező nem látható a vásárlók számára a "
-"nyilvános jegyboltban. Ez a funkció belső használatra szolgál. Csak a "
-"vezérlőpultba bejelentkezett munkatársak láthatják és tölthetik ki ezt a "
-"mezőt. Célja belső jegyzetelés vagy olyan információk nyomon követése, "
-"amelyeket a vásárlónak nem kell látnia, például belső üléskiosztás, VIP-"
-"státusz vagy belső megjegyzések."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Válasz nyomtatása a számlákon"
