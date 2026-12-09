@@ -242,7 +242,6 @@ $(function () {
     $("body").on('submit', 'form[data-asynctask]', function (e) {
         e.preventDefault();
         var $form = $(this);
-        $form.removeClass("dirty");  // Avoid problems with are-you-sure.js
         if ($("body").data('ajaxing')) {
             return;
         }

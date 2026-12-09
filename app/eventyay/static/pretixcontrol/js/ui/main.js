@@ -1339,10 +1339,6 @@ $(function () {
 });
 
 $(function () {
-    $('form[method=post]').filter(function () {
-       return $(this).find("button:not([type=button]), input[type=submit]").length > 0;
-    }).areYouSure( {'message': gettext('You have unsaved changes!')});
-
     // Move preview modal to body to avoid z-index and nesting issues
     if ($("#preview-modal").length) {
         $("#preview-modal").appendTo("body");

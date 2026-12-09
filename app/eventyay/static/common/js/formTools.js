@@ -749,44 +749,110 @@ const initSelect = (element) => {
     }
 }
 
-const originalData = {}
+/* Unsaved-changes detection: compare submitted values against a baseline. */
+const originalData = new WeakMap()
+const trackedForms = new Set()
+const submittedForms = new WeakSet()
 
-const handleUnload = (e) => {
-    const form = e.target.form
-    if (isDirty(form)) {
-        e.preventDefault()
+const UNSAVED_IGNORED_TYPES = new Set(['submit', 'button', 'reset', 'image'])
+const UNSAVED_IGNORED_SELECTOR = '[data-no-unsaved-warning], [data-ays-ignore], .ays-ignore'
+
+const readFieldValue = (element) => {
+    if (element.type === 'checkbox' || element.type === 'radio') return element.checked
+    if (element.type === 'file') return element.files ? element.files.length : 0
+    if (element.tagName === 'SELECT' && element.multiple) {
+        return Array.from(element.selectedOptions, (option) => option.value)
     }
+    return element.value
+}
+
+/* Read a form as the browser would submit it. */
+const readFormState = (form) => {
+    const state = {}
+    Array.from(form.elements).forEach((element) => {
+        if (!element.name || element.name === 'csrfmiddlewaretoken') return
+        if (UNSAVED_IGNORED_TYPES.has(element.type)) return
+        if (element.matches(UNSAVED_IGNORED_SELECTOR)) return
+        // Disabled fields count too: scripts disable fields after load.
+        const value = readFieldValue(element)
+        if (!(element.name in state)) {
+            state[element.name] = value
+        } else if (Array.isArray(state[element.name])) {
+            state[element.name].push(value)
+        } else {
+            state[element.name] = [state[element.name], value]
+        }
+    })
+    return state
 }
 
 const isDirty = (form) => {
-    if (!!!form) return false
-    if (Object.keys(originalData[form.id]).length === 0) return false
-    const currentData = {}
-    new FormData(form).forEach((value, key) => (currentData[key] = value))
-    /* We have to compare all the current form's fields individually, because
-     * there may be multiple forms with no/the same ID on the page. */
-    for (const key in currentData) {
-        if (JSON.stringify(currentData[key]) !== JSON.stringify(originalData[form.id][key])) {
-            return true
-        }
+    if (!form) return false
+    const original = originalData.get(form)
+    if (!original) return false
+    if (submittedForms.has(form)) return false
+    const current = readFormState(form)
+    const names = new Set([...Object.keys(original), ...Object.keys(current)])
+    for (const name of names) {
+        // A removed field cannot carry a change.
+        if (!(name in current)) continue
+        if (JSON.stringify(original[name]) !== JSON.stringify(current[name])) return true
     }
     return false
 }
 
+const handleUnload = (event) => {
+    for (const form of trackedForms) {
+        if (isDirty(form)) {
+            event.preventDefault()
+            // Browsers that ignore preventDefault() still read returnValue.
+            event.returnValue = ''
+            return
+        }
+    }
+}
+
+const takeBaseline = (form) => {
+    originalData.set(form, readFormState(form))
+}
+
+/* Run the callback after widgets write their initial values. */
+const afterWidgetSetup = (callback) => {
+    const run = () => setTimeout(callback, 0)
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', run, { once: true })
+    } else {
+        run()
+    }
+}
+
+const userEditedForms = new WeakSet()
+
+const markFormEdited = (event) => {
+    // Trusted events only: scripted writes are not user edits.
+    if (event.isTrusted) userEditedForms.add(event.currentTarget)
+}
 
 // Make sure the main form doesn't have unsaved changes before leaving
 const initFormChanges = (form) => {
-    // Populate original data after a short delay to make sure the form is fully loaded
-    // and that any script interactions have run
-    setTimeout(() => {
-        originalData[form.id] = {}
-        new FormData(form).forEach((value, key) => (originalData[form.id][key] = value))
-    }, 1000)
+    trackedForms.add(form)
 
-    form.addEventListener("submit", () => {
-        window.removeEventListener("beforeunload", handleUnload)
+    const baselineIfUntouched = () => {
+        if (!userEditedForms.has(form)) takeBaseline(form)
+    }
+    // Widgets write values late, so re-snapshot after load.
+    afterWidgetSetup(baselineIfUntouched)
+    window.addEventListener('load', baselineIfUntouched, { once: true })
+    form.addEventListener('input', markFormEdited, true)
+    form.addEventListener('change', markFormEdited, true)
+
+    // A saved form must not warn.
+    form.addEventListener('submit', () => submittedForms.add(form))
+    form.addEventListener('reset', () => {
+        submittedForms.delete(form)
+        userEditedForms.delete(form)
+        afterWidgetSetup(() => takeBaseline(form))
     })
-    window.addEventListener("beforeunload", handleUnload)
 }
 
 const initFormButton = (form) => {
@@ -947,6 +1013,7 @@ onReady(() => {
     document
         .querySelectorAll("select.enhanced")
         .forEach((element) => initSelect(element))
+    window.addEventListener('beforeunload', handleUnload)
     document
         .querySelectorAll("form[method=post]")
         .forEach((form) => {
