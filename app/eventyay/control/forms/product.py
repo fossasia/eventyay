@@ -160,11 +160,9 @@ class QuestionForm(I18nModelForm):
             self.fields['dependency_question'].queryset = self.fields['dependency_question'].queryset.exclude(
                 pk=self.instance.pk
             )
-        self.fields['identifier'].required = False
         self.fields['dependency_values'].required = False
         self.fields['help_text'].widget.attrs['rows'] = 3
         self.fields['type'].label = _('Type')
-        self.fields['hidden'].label = _('Hidden field')
 
     def clean_dependency_values(self):
         val = self.data.getlist('dependency_values')
@@ -210,8 +208,6 @@ class QuestionForm(I18nModelForm):
             'type',
             'required',
             'ask_during_checkin',
-            'hidden',
-            'identifier',
             'products',
             'dependency_question',
             'dependency_values',
