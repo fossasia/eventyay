@@ -15,6 +15,7 @@ def test_mail_template_serializer(mail_template):
         assert set(data.keys()) == {
             "id",
             "role",
+            "internal_name",
             "subject",
             "text",
             "reply_to",

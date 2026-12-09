@@ -604,15 +604,13 @@ def test_cannot_edit_submission_type_after_acceptance(
 
 
 @pytest.mark.django_db
-def test_profile_page_allows_gravatar_in_csp(speaker_client, event):
+def test_profile_page_does_not_allow_gravatar_in_csp(speaker_client, event):
     response = speaker_client.get(event.urls.user, follow=True)
 
     assert response.status_code == 200
     csp = _parse_csp(response['Content-Security-Policy'])
-    assert 'IMG_SRC' not in csp
-    assert 'CONNECT_SRC' not in csp
-    assert 'https://www.gravatar.com' in csp['img-src']
-    assert 'https://www.gravatar.com' in csp['connect-src']
+    for directive in ('img-src', 'connect-src'):
+        assert not any('gravatar' in source for source in csp.get(directive, []))
 
 
 @pytest.mark.django_db

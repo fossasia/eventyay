@@ -477,7 +477,6 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
             'start-partial_amount': '14.00',
             'start-mode': 'partial',
             'start-action': 'mark_pending',
-            'perform': 'on',
         },
         follow=True,
     )
