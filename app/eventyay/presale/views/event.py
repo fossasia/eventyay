@@ -384,6 +384,19 @@ def get_grouped_products(
             now_dt = now()
             # Event.timezone is the Talk CharField (often UTC); ticket sales use settings.
             event_tz = ZoneInfo(key=event.settings.timezone)
+            current_year = now_dt.astimezone(event_tz).year
+            phase_years = {current_year}
+            for var in product.available_variations:
+                if var.available_from:
+                    phase_years.add(var.available_from.astimezone(event_tz).year)
+                if var.available_until:
+                    local_until = var.available_until.astimezone(event_tz)
+                    if local_until.hour == 0 and local_until.minute == 0:
+                        phase_years.add((local_until.date() - timedelta(days=1)).year)
+                    else:
+                        phase_years.add(local_until.year)
+            include_year = len(phase_years) > 1
+
             for var in product.available_variations:
                 var.description = str(var.description)
                 for recv, resp in product_description.send(sender=event, product=product, variation=var):
@@ -432,11 +445,11 @@ def get_grouped_products(
 
                 if var.sales_state == 'active' and var.available_until:
                     var.sales_date_display = format_variation_sales_date(
-                        var.available_until, event_tz, until=True
+                        var.available_until, event_tz, until=True, include_year=include_year
                     )
                 elif var.sales_state == 'upcoming' and var.available_from:
                     var.sales_date_display = format_variation_sales_date(
-                        var.available_from, event_tz, until=False
+                        var.available_from, event_tz, until=False, include_year=include_year
                     )
                 else:
                     # Expired shows plain "Ended" (no date); sold out has none
@@ -465,6 +478,20 @@ def get_grouped_products(
                         if var.original_price or product.original_price
                         else None
                     )
+
+                if var.original_price:
+                    orig_amt = (
+                        var.original_price.net
+                        if event.settings.display_net_prices
+                        else var.original_price.gross
+                    )
+                    curr_amt = (
+                        var.display_price.net
+                        if event.settings.display_net_prices
+                        else var.display_price.gross
+                    )
+                    if orig_amt <= curr_amt:
+                        var.original_price = None
 
                 display_add_to_cart = display_add_to_cart or var.order_max > 0
 
