@@ -1237,11 +1237,34 @@ class CfPFlow:
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
         data = self.get_config(data, json_compat=True)
+        existing_info_fields = self.config.get('steps', {}).get('info', {}).get('fields', [])
+        if isinstance(existing_info_fields, list):
+            existing_sv = next(
+                (f for f in existing_info_fields if isinstance(f, dict) and f.get('key') == 'session_videos'),
+                None,
+            )
+        elif isinstance(existing_info_fields, dict):
+            sv_cfg = existing_info_fields.get('session_videos')
+            existing_sv = {'key': 'session_videos', **sv_cfg} if isinstance(sv_cfg, dict) else None
+        else:
+            existing_sv = None
+        if existing_sv and data:
+            info_step = data.setdefault('steps', {}).setdefault('info', {})
+            info_fields = info_step.setdefault('fields', [])
+            if isinstance(info_fields, list) and not any(
+                isinstance(f, dict) and f.get('key') == 'session_videos' for f in info_fields
+            ):
+                info_fields.append(json.loads(json.dumps(existing_sv, cls=I18nJSONEncoder)))
         self.event.cfp.settings['flow'] = data
         self.event.cfp.save()
+        self.config = data
 
     def reset(self):
         self.save_config(None)
+        # Local import avoids circular import with eventyay.submission.forms.question.
+        from eventyay.common.session_video import sync_session_video_question_texts
+
+        sync_session_video_question_texts(self.event)
 
     def _get_step_config_from_data(self, data):
         step_config = {}

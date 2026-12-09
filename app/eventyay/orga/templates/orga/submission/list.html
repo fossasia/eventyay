@@ -307,7 +307,7 @@
             <form method="dialog" id="submission-video-form">
                 <h3 id="submission-video-dialog-title">{{ session_videos_label }}</h3>
                 {% if session_videos_has_custom_help_text and session_videos_help_text %}
-                    <p class="text-muted small">{{ session_videos_help_text|safe }}</p>
+                    <div class="text-muted small mb-2">{{ session_videos_help_text|safe }}</div>
                 {% endif %}
                 <p class="text-muted" id="submission-video-session-title"></p>
                 <div id="submission-video-url-list" class="submission-video-url-list"></div>

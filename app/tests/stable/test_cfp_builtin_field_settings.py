@@ -808,9 +808,8 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     from datetime import timedelta
     from django.utils import timezone
     from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot
+    from eventyay.cfp.flow import FIELD_DEFAULTS, get_field_default, get_flow_field_entry
     from eventyay.common.session_video import (
-        DEFAULT_SESSION_VIDEO_QUESTION_HELP,
-        DEFAULT_SESSION_VIDEO_QUESTION_LABEL,
         ensure_session_video_question,
         session_videos_enabled,
         set_submission_video_urls,
@@ -910,8 +909,61 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     reset_response = organizer_client.post(settings_url, {'action': 'reset'})
     assert reset_response.status_code == 302
     question.refresh_from_db()
-    assert question.question.data['en'] == str(DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
-    assert question.help_text.data['en'] == str(DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+    default_label = str(FIELD_DEFAULTS['session_videos']['label'])
+    default_help = str(FIELD_DEFAULTS['session_videos']['help_text'])
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
+    assert session_videos_enabled(event) is True
+
+    # Re-customize, save displayed defaults explicitly -> canonical TalkQuestion syncs to FIELD_DEFAULTS
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Custom Video Field',
+            f'help_text_{en_idx}': '<p>Custom help with block tag.</p>',
+        },
+    )
+    list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    assert '<div class="text-muted small mb-2"><p>Custom help with block tag.</p></div>' in list_html
+
+    # Editor save omitting session_videos preserves customized session_videos flow config
+    event.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    editor_payload = event.cfp_flow.get_editor_config(json_compat=True)
+    event.cfp_flow.save_config(editor_payload)
+    event.cfp.refresh_from_db()
+    _, preserved_entry = get_flow_field_entry(event, 'session_videos', create=False)
+    assert preserved_entry is not None
+    assert preserved_entry['label']['en'] == 'Custom Video Field'
+
+    # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': default_label,
+            f'label_{de_idx}': get_field_default('session_videos', 'label', 'de'),
+            f'help_text_{en_idx}': default_help,
+            f'help_text_{de_idx}': get_field_default('session_videos', 'help_text', 'de'),
+        },
+    )
+    question.refresh_from_db()
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
+
+    # Re-customize and trigger full CfP flow reset() -> canonical TalkQuestion resets to defaults
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Temporary Label',
+            f'help_text_{en_idx}': 'Temporary help',
+        },
+    )
+    event.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    event.cfp_flow.reset()
+    question.refresh_from_db()
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
     assert session_videos_enabled(event) is True
 
 

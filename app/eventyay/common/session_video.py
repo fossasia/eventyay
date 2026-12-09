@@ -23,11 +23,6 @@ from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
 
 
 SESSION_VIDEO_IMPORT_KEY = 'session_video'
-DEFAULT_SESSION_VIDEO_QUESTION_LABEL = _('Video')
-DEFAULT_SESSION_VIDEO_QUESTION_HELP = _(
-    'YouTube, Vimeo, or Wikimedia Commons URLs (one per line). '
-    'Publish this field to embed the videos on the public session page.'
-)
 _IMPORTED_VIDEO_SPLIT_RE = re.compile(r'[,;]\s*(?=https?://)', re.IGNORECASE)
 # Each edit-form row is its own POST field. Stay far under Django's
 # DATA_UPLOAD_MAX_NUMBER_FIELDS so a long list still saves.
@@ -109,19 +104,22 @@ def _to_lazy_i18n(value, fallback):
 
 def _configured_session_video_question_texts(event):
     # Local import avoids circular import with eventyay.submission.forms.question.
-    from eventyay.cfp.flow import get_flow_field_entry
+    from eventyay.cfp.flow import FIELD_DEFAULTS, get_flow_field_entry
 
     _, field_entry = get_flow_field_entry(event, 'session_videos', create=False)
     field_entry = field_entry or {}
+    defaults = FIELD_DEFAULTS['session_videos']
+    default_label = defaults['label']
+    default_help = defaults['help_text']
     label = (
-        _to_lazy_i18n(field_entry['label'], DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
+        _to_lazy_i18n(field_entry['label'], default_label)
         if field_entry.get('label')
-        else LazyI18nString.from_gettext(DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
+        else LazyI18nString.from_gettext(default_label)
     )
     help_text = (
-        _to_lazy_i18n(field_entry['help_text'], DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+        _to_lazy_i18n(field_entry['help_text'], default_help)
         if 'help_text' in field_entry and field_entry['help_text'] is not None
-        else LazyI18nString.from_gettext(DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+        else LazyI18nString.from_gettext(default_help)
     )
     return label, help_text
 
