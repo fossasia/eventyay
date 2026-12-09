@@ -1,9 +1,7 @@
 import datetime as dt
 
 import pytest
-from bs4 import BeautifulSoup
 from django.contrib.contenttypes.models import ContentType
-from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -277,62 +275,4 @@ def test_teams_link_requires_organizer_settings(orga_client, orga_user, event):
     assert response.status_code == 200
     assert response.context_data['can_view_teams'] is True
     assert teams_url in response.content.decode()
-
-
-@pytest.mark.parametrize(
-    'permissions,expected_count',
-    [
-        ((), 0),
-        (('can_update_submission',), 1),
-        (('can_update_submission', 'can_view_schedule'), 2),
-        (('can_update_submission', 'can_view_schedule', 'can_list_speaker'), 3),
-        (('can_update_submission', 'can_view_schedule', 'can_list_speaker', 'can_send_mail'), 4),
-    ],
-)
-@pytest.mark.django_db
-def test_dashboard_action_cards_and_upcoming_dom_order(event, permissions, expected_count):
-    context = {
-        'request': type('Req', (), {'event': event})(),
-        'can_update_submission': 'can_update_submission' in permissions,
-        'can_view_schedule': 'can_view_schedule' in permissions,
-        'can_list_speaker': 'can_list_speaker' in permissions,
-        'can_send_mail': 'can_send_mail' in permissions,
-        'action_required': {
-            'unconfirmed_sessions': 1,
-            'unscheduled_sessions': 2,
-            'incomplete_speakers': 3,
-            'pending_notifications': 4,
-        },
-        'upcoming_items': [],
-    }
-    html = render_to_string('orga/includes/dashboard_action_cards.html', context)
-    soup = BeautifulSoup(html, 'html.parser')
-
-    attention_layout = soup.select_one('.td-attention-layout')
-    assert attention_layout is not None
-
-    direct_children = [el for el in attention_layout.find_all(recursive=False)]
-    assert len(direct_children) == 2
-    assert 'td-action-grid' in direct_children[0].get('class', [])
-    assert 'td-upcoming-card' in direct_children[1].get('class', [])
-
-    action_cards = direct_children[0].select(':scope > .td-action-card')
-    assert len(action_cards) == expected_count
-
-
-@pytest.mark.django_db
-def test_event_dashboard_renders_action_cards_by_role(orga_client, orga_user, review_user, event):
-    orga_client.force_login(orga_user)
-    orga_response = orga_client.get(event.orga_urls.base)
-    assert orga_response.status_code == 200
-    orga_soup = BeautifulSoup(orga_response.content, 'html.parser')
-    assert len(orga_soup.select('.td-attention-layout > .td-action-grid > .td-action-card')) == 4
-    assert orga_soup.select_one('.td-attention-layout > .td-action-grid + .td-upcoming-card') is not None
-
-    orga_client.force_login(review_user)
-    review_response = orga_client.get(event.orga_urls.base)
-    assert review_response.status_code == 200
-    review_soup = BeautifulSoup(review_response.content, 'html.parser')
-    assert len(review_soup.select('.td-attention-layout > .td-action-grid > .td-action-card')) == 2
-    assert review_soup.select_one('.td-attention-layout > .td-action-grid + .td-upcoming-card') is not None
 

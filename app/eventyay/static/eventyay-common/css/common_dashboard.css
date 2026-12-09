@@ -406,9 +406,14 @@ body:has(.td-dashboard) #page-content {
   min-width: 0;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0,calc((100cqi - 220px - 4 * var(--td-card-gap,12px)) / 4));
+  grid-auto-columns: minmax(0,1fr);
   gap: var(--td-card-gap,12px);
   align-items: stretch
+}
+@supports (width: 1cqi) {
+  .td-action-grid {
+    grid-auto-columns: minmax(0,calc((100cqi - 220px - 4 * var(--td-card-gap,12px)) / 4))
+  }
 }
 .td-action-grid:not(:has(> .td-action-card)) {
   display: none
