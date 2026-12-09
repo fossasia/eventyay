@@ -6,6 +6,7 @@ from django.db import models
 from django.urls import reverse
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from i18nfield.fields import I18nCharField, I18nTextField
 
 from eventyay.base.email import get_email_context
@@ -436,10 +437,13 @@ class EmailQueue(models.Model):
             return
 
         recipients_mode = filters.recipients or "orders"
-        orders_qs = Order.objects.filter(
-            pk__in=filters.orders,
-            event=self.event
-        ).prefetch_related('all_positions__product', 'all_positions__addons', 'all_positions__checkins')
+        with scope(event=self.event):
+            orders = list(
+                Order.objects.filter(
+                    pk__in=filters.orders,
+                    event=self.event
+                ).prefetch_related('all_positions__product', 'all_positions__addons', 'all_positions__checkins')
+            )
 
         recipients = defaultdict(lambda: {
             "orders": set(),
@@ -447,10 +451,10 @@ class EmailQueue(models.Model):
             "products": set()
         })
 
-        for order in orders_qs:
-            order_fallback_needed = False
-            attendee_found = False
-            individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
+        individual_positions = set(filters.individual_attendees) if recipients_mode == "individual" else None
+
+        for order in orders:
+            order_email = (order.email or "").strip().lower()
 
             for pos in order.all_positions.all():
                 if pos.canceled:
@@ -459,28 +463,11 @@ class EmailQueue(models.Model):
                     continue
                 pos_email = (pos.attendee_email or "").strip().lower()
                 if pos_email:
-                    attendee_found = True
                     recipients[pos_email]["orders"].add(order.pk)
                     recipients[pos_email]["positions"].add(pos.pk)
                     recipients[pos_email]["products"].add(pos.product.pk)
-                else:
-                    # No valid attendee email; fallback later
-                    order_fallback_needed = True
-
-            order_email = (order.email or "").strip().lower()
-            # Fallback to order email if needed
-            if (
-                order_fallback_needed and
-                not attendee_found and
-                recipients_mode in ("attendees", "individual") and
-                order_email
-            ):
-                recipients[order_email]["orders"].add(order.pk)
-                for pos in order.all_positions.all():
-                    if pos.canceled:
-                        continue
-                    if individual_positions is not None and pos.pk not in individual_positions:
-                        continue
+                elif recipients_mode in ("attendees", "individual") and order_email:
+                    recipients[order_email]["orders"].add(order.pk)
                     recipients[order_email]["positions"].add(pos.pk)
                     recipients[order_email]["products"].add(pos.product_id)
 
