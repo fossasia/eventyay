@@ -163,6 +163,11 @@ urlpatterns = [
                     name='cfp.field.settings',
                 ),
                 path(
+                    'cfp/questions/step/<str:step>/settings/',
+                    cfp.CfPStepIntroSettings.as_view(),
+                    name='cfp.step.settings',
+                ),
+                path(
                     'cfp/questions/remind/',
                     cfp.CfPQuestionRemind.as_view(),
                     name='cfp.questions.remind',

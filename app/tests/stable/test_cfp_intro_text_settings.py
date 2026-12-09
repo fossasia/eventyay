@@ -1,0 +1,214 @@
+import json
+import re
+
+import pytest
+from django.conf import settings
+from django.urls import reverse
+from django.utils.translation import override
+from django_scopes import scopes_disabled
+
+from eventyay.cfp.flow import CfPFlow, InfoStep, ProfileStep, get_step_default
+
+
+@pytest.fixture(autouse=True)
+def _disable_scopes():
+    with scopes_disabled():
+        yield
+
+
+def test_forms_overview_renders_intro_rows_first_and_distinguishable(organizer_client, event):
+    """Verify both intro text rows appear first in their sections without field controls."""
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    info_settings_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    profile_settings_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'profile'},
+    )
+
+    content = organizer_client.get(forms_url).content.decode()
+    assert info_settings_url in content
+    assert profile_settings_url in content
+    assert 'Hey, nice to meet you!' in content
+    assert 'Tell us something about yourself!' in content
+
+    intro_rows = re.findall(r'<tr class="cfp-intro-text-row">.*?</tr>', content, flags=re.DOTALL)
+    assert len(intro_rows) == 2
+    for row in intro_rows:
+        assert 'toggle-switch' not in row
+        assert 'required-status-dropdown' not in row
+        assert 'dragsort-button' not in row
+        assert 'fa-cog' in row
+
+    # Placed at the beginning of Proposal information and Speaker information tbodies
+    assert content.index('cfp-intro-text-row') < content.index('dragsort-id="title"')
+    speaker_section = content[content.index('id="speaker-information"'):]
+    assert speaker_section.index('cfp-intro-text-row') < speaker_section.index('dragsort-id="fullname"')
+
+
+def test_step_intro_settings_edit_multilingual_sync_and_reset(organizer_client, client, event, user):
+    """Verify editing, multilingual translations, Editor sync, public flow rendering, and reset."""
+    event.talks_published = True
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    # Pre-populate custom field config in info step to ensure reset preserves fields
+    event.cfp.settings['flow'] = {
+        'steps': {
+            'info': {
+                'fields': [{'key': 'title', 'label': {'en': 'Session Title'}}],
+            }
+        }
+    }
+    event.cfp.save(update_fields=['settings'])
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    bad_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'nonexistent'},
+    )
+    assert organizer_client.get(bad_url).status_code == 404
+
+    get_resp = organizer_client.get(info_url)
+    assert get_resp.status_code == 200
+    assert 'lang="en"' in get_resp.content.decode()
+    assert 'lang="de"' in get_resp.content.decode()
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+    post_resp = organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Welcome Speakers',
+            f'title_{de_idx}': 'Willkommen Vortragende',
+            f'text_{en_idx}': '<script>alert(1)</script>Submit your talk below.',
+            f'text_{de_idx}': 'Reichen Sie Ihren Vortrag ein.',
+        },
+    )
+    assert post_resp.status_code == 302
+    assert post_resp.url == info_url
+
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    # Synchronized with Editor config
+    editor_steps = CfPFlow(event).get_editor_config()
+    info_editor = next(s for s in editor_steps if s['identifier'] == 'info')
+    assert info_editor['title'].data['en'] == 'Welcome Speakers'
+    assert info_editor['title'].data['de'] == 'Willkommen Vortragende'
+    assert '<script>' not in info_editor['text'].data['en']
+    assert 'Submit your talk below.' in info_editor['text'].data['en']
+    assert info_editor['text'].data['de'] == 'Reichen Sie Ihren Vortrag ein.'
+
+    # Reflected on Forms overview page
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Welcome Speakers' in forms_html
+    assert 'Submit your talk below.' in forms_html
+
+    # Reflected in public proposal submission flow
+    client.force_login(user)
+    start_url = reverse('cfp:event.submit', kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info', 'tmpid': 'abc123'})
+    with override('en'):
+        public_en = client.get(start_url).content.decode()
+        assert 'Welcome Speakers' in public_en
+        assert 'Submit your talk below.' in public_en
+
+    with override('de'):
+        step_de = InfoStep(event)
+        assert str(step_de.title) == 'Willkommen Vortragende'
+        assert str(step_de.text) == 'Reichen Sie Ihren Vortrag ein.'
+
+    # Reset restores defaults and preserves step field customizations
+    reset_resp = organizer_client.post(info_url, {'action': 'reset'})
+    assert reset_resp.status_code == 302
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    info_cfg = event.cfp.settings['flow']['steps']['info']
+    assert 'title' not in info_cfg
+    assert 'text' not in info_cfg
+    assert info_cfg['fields'][0]['label']['en'] == 'Session Title'
+    assert str(InfoStep(event).title) == get_step_default('info', 'title', 'en')
+
+
+def test_editor_changes_reflect_on_forms_and_settings(organizer_client, event):
+    """Verify changes saved via the CfP Editor appear on Forms and Step Intro Settings."""
+    editor_url = reverse(
+        'orga:cfp.flow',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    editor_steps = CfPFlow(event).get_editor_config(json_compat=True)
+    for step in editor_steps:
+        if step['identifier'] == 'profile':
+            step['title'] = {'en': 'Speaker Bio Heading'}
+            step['text'] = {'en': 'Tell attendees about your background.'}
+
+    save_resp = organizer_client.post(
+        editor_url,
+        data=json.dumps(editor_steps),
+        content_type='application/json',
+    )
+    assert save_resp.status_code == 200
+
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Speaker Bio Heading' in forms_html
+    assert 'Tell attendees about your background.' in forms_html
+
+    profile_settings_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'profile'},
+    )
+    settings_form = organizer_client.get(profile_settings_url).context['form']
+    assert settings_form.initial['title'].data['en'] == 'Speaker Bio Heading'
+    assert settings_form.initial['text'].data['en'] == 'Tell attendees about your background.'
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    assert str(ProfileStep(event).title) == 'Speaker Bio Heading'
+
+
+def test_empty_intro_text_does_not_leak_gettext_header(organizer_client, event):
+    """Verify clearing introductory text on a multilingual event leaves text empty without PO metadata."""
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Heading',
+            f'title_{de_idx}': 'Überschrift',
+            f'text_{en_idx}': '',
+            f'text_{de_idx}': '',
+        },
+    )
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    step = InfoStep(event)
+    assert step.text.data.get('en', '') == ''
+    assert step.text.data.get('de', '') == ''
+    assert 'Project-Id-Version' not in str(step.text)

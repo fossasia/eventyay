@@ -1,0 +1,24 @@
+{% load i18n %}
+<tr class="cfp-intro-text-row">
+  <th>
+    <div class="d-flex align-items-center">
+      <span class="font-weight-bold">{% translate 'Introductory text' %}</span>
+      <span class="badge badge-secondary ml-2">{% translate 'Text block' %}</span>
+    </div>
+    <div class="small text-muted font-weight-normal mt-1">{{ intro.title }}</div>
+    {% if intro.text %}
+      <div class="small text-muted font-weight-normal">{{ intro.text|striptags|truncatechars:120 }}</div>
+    {% endif %}
+  </th>
+  <td></td>
+  <td></td>
+  <td></td>
+  <td></td>
+  <td></td>
+  <td></td>
+  <td class="text-right">
+    <a href="{% url 'orga:cfp.step.settings' organizer=request.event.organizer.slug event=request.event.slug step=step_id %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{{ aria_label }}">
+      <i class="fa fa-cog"></i>
+    </a>
+  </td>
+</tr>

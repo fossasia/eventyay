@@ -183,13 +183,86 @@ FIELD_DEFAULTS = {
 }
 
 
-def get_field_default(field_key: str, attr: str, locale: str) -> str:
-    defaults = FIELD_DEFAULTS.get(field_key, {})
+STEP_INTRO_DEFAULTS = {
+    'info': {
+        'title': _('Hey, nice to meet you!'),
+        'text': _(
+            'We’re glad that you want to contribute to our event with your proposal. '
+            'Let’s get started, this won’t take long.'
+        ),
+    },
+    'profile': {
+        'title': _('Tell us something about yourself!'),
+        'text': _(
+            'This information will be publicly displayed next to your session - '
+            'you can always edit for as long as proposals are still open.'
+        ),
+    },
+}
+
+
+def _get_localized_default(defaults_map: dict, key: str, attr: str, locale: str) -> str:
+    defaults = defaults_map.get(key, {})
     val = defaults.get(attr, '')
     if not val:
         return ''
     with override(locale):
         return str(val)
+
+
+def get_field_default(field_key: str, attr: str, locale: str) -> str:
+    return _get_localized_default(FIELD_DEFAULTS, field_key, attr, locale)
+
+
+def get_step_default(step_id: str, attr: str, locale: str) -> str:
+    return _get_localized_default(STEP_INTRO_DEFAULTS, step_id, attr, locale)
+
+
+def _load_flow_config(event) -> dict:
+    config = copy.deepcopy(event.cfp.settings.get('flow') or {})
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except (ValueError, TypeError):
+            config = {}
+    if not isinstance(config, dict):
+        config = {}
+    return config
+
+
+def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
+    """Retrieve the flow config and the mutable step_data dict for step_id."""
+    config = _load_flow_config(event)
+    steps = config.setdefault('steps', {})
+    step_data = steps.setdefault(step_id, {})
+    if not isinstance(step_data, dict):
+        step_data = {}
+        steps[step_id] = step_data
+    return config, step_data
+
+
+def _localize_flow_value(value, locale: str) -> str | None:
+    if hasattr(value, 'localize'):
+        return value.localize(locale)
+    if isinstance(value, dict):
+        return value.get(locale)
+    return str(value) if value is not None else None
+
+
+def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
+    """Resolve customized heading and introductory text for a step with default fallback."""
+    _, step_data = get_flow_step_entry(event, step_id)
+    raw_title = step_data.get('title')
+    title = _localize_flow_value(raw_title, locale) if raw_title else None
+    if not title:
+        title = get_step_default(step_id, 'title', locale)
+
+    raw_text = step_data.get('text') if 'text' in step_data else None
+    text_val = _localize_flow_value(raw_text, locale) if raw_text is not None else None
+    if text_val is None:
+        text_val = get_step_default(step_id, 'text', locale)
+    text = sanitize_rich_text(str(text_val)) if text_val else ''
+    return title, text
 
 
 def get_flow_field_entry(event, field_key: str, create: bool = False):
@@ -200,17 +273,7 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
     Returns (config, field_entry).
     """
     step_id = FIELD_STEP_MAP.get(field_key, 'info')
-    config = copy.deepcopy(event.cfp.settings.get('flow') or {})
-    if isinstance(config, str):
-        try:
-            config = json.loads(config)
-        except (ValueError, TypeError):
-            config = {}
-    if not isinstance(config, dict):
-        config = {}
-
-    steps = config.setdefault('steps', {})
-    step_data = steps.setdefault(step_id, {})
+    config, step_data = get_flow_step_entry(event, step_id)
     fields_list = step_data.setdefault('fields', [])
     if isinstance(fields_list, dict):
         converted = []
@@ -305,8 +368,11 @@ def i18n_string(data, locales):
             # Re-evaluate if missing OR if the stored value is identical to English,
             # which indicates a failed gettext lookup that was cached as a fallback.
             if not stored or stored == english:
-                with language(locale):
-                    data[locale] = gettext(english)
+                if english:
+                    with language(locale):
+                        data[locale] = gettext(english)
+                else:
+                    data[locale] = ''
     return LazyI18nString(data)
 
 
@@ -892,14 +958,11 @@ class InfoStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Hey, nice to meet you!')
+        return STEP_INTRO_DEFAULTS['info']['title']
 
     @property
     def _text(self):
-        return _(
-            'We’re glad that you want to contribute to our event with your proposal. '
-            'Let’s get started, this won’t take long.'
-        )
+        return STEP_INTRO_DEFAULTS['info']['text']
 
 
 class UserStep(GenericFlowStep, FormFlowStep):
@@ -1120,14 +1183,11 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Tell us something about yourself!')
+        return STEP_INTRO_DEFAULTS['profile']['title']
 
     @property
     def _text(self):
-        return _(
-            'This information will be publicly displayed next to your session - '
-            'you can always edit for as long as proposals are still open.'
-        )
+        return STEP_INTRO_DEFAULTS['profile']['text']
 
 
 DEFAULT_STEPS = (
