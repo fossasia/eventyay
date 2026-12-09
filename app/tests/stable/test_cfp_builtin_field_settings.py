@@ -16,7 +16,7 @@ from django_scopes import scopes_disabled
 from eventyay.base.models import CfP, Event
 from eventyay.base.models.cfp import default_fields
 from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
-from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm
+from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm, CfPSettingsForm
 from eventyay.submission.forms.submission import InfoForm
 
 
@@ -273,7 +273,7 @@ def test_speaker_photo_source_and_license_public_visibility(event):
 
 @pytest.mark.django_db
 def test_avatar_attribution_public_migration_backfill(organizer):
-    migration = import_module('eventyay.base.migrations.0107_default_avatar_attribution_public')
+    migration = import_module('eventyay.base.migrations.0108_default_avatar_attribution_public')
     now = timezone.now()
 
     events = Event.objects.bulk_create([

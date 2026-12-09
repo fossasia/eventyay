@@ -26,7 +26,7 @@ def make_avatar_attribution_public(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0101_remove_loungemeshaccesstoken_base_lounge_token_82a916_idx_and_more'),
+        ('base', '0107_queuedmail_outbox_body'),
     ]
 
     operations = [
