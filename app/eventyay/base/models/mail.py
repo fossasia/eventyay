@@ -17,6 +17,7 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import get_reply_to_address
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.placeholders import escape_stray_braces
 from eventyay.mail.context import get_available_placeholders, get_mail_context, get_used_placeholders
 from eventyay.mail.placeholders import SimpleFunctionalMailTextPlaceholder
 from eventyay.mail.signals import queuedmail_post_send, queuedmail_pre_send
@@ -106,6 +107,17 @@ class MailTemplate(PretalxModel):
         default=None,
         editable=False,
     )
+    internal_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        # db_default keeps a PostgreSQL column default in place, so workers
+        # still running the previous release can insert rows without this
+        # column while the migration is rolling out.
+        db_default='',
+        verbose_name=_('Name'),
+        help_text=_('Only visible to organizers. Not sent in the email.'),
+    )
     subject = I18nCharField(
         max_length=200,
         verbose_name=pgettext_lazy('email subject', 'Subject'),
@@ -152,6 +164,37 @@ class MailTemplate(PretalxModel):
     def __str__(self):
         """Help with debugging."""
         return f'MailTemplate(event={self.event.slug}, subject={self.subject})'
+
+    def save(self, *args, **kwargs):
+        """Normalise the organiser-set name before it reaches the database.
+
+        Every writer passes through here - the orga form, the API serializer,
+        and any later caller - so the list, the edit title and a later ``GET``
+        all read back the same value. Normalising at render time instead left
+        ``'   '`` and ``'  Visa letter  '`` sitting in the column.
+        """
+        if self.role:
+            # Default templates are named after their role everywhere they are
+            # shown, and MailTemplateForm does not offer the input at all, so a
+            # stored name would be invisible and unclearable. The API accepts
+            # one, so drop it here rather than keep a value nobody can see.
+            self.internal_name = ''
+        else:
+            self.internal_name = (self.internal_name or '').strip()
+        super().save(*args, **kwargs)
+
+    @property
+    def display_name(self):
+        """The organiser-facing label for this template.
+
+        Templates with a role are named after their role. Custom templates use
+        the organiser-supplied name, falling back to a generic label when the
+        optional name is empty, as it is for every template created before the
+        name field existed.
+        """
+        if self.role:
+            return str(self.get_role_display())
+        return self.internal_name or str(_('Custom Mail'))
 
     @property
     def log_parent(self):
@@ -231,8 +274,8 @@ class MailTemplate(PretalxModel):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='missing_placeholders', event_id=event.pk if event else None, object_id=self.pk)
                 logger.warning('Mail template (pk=%s, role=%s) uses placeholders not available in this context', self.pk, self.role)
             try:
-                subject = str(self.subject).format_map(defaultdict(str, context))
-                text = str(self.text).format_map(defaultdict(str, context))
+                subject = escape_stray_braces(str(self.subject)).format_map(defaultdict(str, context))
+                text = escape_stray_braces(str(self.text)).format_map(defaultdict(str, context))
             except (KeyError, IndexError, ValueError):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='render_error', event_id=event.pk if event else None, object_id=self.pk)
                 raise SendMailException('Experienced error when rendering email text.', already_logged=True)

@@ -1,5 +1,6 @@
+import re
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from django import forms
@@ -8,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.template.defaultfilters import floatformat
 from django.urls import reverse
+from django.utils import formats
 from django.utils.timezone import make_aware, now
 from django.utils.translation import (
     gettext_lazy as _,
@@ -556,6 +558,43 @@ class OrderPositionMailForm(OrderMailForm):
         self.fields['sendto'].initial = position.attendee_email
 
 
+class RefundAmountField(forms.DecimalField):
+    """
+    Decimal field for refund amounts.
+
+    It accepts redundant trailing zeros for zero-decimal currencies (e.g. ``1000.00`` JPY) and a decimal comma
+    (``10,50``) even when the UI language uses a decimal point, as long as the comma cannot be a thousands
+    separator: it is followed by fewer than three digits, which must also fit the currency's decimal places.
+    Exactly three digits after a dot or comma are never dropped as trailing zeros, whatever the UI language,
+    since ``1,000`` or ``1.000`` most likely means a thousand, not one unit.
+    """
+
+    def to_python(self, value):
+        decimal_separator = formats.get_format('DECIMAL_SEPARATOR')
+        if isinstance(value, str) and decimal_separator != ',':
+            match = re.fullmatch(r'\s*(-?\d+),(\d{1,2})\s*', value)
+            if match and len(match.group(2)) <= (self.decimal_places or 0):
+                value = f'{match.group(1)}.{match.group(2)}'
+        looks_like_thousands = (
+            isinstance(value, str)
+            and re.fullmatch(r'\s*[+-]?\d+[.,]\d{3}\s*', value) is not None
+        )
+        value = super().to_python(value)
+        if (
+            value is not None
+            and self.decimal_places == 0
+            and not looks_like_thousands
+            and value.is_finite()
+            and value == value.to_integral_value()
+        ):
+            try:
+                value = value.quantize(Decimal('1'))
+            except InvalidOperation:
+                # Too many digits to quantize; leave it for the max_digits validator to reject.
+                pass
+        return value
+
+
 class OrderRefundForm(forms.Form):
     action = forms.ChoiceField(
         required=False,
@@ -573,18 +612,30 @@ class OrderRefundForm(forms.Form):
         ),
     )
     mode = forms.ChoiceField(
-        required=False,
         widget=forms.RadioSelect,
         choices=(
             ('full', 'Full refund'),
             ('partial', 'Partial refund'),
         ),
     )
-    partial_amount = forms.DecimalField(required=False, max_digits=10, decimal_places=2, localize=True)
+    partial_amount = RefundAmountField(
+        required=False,
+        max_digits=10,
+        decimal_places=2,
+        localize=True,
+        # Same wording as the refund method step, so both steps report a malformed amount alike.
+        error_messages={
+            code: _('You entered an invalid number.')
+            for code in ('invalid', 'max_digits', 'max_decimal_places', 'max_whole_digits')
+        },
+    )
 
     def __init__(self, *args, **kwargs):
         self.order = kwargs.pop('order')
         super().__init__(*args, **kwargs)
+        if self.is_bound and self.data.get(self.add_prefix('mode')) == 'full':
+            self.data = self.data.copy()
+            self.data[self.add_prefix('partial_amount')] = ''
         change_decimal_field(self.fields['partial_amount'], self.order.event.currency)
         if self.order.status == Order.STATUS_CANCELED:
             del self.fields['action']
@@ -592,13 +643,16 @@ class OrderRefundForm(forms.Form):
     def clean_partial_amount(self):
         max_amount = self.order.payment_refund_sum
         val = self.cleaned_data.get('partial_amount')
-        if val is not None and (val > max_amount or val <= 0):
+        if val is not None and val <= 0:
+            raise ValidationError(_('You entered an invalid number.'))
+        if val is not None and val > max_amount:
             raise ValidationError(_('The refund amount needs to be positive and less than {}.').format(max_amount))
         return val
 
     def clean(self):
         data = self.cleaned_data
-        if data.get('mode') == 'partial' and not data.get('partial_amount'):
+        # A rejected amount already carries its own error; do not hide it behind a generic one.
+        if data.get('mode') == 'partial' and not data.get('partial_amount') and 'partial_amount' not in self.errors:
             raise ValidationError(_('You need to specify an amount for a partial refund.'))
         return data
 
@@ -681,7 +735,7 @@ class EventCancelForm(forms.Form):
         required=False,
     )
     keep_fee_percentage = forms.DecimalField(
-        label=_('Keep a percentual cancellation fee'),
+        label=_('Keep a percentage cancellation fee'),
         max_digits=10,
         decimal_places=2,
         min_value=Decimal('0.00'),

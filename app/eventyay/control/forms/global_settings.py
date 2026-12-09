@@ -22,28 +22,6 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 
 logger = logging.getLogger(__name__)
 
-PAYPAL_CONNECT_ENDPOINT_CHOICES = (
-    ('live', _('Live')),
-    ('sandbox', _('Sandbox')),
-)
-
-# PayPal Connect settings that the ticketing settings template renders by name.
-PAYPAL_CONNECT_TEMPLATE_FIELDS = frozenset(
-    {
-        'payment_paypal_connect_client_id',
-        'payment_paypal_connect_secret_key',
-        'payment_paypal_connect_endpoint',
-    }
-)
-
-
-def paypal_connect_endpoint_choice(value: str | None) -> str:
-    """Map stored PayPal endpoint values (including legacy URLs) to live/sandbox."""
-    raw = (value or 'live').strip().lower()
-    if raw in {'sandbox', 'test'} or 'sandbox' in raw:
-        return 'sandbox'
-    return 'live'
-
 
 class GlobalSettingsForm(SettingsForm):
     auto_fields = [
@@ -733,7 +711,7 @@ class GlobalTicketingSettingsForm(SettingsForm):
         label=_('First reminder (days before anonymization)'), min_value=1
     )
     ticketing_retention_allow_trash = forms.BooleanField(
-        label=_('Offer the option to keep original data in trash'), required=False
+        label=_('Keep original data in trash before permanent deletion'), required=False
     )
     ticketing_retention_trash_days = forms.IntegerField(label=_('Days to keep original data in trash'), min_value=1)
     ticketing_retention_postpone_cap_days = forms.IntegerField(
@@ -757,33 +735,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
         self.fields = OrderedDict(
             list(self.fields.items())
             + [
-                # PayPal
-                (
-                    'payment_paypal_connect_client_id',
-                    forms.CharField(
-                        label=_('Client ID'),
-                        required=False,
-                        help_text=_('PayPal Connect client ID for payment processing.'),
-                    ),
-                ),
-                (
-                    'payment_paypal_connect_secret_key',
-                    SecretKeySettingsField(
-                        label=_('Secret key'),
-                        required=False,
-                        help_text=_('PayPal Connect secret key for payment processing.'),
-                    ),
-                ),
-                (
-                    'payment_paypal_connect_endpoint',
-                    forms.ChoiceField(
-                        label=_('Endpoint'),
-                        required=False,
-                        initial='live',
-                        choices=PAYPAL_CONNECT_ENDPOINT_CHOICES,
-                        help_text=_('Use Sandbox to test PayPal payments without charging real money.'),
-                    ),
-                ),
                 # Cart
                 (
                     'reservation_time',
@@ -807,12 +758,7 @@ class GlobalTicketingSettingsForm(SettingsForm):
         )
 
         responses = register_global_settings.send(self)
-        payment_gateway_fields = [
-            # PayPal
-            'payment_paypal_connect_client_id',
-            'payment_paypal_connect_secret_key',
-            'payment_paypal_connect_endpoint',
-        ]
+        payment_gateway_fields = []
         for r, response in sorted(responses, key=lambda r: str(r[0])):
             for key, value in response.items():
                 if key.startswith('payment_'):
@@ -821,15 +767,6 @@ class GlobalTicketingSettingsForm(SettingsForm):
                     if key not in payment_gateway_fields:
                         payment_gateway_fields.append(key)
 
-        # The PayPal section of the template renders the fields above explicitly, so any
-        # further PayPal Connect setting registered by the plugin needs to be listed here
-        # to be shown at all.
-        self.paypal_extra_fields = [
-            key
-            for key in payment_gateway_fields
-            if key.startswith('payment_paypal_connect_') and key not in PAYPAL_CONNECT_TEMPLATE_FIELDS
-        ]
-
         self.field_groups = [
             ('payment-gateways', _('Payment Gateways'), payment_gateway_fields),
             ('cart', _('Cart'), [
@@ -837,25 +774,11 @@ class GlobalTicketingSettingsForm(SettingsForm):
                 'max_products_per_order',
             ]),
         ]
-        self.initial['payment_paypal_connect_endpoint'] = paypal_connect_endpoint_choice(
-            self.initial.get('payment_paypal_connect_endpoint')
-            or self.obj.settings.get('payment_paypal_connect_endpoint')
-        )
-        if self.is_bound:
-            data = self.data.copy()
-            data['payment_paypal_connect_endpoint'] = paypal_connect_endpoint_choice(
-                data.get('payment_paypal_connect_endpoint')
-                or self.initial.get('payment_paypal_connect_endpoint')
-            )
-            self.data = data
 
     def clean_ticketing_retention_periods(self) -> list[int]:
         parts = [part.strip() for part in self.cleaned_data['ticketing_retention_periods'].split(',')]
         field = forms.IntegerField(min_value=1)
         return sorted({field.clean(part) for part in parts})
-
-    def clean_payment_paypal_connect_endpoint(self):
-        return paypal_connect_endpoint_choice(self.cleaned_data.get('payment_paypal_connect_endpoint'))
 
 
 class SSOConfigForm(SettingsForm):

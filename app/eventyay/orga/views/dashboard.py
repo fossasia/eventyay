@@ -189,7 +189,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
         }
 
         can_change_settings = self.request.user.has_perm('base.change_settings.event', event)
-        is_admin = getattr(self.request.user, 'is_administrator', False)
+        admin_mode = is_admin_mode_active(self.request)
         user_perms = {
             'can_change_settings': can_change_settings,
             'can_update_submission': self.request.user.has_perm('base.orga_update_submission', event),
@@ -199,7 +199,8 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'can_list_speaker': self.request.user.has_perm('base.orga_list_speakerprofile', event),
             'can_send_mail': self.request.user.has_perm('base.list_queuedmail', event),
             'can_view_teams': self.user_can_view_organizer_teams(event),
-            'can_review': is_admin or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
+            'can_review': admin_mode
+            or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
         }
 
         for key, stage in stages.items():
@@ -209,7 +210,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             filtered_links = []
             for link in stage.get('links', []):
                 perm = link.get('permission')
-                if not perm or is_admin or user_perms.get(perm, False):
+                if not perm or admin_mode or user_perms.get(perm, False):
                     filtered_links.append(link)
             stage['links'] = filtered_links
 
@@ -313,7 +314,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     'priority': 60,
                 }
             )
-        is_reviewer = self.request.user.is_administrator or self.request.event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists()
+        is_reviewer = is_admin_mode_active(self.request) or self.request.event.teams.filter(
+            members__in=[self.request.user], is_reviewer=True
+        ).exists()
         if is_reviewer:
             reviews_missing = get_missing_reviews(self.request.event, self.request.user).count()
             if reviews_missing:
@@ -393,7 +396,8 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'can_send_mail': can_send_mail,
             'can_view_mails': can_view_mails,
             'can_view_teams': can_view_teams,
-            'can_review': self.request.user.is_administrator or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
+            'can_review': is_admin_mode_active(self.request)
+            or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
         })
         can_change_submissions = can_update_submission
 
@@ -477,7 +481,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
 
             speakers_count = event.speakers.count()
         
-            is_reviewer = self.request.user.is_administrator or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists()
+            is_reviewer = is_admin_mode_active(self.request) or event.teams.filter(
+                members__in=[self.request.user], is_reviewer=True
+            ).exists()
             pending_reviews_count = get_missing_reviews(event, self.request.user).count() if is_reviewer else 0
             rejected_proposals_count = event.submissions.filter(state=SubmissionStates.REJECTED).count()
             withdrawn_proposals_count = event.submissions.filter(state__in=[SubmissionStates.WITHDRAWN, SubmissionStates.CANCELED]).count()

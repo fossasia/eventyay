@@ -1,7 +1,7 @@
 <template lang="pug">
 .v-preferences
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		h1 {{ $t('Your profile') }}
 	scrollbars(y)
 		.inputs
@@ -20,9 +20,6 @@
 				:model-value="showPublicly",
 				@update:modelValue="toggleVisibility"
 			)
-			h2 {{ $t('Stream Autoplay') }}
-			p {{ $t('By default, livestreams start playing automatically when you enter a stage. Disable autoplay when you attend this event physically and want to use stage features without watching the livestream.') }}
-			bunt-switch(name="autoplay", v-model="autoplay", :label="$t('Autoplay streams')")
 	.ui-form-actions
 		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
 	transition(name="prompt")
@@ -51,7 +48,6 @@ export default {
 		return {
 			profile: null,
 			interfaceLanguage: null,
-			autoplay: true,
 			showChangeAvatar: false,
 			savingAvatar: false,
 			blockSave: false,
@@ -89,7 +85,6 @@ export default {
 	},
 	created() {
 		this.profile = Object.assign({}, this.user.profile)
-		this.autoplay = this.$store.getters.autoplay
 		this.interfaceLanguage = this.resolveInitialLanguage()
 		if (!this.profile.avatar || (!this.profile.avatar.url && !this.profile.avatar.identicon)) {
 			this.profile.avatar = {
@@ -119,7 +114,6 @@ export default {
 			if (this.v$.$invalid) return
 			this.saving = true
 			await this.$store.dispatch('updateUser', {profile: this.profile})
-			this.$store.dispatch('setAutoplay', this.autoplay)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
 			try {
 				await this.$store.dispatch('updateUserLocale', this.interfaceLanguage)
