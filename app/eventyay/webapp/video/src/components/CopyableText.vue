@@ -3,7 +3,7 @@
 	.card-header(v-if="label || hint || showLaunchHeader")
 		.header-main
 			label.url-label(v-if="label") {{ label }}
-			a.open-link(v-if="showLaunch && !launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :title="launchTitle || $t('Open in new tab')")
+			a.open-link(v-if="showLaunch && !launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :aria-label="launchTitle || $t('Open in new tab')")
 				i.mdi.mdi-open-in-new
 		span.url-hint(v-if="hint") {{ hint }}
 	.url-input-group
@@ -13,7 +13,7 @@
 		bunt-button.btn-copy(@click="copy", :class="{'is-copied': copied}")
 			i.mdi(:class="copied ? 'mdi-check' : 'mdi-content-copy'")
 			span {{ copied ? $t('Copied!') : $t('Copy') }}
-		a.btn-launch(v-if="showLaunch && launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :title="launchTitle || $t('Open in new tab')")
+		a.btn-launch(v-if="showLaunch && launchLabel && displayValue", :href="displayValue", target="_blank", rel="noopener", :aria-label="launchAccessibleName")
 			i.mdi.mdi-open-in-new
 			span {{ launchLabel }}
 </template>
@@ -74,6 +74,12 @@ export default {
 		},
 		showLaunchHeader() {
 			return this.showLaunch && !this.launchLabel && !!this.displayValue
+		},
+		launchAccessibleName() {
+			if (this.launchLabel && this.launchTitle && this.launchTitle !== this.launchLabel) {
+				return `${this.launchLabel} (${this.launchTitle})`
+			}
+			return this.launchLabel || this.launchTitle || this.$t('Open in new tab')
 		}
 	},
 	methods: {
@@ -220,9 +226,11 @@ export default {
 			border-radius: 6px
 			font-size: 13px
 			font-weight: 600
-			background-color: $clr-primary
+			background-color: var(--clr-input-primary-bg, var(--color-primary, #2185d0))
 			color: #ffffff
 			border: none
+			outline: none
+			box-shadow: none
 			cursor: pointer
 			flex: none
 			box-sizing: border-box
@@ -230,6 +238,11 @@ export default {
 
 			&:hover
 				opacity: 0.92
+
+			&:focus-visible
+				opacity: 1
+				outline: 2px solid var(--clr-input-primary-bg-darken, var(--color-primary-hover, #1a69a4))
+				outline-offset: 2px
 
 			&.is-copied
 				background-color: $clr-success

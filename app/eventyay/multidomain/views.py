@@ -16,7 +16,7 @@ from django.utils.decorators import method_decorator
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
 from django.utils.timezone import now
-from django.utils.translation import gettext as _, pgettext
+from django.utils.translation import get_language, gettext as _, pgettext
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import View
@@ -24,11 +24,11 @@ from django.views.static import serve as static_serve
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
-from eventyay.agenda.views.utils import build_public_schedule_exporters
+from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
-from eventyay.base.services.video_theme import build_video_theme_for_event
+from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
@@ -265,6 +265,11 @@ class VideoSPAView(View):
                 },
                 'eventTimezone': get_event_timezone_name(event),
                 'eventTitle': str(event.name),
+                'uiLanguage': getattr(request, 'ui_language', None) or get_language() or '',
+                'eventLanguage': getattr(request, 'event_language', None) or event.locale or '',
+                'eventLanguageLinked': bool(getattr(request, 'event_language_enforce_ui', True)),
+                **public_video_header_context(event),
+                'rtlLocales': sorted(settings.LANGUAGES_RTL),
                 'visibleLogoUrl': event.visible_logo_url or '',
                 'visibleHeaderImageUrl': event.visible_header_image_url or '',
                 'showDateTo': bool(event.settings.show_date_to),
@@ -347,7 +352,8 @@ class VideoSPAView(View):
                         return force_str(obj)
                     return super().default(obj)
 
-            extra_script = f'<script>window.eventyay={json.dumps(injected, cls=EventyayJSONEncoder)}</script>'
+            payload = escape_json_for_script(json.dumps(injected, cls=EventyayJSONEncoder))
+            extra_script = f'<script>window.eventyay={payload}</script>'
             # Inject extra_script before the first <script ...> occurrence (handles attributes like type/src)
             lower_html = html_content.lower()
             before, sep, _rest = lower_html.partition('<script ')

@@ -103,6 +103,19 @@ export function getAvailableVideoProviders(hasPermission, isAdminMode, isFeature
 	)
 }
 
+export function isRoomListedForOrganizer(room, videoProvidersConfig, isAdminMode = false) {
+	const modules = room?.module_config || room?.modules || []
+	const providers = []
+	for (const module of modules) {
+		const type = typeof module === 'string' ? module : module?.type
+		const provider = MODULE_TYPE_TO_PROVIDER[type]
+		if (provider) providers.push(provider)
+	}
+	if (!providers.length) return true
+	if (isAdminMode) return true
+	return providers.every(provider => !isVideoProviderDisabled(provider, videoProvidersConfig))
+}
+
 export function isRoomVisibleToAttendee(room, videoProvidersConfig) {
 	if (!videoProvidersConfig) return true
 	const modules = room?.modules || room?.module_config || []

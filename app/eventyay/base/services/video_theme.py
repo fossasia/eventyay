@@ -1,9 +1,23 @@
 """Video SPA theme derived from Common Settings plus stored event.config['theme']."""
 
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.conf import settings
+from django.utils import timezone, translation
+from django.utils.dateformat import format as format_date_value
+from django.utils.formats import date_format
+from django.utils.translation import gettext
+from django_scopes import scope
+
+from eventyay.base.models import Event
+from eventyay.helpers.timezone import format_timezone_name
 from eventyay.multidomain.urlreverse import eventreverse, mainreverse
 from eventyay.presale.style import SYSTEM_FONTS, get_fonts, get_font_stylesheet, resolve_font
+
+_VALID_VIDEO_HEADER_PATTERNS = frozenset(
+    key for key, _label in Event.HEADER_PATTERN_CHOICES if key
+)
 
 _VALID_HEX_6 = re.compile(r'^#[0-9a-f]{6}$')
 
@@ -80,6 +94,20 @@ def resolve_custom_video_navigation_background(event):
     return normalized
 
 
+def video_header_theme_for_event(event):
+    """Pattern and large-logo flag the Video landing band shares with the start page."""
+    display_settings = event.display_settings
+    pattern = ''
+    if isinstance(display_settings, dict):
+        candidate = display_settings.get('header_pattern') or ''
+        if isinstance(candidate, str) and candidate in _VALID_VIDEO_HEADER_PATTERNS:
+            pattern = candidate
+    return {
+        'pattern': pattern,
+        'logo_large': bool(event.settings.get('logo_image_large')),
+    }
+
+
 def build_video_theme_for_event(event):
     """
     Theme payload for the video SPA injection and world.config.get.
@@ -143,5 +171,70 @@ def build_video_theme_for_event(event):
         navigation['organizer_presale_url'] = str(eventreverse(organizer, 'presale:organizer.index'))
     out['navigation'] = navigation
     out['typography'] = build_video_typography_for_event(event)
+    out['header'] = video_header_theme_for_event(event)
 
     return out
+
+
+def public_event_name_translations(event):
+    """Event title strings keyed by language, matching the start page name field."""
+    raw = getattr(event.name, 'data', event.name)
+    if isinstance(raw, dict):
+        return {str(key): str(value) for key, value in raw.items() if value}
+    text = str(event.name or '').strip()
+    if not text:
+        return {}
+    return {event.locale or settings.LANGUAGE_CODE: text}
+
+
+def _header_timezone(event):
+    tz_name = str(event.settings.timezone or settings.TIME_ZONE)
+    try:
+        return tz_name, ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return 'UTC', ZoneInfo('UTC')
+
+
+def _public_header_line(moment, tz_name, show_times, prefix):
+    """Same text as the start page: weekday, day month, year, optional time and label."""
+    date_part = format_date_value(moment, 'l, j F, Y')
+    if show_times:
+        text = f'{date_part} {date_format(moment, "TIME_FORMAT")} ({format_timezone_name(tz_name)})'
+    else:
+        text = date_part
+    if prefix:
+        return f'{gettext("To")} {text}'
+    return text
+
+
+def public_header_lines_for_event(event):
+    """Start and end lines for every UI language, using the start page's date rules."""
+    start = event.date_from
+    if start is None:
+        return {}
+    tz_name, tz = _header_timezone(event)
+    show_times = bool(event.settings.show_times)
+    show_date_to = bool(event.settings.show_date_to)
+    start_local = start.astimezone(tz)
+    end = event.date_to
+    end_local = end.astimezone(tz) if end is not None else None
+    include_end = bool(show_date_to and end_local and end_local.date() != start_local.date())
+    lines = {}
+    for code, _label in settings.LANGUAGES:
+        with translation.override(code), timezone.override(tz):
+            lines[code] = {
+                'start': _public_header_line(start_local, tz_name, show_times, prefix=False),
+                'end': _public_header_line(end_local, tz_name, show_times, prefix=True) if include_end else '',
+            }
+    return lines
+
+
+def public_video_header_context(event):
+    """Localized title and date lines the Video landing header shares with the start page."""
+    with scope(event=event):
+        return {
+            'eventNames': public_event_name_translations(event),
+            'eventLocale': event.locale or '',
+            'eventLocales': list(event.locales),
+            'publicHeaderLines': public_header_lines_for_event(event),
+        }
