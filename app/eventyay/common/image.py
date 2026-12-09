@@ -487,6 +487,9 @@ def create_thumbnail(image, size, *, save=True):
         ContentFile(img_byte_array.getvalue()),
         save=False,
     )
+    if not save:
+        # The caller stores the new name and removes the old file itself.
+        return thumbnail_field
     instance = image.instance
     if instance._state.adding:
         instance.save()
