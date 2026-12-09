@@ -554,7 +554,7 @@ class QuestionFieldsMixin:
                 required=question.required,
                 widget=(
                     forms.CheckboxSelectMultiple
-                    if question.allow_other or getattr(initial_object, 'other_answer', '') or len(choices) < 8
+                    if question.allow_other or (initial_object and initial_object.other_answer) or len(choices) < 8
                     else forms.SelectMultiple(attrs={'class': 'enhanced'})
                 ),
                 initial=self._resolve_multiple_choice_initial(

@@ -835,7 +835,7 @@ class BaseQuestionsForm(forms.Form):
                 ('True' in qvals and dval)
                 or ('False' in qvals and not dval)
                 or (isinstance(dval, QuestionOption) and dval.identifier in qvals)
-                or (isinstance(dval, (list, QuerySet)) and any(qval in [o.identifier for o in dval] for qval in qvals))
+                or (isinstance(dval, (list, tuple, QuerySet)) and any(o.identifier in qvals for o in dval))
             )
 
         def question_is_required(q):

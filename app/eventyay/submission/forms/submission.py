@@ -24,6 +24,7 @@ from eventyay.base.models.resource import get_slide_resources
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import ImageField
 from eventyay.common.forms.mixins import ConfiguredFieldOrderMixin, PublicContent, QuestionFieldsMixin, RequestRequire
+from eventyay.common.forms.other_choice import OtherChoice
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -428,6 +429,8 @@ class InfoForm(
             if parent_field_name not in cleaned_data:
                 return False
             parent_value = cleaned_data[parent_field_name]
+            if isinstance(parent_value, OtherChoice):
+                parent_value = parent_value.options
             if parent_value is None or parent_value == '':
                 return False
             if isinstance(parent_value, bool):

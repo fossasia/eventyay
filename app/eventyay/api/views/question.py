@@ -245,9 +245,12 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             return AnswerCreateSerializer
         return self.serializer_class
 
+    @transaction.atomic
     def perform_create(self, serializer):
         # We don't want duplicate answers
         defaults = {"answer": serializer.validated_data["answer"]}
+        if "other_answer" in serializer.validated_data:
+            defaults["other_answer"] = serializer.validated_data["other_answer"]
         if "answer_file" in serializer.validated_data:
             defaults["answer_file"] = serializer.validated_data["answer_file"]
         answer, _ = Answer.objects.update_or_create(

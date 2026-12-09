@@ -2,7 +2,7 @@ from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import Answer
-from eventyay.common.exporter import BaseExporter, CSVExporterMixin
+from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_csv_formula
 from eventyay.common.signals import register_data_exporters
 
 
@@ -41,7 +41,7 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
                     'name': answer.person.name,
                     'email': answer.person.email,
                     'question': answer.question.question,
-                    'answer': answer.answer_string,
+                    'answer': neutralize_csv_formula(answer.answer_string),
                 }
             )
         return field_names, data
@@ -80,7 +80,7 @@ class SubmissionQuestionData(CSVExporterMixin, BaseExporter):
                     'code': answer.submission.code,
                     'title': answer.submission.title,
                     'question': answer.question.question,
-                    'answer': answer.answer_string,
+                    'answer': neutralize_csv_formula(answer.answer_string),
                 }
             )
         return field_names, data

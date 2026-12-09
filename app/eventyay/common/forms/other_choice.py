@@ -7,10 +7,13 @@ from django.utils.translation import gettext_lazy as _
 from eventyay.common.utils.language import localize_event_text
 
 
-@dataclass
+@dataclass(frozen=True)
 class OtherChoice:
-    options: list
+    options: tuple
     text: str
+
+    def serialize(self):
+        return {'options': [option.pk for option in self.options], 'other_answer': self.text}
 
     @transaction.atomic
     def save(self, answer):
@@ -31,7 +34,18 @@ class OtherChoiceWidget(forms.MultiWidget):
         self.marker = marker
 
     def decompress(self, value):
-        return [None, '']
+        if isinstance(value, tuple):
+            return value
+        if isinstance(value, dict):
+            selected = [*value['options'], self.marker] if self.widgets[0].allow_multiple_selected else self.marker
+            return selected, value['other_answer']
+        return value, ''
+
+    def value_from_datadict(self, data, files, name):
+        value = data.get(name)
+        if isinstance(value, dict):
+            return self.decompress(value)
+        return tuple(super().value_from_datadict(data, files, name))
 
     def use_required_attribute(self, initial):
         # The text is required only when Other is selected.
@@ -54,13 +68,10 @@ class OtherChoiceWidget(forms.MultiWidget):
 
 
 class OtherChoiceField(forms.Field):
-    def __init__(self, choice_field, label, saved_text):
+    def __init__(self, choice_field, label, saved_text, marker):
         self.choice_field = choice_field
         self.multiple = isinstance(choice_field, forms.ModelMultipleChoiceField)
-        self.marker = '__other__'
-        if choice_field.to_field_name:
-            while choice_field.queryset.filter(**{choice_field.to_field_name: self.marker}).exists():
-                self.marker += '_'
+        self.marker = marker
         choice_field.widget.choices = lambda: [*choice_field.choices, (self.marker, label)]
         initial = choice_field.prepare_value(choice_field.initial)
         if saved_text:
@@ -71,14 +82,18 @@ class OtherChoiceField(forms.Field):
             disabled=choice_field.disabled,
             label=choice_field.label,
             help_text=choice_field.help_text,
-            initial=[initial, saved_text],
+            initial=(initial, saved_text),
         )
         choice_field.required = False
         if hasattr(choice_field, 'original_help_text'):
             self.original_help_text = choice_field.original_help_text
 
+    def prepare_value(self, value):
+        # The CfP wizard also restores plain option IDs and lists for answers without Other.
+        return self.widget.decompress(value)
+
     def clean(self, value):
-        selected, text = value
+        selected, text = self.prepare_value(value)
         has_other = self.marker in (selected or []) if self.multiple else selected == self.marker
         if not has_other:
             if self.required and not selected:
@@ -90,17 +105,17 @@ class OtherChoiceField(forms.Field):
         ).clean(text)
         predefined = [choice for choice in selected if choice != self.marker] if self.multiple else None
         options = self.choice_field.clean(predefined)
-        return OtherChoice(list(options) if self.multiple else [], text)
+        return OtherChoice(tuple(options) if self.multiple else (), text)
 
     def has_changed(self, initial, data):
         if self.disabled:
             return False
-        original_options, original_text = initial
+        original_options, original_text = self.prepare_value(initial)
         selected, text = data
         if self.multiple:
-            choices_changed = {str(choice) for choice in original_options or []} != set(selected or [])
+            choices_changed = set(map(str, original_options or [])) != set(map(str, selected or []))
         else:
-            choices_changed = str(original_options or '') != (selected or '')
+            choices_changed = str(original_options or '') != str(selected or '')
         return choices_changed or (
             bool(original_text) and original_text != (text or '').strip()
         )
@@ -111,4 +126,9 @@ def with_other_choice(field, question, answer):
     if not question.allow_other and not text:
         return field
     label = localize_event_text(question.other_label) or _('Other')
-    return OtherChoiceField(field, label, text)
+    marker = '__other__'
+    if field.to_field_name:
+        identifiers = {option.identifier for option in question.options.all()}
+        while marker in identifiers:
+            marker += '_'
+    return OtherChoiceField(field, label, text, marker)

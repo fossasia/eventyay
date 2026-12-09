@@ -191,7 +191,10 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
 
     def validate(self, data):
         question = self.get_with_fallback(data, "question")
-        other_answer = self.get_with_fallback(data, "other_answer") or ""
+        replaces_options = "options" in data
+        other_answer = (
+            data.get("other_answer", "") if replaces_options else self.get_with_fallback(data, "other_answer") or ""
+        )
 
         if data.get("other_answer") and (
             not question or not question.allow_other or question.variant not in TalkQuestion.OTHER_OPTION_TYPES
@@ -208,7 +211,12 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             # For partial PATCH requests that touch neither field (e.g. updating
             # only `person` or `submission`), fall back to the existing instance
             # options so no DB inconsistency is introduced.
-            if "options" not in data:
+            replaces_radio_with_other = bool(data.get("other_answer")) and question.variant == TalkQuestionVariant.CHOICES
+            if replaces_options:
+                options = data["options"]
+            elif replaces_radio_with_other:
+                options = []
+            else:
                 if "answer" in data and "other_answer" not in data:
                     raise exceptions.ValidationError(
                         {
@@ -216,10 +224,6 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                         }
                     )
                 options = list(self.instance.options.all()) if self.instance else []
-            else:
-                options = data["options"]
-            if "other_answer" not in data and options and question.variant == TalkQuestionVariant.CHOICES:
-                other_answer = ""
             if not options and not other_answer:
                 raise exceptions.ValidationError(
                     {
@@ -248,7 +252,11 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                 labels.append(other_answer)
             data["answer"] = ", ".join(labels)
             data["other_answer"] = other_answer
+            if not self.instance or replaces_options or replaces_radio_with_other:
+                data["options"] = options
         elif question:
+            if not self.instance and "answer" not in data:
+                raise exceptions.ValidationError({"answer": _("This field is required.")})
             if "options" in data:
                 raise exceptions.ValidationError(
                     {"options": "This question type does not accept answer options."}
@@ -359,9 +367,10 @@ class AnswerCreateSerializer(AnswerSerializer):
             submissions__event=request.event
         )
         self.fields["review"].queryset = request.event.reviews.all()
-        self.fields["options"].queryset = AnswerOption.objects.filter(
+        self.fields["options"].child_relation.queryset = AnswerOption.objects.filter(
             question__in=event_questions
         )
 
     class Meta(AnswerSerializer.Meta):
         expandable_fields = None
+        extra_kwargs = {"answer": {"required": False}}
