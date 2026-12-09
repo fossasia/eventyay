@@ -631,7 +631,7 @@ def test_submission_deletion_preserves_delivery_record(event, speaker_user, user
         assert recipient.submission is None
         assert recipient.status == DraftReminderRecipientStatus.SENT
 
-        # Re-running reconciliation does not decrease sent_count or refund delivered reminder
+        # Re-running reconciliation preserves the delivered count and bills positive quantity=1 idempotently
         recorded_signals = []
 
         def signal_receiver(sender, **kwargs):
@@ -646,7 +646,9 @@ def test_submission_deletion_preserves_delivery_record(event, speaker_user, user
             entitlement_usage_recorded.disconnect(signal_receiver)
 
         assert batch.sent_count == 1
-        assert len(recorded_signals) == 0
+        assert len(recorded_signals) == 1
+        assert recorded_signals[0][1]['quantity'] == 1
+        assert recorded_signals[0][1]['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
 
 
 @pytest.mark.django_db
