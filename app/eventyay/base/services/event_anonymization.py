@@ -344,7 +344,7 @@ class AnonymizationTask(EventTask):
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
-@app.task(base=AnonymizationTask, queue='longrunning', acks_late=True, reject_on_worker_lost=True)
+@app.task(base=AnonymizationTask, acks_late=True, reject_on_worker_lost=True)
 def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None) -> int | None:
     trigger = EventAnonymizationRun.Trigger(trigger)
     with scope(event=event, organizer=event.organizer):
