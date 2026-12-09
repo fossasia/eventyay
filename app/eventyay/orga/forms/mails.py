@@ -210,6 +210,8 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         return cleaned_data
 
     def save(self, *args, **kwargs):
+        if self.has_changed() and 'text' in self.changed_data:
+            self.instance.is_system_notice = False
         obj = super().save(*args, **kwargs)
         if self.has_changed() and 'to' in self.changed_data:
             addresses = list({address.strip().lower() for address in (obj.to or '').split(',') if address.strip()})

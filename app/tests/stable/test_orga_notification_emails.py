@@ -1,6 +1,7 @@
 """Organizer notification recipients match new-proposal mail resolution (#8000)."""
 
 import importlib
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,10 +9,11 @@ from django.apps import apps
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils.functional import lazy
-from django.utils.timezone import now
+from django.utils.timezone import localtime, now
 from django.utils.translation import get_language, override
 from django.utils.translation import gettext as real_gettext
 from django_scopes import scope
+from freezegun import freeze_time
 from kombu.exceptions import OperationalError as KombuOperationalError
 
 from eventyay.base.models import (
@@ -388,6 +390,131 @@ def test_copy_to_draft_clears_is_system_notice(event, team, user):
         assert draft.is_system_notice is False
         assert draft.pk != notice.pk
         assert draft.sent is None
+
+
+@pytest.mark.django_db
+def test_mail_detail_unchanged_automatic_notice_stays_excluded_after_send(event, team, user, client):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    client.force_login(user)
+
+    [notice] = event.create_orga_mails('System notice')
+    scheduled_local = localtime(notice.scheduled_at)
+
+    with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
+        response = client.post(
+            notice.urls.edit,
+            {
+                'to': notice.to,
+                'subject': notice.subject,
+                'text': notice.text,
+                'scheduled_at_0': scheduled_local.strftime('%Y-%m-%d'),
+                'scheduled_at_1': scheduled_local.strftime('%H:%M:%S'),
+                'form': 'send',
+            },
+        )
+        assert response.status_code == 302
+        apply_async.assert_called_once()
+
+    with scope(event=event):
+        notice.refresh_from_db()
+        assert notice.sent is not None
+        assert notice.is_system_notice is True
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+
+@pytest.mark.django_db
+def test_mail_detail_edited_automatic_notice_counts_after_send(event, team, user, client):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    client.force_login(user)
+
+    [notice] = event.create_orga_mails('System notice')
+    scheduled_local = localtime(notice.scheduled_at)
+
+    response = client.post(
+        notice.urls.edit,
+        {
+            'to': notice.to,
+            'subject': notice.subject,
+            'text': 'Edited organizer notice draft',
+            'scheduled_at_0': scheduled_local.strftime('%Y-%m-%d'),
+            'scheduled_at_1': scheduled_local.strftime('%H:%M:%S'),
+            'form': 'save',
+        },
+    )
+    assert response.status_code == 302
+
+    with scope(event=event):
+        notice.refresh_from_db()
+        assert notice.sent is None
+        assert notice.is_system_notice is False
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+    with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
+        response = client.post(
+            notice.urls.edit,
+            {
+                'to': notice.to,
+                'subject': notice.subject,
+                'text': 'Edited organizer notice final',
+                'scheduled_at_0': scheduled_local.strftime('%Y-%m-%d'),
+                'scheduled_at_1': scheduled_local.strftime('%H:%M:%S'),
+                'form': 'send',
+            },
+        )
+        assert response.status_code == 302
+        apply_async.assert_called_once()
+
+    with scope(event=event):
+        notice.refresh_from_db()
+        assert notice.sent is not None
+        assert notice.is_system_notice is False
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
+
+
+@pytest.mark.django_db
+def test_mail_detail_schedule_only_edit_preserves_is_system_notice(event, team, user, client):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    client.force_login(user)
+
+    [notice] = event.create_orga_mails('System notice')
+    new_scheduled_at = localtime(notice.scheduled_at + timedelta(hours=1))
+
+    response = client.post(
+        notice.urls.edit,
+        {
+            'to': notice.to,
+            'subject': notice.subject,
+            'text': notice.text,
+            'scheduled_at_0': new_scheduled_at.strftime('%Y-%m-%d'),
+            'scheduled_at_1': new_scheduled_at.strftime('%H:%M:%S'),
+            'form': 'save',
+        },
+    )
+    assert response.status_code == 302
+
+    with scope(event=event):
+        notice.refresh_from_db()
+        assert notice.is_system_notice is True
+
+    with freeze_time(new_scheduled_at + timedelta(minutes=1)), patch(
+        'eventyay.common.mail.mail_send_task.apply_async'
+    ) as apply_async:
+        with scope(event=event):
+            notice.send(requestor=user)
+        apply_async.assert_called_once()
+
+    with scope(event=event):
+        notice.refresh_from_db()
+        assert notice.sent is not None
+        assert notice.is_system_notice is True
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
 
 
 @pytest.mark.django_db
