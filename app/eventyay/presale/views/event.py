@@ -120,7 +120,7 @@ def product_group_by_category(products):
 def _product_is_free(product):
     """Return True if every current offer on the product is free.
 
-    Ignore upcoming phases. Sold-out variants still count (same as
+    Ignore ended/upcoming phases only. Sold-out variants still count (same as
     classic ticket pages) so they do not flip Register/Order via ``all([])``.
     """
     if not product.has_variations:
@@ -128,7 +128,7 @@ def _product_is_free(product):
     current = [
         v
         for v in product.available_variations
-        if v.sales_state != 'upcoming'
+        if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
     ]
     return bool(current) and all(v.display_price.gross == Decimal('0.00') for v in current)
 
