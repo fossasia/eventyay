@@ -11,6 +11,23 @@ from eventyay.base.settings import GlobalSettingsObject
 
 logger = logging.getLogger(__name__)
 
+# Stripe API 2026-09-30 (endive) rejects ``payment_method_types`` on PaymentIntent
+# and SetupIntent create/update/confirm (HTTP 400 ``payment_method_types_no_longer_supported``).
+PAYMENT_METHOD_TYPES_REMOVED_IN_API_VERSION = '2026-09-30'
+
+
+def payment_method_types_params(types: list[str]) -> dict:
+    """Return the ``payment_method_types`` argument if the API version still accepts it.
+
+    On newer versions the payment methods offered are managed from the Stripe Dashboard.
+    """
+    version = stripe.api_version or getattr(
+        getattr(getattr(stripe, '_api_version', None), '_ApiVersion', None), 'CURRENT', ''
+    )
+    if version and version[:10] >= PAYMENT_METHOD_TYPES_REMOVED_IN_API_VERSION:
+        return {}
+    return {'payment_method_types': types}
+
 
 def stripe_object_to_dict(obj) -> dict:
     """Return a Stripe API object as a dict that supports dict methods such as ``.get()``.
@@ -144,8 +161,8 @@ def create_setup_intent(customer_id: str) -> str:
     stripe.api_key = get_stripe_secret_key()
     stripe_setup_intent = stripe.SetupIntent.create(
         customer=customer_id,
-        payment_method_types=['card'],
         usage='off_session',
+        **payment_method_types_params(['card']),
     )
     logger.info('Created a successful setup intent.')
     billing_settings_updated = OrganizerBillingModel.objects.filter(stripe_customer_id=customer_id).update(
