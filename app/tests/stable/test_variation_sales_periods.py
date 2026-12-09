@@ -797,6 +797,7 @@ def test_ticket_page_sold_out_waiting_list_stays_inline(client, event, variation
     assert box is not None
     assert 'Waiting list' in box.get_text()
     assert box.find('br') is None
+    assert row.select_one('.price small') is None
 
 
 @pytest.mark.django_db
