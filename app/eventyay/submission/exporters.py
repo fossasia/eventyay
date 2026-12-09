@@ -1,9 +1,24 @@
+from decimal import Decimal, InvalidOperation
+
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import Answer
+from eventyay.base.models.question import TalkQuestionVariant
 from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_csv_formula
 from eventyay.common.signals import register_data_exporters
+
+
+def _export_answer_value(answer):
+    """Return CSV-safe answer text while preserving finite numeric answers."""
+    value = answer.answer_string
+    if answer.question.variant == TalkQuestionVariant.NUMBER:
+        try:
+            if Decimal(value).is_finite():
+                return value
+        except (InvalidOperation, TypeError):
+            pass
+    return neutralize_csv_formula(value)
 
 
 class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
@@ -32,16 +47,16 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
                 person__isnull=False,
             )
             .select_related('question', 'person')
-            .order_by('person__name')
+            .order_by('person__fullname')
         )
         for answer in qs:
             data.append(
                 {
                     'code': answer.person.code,
-                    'name': answer.person.name,
+                    'name': answer.person.fullname,
                     'email': answer.person.email,
                     'question': answer.question.question,
-                    'answer': neutralize_csv_formula(answer.answer_string),
+                    'answer': _export_answer_value(answer),
                 }
             )
         return field_names, data
@@ -80,7 +95,7 @@ class SubmissionQuestionData(CSVExporterMixin, BaseExporter):
                     'code': answer.submission.code,
                     'title': answer.submission.title,
                     'question': answer.question.question,
-                    'answer': neutralize_csv_formula(answer.answer_string),
+                    'answer': _export_answer_value(answer),
                 }
             )
         return field_names, data

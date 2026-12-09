@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -27,7 +29,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.views.mixins import BaseQuestionsViewMixin
 from eventyay.common.utils.language import get_current_event_language, set_current_event_language
-from eventyay.submission.exporters import SubmissionQuestionData
+from eventyay.submission.exporters import SpeakerQuestionData, SubmissionQuestionData
 from eventyay.submission.forms.question import TalkQuestionsForm
 
 
@@ -199,3 +201,45 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
             assert row[headers.index('Materials')] == 'Notebook, Large print'
         else:
             assert row[headers.index('Materials – Other response')] == 'Large print'
+
+
+@pytest.mark.django_db
+def test_submission_exporters_neutralize_formulas_and_preserve_numbers(event, user):
+    with scope(organizer=event.organizer, event=event):
+        submission = Submission.objects.create(
+            event=event,
+            title='Talk',
+            submission_type=event.submission_types.first(),
+            state='submitted',
+        )
+        submission.speakers.add(user)
+
+        for target, exporter_cls in (('submission', SubmissionQuestionData), ('speaker', SpeakerQuestionData)):
+            text_q = TalkQuestion.objects.create(
+                event=event,
+                question=f'{target}-text',
+                variant=TalkQuestionVariant.STRING,
+                target=target,
+            )
+            ws_q = TalkQuestion.objects.create(
+                event=event,
+                question=f'{target}-ws',
+                variant=TalkQuestionVariant.STRING,
+                target=target,
+            )
+            num_q = TalkQuestion.objects.create(
+                event=event,
+                question=f'{target}-num',
+                variant=TalkQuestionVariant.NUMBER,
+                target=target,
+            )
+            owner = {'submission': submission} if target == 'submission' else {'person': user}
+            text_q.answers.create(answer='=1+1', **owner)
+            ws_q.answers.create(answer='  -2+3', **owner)
+            num_q.answers.create(answer='-42', **owner)
+
+            _, _, content = exporter_cls(event).render()
+            rows = {row['question']: row['answer'] for row in csv.DictReader(io.StringIO(content))}
+            assert rows[f'{target}-text'] == "'=1+1"
+            assert rows[f'{target}-ws'] == "'  -2+3"
+            assert rows[f'{target}-num'] == '-42'
