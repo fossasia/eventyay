@@ -705,16 +705,11 @@ export default {
 		flex-direction: column
 		width: 100%
 		min-width: 0
-		padding: 16px
+		padding: 24px
 		box-sizing: border-box
-		.rich-text-content, .c-markdown-content
-			max-width: none !important
-			width: 100%
-			margin: 0 !important
-			p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, pre, li
-				margin-left: 0 !important
-				margin-right: 0 !important
-				max-width: none !important
+	.rich-text-content, .c-markdown-content
+		max-width: 960px
+		margin: 0 auto
 	.landing-section
 		margin-top: 30px
 		&:first-child
@@ -856,7 +851,7 @@ export default {
 			max-width: 92vw
 			max-height: 168px
 		.content
-			padding: 0.15rem 12px 12px
+			padding: 16px 8px
 		.section-header h3
 			font-size: 20px
 
