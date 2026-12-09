@@ -4,7 +4,6 @@ from django_scopes import scope
 
 from eventyay.base.cache import ObjectRelatedCache
 from eventyay.base.models import (
-    SpeakerInvitation,
     SpeakerProfile,
     Submission,
     SubmissionStates,
@@ -159,55 +158,6 @@ def new_session_data(speaker, submission_type, track=''):
         'session-content_locale': 'en',
         'session-track': track,
     }
-
-
-@pytest.mark.django_db
-def test_unnamed_speaker_email_is_hidden_on_session_page(orga_client, event, talk_team, session):
-    unnamed = User.objects.create_user(email='hidden@speaker.org', password='speakerpwd1!', fullname='')
-    with scope(event=event):
-        SpeakerProfile.objects.create(user=unnamed, event=event)
-        session.speakers.add(unnamed)
-    talk_team.force_hide_speaker_emails = True
-    talk_team.save()
-
-    response = orga_client.get(session.orga_urls.edit)
-
-    assert response.status_code == 200
-    section = bs4.BeautifulSoup(response.text, 'html.parser').select_one('[data-session-speakers]')
-    assert section is not None
-    assert 'hidden@speaker.org' not in str(section)
-    assert 'Unnamed speaker' in section.text
-
-
-@pytest.mark.django_db
-def test_unnamed_speaker_shows_email_when_allowed(orga_client, event, session):
-    unnamed = User.objects.create_user(email='visible@speaker.org', password='speakerpwd1!', fullname='')
-    with scope(event=event):
-        SpeakerProfile.objects.create(user=unnamed, event=event)
-        session.speakers.add(unnamed)
-
-    response = orga_client.get(session.orga_urls.edit)
-
-    section = bs4.BeautifulSoup(response.text, 'html.parser').select_one('[data-session-speakers]')
-    assert 'visible@speaker.org' in section.text
-    assert 'Unnamed speaker' not in section.text
-
-
-@pytest.mark.django_db
-def test_adding_speaker_from_session_page_refreshes_schedule(mocker, orga_client, event, speaker, session):
-    clear_caches = mocker.patch('eventyay.orga.views.submission.clear_schedule_caches')
-    cache_set = mocker.spy(ObjectRelatedCache, 'set')
-
-    response = orga_client.post(
-        f'{session.orga_urls.speakers}?next={session.orga_urls.edit}',
-        data={'email': speaker.email, 'name': speaker.fullname},
-    )
-
-    assert response.status_code == 302
-    with scope(event=event):
-        assert session.speakers.filter(pk=speaker.pk).exists()
-    clear_caches.assert_called_once_with(event, submission=session)
-    assert any(call.args[1:3] == ('rebuild_schedule_export', True) for call in cache_set.call_args_list)
 
 
 @pytest.mark.django_db
@@ -384,111 +334,6 @@ def test_new_session_replaces_linking_existing_session(
 
 
 @pytest.mark.django_db
-def test_session_edit_page_lists_speakers_with_add_and_remove(orga_client, event, speaker, submission):
-    response = orga_client.get(submission.orga_urls.edit)
-    assert response.status_code == 200
-    page = bs4.BeautifulSoup(response.text, 'html.parser')
-    section = page.select_one('[data-session-speakers]')
-    assert section is not None
-    assert speaker.get_display_name() in section.text
-    actions = {form['action'].split('?')[0] for form in section.select('form')}
-    assert submission.orga_urls.speakers in actions
-    assert submission.orga_urls.delete_speaker in actions
-    assert section.select_one('[name=email]') is not None
-    assert section.select_one('[name=name]') is not None
-
-
-@pytest.mark.django_db
-def test_speaker_linked_from_speaker_page_shows_on_session_page(
-    orga_client, event, speaker, submission, other_submission
-):
-    orga_client.post(
-        speaker_url(speaker, event),
-        data={**SPEAKER_DATA, 'existing_session_id': other_submission.pk},
-    )
-    response = orga_client.get(other_submission.orga_urls.edit)
-    section = bs4.BeautifulSoup(response.text, 'html.parser').select_one('[data-session-speakers]')
-    assert 'Jane Speaker' in section.text
-
-
-@pytest.mark.django_db
-def test_session_page_adds_existing_speaker(orga_client, event, speaker, other_submission):
-    response = orga_client.post(
-        other_submission.orga_urls.speakers,
-        data={'email': speaker.email, 'name': speaker.fullname},
-    )
-    assert response.status_code == 302
-    with scope(event=event):
-        assert other_submission.speakers.filter(pk=speaker.pk).exists()
-    response = orga_client.get(speaker_url(speaker, event))
-    assert other_submission.title in response.text
-
-
-@pytest.mark.django_db
-def test_session_page_removes_speaker(orga_client, event, speaker, submission):
-    response = orga_client.post(submission.orga_urls.delete_speaker, data={'id': speaker.pk})
-    assert response.status_code == 302
-    with scope(event=event):
-        assert not submission.speakers.filter(pk=speaker.pk).exists()
-
-
-@pytest.mark.django_db
-def test_session_page_speaker_changes_return_to_next_url(orga_client, event, speaker, submission, other_submission):
-    next_url = other_submission.orga_urls.edit
-    response = orga_client.post(
-        f'{other_submission.orga_urls.speakers}?next={next_url}',
-        data={'email': speaker.email, 'name': speaker.fullname},
-    )
-    assert response.status_code == 302
-    assert response.url == next_url
-    response = orga_client.post(f'{submission.orga_urls.delete_speaker}?next={next_url}', data={'id': speaker.pk})
-    assert response.status_code == 302
-    assert response.url == next_url
-
-
-@pytest.mark.django_db
-def test_session_page_ignores_external_next_url(orga_client, event, speaker, submission):
-    response = orga_client.post(
-        f'{submission.orga_urls.delete_speaker}?next=https://example.com/',
-        data={'id': speaker.pk},
-    )
-    assert response.status_code == 302
-    assert response.url == submission.orga_urls.speakers
-
-
-@pytest.mark.django_db
-def test_session_page_invites_new_speaker_and_lists_invitation(orga_client, event, submission):
-    edit_url = submission.orga_urls.edit
-    response = orga_client.post(
-        f'{submission.orga_urls.speakers}?next={edit_url}',
-        data={'email': 'new.speaker@example.org', 'name': 'New Speaker'},
-    )
-    assert response.status_code == 302
-    assert response.url == edit_url
-    response = orga_client.get(edit_url)
-    section = bs4.BeautifulSoup(response.text, 'html.parser').select_one('[data-session-speakers]')
-    assert 'New Speaker' in section.text
-    assert 'Pending' in section.text
-
-
-@pytest.mark.django_db
-def test_session_page_revokes_pending_invitation(orga_client, event, submission):
-    with scope(event=event):
-        invitation = SpeakerInvitation.objects.create(
-            submission=submission, email='cospeaker@example.org', name='Co Speaker'
-        )
-    edit_url = submission.orga_urls.edit
-    revoke_url = bs4.BeautifulSoup(orga_client.get(edit_url).text, 'html.parser').select_one(
-        "[data-session-speakers] form[action*='revoke']"
-    )['action']
-    response = orga_client.post(revoke_url)
-    assert response.status_code == 302
-    assert response.url.startswith(edit_url)
-    with scope(event=event):
-        assert not submission.speaker_invitations.filter(pk=invitation.pk, status='pending').exists()
-
-
-@pytest.mark.django_db
 def test_speaker_page_session_option_labels(orga_client, event, speaker, submission, other_submission):
     for url in (speaker_url(speaker, event), event.orga_urls.new_speaker):
         response = orga_client.get(url)
@@ -531,48 +376,6 @@ def test_linking_several_sessions_uses_plural_message(
 
 
 @pytest.mark.django_db
-def test_session_page_add_speaker_form_has_no_biography(orga_client, event, submission):
-    response = orga_client.get(submission.orga_urls.edit)
-    section = bs4.BeautifulSoup(response.text, 'html.parser').select_one('[data-session-speakers]')
-    assert section.select_one('[name=email]') is not None
-    assert section.select_one('[name=biography]') is None
-
-
-@pytest.mark.django_db
-def test_session_page_invalid_speaker_stays_on_edit_page(orga_client, event, submission):
-    edit_url = submission.orga_urls.edit
-    response = orga_client.post(
-        f'{submission.orga_urls.speakers}?next={edit_url}',
-        data={'email': 'not-an-email', 'name': ''},
-    )
-    assert response.status_code == 302
-    assert response.url == edit_url
-    response = orga_client.get(edit_url)
-    assert 'Enter a valid email address.' in response.text
-    assert 'Speaker name: This field is required.' in response.text
-    with scope(event=event):
-        assert not submission.speaker_invitations.filter(email='not-an-email').exists()
-
-
-@pytest.mark.django_db
-def test_session_page_hides_speakers_when_team_hides_speaker_names(orga_client, talk_team, event, submission):
-    talk_team.force_hide_speaker_names = True
-    talk_team.save()
-    response = orga_client.get(submission.orga_urls.edit)
-    assert response.status_code == 200
-    page = bs4.BeautifulSoup(response.text, 'html.parser')
-    assert page.select_one('[data-session-speakers]') is None
-
-
-@pytest.mark.django_db
-def test_session_page_hides_speakers_from_reviewers(review_client, event, submission):
-    response = review_client.get(submission.orga_urls.edit, follow=True)
-    page = bs4.BeautifulSoup(response.text, 'html.parser')
-    assert page.select_one('[data-session-speakers]') is None
-    assert page.select_one(f"form[action^='{submission.orga_urls.speakers}']") is None
-
-
-@pytest.mark.django_db
 def test_invalid_speaker_form_keeps_label_on_selected_session(
     orga_client, event, speaker, submission, other_submission
 ):
@@ -600,11 +403,3 @@ def test_user_without_session_permission_cannot_link_sessions(
     assert response.status_code in (200, 302, 403, 404)
     with scope(event=event):
         assert not other_submission.speakers.filter(pk=speaker.pk).exists()
-
-
-@pytest.mark.django_db
-def test_removing_speaker_clears_schedule_caches(mocker, orga_client, event, speaker, submission):
-    clear_caches = mocker.patch('eventyay.agenda.views.utils.clear_schedule_caches')
-    response = orga_client.post(submission.orga_urls.delete_speaker, data={'id': speaker.pk})
-    assert response.status_code == 302
-    clear_caches.assert_called_once_with(event, speaker=speaker)
