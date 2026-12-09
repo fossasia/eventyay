@@ -1,12 +1,17 @@
 <template lang="pug">
 .c-room-manager
-	dashboard-layout
+	.manage-room-header
+		.manage-room-title(v-if="room")
+			span.room-name {{ room.name }}
+			router-link.btn-room-settings(
+				v-if="hasPermission('room:update')",
+				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
+				:aria-label="$t('Edit Settings')"
+			)
+				i.mdi.mdi-cog-outline
+		organiser-module-nav
+	dashboard-layout(:column-min-width="columnMinWidth")
 		panel.media(:class="{'is-call-media': isServerStreamRoom}")
-			.manage-room-header
-				.manage-room-title(v-if="room") {{ room.name }}
-				router-link.btn-edit-settings(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
-					i.mdi.mdi-cog-outline
-					span {{ $t('Edit Settings') }}
 			.server-stream-disabled-banner(v-if="isServerStreamRoom && isRoomDisabled")
 				i.mdi.mdi-alert-circle-outline
 				.banner-content
@@ -20,7 +25,8 @@
 				bunt-button.btn-retry(@click="retryRoom") {{ $t('Retry') }}
 			.media-stage-wrapper(v-else)
 				.player-viewport
-					media-source-placeholder
+					#room-manage-player.room-manage-stage
+						media-source-placeholder
 				.stream-info-panel(v-if="isLivestreamRoom")
 					.stream-meta-bar
 						.source-badge(:class="`badge-${livestreamInfo.type}`")
@@ -88,7 +94,47 @@
 								i.mdi.mdi-plus
 								span {{ $t('Configure Stream & Schedule') }}
 		panel.stage-tools(v-if="!isServerStreamRoom && !isEmbeddedSuiteRoom && ($features.enabled('schedule-control') || modules['poll'] || modules['question'])")
-			.room-schedule-section(v-if="$features.enabled('schedule-control')")
+			.split-section.section-polls(v-if="modules['poll']")
+				.header
+					h3 {{ $t('Polls') }}
+					.actions
+						bunt-button#btn-create-poll(@click="showCreatePollPrompt") {{ $t('Create Poll') }}
+						bunt-icon-button(@click="showUrlPopup('poll', $event)", :aria-label="$t('Presentation Link')") presentation
+				.room-schedule-section(v-if="$features.enabled('schedule-control')")
+					.schedule-toggle-header
+						.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
+							i.mdi.mdi-calendar-clock-outline
+							span.section-title {{ $t('Room schedule auto-compute') }}
+						.header-right
+							bunt-switch(
+								name="schedule-compute-session",
+								v-model="scheduleComputeSession",
+								:aria-label="$t('Room schedule auto-compute')"
+							)
+				polls(:module="modules['poll']", @edit="startEditingPoll")
+			.split-section.section-questions(v-if="modules['question']")
+				.header
+					h3 {{ $t('Questions') }}
+					.actions
+						bunt-icon-button(@click="showUrlPopup('question', $event)", :aria-label="$t('Presentation Link')") presentation
+						menu-dropdown(v-if="hasPermission('room:question.moderate')", v-model="showingQuestionsMenu", strategy="fixed")
+							template(#button="{toggle}")
+								bunt-icon-button(@click="toggle", :aria-label="$t('More actions')") dots-vertical
+							template(#menu)
+								.archive-all(@click="requestArchiveAll") {{ $t('Archive All') }}
+				.room-schedule-section(v-if="$features.enabled('schedule-control') && !modules['poll']")
+					.schedule-toggle-header
+						.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
+							i.mdi.mdi-calendar-clock-outline
+							span.section-title {{ $t('Room schedule auto-compute') }}
+						.header-right
+							bunt-switch(
+								name="schedule-compute-session",
+								v-model="scheduleComputeSession",
+								:aria-label="$t('Room schedule auto-compute')"
+							)
+				questions(:module="modules['question']")
+			.room-schedule-section(v-if="$features.enabled('schedule-control') && !modules['poll'] && !modules['question']")
 				.schedule-toggle-header
 					.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
 						i.mdi.mdi-calendar-clock-outline
@@ -97,46 +143,27 @@
 						bunt-switch(
 							name="schedule-compute-session",
 							v-model="scheduleComputeSession",
-							:tooltip="$t('Compute current session from schedule')",
 							:aria-label="$t('Room schedule auto-compute')"
 						)
-			.split-section.section-polls(v-if="modules['poll']")
-				.header
-					h3 {{ $t('Polls') }}
-					.actions
-						bunt-button#btn-create-poll(@click="showCreatePollPrompt") {{ $t('Create Poll') }}
-						bunt-icon-button(@click="showUrlPopup('poll', $event)") presentation
-				polls(:module="modules['poll']", @edit="startEditingPoll")
-			.split-section.section-questions(v-if="modules['question']")
-				.header
-					h3 {{ $t('Questions') }}
-					.actions
-						bunt-icon-button(@click="showUrlPopup('question', $event)") presentation
-						menu-dropdown(v-if="hasPermission('room:question.moderate')", v-model="showingQuestionsMenu", strategy="fixed")
-							template(#button="{toggle}")
-								bunt-icon-button(@click="toggle") dots-vertical
-							template(#menu)
-								.archive-all(@click="requestArchiveAll") {{ $t('Archive All') }}
-				questions(:module="modules['question']")
 		panel.chat(v-if="!isServerStreamRoom && !isEmbeddedSuiteRoom && modules['chat.native']")
 			.header.chat-manage-header
 				h3 {{ $t('Chat') }}
-				.chat-toolbar
-					bunt-switch(
-						v-if="canModerateChat",
-						name="chat-moderation",
-						v-model="moderationEnabled",
-						:label="$t('Moderation')"
-					)
-					label.delay-field(v-if="canModerateChat && moderationEnabled")
-						span {{ $t('Delay') }}
-						select(v-model.number="moderationDelay")
-							option(:value="3") 3s
-							option(:value="5") 5s
-							option(:value="10") 10s
-							option(:value="15") 15s
-							option(:value="0") {{ $t('Off') }}
-					bunt-icon-button(@click="showUrlPopup('chat', $event)", :title="$t('Presentation Link')") presentation
+				.actions
+					bunt-icon-button(@click="showUrlPopup('chat', $event)", :aria-label="$t('Presentation Link')") presentation
+			.chat-moderation-bar(v-if="canModerateChat")
+				bunt-switch(
+					name="chat-moderation",
+					v-model="moderationEnabled",
+					:label="$t('Moderation')"
+				)
+				label.delay-field(v-if="moderationEnabled")
+					span {{ $t('Delay') }}
+					select(v-model.number="moderationDelay")
+						option(:value="3") 3s
+						option(:value="5") 5s
+						option(:value="10") 10s
+						option(:value="15") 15s
+						option(:value="0") {{ $t('Off') }}
 
 			.moderation-queue(v-if="canModerateChat && moderationEnabled && pendingQueue.length > 0")
 				.queue-header
@@ -159,9 +186,9 @@
 								span {{ $t('Reject') }}
 
 			chat(:room="room", :module="modules['chat.native']", mode="compact", :key="room.id", :hidden-message-ids="pendingMessageIds")
-		panel.server-stream(v-if="isServerStreamRoom", :class="{'is-minimized': isServerStreamPanelMinimized}")
+		panel.server-stream(v-if="isServerStreamRoom")
 			.header
-				.header-title-group(v-show="!isServerStreamPanelMinimized")
+				.header-title-group
 					h3 {{ serverStreamInfo.title }}
 					.status-badge(:class="isRoomDisabled ? 'badge-disabled' : 'badge-active'")
 						i.mdi(:class="isRoomDisabled ? 'mdi-cancel' : 'mdi-check-circle'")
@@ -169,16 +196,7 @@
 					.participant-badge(v-if="occupancyCount > 0", :title="`${occupancyCount} ${occupancyCount === 1 ? $t('participant') : $t('participants')}`")
 						i.mdi.mdi-account-group-outline
 						span {{ occupancyCount }}
-				.header-minimized-icon(v-show="isServerStreamPanelMinimized", :title="$t('Management Panel')")
-					i.mdi(:class="serverStreamInfo.icon")
-					span.mini-participant-count(v-if="occupancyCount > 0") {{ occupancyCount }}
-				bunt-icon-button.btn-toggle-minimize(
-					@click="isServerStreamPanelMinimized = !isServerStreamPanelMinimized",
-					:tooltip="isServerStreamPanelMinimized ? $t('Expand Management Panel') : $t('Minimize Panel')",
-					tooltip-placement="left",
-					:tooltip-fixed="true"
-				) {{ isServerStreamPanelMinimized ? 'chevron-left' : 'chevron-right' }}
-			.server-stream-body(v-show="!isServerStreamPanelMinimized")
+			.server-stream-body
 				.server-stream-notice(v-if="isRoomDisabled")
 					i.mdi.mdi-alert-circle-outline
 					.notice-body
@@ -206,8 +224,7 @@
 								type="text",
 								readonly,
 								:value="roomAttendeeUrl",
-								@click="$event.target.select()",
-								:title="roomAttendeeUrl"
+								@click="$event.target.select()"
 							)
 							button.btn-copy-link(type="button", @click="copyRoomLink")
 								i.mdi(:class="copiedLink ? 'mdi-check' : 'mdi-content-copy'")
@@ -221,7 +238,6 @@
 							bunt-switch(
 								name="server-stream-schedule-compute",
 								v-model="scheduleComputeSession",
-								:tooltip="$t('Compute current session from schedule')",
 								:aria-label="$t('Room Schedule Auto-compute')"
 							)
 				.config-section(v-if="activeConfigList.length > 0")
@@ -311,12 +327,13 @@ import MenuDropdown from 'components/MenuDropdown'
 import Polls from 'components/Polls'
 import Prompt from 'components/Prompt'
 import Questions from 'components/Questions'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
 import { getRoomOccupancyCount } from 'lib/room-occupancy'
 
 export default {
 	name: 'RoomManager',
-	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions },
+	components: { Chat, ConfirmPrompt, CopyableText, DashboardLayout, MediaSourcePlaceholder, MenuDropdown, Panel, Polls, Prompt, Questions, OrganiserModuleNav },
 	props: {
 		room: Object,
 		modules: Object
@@ -341,7 +358,6 @@ export default {
 			moderationReady: false,
 			copiedLink: false,
 			copiedStreamUrl: false,
-			isServerStreamPanelMinimized: false,
 			isSavingConfig: false,
 			savingKey: null,
 			configSaveSuccess: false
@@ -437,6 +453,13 @@ export default {
 				routeRoomId: this.$route.params.roomId,
 				roomViewers: this.$store.state.roomViewers,
 			})
+		},
+		columnMinWidth() {
+			// Stack through tablet (`l` = 1400) so panels size to content and the
+			// page scrolls, matching mobile. Side-by-side only on large desktops.
+			if (this.$mq?.below?.l) return 10000
+			if (this.isServerStreamRoom) return 640
+			return 400
 		},
 		roomAttendeeUrl() {
 			if (!this.room) return ''
@@ -1016,45 +1039,108 @@ export default {
 <style lang="stylus">
 .c-room-manager
 	display: flex
+	flex-direction: column
 	min-height: 0
 	min-width: 0
 	max-width: 100%
 	flex: auto
-	overflow-x: hidden
+	height: 100%
+	overflow: hidden
+	background: #ffffff
+	// Tablet (`l`) and phone: page scroll instead of clipping stacked panels
+	+below('l')
+		overflow-x: hidden
+		overflow-y: auto
+		-webkit-overflow-scrolling: touch
+
 	.c-dashboard-layout
+		flex: 1 1 0px
+		min-height: 0
+		padding: 0 44px 24px 44px
+		gap: 16px
+		box-sizing: border-box
+		+below('l')
+			flex: none
+			flex-direction: column
+			align-items: stretch
+			min-height: auto
+			height: auto
+			overflow: visible
+			gap: 12px
+		+below('m')
+			padding: 0 16px 24px 16px
 		> .column
+			border: 1px solid #e7e7e7
+			border-radius: 4px
+			overflow: hidden
+			background: #ffffff
+			+below('l')
+				flex: none
+				min-height: auto
+				height: auto
+				width: 100%
+				max-width: none
+				overflow: visible
+				border: none
+				background: transparent
+				gap: 12px
+				&:not(:last-child)
+					border-right: none
+			&:not(:last-child)
+				border-right: 1px solid #e7e7e7
+
 			&:has(.media), &.media
-				flex: 2 1 0px !important
-				max-width: none !important
-				min-width: 0 !important
+				flex: 1 1 0px
+				max-width: none
+				min-width: 0
+				+below('l')
+					flex: none
+					min-width: 0
+					width: 100%
 
 			&:not(:has(.media)):not(.media)
 				&:has(.server-stream), &.server-stream
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
-					transition: flex 0.2s ease, max-width 0.2s ease, min-width 0.2s ease
-
-					&.is-minimized, &:has(.is-minimized)
-						flex: 0 0 52px
-						max-width: 52px
-						min-width: 52px
+					flex: 0 0 auto
+					width: 320px
+					max-width: 320px
+					min-width: 0
+					overflow: hidden
+					+below('l')
+						flex: none
+						width: 100%
+						max-width: none
+						min-width: 0
+						height: auto
+						overflow: visible
 
 				&:has(.stage-tools), &.stage-tools
-					flex: 0 0 380px
-					max-width: 420px
-					min-width: 320px
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
+					+below('l')
+						flex: none
+						max-width: none
+						min-width: 0
+						width: 100%
 
 				&:has(.chat), &.chat
-					flex: 0 0 360px
-					max-width: 400px
-					min-width: 300px
+					flex: 0 0 300px
+					max-width: 320px
+					min-width: 260px
+					+below('l')
+						flex: none
+						max-width: none
+						min-width: 0
+						width: 100%
 
 	.c-dashboard-layout-panel
 		display: flex
 		flex-direction: column
 		min-height: 0
 		flex: 1 1 0px
+		+below('l')
+			flex: none
+			min-height: auto
 		.header
 			display: flex
 			justify-content: space-between
@@ -1078,6 +1164,11 @@ export default {
 		min-height: 0
 		flex: 1 1 0px
 		overflow: hidden
+		+below('l')
+			flex: none
+			min-height: auto
+			overflow: visible
+			background: transparent
 
 		.manage-room-header
 			flex: none
@@ -1091,39 +1182,103 @@ export default {
 			min-height: 0
 			overflow-y: auto
 			background: #ffffff
+			+below('l')
+				flex: none
+				min-height: auto
+				overflow: visible
+				background: transparent
+				gap: 12px
 
 		.player-viewport
 			flex: none
+			align-self: flex-start
 			width: 100%
+			height: auto
+			background: transparent
+			display: block
+			position: relative
+			border-radius: 0
+			overflow: hidden
+		.room-manage-stage
+			position: relative
+			display: block
+			width: 100%
+			height: auto
+			aspect-ratio: 16 / 9
+			flex: none
+			align-self: flex-start
+			overflow: hidden
 			background: #000000
-			display: flex
-			justify-content: center
-			align-items: center
+			border-radius: 0
+			box-sizing: border-box
+			+below('l')
+				border: 1px solid #e7e7e7
+				border-radius: 4px
 			.c-media-source-placeholder
-				width: 100%
-				aspect-ratio: 16 / 9
-				max-height: 52vh
+				position: absolute
+				top: 0
+				right: 0
+				bottom: 0
+				left: 0
+				width: auto
+				height: auto
+				max-height: none
+				aspect-ratio: auto
 				background: #000000
+				border-radius: 0
+				overflow: hidden
 
 		&.is-call-media
+			+below('l')
+				border: 1px solid #e7e7e7
+				border-radius: 4px
+				overflow: hidden
+				background: #ffffff
 			.media-stage-wrapper
 				overflow: hidden
+				+below('l')
+					overflow: hidden
 			.player-viewport
 				flex: 1 1 0px
 				height: 100%
 				min-height: 0
+				border-radius: 0
+				+below('l')
+					flex: none
+					height: auto
+					min-height: 220px
+				.room-manage-stage
+					aspect-ratio: unset
+					height: 100%
+					max-height: 100%
+					+below('l')
+						aspect-ratio: 16 / 9
+						height: auto
+						max-height: none
+						border: none
+						border-radius: 0
 				.c-media-source-placeholder
 					height: 100%
 					aspect-ratio: unset
 					max-height: none
+					border-radius: 0
+					+below('l')
+						aspect-ratio: 16 / 9
+						height: auto
 
 		.stream-info-panel
 			display: flex
 			flex-direction: column
-			padding: 16px 20px 32px
+			flex: none
+			padding: 16px
 			background: #ffffff
 			gap: 16px
 			color: #1e293b
+			box-sizing: border-box
+			+below('l')
+				padding: 12px
+				border: 1px solid #e7e7e7
+				border-radius: 4px
 
 			.stream-meta-bar
 				display: flex
@@ -1402,8 +1557,16 @@ export default {
 		flex-direction: column
 		min-height: 0
 		flex: 1 1 0px
+		height: 100%
 		overflow: hidden
 		background: #ffffff
+		+below('l')
+			flex: none
+			min-height: auto
+			height: auto
+			overflow: visible
+			border: 1px solid #e7e7e7
+			border-radius: 4px
 
 		.room-schedule-section
 			flex: none
@@ -1417,6 +1580,10 @@ export default {
 			display: flex
 			flex-direction: column
 			overflow: hidden
+			+below('l')
+				flex: none
+				min-height: auto
+				overflow: visible
 
 			& + .split-section
 				border-top: 1px solid #e2e8f0
@@ -1434,6 +1601,7 @@ export default {
 
 				h3
 					margin: 0
+					line-height: 1
 					font-size: 16px
 					font-weight: 700
 					color: $clr-primary-text-light
@@ -1442,15 +1610,21 @@ export default {
 					display: flex
 					gap: 8px
 					align-items: center
+					height: 32px
 
 					#btn-create-poll
 						themed-button-primary()
+						border: none
 						height: 32px
 						padding: 0 12px
 						font-size: 13px
+						line-height: 32px
 
 					.bunt-icon-button
 						icon-button-style(style: clear)
+						width: 32px
+						height: 32px
+						flex: none
 
 			.c-polls, .c-questions
 				flex: 1 1 0px
@@ -1458,6 +1632,11 @@ export default {
 				display: flex
 				flex-direction: column
 				overflow-y: auto
+				+below('l')
+					flex: none
+					min-height: 120px
+					max-height: 280px
+					overflow-y: auto
 
 				.polls, .questions
 					flex: 1 1 0px
@@ -1474,7 +1653,10 @@ export default {
 			display: flex
 			justify-content: space-between
 			align-items: center
-			padding: 10px 14px
+			height: 36px
+			min-height: 36px
+			padding: 0 16px
+			box-sizing: border-box
 			background: #f8fafc
 			transition: background 0.15s ease
 
@@ -1482,6 +1664,7 @@ export default {
 				display: flex
 				align-items: center
 				gap: 8px
+				min-width: 0
 				cursor: pointer
 				user-select: none
 				outline: none
@@ -1491,18 +1674,21 @@ export default {
 					box-shadow: 0 0 0 2px var(--clr-primary, #2185d0)
 
 				i.mdi
-					font-size: 18px
+					font-size: 16px
+					line-height: 1
 					color: $clr-primary
 
 				.section-title
-					font-size: 13px
+					font-size: 12px
 					font-weight: 700
+					line-height: 1
 					color: #1e293b
 
 			.header-right
 				display: flex
 				align-items: center
 				gap: 8px
+				height: 20px
 
 				.bunt-switch
 					display: inline-flex
@@ -1519,37 +1705,83 @@ export default {
 					label
 						display: none
 
-	.media .manage-room-header
+	.manage-room-header
+		flex: none
 		display: flex
+		flex-wrap: wrap
 		align-items: center
-		height: 56px
-		min-height: 56px
+		min-height: 44px
+		height: auto
 		box-sizing: border-box
-		padding: 0 16px
+		padding: 16px 44px 12px 44px
 		gap: 8px
-		border-bottom: border-separator()
+		border-bottom: none
 		background-color: $clr-white
 		.manage-room-title
-			font-size: 20px
-			font-weight: 600
-			flex: auto
-			min-width: 0
-			ellipsis()
-		.btn-edit-settings
 			display: flex
 			align-items: center
-			gap: 6px
-			padding: 6px 12px
-			border-radius: 4px
-			font-size: 13px
+			gap: 8px
+			flex: 1 1 auto
+			min-width: 0
+			font-size: 26px
 			font-weight: 500
-			color: $clr-primary
-			text-decoration: none
-			white-space: nowrap
-			&:hover
-				background-color: $clr-grey-100
-			.mdi
-				font-size: 16px
+			color: #1e293b
+			line-height: 1.25
+			.room-name
+				flex: 0 1 auto
+				min-width: 0
+				max-width: 100%
+				white-space: normal
+				overflow: hidden
+				word-break: break-word
+				overflow-wrap: anywhere
+				display: -webkit-box
+				-webkit-box-orient: vertical
+				-webkit-line-clamp: 2
+				line-clamp: 2
+			.btn-room-settings
+				display: inline-flex
+				align-items: center
+				justify-content: center
+				align-self: center
+				flex: none
+				width: 28px
+				height: 28px
+				margin: 0
+				border-radius: 4px
+				color: #64748b
+				text-decoration: none
+				opacity: 1
+				visibility: visible
+				&:hover, &:focus-visible
+					color: var(--color-primary, #2185d0)
+					background-color: rgba(33, 133, 208, 0.08)
+					text-decoration: none
+				.mdi
+					font-size: 20px
+					line-height: 1
+					display: block
+		+below('m')
+			flex-direction: column
+			flex-wrap: nowrap
+			align-items: stretch
+			padding: 12px 16px 8px 16px
+			gap: 14px
+			.manage-room-title
+				order: 2
+				flex: none
+				width: 100%
+				align-items: center
+				font-size: 20px
+				line-height: 1.3
+				.room-name
+					flex: 1 1 auto
+				.btn-room-settings
+					width: 26px
+					height: 26px
+					margin-left: auto
+					.mdi
+						font-size: 18px
 
 	.no-modules
 		align-items: center
@@ -1596,39 +1828,16 @@ export default {
 		flex-direction: column
 		min-height: 0
 		flex: 1 1 0px
+		width: 100%
 		background: #ffffff
 		overflow: hidden
-		transition: width 0.2s ease, flex 0.2s ease
-
-		&.is-minimized
-			align-items: center
-			.header
-				padding: 8px 4px
-				justify-content: center
-				flex-direction: column
-				gap: 12px
-				height: auto
-				min-height: 56px
-				border-bottom: none
-
-			.header-minimized-icon
-				display: flex
-				flex-direction: column
-				align-items: center
-				gap: 4px
-				color: $clr-primary
-				font-size: 20px
-				margin-bottom: 8px
-				.mini-participant-count
-					font-size: 11px
-					font-weight: 700
-					background: #e0f2fe
-					color: #0369a1
-					padding: 1px 6px
-					border-radius: 10px
-
-			.btn-toggle-minimize
-				margin: 0
+		+below('l')
+			flex: none
+			min-height: 0
+			height: auto
+			overflow: visible
+			border: 1px solid #e7e7e7
+			border-radius: 4px
 
 		.header
 			display: flex
@@ -1640,20 +1849,27 @@ export default {
 			border-bottom: 1px solid #e2e8f0
 			background: #ffffff
 			box-sizing: border-box
+			gap: 8px
+			flex: none
 
 			.header-title-group
 				display: flex
 				align-items: center
-				gap: 8px
+				flex-wrap: wrap
+				gap: 6px 8px
 				min-width: 0
-				flex: 1 1 auto
+				flex: 1 1 0
 
 				h3
 					margin: 0
 					font-size: 15px
 					font-weight: 700
 					color: $clr-primary-text-light
-					ellipsis()
+					flex: 1 1 0
+					min-width: 0
+					overflow: hidden
+					text-overflow: ellipsis
+					white-space: nowrap
 
 				.status-badge
 					display: inline-flex
@@ -1690,10 +1906,6 @@ export default {
 					i
 						font-size: 13px
 
-			.btn-toggle-minimize
-				icon-button-style(style: clear)
-				flex-shrink: 0
-
 		.server-stream-body
 			display: flex
 			flex-direction: column
@@ -1702,6 +1914,9 @@ export default {
 			overflow-y: auto
 			flex: 1 1 0px
 			min-height: 0
+			+below('l')
+				flex: none
+				overflow: visible
 
 		.server-stream-notice
 			display: flex
@@ -1744,9 +1959,9 @@ export default {
 				gap: 8px
 				height: 38px
 				padding: 0 16px
-				border-radius: 6px
-				font-size: 13px
-				font-weight: 700
+				border-radius: 4px
+				font-size: 14px
+				font-weight: normal
 				text-decoration: none
 				cursor: pointer
 				border: none
@@ -1770,7 +1985,7 @@ export default {
 				padding: 8px 10px
 				background: #f8fafc
 				border: 1px solid #e2e8f0
-				border-radius: 6px
+				border-radius: 4px
 
 				.link-card-header
 					display: flex
@@ -1883,11 +2098,13 @@ export default {
 					display: flex
 					justify-content: space-between
 					align-items: center
+					flex-wrap: wrap
 					padding: 6px 8px
 					background: #f8fafc
 					border: 1px solid #e2e8f0
 					border-radius: 6px
 					gap: 8px
+					min-width: 0
 					transition: border-color 0.15s ease, background 0.15s ease
 
 					&.is-interactive:hover
@@ -1903,18 +2120,23 @@ export default {
 						flex-direction: column
 						gap: 1px
 						min-width: 0
-						flex: 1 1 auto
+						flex: 1 1 120px
 
 						.config-label
 							color: #1e293b
 							font-weight: 600
 							font-size: 12px
+							overflow: hidden
+							text-overflow: ellipsis
+							white-space: nowrap
 
 						.config-desc
 							color: #64748b
 							font-size: 10px
 							line-height: 1.2
-							ellipsis()
+							overflow: hidden
+							text-overflow: ellipsis
+							white-space: nowrap
 
 					.config-action
 						flex-shrink: 0
@@ -1923,13 +2145,14 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						padding: 3px 8px
-						border-radius: 12px
-						font-size: 11px
-						font-weight: 600
+						padding: 4px 10px
+						border-radius: 4px
+						font-size: 12px
+						font-weight: 500
 						cursor: pointer
 						border: 1px solid transparent
 						transition: all 0.15s ease
+						white-space: nowrap
 
 						&.toggle-on
 							background: #ecfdf5
@@ -1949,8 +2172,8 @@ export default {
 						display: inline-flex
 						align-items: center
 						gap: 4px
-						font-weight: 600
-						font-size: 11px
+						font-weight: 500
+						font-size: 12px
 
 						&.val-enabled
 							color: #059669
@@ -1968,7 +2191,7 @@ export default {
 			padding: 8px 10px
 			background: #f0f9ff
 			border: 1px solid #bae6fd
-			border-radius: 6px
+			border-radius: 4px
 			font-size: 11px
 			color: #0369a1
 			line-height: 1.4
@@ -1978,8 +2201,8 @@ export default {
 				flex-shrink: 0
 
 	.url-popup
-		z-index: 1000
-		width: var(--chatbar-width, 360px)
+		z-index: 410
+		width: 360px
 		max-width: calc(100vw - 32px)
 		.url-popup-content
 			card()
@@ -1993,6 +2216,11 @@ export default {
 			box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15)
 			transform-origin: top right
 			transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1)
+			.c-copyable-text .btn-copy
+				border: none
+				box-shadow: none
+				&:not(:focus-visible)
+					outline: none
 
 	.url-popup-anim-enter-active, .url-popup-anim-leave-active
 		.url-popup-content
@@ -2040,6 +2268,7 @@ export default {
 		#btn-submit-poll
 			align-self: flex-end
 			themed-button-primary()
+			border: none
 			margin: 16px
 	+below(1800px) // total guess
 		flex-direction: column
@@ -2047,71 +2276,118 @@ export default {
 			justify-content: flex-end
 
 
-.c-room-manager .c-dashboard-layout-panel.chat > .header.chat-manage-header
-	display: flex
-	flex-direction: row
-	justify-content: space-between
-	align-items: center
-	flex-wrap: nowrap
-	gap: 12px
-	height: 56px
-	min-height: 56px
-	box-sizing: border-box
-	h3
-		flex: none
-		margin: 0
-		line-height: 1
-		font-size: 16px
-	.chat-toolbar
+.c-room-manager .c-dashboard-layout-panel.chat
+	flex: 1 1 0px
+	min-height: 0
+	height: 100%
+	overflow: hidden
+
+	> .header.chat-manage-header
 		display: flex
 		flex-direction: row
+		justify-content: space-between
 		align-items: center
-		flex-wrap: nowrap
-		gap: 14px
-		margin-left: auto
-		height: 32px
-		> *
-			display: inline-flex
-			align-items: center
+		flex: none
+		height: 56px
+		min-height: 56px
+		padding: 0 16px
+		box-sizing: border-box
+		border-bottom: border-separator()
+		h3
+			flex: none
 			margin: 0
+			line-height: 1
+			font-size: 16px
+			font-weight: 700
+			color: $clr-primary-text-light
+		.actions
+			display: flex
+			gap: 8px
+			align-items: center
 			height: 32px
-			box-sizing: border-box
+			.bunt-icon-button
+				icon-button-style(style: clear)
+				width: 32px
+				height: 32px
+				flex: none
+
+	.chat-moderation-bar
+		flex: none
+		display: flex
+		align-items: center
+		justify-content: flex-start
+		flex-wrap: nowrap
+		gap: 8px
+		height: 36px
+		min-height: 36px
+		padding: 0 16px
+		background: #f8fafc
+		border-bottom: 1px solid #e2e8f0
+		box-sizing: border-box
+
 		.bunt-switch
 			flex: none
+			display: inline-flex
+			align-items: center
 			height: 20px
 			margin: 0
 			margin-bottom: 0
-			align-self: center
 			white-space: nowrap
+			.bunt-switch-track
+				flex: none
+				align-self: center
+				margin: 0 10px 0 0
 			label
-				line-height: 20px
 				display: inline-flex
 				align-items: center
+				height: 20px
+				margin: 0
+				padding: 0
+				line-height: 20px
+				font-size: 12px
+				font-weight: 700
+				color: #1e293b
+
 		.delay-field
-			flex: none
+			display: inline-flex
+			align-items: center
 			gap: 6px
+			height: 20px
 			font-size: 12px
 			font-weight: 500
+			line-height: 20px
 			color: $clr-secondary-text-light
 			white-space: nowrap
-			line-height: 1
+			margin: 0
 			span
-				line-height: 32px
+				line-height: 20px
 			select
-				height: 28px
-				padding: 0 8px
+				height: 24px
+				padding: 0 6px
 				border-radius: 4px
 				border: 1px solid rgba(0, 0, 0, 0.15)
 				background: #ffffff
 				font-size: 12px
-				line-height: 26px
+				line-height: 22px
 				color: $clr-primary-text-light
 				margin: 0
-		.bunt-icon-button
-			flex: none
-			align-self: center
-			width: 32px
-			height: 32px
+
+	> .c-chat
+		flex: 1 1 0px
+		min-height: 0
+
+	+below('l')
+		flex: none
+		min-height: 360px
+		height: 420px
+		max-height: 60vh
+		overflow: hidden
+		border: 1px solid #e7e7e7
+		border-radius: 4px
+		background: #ffffff
+		.c-chat
+			min-height: 0
+			flex: 1 1 auto
 
 .panel.chat
 	.moderation-queue
@@ -2199,6 +2475,6 @@ export default {
 	.c-room-manager
 		flex-direction: column
 		.c-dashboard-layout-panel
-			width: 100% !important
-			flex: auto
+			width: 100%
+			flex: none
 </style>

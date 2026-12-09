@@ -57,6 +57,7 @@ from eventyay.helpers.stripe_utils import (
     get_payment_method_info,
     get_stripe_customer_id,
     get_stripe_publishable_key,
+    stripe_object_to_dict,
     update_payment_info,
 )
 from eventyay.presale.style import regenerate_organizer_css
@@ -515,7 +516,9 @@ class BillingSettings(FormView, OrganizerPermissionRequiredMixin):
 def setup_intent(request, organizer):
     try:
         stripe_customer_id = get_stripe_customer_id(organizer)
-        payment_method_info = get_payment_method_info(stripe_customer_id)
+        payment_method = get_payment_method_info(stripe_customer_id)
+        # StripeObject is not a dict since stripe 15, so it cannot be rendered as JSON.
+        payment_method_info = None if payment_method is None else stripe_object_to_dict(payment_method)
         client_secret = create_setup_intent(stripe_customer_id)
 
         return Response(
