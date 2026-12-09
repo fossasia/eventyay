@@ -21,13 +21,13 @@
   "main": "dist/schedule-editor.common.js",
   "dependencies": {
     "buntpapier": "^2.0.0-alpha.34",
-    "i18next": "^27.2.10",
+    "i18next": "^27.2.11",
     "lodash": "^4.18.1",
     "markdown-it": "^15.0.3",
     "moment": "^2.31.0",
     "moment-timezone": "^0.6.6",
     "process": "^0.11.10",
-    "vue": "^3.5.46",
+    "vue": "^3.5.47",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -37,25 +37,25 @@
     "@types/node": "^26.6.11",
     "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.74.0",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.16.0",
-    "eslint-plugin-vue": "^10.12.1",
+    "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "i18next-conv": "^17.0.0",
     "pug": "^3.0.4",
     "postcss-syntax": "^0.36.2",
-    "stylelint": "^18.1.0",
+    "stylelint": "^18.2.0",
     "stylelint-config-standard": "^41.1.0",
     "stylelint-stylus": "^1.0.0",
     "stylus": "^0.64.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.0",
+    "vite": "^8.4.1",
     "vite-bundle-visualizer": "^1.2.1",
     "vite-plugin-checker": "^1.1.0",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.0"
   },
   "bugs": {
     "url": "https://github.com/pretalx/schedule-editor/issues"

@@ -40,6 +40,15 @@
                 </strong>
             </p>
         {% endif %}
+        {% if cfp.max_proposals_per_speaker %}
+            <p>
+                {% blocktranslate trimmed count count=cfp.max_proposals_per_speaker %}
+                    You can submit up to {{ count }} proposal.
+                {% plural %}
+                    You can submit up to {{ count }} proposals.
+                {% endblocktranslate %}
+            </p>
+        {% endif %}
         <div class="url-links">
             {% if request.event.has_schedule_content and request.event|get_feature_flag:"show_schedule" %}
                 <a class="btn btn-info btn-lg btn-block" href="{{ request.event.urls.schedule }}">
