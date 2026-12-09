@@ -312,7 +312,7 @@ var editor = {
             "toolbox-position-x", "toolbox-position-y", "toolbox-width", "toolbox-height",
             "toolbox-squaresize", "toolbox-textwidth", "toolbox-textrotation"
         ];
-        var alignBtns = document.querySelectorAll("#toolbox-object-align button, #toolbox-delete, #toolbox-cut");
+        var alignBtns = document.querySelectorAll("#toolbox-object-align button, #toolbox-delete, #toolbox-cut, #toolbox button[data-action=downward]");
 
         if (!selected || !selected.length) {
             if (pinBtn) {
@@ -1023,10 +1023,14 @@ var editor = {
                     return hex.toLowerCase() === firstHex.toLowerCase();
                 });
                 var colEl = document.getElementById("toolbox-col");
+                var $colInput = $("#toolbox-col");
                 if (sameCol) {
                     if (colEl) {
                         if (document.activeElement !== colEl) {
                             colEl.value = firstHex;
+                            if ($colInput.data('colorpicker')) {
+                                $colInput.colorpicker('setValue', firstHex);
+                            }
                         }
                         var previewGroup = colEl.closest('.colorpicker-preview-group');
                         if (previewGroup) {
@@ -1230,7 +1234,7 @@ var editor = {
                         editor._apply_autofit_fontsize(textObj);
                         hasChanges = true;
                     }
-                    if (shouldUpdateDownward) {
+                    if (shouldUpdateDownward && !textObj.pinned) {
                         textObj.downward = isDownward;
                         hasChanges = true;
                     }
