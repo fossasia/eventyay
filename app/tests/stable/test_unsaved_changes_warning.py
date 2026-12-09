@@ -8,8 +8,10 @@ APP_DIR = Path(__file__).resolve().parents[2] / "eventyay"
 FORM_TOOLS_JS = APP_DIR / "static" / "common" / "js" / "formTools.js"
 
 
+# Compressor removes the individual <script> tags, so the include is only
+# visible in the rendered page with compression off.
 @pytest.mark.django_db
-@override_settings(SITE_URL="https://testserver")
+@override_settings(SITE_URL="https://testserver", COMPRESS_ENABLED=False)
 def test_event_settings_loads_unsaved_changes_detector(organizer_client, event):
     url = reverse(
         "eventyay_common:event.update",
