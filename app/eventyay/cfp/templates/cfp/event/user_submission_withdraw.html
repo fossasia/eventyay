@@ -24,9 +24,14 @@
                     {% endblocktranslate %}
                 {% endif %}
             </div>
-            <div class="form-group">
-                <label for="id_withdraw_reason">{% translate 'Reason (optional)' %}</label>
-                <textarea id="id_withdraw_reason" name="reason" class="form-control" rows="3"></textarea>
+            <div class="form-group row">
+                <label class="col-md-3 col-form-label" for="id_withdraw_reason">
+                    <span>{% translate 'Reason' %}</span>
+                    <span class="optional">{% translate 'Optional' %}</span>
+                </label>
+                <div class="col-md-9">
+                    <textarea id="id_withdraw_reason" name="reason" class="form-control" rows="3"></textarea>
+                </div>
             </div>
         {% else %}
             <h3>{% translate "Withdraw proposal" %}</h3>
