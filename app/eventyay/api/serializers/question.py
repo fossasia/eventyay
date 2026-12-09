@@ -75,8 +75,6 @@ class QuestionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             "help_text",
             "default_answer",
             "variant",
-            "allow_other",
-            "other_label",
             "target",
             "deadline",
             "freeze_after",
@@ -95,7 +93,6 @@ class QuestionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             "max_datetime",
             "is_public",
         )
-        read_only_fields = ("allow_other", "other_label")
         expandable_fields = {
             "options": (
                 "eventyay.api.serializers.question.AnswerOptionSerializer",
@@ -185,6 +182,12 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     )
     review = PrimaryKeyRelatedField(read_only=True, required=False)
     answer_file = UploadedFileField(required=False)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not data.get("other_answer"):
+            data.pop("other_answer", None)
+        return data
 
     def validate(self, data):
         question = self.get_with_fallback(data, "question")

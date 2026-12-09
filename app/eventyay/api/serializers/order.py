@@ -152,7 +152,9 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
     def to_representation(self, instance):
         r = super().to_representation(instance)
-        if instance.question.type == Question.TYPE_FILE and r['answer'].startswith('file://') and instance.orderposition:
+        if not r.get('other_answer'):
+            r.pop('other_answer', None)
+        if r['answer'].startswith('file://') and instance.orderposition and instance.question.type == Question.TYPE_FILE:
             r['answer'] = reverse(
                 'api-v1:orderposition-answer',
                 kwargs={

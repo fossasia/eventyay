@@ -63,6 +63,7 @@ def test_ticket_radio_other_saves_and_can_be_replaced(event):
         answer.refresh_from_db()
         assert answer.other_answer == ''
         assert list(answer.options.all()) == [option]
+        assert 'other_answer' not in TicketAnswerSerializer(answer).data
 
 
 @pytest.mark.django_db
