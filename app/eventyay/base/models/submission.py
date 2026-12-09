@@ -665,29 +665,7 @@ class Submission(GenerateCode, PretalxModel):
             template.text = template_text
             template.save()
         if self.event.mail_settings['mail_on_new_submission']:
-            admin_emails = list(
-                filter(None, (
-                    self.event.teams.filter(can_change_event_settings=True)
-                    .values_list('members__email', flat=True)
-                    .distinct()
-                ))
-            )
-            admin_emails = [e for e in admin_emails if e and e.strip()]
-            if not admin_emails:
-                fallback_source = (
-                    self.event.settings.get('mail_reply_to')
-                    or self.event.organizer.settings.get('contact_mail')
-                    or self.event.settings.mail_from
-                )
-                if fallback_source:
-                    raw_fallback = next(
-                        (a.strip() for a in fallback_source.split(',') if a.strip()),
-                        None,
-                    )
-                    if raw_fallback:
-                        admin_emails = [raw_fallback]
-
-            for admin_email in admin_emails:
+            for admin_email in self.event.get_orga_notification_emails():
                 self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION_INTERNAL).to_mail(
                     user=admin_email,
                     event=self.event,
