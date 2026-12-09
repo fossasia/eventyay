@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8' ?>
 {% load xmlescape %}
 {% load presale_locale %}
+{% load speaker_names %}
 <!-- Made with love by eventyay v{{ version }}. -->
 <schedule>
     <generator name="eventyay" version="{{ version }}" />
@@ -35,7 +36,7 @@
                 <track>{% if talk.submission.track %}{{ talk.submission.track.name|event_localize }}{% endif %}</track>
                 {% if talk.submission.urls.image %}<logo>{{ talk.submission.urls.image }}</logo>{% endif %}
                 <persons>
-                    {% for person in talk.submission.speakers.all %}<person id='{{ person.id }}'>{{ person.get_display_name|xmlescape }}</person>{% endfor %}
+                    {% for person in talk.submission.speakers.all %}<person id='{{ person.id }}'>{{ person|event_speaker_name:talk.submission|xmlescape }}</person>{% endfor %}
                 </persons>
                 {% if talk.submission.content_locale %}<language>{{ talk.submission.content_locale }}</language>{% endif %}
                 {% if talk.submission.description %}<description>{{ talk.submission.description|event_localize|xmlescape }}</description>{% endif %}
