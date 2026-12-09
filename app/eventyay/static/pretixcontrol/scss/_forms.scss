@@ -341,9 +341,28 @@ div.mail-preview {
   padding-bottom: 7px;
 }
 .reldatetime {
+  .reldatetime-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    max-width: 100%;
+  }
+  .reldatetime-inline-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .reldatetime-text {
+    white-space: nowrap;
+  }
   input[type=text], select {
     display: inline-block;
     max-width: 200px;
+  }
+  input.timepickerfield {
+    width: 110px;
+    max-width: 110px;
   }
   input[type=number] {
     display: inline-block;
