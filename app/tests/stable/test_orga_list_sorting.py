@@ -18,7 +18,7 @@ def orga_client(client: Client, user: User, team) -> Client:
     return client
 
 
-def _assert_active_sort_link(response: HttpResponse, sort_key: str, icon: str) -> None:
+def assert_active_sort_link(response: HttpResponse, sort_key: str, icon: str) -> None:
     pattern = (
         rf'<a href="\?sort={re.escape(sort_key)}" '
         rf'class="sort-link sort-active" aria-current="true"[^>]*><i class="fa {re.escape(icon)}"'
@@ -58,7 +58,7 @@ def test_track_list_sorting(orga_client: Client, event) -> None:
     assert 'Reset to default order' in response.text
     pks = [t.pk for t in response.context['track_list']]
     assert pks == [t2.pk, t1.pk, t3.pk]
-    _assert_active_sort_link(response, 'name', 'fa-caret-up')
+    assert_active_sort_link(response, 'name', 'fa-caret-up')
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f'{url}?sort=name', {'order': f'{t1.pk},{t2.pk},{t3.pk}'})
@@ -71,7 +71,7 @@ def test_track_list_sorting(orga_client: Client, event) -> None:
     assert 'dragsort-button' not in response.text
     pks = [t.pk for t in response.context['track_list']]
     assert pks == [t3.pk, t1.pk, t2.pk]
-    _assert_active_sort_link(response, '-name', 'fa-caret-down')
+    assert_active_sort_link(response, '-name', 'fa-caret-down')
 
     # Sort by color ascending
     response = orga_client.get(f'{url}?sort=color')
@@ -79,7 +79,7 @@ def test_track_list_sorting(orga_client: Client, event) -> None:
     assert response.context['can_reorder'] is False
     pks = [t.pk for t in response.context['track_list']]
     assert pks == [t3.pk, t1.pk, t2.pk]
-    _assert_active_sort_link(response, 'color', 'fa-caret-up')
+    assert_active_sort_link(response, 'color', 'fa-caret-up')
 
     # Sort by color descending
     response = orga_client.get(f'{url}?sort=-color')
@@ -87,7 +87,7 @@ def test_track_list_sorting(orga_client: Client, event) -> None:
     assert response.context['can_reorder'] is False
     pks = [t.pk for t in response.context['track_list']]
     assert pks == [t2.pk, t1.pk, t3.pk]
-    _assert_active_sort_link(response, '-color', 'fa-caret-down')
+    assert_active_sort_link(response, '-color', 'fa-caret-down')
 
     # Sort by proposals descending (high to low)
     response = orga_client.get(f'{url}?sort=-proposals')
@@ -170,7 +170,7 @@ def test_submission_type_list_sorting(orga_client: Client, event) -> None:
     assert 'Reset to default order' in response.text
     names = [st.name for st in response.context['submissiontype_list']]
     assert names == sorted(names, key=str)
-    _assert_active_sort_link(response, 'name', 'fa-caret-up')
+    assert_active_sort_link(response, 'name', 'fa-caret-up')
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f'{url}?sort=name', {'order': f'{st1.pk},{st2.pk},{st3.pk}'})
@@ -183,7 +183,7 @@ def test_submission_type_list_sorting(orga_client: Client, event) -> None:
     assert 'dragsort-button' not in response.text
     names = [st.name for st in response.context['submissiontype_list']]
     assert names == sorted(names, key=str, reverse=True)
-    _assert_active_sort_link(response, '-name', 'fa-caret-down')
+    assert_active_sort_link(response, '-name', 'fa-caret-down')
 
     # Sort by default_duration descending (high to low)
     response = orga_client.get(f'{url}?sort=-default_duration')
@@ -241,7 +241,7 @@ def test_room_list_sorting(orga_client: Client, event) -> None:
     assert 'Reset to default order' in response.text
     pks = [r.pk for r in response.context['room_list']]
     assert pks == [r2.pk, r1.pk, r3.pk]
-    _assert_active_sort_link(response, 'name', 'fa-caret-up')
+    assert_active_sort_link(response, 'name', 'fa-caret-up')
 
     # Reordering via POST while field sort is active must be rejected
     reorder_res = orga_client.post(f'{url}?sort=name', {'order': f'{r1.pk},{r2.pk},{r3.pk}'})
@@ -254,7 +254,7 @@ def test_room_list_sorting(orga_client: Client, event) -> None:
     assert 'dragsort-button' not in response.text
     pks = [r.pk for r in response.context['room_list']]
     assert pks == [r3.pk, r1.pk, r2.pk]
-    _assert_active_sort_link(response, '-name', 'fa-caret-down')
+    assert_active_sort_link(response, '-name', 'fa-caret-down')
 
     # Sort by capacity ascending
     response = orga_client.get(f'{url}?sort=capacity')
