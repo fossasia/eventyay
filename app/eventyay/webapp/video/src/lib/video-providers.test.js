@@ -12,6 +12,7 @@ import {
 	hasEmbeddedSuite,
 	isVideoProviderEnabled,
 	isVideoProviderPermitted,
+	isRoomListedForOrganizer,
 	isRoomVisibleToAttendee,
 	supportsPlatformSidebar,
 } from './video-providers.js'
@@ -214,6 +215,32 @@ test('videoProvidersConfig hides disabled providers from organizer creation', ()
 		providers.map(p => p.id),
 		['stream', 'bbb', 'zoom', 'janus']
 	)
+})
+
+test('isRoomListedForOrganizer shows server rooms only when enabled or in admin mode', () => {
+	const config = {
+		bbb: { organizer: true, attendee: true },
+		janus: { organizer: true, attendee: false },
+		jitsi: { organizer: false, attendee: false },
+		zoom: { organizer: false, attendee: true },
+		loungemesh: { organizer: true, attendee: true }
+	}
+	const stage = { module_config: [{ type: 'livestream.native' }] }
+	const bbb = { modules: [{ type: 'call.bigbluebutton' }] }
+	const janus = { module_config: [{ type: 'call.janus' }] }
+	const jitsi = { modules: [{ type: 'call.jitsi' }] }
+	const zoom = { modules: [{ type: 'call.zoom' }] }
+	const plain = { modules: [{ type: 'chat.native' }] }
+
+	assert.equal(isRoomListedForOrganizer(stage, config, false), true)
+	assert.equal(isRoomListedForOrganizer(plain, config, false), true)
+	assert.equal(isRoomListedForOrganizer(bbb, config, false), true)
+	assert.equal(isRoomListedForOrganizer(janus, config, false), true)
+	assert.equal(isRoomListedForOrganizer(jitsi, config, false), false)
+	assert.equal(isRoomListedForOrganizer(zoom, config, false), false)
+	assert.equal(isRoomListedForOrganizer(jitsi, config, true), true)
+	assert.equal(isRoomListedForOrganizer(zoom, config, true), true)
+	assert.equal(isRoomListedForOrganizer(bbb, null, false), true)
 })
 
 test('isRoomVisibleToAttendee checks provider attendee visibility', () => {

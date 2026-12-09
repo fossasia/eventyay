@@ -1,5 +1,5 @@
 <template lang="pug">
-router-link.bunt-icon-button(:to="to", :class="{disabled}", v-tooltip="tooltipOptions || {text: tooltip, placement: tooltipPlacement, fixed: tooltipFixed}", :aria-disabled="disabled", :aria-label="tooltip || iconClass()")
+router-link.bunt-icon-button(:to="to", :class="{disabled}", v-tooltip="tooltipBinding", :aria-disabled="disabled", :aria-label="ariaLabel || tooltip || iconClass()")
 	i.bunt-icon.mdi(v-if="iconClass()", :class="[iconClass()]", aria-hidden="true")
 	slot(v-else)
 	ripple-ink(v-if!="!noInk && !disabled")
@@ -20,6 +20,7 @@ export default {
 			default: false
 		},
 		tooltip: String,
+		ariaLabel: String,
 		tooltipPlacement: {
 			type: String,
 			default: 'bottom'
@@ -30,9 +31,10 @@ export default {
 		},
 		tooltipOptions: Object
 	},
-	data() {
-		return {
-			showTooltip: false
+	computed: {
+		tooltipBinding() {
+			if (!this.tooltip && !this.tooltipOptions) return false
+			return this.tooltipOptions || { text: this.tooltip, placement: this.tooltipPlacement, fixed: this.tooltipFixed }
 		}
 	},
 	methods: {
