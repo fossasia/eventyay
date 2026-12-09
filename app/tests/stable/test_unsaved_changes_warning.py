@@ -6,6 +6,7 @@ from django.urls import reverse
 
 APP_DIR = Path(__file__).resolve().parents[2] / "eventyay"
 FORM_TOOLS_JS = APP_DIR / "static" / "common" / "js" / "formTools.js"
+ASYNCTASK_JS = APP_DIR / "static" / "pretixbase" / "js" / "asynctask.js"
 
 
 # Compressor removes the individual <script> tags, so the include is only
@@ -38,3 +39,9 @@ def test_detector_has_single_baseline_code_path():
     assert source.count("window.addEventListener('beforeunload', handleUnload)") == 1
     # Danger-zone links must be able to accept the current values.
     assert "window.eventyayFormChanges = { markClean: takeBaseline }" in source
+
+
+def test_failed_async_save_warns_again():
+    # A failed AJAX save keeps the form, so its old values stay unsaved.
+    assert "eventyay:asynctask-failed" in FORM_TOOLS_JS.read_text()
+    assert "eventyay:asynctask-failed" in ASYNCTASK_JS.read_text()

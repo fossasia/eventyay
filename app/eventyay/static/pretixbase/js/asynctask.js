@@ -235,6 +235,11 @@ function async_task_error(jqXHR, textStatus, errorThrown) {
                           'Error code: {code}').replace(/\{code\}/, jqXHR.status));
         }
     }
+    // The form keeps its values, so the unsaved-changes warning must return.
+    var failedForm = $("body").data('asynctask_form');
+    if (failedForm && failedForm.length && failedForm[0].isConnected) {
+        failedForm[0].dispatchEvent(new CustomEvent('eventyay:asynctask-failed'));
+    }
 }
 
 $(function () {
@@ -251,6 +256,7 @@ $(function () {
         async_task_is_long = $form.is("[data-asynctask-long]");
         async_task_old_url = location.href;
         $("body").data('ajaxing', true);
+        $("body").data('asynctask_form', $form);
         ajaxErrDialog.hide();
         // Clear only validation errors rendered by the shared form error partials.
         var $validationAlerts = $form.find(".alert-danger[data-validation-error='true']");

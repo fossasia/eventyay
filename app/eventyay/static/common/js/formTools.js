@@ -828,6 +828,23 @@ const markFormSaved = (form) => {
     if (form) takeBaseline(form)
 }
 
+// Keep the pre-submit values, because a failed save must warn again.
+const pendingBaselines = new WeakMap()
+
+const markFormSubmitted = (form) => {
+    if (!form) return
+    const previous = originalData.get(form)
+    if (previous) pendingBaselines.set(form, previous)
+    takeBaseline(form)
+}
+
+const restoreAfterFailedSubmit = (form) => {
+    const previous = pendingBaselines.get(form)
+    if (!previous) return
+    originalData.set(form, previous)
+    pendingBaselines.delete(form)
+}
+
 /* Run the callback after widgets write their initial values. */
 const afterWidgetSetup = (callback) => {
     const run = () => setTimeout(callback, 0)
@@ -862,7 +879,9 @@ const initFormChanges = (form) => {
     form.addEventListener('change', markFormEdited, true)
 
     // A save must not warn, and later edits must warn again.
-    form.addEventListener('submit', () => markFormSaved(form))
+    form.addEventListener('submit', () => markFormSubmitted(form))
+    // An async save that fails keeps the old values unsaved.
+    form.addEventListener('eventyay:asynctask-failed', () => restoreAfterFailedSubmit(form))
     form.addEventListener('reset', () => {
         userEditedForms.delete(form)
         afterWidgetSetup(() => takeBaseline(form))
