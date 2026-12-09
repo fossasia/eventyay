@@ -41,7 +41,14 @@ def test_detector_has_single_baseline_code_path():
     assert "window.eventyayFormChanges = { markClean: takeBaseline }" in source
 
 
+def test_detector_ignores_disabled_fields():
+    # A disabled field is not submitted, so it cannot carry a change.
+    assert "if (element.matches(':disabled')) return" in FORM_TOOLS_JS.read_text()
+
+
 def test_failed_async_save_warns_again():
     # A failed AJAX save keeps the form, so its old values stay unsaved.
     assert "eventyay:asynctask-failed" in FORM_TOOLS_JS.read_text()
-    assert "eventyay:asynctask-failed" in ASYNCTASK_JS.read_text()
+    source = ASYNCTASK_JS.read_text()
+    # Both the POST error and the polling error restore the warning.
+    assert source.count("_notify_unsaved_changes_failed();") == 2

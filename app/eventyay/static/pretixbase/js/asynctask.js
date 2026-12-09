@@ -7,6 +7,15 @@ var async_task_is_download = false;
 var async_task_is_print = false;
 var async_task_is_long = false;
 var async_task_restored = false;
+var async_task_form = null;
+
+// The form keeps its values, so the unsaved-changes warning must return.
+function _notify_unsaved_changes_failed() {
+    "use strict";
+    if (async_task_form && async_task_form.isConnected) {
+        async_task_form.dispatchEvent(new CustomEvent('eventyay:asynctask-failed'));
+    }
+}
 
 function _restore_async_old_url_once() {
     "use strict";
@@ -98,15 +107,17 @@ function async_task_check_callback(data, jqXHR, status) {
 
 function async_task_check_error(jqXHR, textStatus, errorThrown) {
     "use strict";
-    var respdom = $(jqXHR.responseText);
+    _notify_unsaved_changes_failed();
+    var responseText = jqXHR.responseText || '';
+    var respdom = $(responseText);
     var c = respdom.filter('.container');
     if (respdom.filter('form') && (respdom.filter('.has-error') || respdom.filter('.alert-danger'))) {
         // This is a failed form validation, let's just use it
         $("body").data('ajaxing', false);
         waitingDialog.hide();
-        $("body").html(jqXHR.responseText.substring(
-            jqXHR.responseText.indexOf("<body"),
-            jqXHR.responseText.indexOf("</body")
+        $("body").html(responseText.substring(
+            Math.max(responseText.indexOf("<body"), 0),
+            Math.max(responseText.indexOf("</body"), 0)
         ));
         form_handlers($("body"));
         setup_collapsible_details($("body"));
@@ -194,12 +205,15 @@ function async_task_callback(data, jqXHR, status) {
 
 function async_task_error(jqXHR, textStatus, errorThrown) {
     "use strict";
+    // Restore first, because an offline response has no responseText.
+    _notify_unsaved_changes_failed();
     $("body").data('ajaxing', false);
+    var responseText = jqXHR.responseText || '';
     if (textStatus === "timeout") {
         alert(gettext("The request took too long. Please try again."));
         waitingDialog.hide();
-    } else if (jqXHR.responseText.indexOf('<html') > 0) {
-        var respdom = $(jqXHR.responseText);
+    } else if (responseText.indexOf('<html') > 0) {
+        var respdom = $(responseText);
         var c = respdom.filter('.container');
         if (respdom.filter('form') && (respdom.filter('.has-error') || respdom.filter('.alert-danger'))) {
             // This is a failed form validation, let's just use it
@@ -210,9 +224,9 @@ function async_task_error(jqXHR, textStatus, errorThrown) {
                 form_handlers($("#page-wrapper"));
                 setup_collapsible_details($("#page-wrapper"));
             } else {
-                $("body").html(jqXHR.responseText.substring(
-                    jqXHR.responseText.indexOf("<body"),
-                    jqXHR.responseText.indexOf("</body")
+                $("body").html(responseText.substring(
+                    Math.max(responseText.indexOf("<body"), 0),
+                    Math.max(responseText.indexOf("</body"), 0)
                 ));
                 form_handlers($("body"));
                 setup_collapsible_details($("body"));
@@ -235,11 +249,6 @@ function async_task_error(jqXHR, textStatus, errorThrown) {
                           'Error code: {code}').replace(/\{code\}/, jqXHR.status));
         }
     }
-    // The form keeps its values, so the unsaved-changes warning must return.
-    var failedForm = $("body").data('asynctask_form');
-    if (failedForm && failedForm.length && failedForm[0].isConnected) {
-        failedForm[0].dispatchEvent(new CustomEvent('eventyay:asynctask-failed'));
-    }
 }
 
 $(function () {
@@ -256,7 +265,7 @@ $(function () {
         async_task_is_long = $form.is("[data-asynctask-long]");
         async_task_old_url = location.href;
         $("body").data('ajaxing', true);
-        $("body").data('asynctask_form', $form);
+        async_task_form = this;
         ajaxErrDialog.hide();
         // Clear only validation errors rendered by the shared form error partials.
         var $validationAlerts = $form.find(".alert-danger[data-validation-error='true']");

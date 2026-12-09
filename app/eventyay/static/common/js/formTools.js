@@ -779,7 +779,8 @@ const readFormState = (form) => {
         if (!element.name || element.name === 'csrfmiddlewaretoken') return
         if (UNSAVED_IGNORED_TYPES.has(element.type)) return
         if (element.matches(UNSAVED_IGNORED_SELECTOR)) return
-        // Disabled fields count too: scripts disable fields after load.
+        // The browser leaves disabled fields out of the submitted data.
+        if (element.matches(':disabled')) return
         const value = readFieldValue(element)
         if (!hasOwn(state, element.name)) {
             state[element.name] = value
@@ -809,7 +810,10 @@ const isDirty = (form) => {
 const handleUnload = (event) => {
     for (const form of trackedForms) {
         // A detached form was replaced by a script, so it cannot be edited.
-        if (!form.isConnected) continue
+        if (!form.isConnected) {
+            trackedForms.delete(form)
+            continue
+        }
         if (isDirty(form)) {
             event.preventDefault()
             // Browsers that ignore preventDefault() still read returnValue.
@@ -823,19 +827,29 @@ const takeBaseline = (form) => {
     originalData.set(form, readFormState(form))
 }
 
-// Saved values become the new baseline, so a later edit warns again.
-const markFormSaved = (form) => {
-    if (form) takeBaseline(form)
-}
-
 // Keep the pre-submit values, because a failed save must warn again.
 const pendingBaselines = new WeakMap()
 
-const markFormSubmitted = (form) => {
+// Saved values become the new baseline, so a later edit warns again.
+const markFormSaved = (form) => {
     if (!form) return
-    const previous = originalData.get(form)
-    if (previous) pendingBaselines.set(form, previous)
+    pendingBaselines.delete(form)
     takeBaseline(form)
+}
+
+const markFormSubmitted = (form, event) => {
+    if (!form) return
+    // A save that is already in flight keeps its rollback baseline.
+    if (!pendingBaselines.has(form)) {
+        const previous = originalData.get(form)
+        if (previous) pendingBaselines.set(form, previous)
+    }
+    takeBaseline(form)
+    // Other submit handlers rewrite fields (e.g. locales) after this one runs.
+    window.setTimeout(() => {
+        if (!form.isConnected || event?.defaultPrevented) return
+        if (pendingBaselines.has(form)) takeBaseline(form)
+    }, 0)
 }
 
 const restoreAfterFailedSubmit = (form) => {
@@ -857,7 +871,10 @@ const afterWidgetSetup = (callback) => {
 
 const markFormEdited = (event) => {
     // Trusted events only: scripted writes are not user edits.
-    if (event.isTrusted) userEditedForms.add(event.currentTarget)
+    if (!event.isTrusted) return
+    userEditedForms.add(event.currentTarget)
+    // A new edit replaces the outcome of an older, unfinished save.
+    pendingBaselines.delete(event.currentTarget)
 }
 
 // Make sure the main form doesn't have unsaved changes before leaving
@@ -879,11 +896,12 @@ const initFormChanges = (form) => {
     form.addEventListener('change', markFormEdited, true)
 
     // A save must not warn, and later edits must warn again.
-    form.addEventListener('submit', () => markFormSubmitted(form))
+    form.addEventListener('submit', (event) => markFormSubmitted(form, event))
     // An async save that fails keeps the old values unsaved.
     form.addEventListener('eventyay:asynctask-failed', () => restoreAfterFailedSubmit(form))
     form.addEventListener('reset', () => {
         userEditedForms.delete(form)
+        pendingBaselines.delete(form)
         afterWidgetSetup(() => takeBaseline(form))
     })
 }
