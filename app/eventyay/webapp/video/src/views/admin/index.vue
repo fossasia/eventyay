@@ -5,19 +5,7 @@
 			h1 {{ $t('Video Management') }}
 			.event-subtitle(v-if="world && world.title")
 				span.event-name(v-html="$emojify(world.title)")
-		.navigation-button(v-if="hasModuleNav")
-			a.header-nav.btn.btn-outline-success(:href="homeUrl", v-if="homeUrl")
-				i.fa.fa-home
-				| {{ $t('Home') }}
-			a.header-nav.btn.btn-outline-success(:href="ticketUrl", v-if="ticketUrl")
-				i.fa.fa-ticket
-				| {{ $t('Tickets') }}
-			a.header-nav.btn.btn-outline-success(:href="talkUrl", v-if="talkUrl")
-				i.fa.fa-group
-				| {{ $t('Talks') }}
-			a.header-nav.btn.btn-outline-success.active(:href="videoUrl")
-				i.fa.fa-video-camera
-				| {{ $t('Videos') }}
+		organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -155,9 +143,11 @@
 import { mapState, mapGetters } from 'vuex'
 import moment from 'lib/timetravelMoment'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
+	components: { OrganiserModuleNav },
 	computed: {
 		...mapState(['world', 'connected', 'rooms', 'roomViewers']),
 		...mapGetters(['hasPermission', 'isAdminMode']),
@@ -195,21 +185,6 @@ export default {
 		},
 		announcementsList() {
 			return this.$store.getters['announcement/announcements'] || []
-		},
-		homeUrl() {
-			return window.eventyay?.homeUrl || null
-		},
-		ticketUrl() {
-			return window.eventyay?.ticketUrl || null
-		},
-		talkUrl() {
-			return window.eventyay?.talkUrl || null
-		},
-		videoUrl() {
-			return window.eventyay?.videoUrl || '/video/event/'
-		},
-		hasModuleNav() {
-			return Boolean(window.eventyay?.isOrganizerArea || this.homeUrl)
 		},
 		interpretationUrl() {
 			return window.eventyay?.interpretationUrl || '#'

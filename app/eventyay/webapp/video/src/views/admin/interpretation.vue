@@ -1,7 +1,8 @@
 <template lang="pug">
 .c-admin-interpretation
 	.ui-page-header
-		h2 {{ $t('Interpretation') }}
+		h1 {{ $t('Interpretation') }}
+		organiser-module-nav
 	bunt-progress-circular(size="huge", v-if="!isReady")
 	.unauthorized-notice(v-else-if="!hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
@@ -53,6 +54,7 @@ import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
 import InterpretationRooms from './InterpretationRooms.vue'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()
