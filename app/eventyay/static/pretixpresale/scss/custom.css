@@ -321,14 +321,14 @@ header .header-row-right {
     display: none;
 }
 
-.item-with-variations>.headline h4,
-.item-with-variations>.headline h4 a {
-    font-size: 14px;
+.item-with-variations>.product-row.headline .product-description h4,
+.item-with-variations>.product-row.headline .product-description h4 a {
+    font-size: inherit;
     font-weight: bold;
     color: var(--color-primary, #2185d0);
 }
 
-.item-with-variations.item-with-variations--permanent>.headline h4 {
+.item-with-variations.item-with-variations--permanent>.product-row.headline .product-description h4 {
     font-size: inherit;
     font-weight: bold;
     color: var(--color-text, #0d0f10);
@@ -532,14 +532,8 @@ header .header-row-right {
 
 .product-row.variation-compact .price small {
     display: block;
-    font-size: 12px;
-    color: var(--color-text-muted, #6c757d);
-}
-
-.variation-group-tax {
-    padding: 8px 0 4px;
-    font-size: 14px;
-    color: var(--color-text-muted, #6c757d);
+    font-size: 0.85rem;
+    color: inherit;
 }
 
 .variation-heading {

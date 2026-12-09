@@ -800,10 +800,10 @@ def test_ticket_page_sold_out_waiting_list_stays_inline(client, event, variation
 
 
 @pytest.mark.django_db
-def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_shared_tax(
+def test_ticket_page_expanded_variants_hide_toggle_and_show_active_tax(
     client, event, variation_cart_setup
 ):
-    """When show_variations_expanded is True: no Hide variants toggle, no duplicate headline price, shared tax below."""
+    """When show_variations_expanded is True: no Hide variants toggle, no duplicate headline price, tax under active priced rows."""
     with scope(organizer=event.organizer, event=event):
         event.settings.set('show_variations_expanded', True)
         tax_rule = TaxRule.objects.create(event=event, name='VAT', rate=Decimal('7.00'))
@@ -830,13 +830,29 @@ def test_ticket_page_expanded_variants_hide_toggle_and_duplicate_price_and_show_
     assert headline_title is not None
     assert headline_title.find('a') is None
     assert wrapper.select_one('.quota-left') is None
+    assert wrapper.select('.variation-group-tax') == []
 
-    tax_groups = wrapper.select('.variation-group-tax')
-    assert len(tax_groups) == 1
-    assert 'incl. 7% VAT' in tax_groups[0].get_text()
-    for var_row in wrapper.select('article.variation-compact'):
-        assert var_row.select_one('.price small') is None
+    var_rows = wrapper.select('article.variation-compact')
+    assert len(var_rows) == 2
+    for var_row in var_rows:
         assert var_row.select_one('.price del') is None
+    tax_notes = [r.select_one('.price small').get_text(strip=True) for r in var_rows if r.select_one('.price small')]
+    assert tax_notes == ['incl. 7% VAT']
+
+    # Upcoming priced variation hides tax until it becomes active
+    with scope(organizer=event.organizer, event=event):
+        variation_cart_setup.shirt_blue.default_price = Decimal('25.00')
+        variation_cart_setup.shirt_blue.available_from = now() + timedelta(days=5)
+        variation_cart_setup.shirt_blue.save(update_fields=['default_price', 'available_from'])
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    wrapper = soup.select_one(f'#item-{variation_cart_setup.shirt.id}')
+    active_row = wrapper.select_one('article.variation-active')
+    upcoming_row = wrapper.select_one('article.variation-upcoming')
+    assert active_row is not None and 'incl. 7% VAT' in active_row.select_one('.price small').get_text()
+    assert upcoming_row is not None and upcoming_row.select_one('.price small') is None
 
 
 def test_variation_sales_date_localization_and_year():

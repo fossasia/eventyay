@@ -29,14 +29,10 @@ from django.db.models import (
 from django.db.models.expressions import OrderBy
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.template.defaultfilters import floatformat
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.formats import get_format
-from django.utils.html import conditional_escape
-from django.utils.safestring import mark_safe
 from django.utils.timezone import now
-from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from django.views import View
@@ -544,38 +540,6 @@ def get_grouped_products(
                 ]
                 product.min_price = min(price_values)
                 product.max_price = max(price_values)
-
-                product.shared_tax_info = None
-                product.shared_tax_note = None
-                if product.includes_mixed_tax_rate:
-                    product.shared_tax_info = True
-                    product.shared_tax_note = (
-                        gettext('plus taxes')
-                        if event.settings.display_net_prices
-                        else gettext('incl. taxes')
-                    )
-                else:
-                    priced_vars = [v for v in product.available_variations if v.display_price.gross]
-                    if priced_vars:
-                        tax_configs = {(v.display_price.rate, str(v.display_price.name)) for v in priced_vars}
-                        first_rate = next(iter(tax_configs))[0]
-                        if len(tax_configs) == 1 and first_rate:
-                            product.shared_tax_info = priced_vars[0].display_price
-                            rate_str = floatformat(product.shared_tax_info.rate, -2)
-                            tax_name = product.shared_tax_info.name
-                            if event.settings.display_net_prices:
-                                product.shared_tax_note = mark_safe(
-                                    gettext('<strong>plus</strong> %(rate)s%% %(name)s')
-                                    % {
-                                        'rate': conditional_escape(rate_str),
-                                        'name': conditional_escape(tax_name),
-                                    }
-                                )
-                            else:
-                                product.shared_tax_note = gettext('incl. %(rate)s%% %(name)s') % {
-                                    'rate': rate_str,
-                                    'name': tax_name,
-                                }
 
             product._remove = not bool(product.available_variations)
 

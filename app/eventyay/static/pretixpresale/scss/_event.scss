@@ -147,9 +147,9 @@
         display: none;
     }
 
-    h4,
-    h4 a {
-        font-size: 14px;
+    .product-description h4,
+    .product-description h4 a {
+        font-size: inherit;
         font-weight: bold;
         color: $brand-primary;
         color: var(--color-primary, #{$brand-primary});
@@ -161,7 +161,7 @@
     }
 }
 
-.item-with-variations.item-with-variations--permanent > .headline h4 {
+.item-with-variations.item-with-variations--permanent > .product-row.headline .product-description h4 {
     font-size: inherit;
     font-weight: bold;
     color: var(--color-text, #{$text-color});
@@ -220,9 +220,8 @@
 
     .price small {
         display: block;
-        font-size: 12px;
-        color: $text-muted;
-        color: var(--color-text-muted, #{$text-muted});
+        font-size: 85%;
+        color: inherit;
     }
 
     h5 {
@@ -278,13 +277,6 @@
         font-size: 12px;
         color: var(--color-text, #0d0f10);
     }
-}
-
-.variation-group-tax {
-    padding: 8px 0 4px;
-    font-size: $font-size-base;
-    color: $text-muted;
-    color: var(--color-text-muted, #{$text-muted});
 }
 
 .variation-heading {
