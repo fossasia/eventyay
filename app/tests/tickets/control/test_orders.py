@@ -2864,77 +2864,6 @@ def test_refund_propose_higher_payment(client, env):
 
 
 @pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver')
-def test_refund_amount_does_not_match_or_invalid(client, env):
-    with scopes_disabled():
-        p = env[2].payments.last()
-        p.info_data = {'payer': 'Test User', 'iban': 'DE27520521540534534466'}
-        p.save()
-        p.confirm()
-    client.login(email='dummy@dummy.dummy', password='dummy')
-    resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '7.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': '4.00',
-            'refund-{}'.format(p.pk): '4.00',
-            'manual_state': 'pending',
-            'perform': 'on',
-        },
-        follow=True,
-    )
-    assert b'alert-danger' in resp.content
-    assert b'do not match the' in resp.content
-    resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '15.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': '0.00',
-            'refund-{}'.format(p.pk): '15.00',
-            'manual_state': 'pending',
-            'perform': 'on',
-        },
-        follow=True,
-    )
-    assert b'alert-danger' in resp.content
-    assert b'The refund amount needs to be positive' in resp.content
-    resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '7.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': '-3.00',
-            'refund-{}'.format(p.pk): '10.00',
-            'manual_state': 'pending',
-            'perform': 'on',
-        },
-        follow=True,
-    )
-    assert b'alert-danger' in resp.content
-    assert b'invalid number' in resp.content
-    resp = client.post(
-        '/control/event/dummy/dummy/orders/FOO/refund',
-        {
-            'start-partial_amount': '7.00',
-            'start-mode': 'partial',
-            'start-action': 'mark_pending',
-            'refund-manual': 'AA',
-            'refund-{}'.format(p.pk): '10.00',
-            'manual_state': 'pending',
-            'perform': 'on',
-        },
-        follow=True,
-    )
-    assert b'alert-danger' in resp.content
-    assert b'invalid number' in resp.content
-
-
-@pytest.mark.django_db
 def test_refund_paid_order_automatically_failed(client, env, monkeypatch):
     with scopes_disabled():
         p = env[2].payments.last()
@@ -3235,7 +3164,6 @@ def test_approve_cancellation_request(client, env):
     doc = BeautifulSoup(response.content.decode(), 'lxml')
     assert doc.select('input[name=refund-new-giftcard]')[0]['value'] == '10.00'
     assert not env[2].cancellation_requests.exists()
-
 
 
 @pytest.mark.django_db

@@ -1165,28 +1165,7 @@ class OrderRefundView(OrderView):
 
     @cached_property
     def available_order_balance(self):
-        with scope(organizer=self.request.organizer, event=self.request.event):
-            order_payments_sum = (
-                self.order.payments.filter(
-                    state__in=(
-                        OrderPayment.PAYMENT_STATE_CONFIRMED,
-                        OrderPayment.PAYMENT_STATE_REFUNDED,
-                    )
-                ).aggregate(s=Sum('amount'))['s']
-                or Decimal('0.00')
-            )
-            order_refunds_sum = (
-                self.order.refunds.filter(
-                    state__in=(
-                        OrderRefund.REFUND_STATE_DONE,
-                        OrderRefund.REFUND_STATE_TRANSIT,
-                        OrderRefund.REFUND_STATE_CREATED,
-                        OrderRefund.REFUND_STATE_EXTERNAL,
-                    )
-                ).aggregate(s=Sum('amount'))['s']
-                or Decimal('0.00')
-            )
-        return max(Decimal('0.00'), order_payments_sum - order_refunds_sum)
+        return self.order.available_refund_balance
 
     @cached_property
     def start_form(self):
@@ -1509,28 +1488,7 @@ class OrderRefundView(OrderView):
                         else:
                             locked_payments = {}
 
-                        order_payments_sum = (
-                            locked_order.payments.filter(
-                                state__in=(
-                                    OrderPayment.PAYMENT_STATE_CONFIRMED,
-                                    OrderPayment.PAYMENT_STATE_REFUNDED,
-                                )
-                            ).aggregate(s=Sum('amount'))['s']
-                            or Decimal('0.00')
-                        )
-                        order_refunds_sum = (
-                            locked_order.refunds.filter(
-                                state__in=(
-                                    OrderRefund.REFUND_STATE_DONE,
-                                    OrderRefund.REFUND_STATE_TRANSIT,
-                                    OrderRefund.REFUND_STATE_CREATED,
-                                    OrderRefund.REFUND_STATE_EXTERNAL,
-                                )
-                            ).aggregate(s=Sum('amount'))['s']
-                            or Decimal('0.00')
-                        )
-                        order_available = order_payments_sum - order_refunds_sum
-                        if refund_selected > order_available:
+                        if refund_selected > locked_order.available_refund_balance:
                             messages.error(
                                 self.request,
                                 _(

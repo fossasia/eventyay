@@ -121,6 +121,7 @@ from eventyay.base.signals import (
 )
 from eventyay.base.templatetags.money import money_filter
 from eventyay.control.signals import order_search_filter_q
+from eventyay.helpers.database import OF_SELF
 
 
 logger = logging.getLogger(__name__)
@@ -1605,10 +1606,11 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         else:
             mark_refunded = request.data.get('mark_canceled', False)
 
-        # Lock the payment while checking the refundable amount and creating the refund, so that
-        # concurrent requests cannot both pass the check and refund more than was paid.
+        # Lock the order and payment while checking refundable amounts and creating the refund,
+        # matching OrderRefundView's Order -> OrderPayment lock ordering.
         with transaction.atomic():
-            payment = OrderPayment.objects.select_for_update().get(pk=payment.pk)
+            locked_order = Order.objects.select_for_update(of=OF_SELF).get(pk=payment.order_id)
+            payment = locked_order.payments.select_for_update(of=OF_SELF).get(pk=payment.pk)
 
             if payment.state != OrderPayment.PAYMENT_STATE_CONFIRMED:
                 return Response(
@@ -1616,11 +1618,14 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if not payment.payment_provider or not payment.order.event.allows_refund(payment.provider, original=True):
+            if not payment.payment_provider or not locked_order.event.allows_refund(payment.provider, original=True):
                 return Response({'detail': 'Refund method unavailable.'}, status=status.HTTP_400_BAD_REQUEST)
             full_refund_possible = payment.payment_provider.payment_refund_supported(payment)
             partial_refund_possible = payment.payment_provider.payment_partial_refund_supported(payment)
-            available_amount = payment.amount - payment.refunded_amount
+            available_amount = max(
+                Decimal('0.00'),
+                min(payment.amount - payment.refunded_amount, locked_order.available_refund_balance),
+            )
 
             if amount <= 0:
                 return Response(
@@ -1834,9 +1839,16 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         else:
             mark_refunded = request.data.pop('mark_canceled', False)
         mark_pending = request.data.pop('mark_pending', False)
-        serializer = OrderRefundCreateSerializer(data=request.data, context=self.get_serializer_context())
-        serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            order = get_order_for_nested_route(self.request, self.kwargs['order'])
+            locked_order = Order.objects.select_for_update(of=OF_SELF).get(pk=order.pk)
+            context = super().get_serializer_context()
+            context['order'] = locked_order
+            serializer = OrderRefundCreateSerializer(data=request.data, context=context)
+            serializer.is_valid(raise_exception=True)
+            payment_local_id = serializer.validated_data.get('payment')
+            if payment_local_id:
+                locked_order.payments.filter(local_id=payment_local_id).select_for_update(of=OF_SELF).first()
             self.perform_create(serializer)
             r = serializer.instance
             serializer = OrderRefundSerializer(r, context=serializer.context)

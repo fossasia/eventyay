@@ -641,7 +641,7 @@ class OrderRefundForm(forms.Form):
             del self.fields['action']
 
     def clean_partial_amount(self):
-        max_amount = self.order.payment_refund_sum
+        max_amount = self.order.available_refund_balance
         val = self.cleaned_data.get('partial_amount')
         if val is not None and val <= 0:
             raise ValidationError(_('You entered an invalid number.'))
