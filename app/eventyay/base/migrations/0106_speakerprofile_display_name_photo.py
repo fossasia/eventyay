@@ -87,7 +87,7 @@ def copy_account_data_to_profiles(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('base', '0104_remove_user_get_gravatar'),
+        ('base', '0105_remove_user_get_gravatar'),
     ]
 
     operations = [

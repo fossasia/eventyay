@@ -16,7 +16,7 @@ from PIL import Image
 from eventyay.base.models import Event, SpeakerProfile
 
 
-migration = importlib.import_module('eventyay.base.migrations.0105_speakerprofile_display_name_photo')
+migration = importlib.import_module('eventyay.base.migrations.0106_speakerprofile_display_name_photo')
 
 
 def _png_bytes():
