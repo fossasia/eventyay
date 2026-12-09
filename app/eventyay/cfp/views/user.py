@@ -9,7 +9,6 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
-from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
@@ -37,7 +36,6 @@ from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
 from eventyay.common.forms.fields import SizeFileInput
-from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
@@ -51,7 +49,6 @@ from eventyay.talk_rules.person import can_view_information
 logger = logging.getLogger(__name__)
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     template_name = 'cfp/event/user_profile.html'
 
@@ -77,7 +74,6 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             event=self.request.event,
             read_only=False,
             with_email=False,
-            enforce_account_name_match=True,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
