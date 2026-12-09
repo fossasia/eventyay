@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0103_mailtemplate_internal_name'),
+        ('base', '0104_order_email_trigram_index'),
     ]
 
     operations = [
