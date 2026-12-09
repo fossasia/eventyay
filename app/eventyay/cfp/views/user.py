@@ -12,6 +12,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from django.utils.functional import cached_property
+from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
 from django.views.generic import (
@@ -208,7 +209,7 @@ def _deliver_queued_mail(event, mail) -> None:
         try:
             mail.send()
         except (SendMailException, KombuError, CeleryError, OSError):
-            logger.exception('Failed to deliver speaker withdraw notice pk=%s to %s', mail.pk, mail.to)
+            logger.exception('Failed to deliver speaker withdraw notice pk=%s', mail.pk)
 
 
 class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, DetailView):
@@ -268,7 +269,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             return None
         locale = locked.get_email_locale(self.request.user.locale)
         with override(locale):
-            subject = _('Withdrawal confirmed: {title}').format(title=locked.title)
+            subject = Truncator(_('Withdrawal confirmed: {title}').format(title=locked.title)).chars(200)
             if remaining_names:
                 text = _(
                     'Hi,\n\n'
@@ -291,7 +292,6 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                 )
         mail = QueuedMail.objects.create(
             event=locked.event,
-            to=self.request.user.email,
             subject=subject,
             text=text,
             locale=locale,
@@ -317,17 +317,20 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                     .filter(pk=obj.pk)
                     .first()
                 )
-                if locked is None:
-                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
-                    return redirect(
-                        'cfp:event.user.submissions',
-                        organizer=self.request.event.organizer.slug,
-                        event=self.request.event.slug,
+                is_confirmed = locked is not None and locked.state == SubmissionStates.CONFIRMED
+                speakers = list(locked.speakers.all()) if is_confirmed else []
+                can_withdraw_locked = (
+                    locked is not None
+                    and (
+                        (is_confirmed and any(s.pk == request.user.pk for s in speakers))
+                        or (
+                            not is_confirmed
+                            and SubmissionStates.WITHDRAWN
+                            in SubmissionStates.valid_next_states.get(locked.state, ())
+                        )
                     )
-                is_confirmed = locked.state == SubmissionStates.CONFIRMED
-                if not is_confirmed and SubmissionStates.WITHDRAWN not in SubmissionStates.valid_next_states.get(
-                    locked.state, ()
-                ):
+                )
+                if not can_withdraw_locked:
                     messages.error(self.request, phrases.cfp.submission_not_withdrawn)
                     return redirect(
                         'cfp:event.user.submissions',
@@ -335,7 +338,6 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                         event=self.request.event.slug,
                     )
                 if is_confirmed:
-                    speakers = list(locked.speakers.all())
                     remaining_speakers = [s for s in speakers if s.pk != request.user.pk]
                     remaining_names = ', '.join(
                         name for s in remaining_speakers if (name := locked.speaker_event_name(s))

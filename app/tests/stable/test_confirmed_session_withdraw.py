@@ -91,6 +91,7 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
     assert len(orga_mails) == 1
     assert len(speaker_mails) == 1
+    assert speaker_mails[0].to == [user.email]
 
     orga_body = orga_mails[0].body
     assert 'Published Keynote' in orga_body
@@ -143,6 +144,7 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
     assert len(orga_mails) == 1
     assert len(speaker_mails) == 1
+    assert speaker_mails[0].to == [user.email]
 
     orga_body = orga_mails[0].body
     assert 'Panel Session' in orga_body
@@ -152,3 +154,72 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
     assert 'Schedule clash' in orga_body
     assert 'This session is in the published schedule.' not in orga_body
     assert 'Co Speaker' in speaker_mails[0].body
+
+
+@pytest.mark.django_db
+def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, team, user, client):
+    orga_user = User.objects.create_user(
+        email='orga3@example.com', password='secret', fullname='Event Orga'
+    )
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+
+    long_title = 'X' * 195
+    submission = _setup_confirmed_session(
+        event, [user], room=None, publish=False, title=long_title
+    )
+    client.force_login(user)
+    mail.outbox.clear()
+
+    response = client.post(submission.urls.withdraw, {'reason': ''})
+    assert response.status_code == 302
+
+    speaker_mails = [m for m in mail.outbox if user.email in m.to]
+    orga_mails = [m for m in mail.outbox if 'orga3@example.com' in m.to]
+    assert len(speaker_mails) == 1
+    assert len(orga_mails) == 1
+    assert speaker_mails[0].to == [user.email]
+    assert len(speaker_mails[0].subject) <= 200
+    assert long_title in speaker_mails[0].body
+    assert long_title in orga_mails[0].body
+
+
+@pytest.mark.django_db
+def test_confirmed_withdraw_stale_speaker_under_lock_does_not_duplicate(
+    event, team, user, client, monkeypatch
+):
+    co_speaker = User.objects.create_user(
+        email='cospeaker2@example.com', password='secret', fullname='Co Speaker'
+    )
+    orga_user = User.objects.create_user(
+        email='orga4@example.com', password='secret', fullname='Event Orga'
+    )
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _setup_confirmed_session(
+        event, [user, co_speaker], room=None, publish=False, title='Race Test Talk'
+    )
+
+    original_has_perm = User.has_perm
+
+    def has_perm_with_concurrent_removal(self, perm, obj=None):
+        allowed = original_has_perm(self, perm, obj=obj)
+        if allowed and perm == 'base.withdraw_submission' and getattr(obj, 'pk', None) == submission.pk:
+            with scope(event=event):
+                submission.speakers.remove(user)
+        return allowed
+
+    monkeypatch.setattr(User, 'has_perm', has_perm_with_concurrent_removal)
+    client.force_login(user)
+    mail.outbox.clear()
+
+    response = client.post(submission.urls.withdraw, {'reason': 'Duplicate submit'})
+    assert response.status_code == 302
+    assert mail.outbox == []
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.CONFIRMED
+        assert list(submission.speakers.all()) == [co_speaker]
