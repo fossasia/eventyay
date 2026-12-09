@@ -775,7 +775,7 @@ html.rtl .startpage-event-ongoing {
       position: relative;
 
       input {
-        width: 190px;
+        width: clamp(110px, 34vw, 190px);
         height: 36px;
         padding: 0 8px 0 32px;
         border-radius: 8px;
@@ -796,7 +796,7 @@ html.rtl .startpage-event-ongoing {
       }
 
       &:focus-within input {
-        width: 190px;
+        width: clamp(120px, 38vw, 190px);
         padding: 0 12px 0 32px;
       }
     }
