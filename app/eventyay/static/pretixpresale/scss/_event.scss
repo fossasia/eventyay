@@ -392,7 +392,7 @@
 .item-with-variations .product-row.headline, .product-row.simple {
     border-top: 2px solid $table-border-color;
 }
-.item-with-variations:last-child {
+article:last-child > .item-with-variations {
     border-bottom: 2px solid $table-border-color;
 }
 

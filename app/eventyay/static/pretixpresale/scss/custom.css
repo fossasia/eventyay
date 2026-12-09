@@ -312,6 +312,14 @@ header .header-row-right {
     align-items: center;
 }
 
+.item-with-variations:last-child {
+    border-bottom: 0;
+}
+
+article:last-child > .item-with-variations {
+    border-bottom: 2px solid #ddd;
+}
+
 .item-with-variations>.headline {
     text-align: left;
     padding-bottom: 6px;
