@@ -170,14 +170,23 @@
             </p>
         {% endif %}
 
-        {% if submission.state == "submitted" or submission.state == "accepted" %}
-            <h3>{% translate "Withdraw proposal" %}</h3>
-            <p>
-                {% blocktranslate trimmed %}
-                    You can withdraw your proposal from the selection process here. You cannot undo this - if you are
-                    just uncertain if you can or should hold your session, please contact the organiser instead.
-                {% endblocktranslate %}
-            </p>
+        {% if submission.state == "submitted" or submission.state == "accepted" or submission.state == "confirmed" %}
+            {% if submission.state == "confirmed" %}
+                <h3>{% translate "Withdraw from this session" %}</h3>
+                <p>
+                    {% blocktranslate trimmed %}
+                        If you can no longer give this session, you can withdraw here. The organizers will be informed.
+                    {% endblocktranslate %}
+                </p>
+            {% else %}
+                <h3>{% translate "Withdraw proposal" %}</h3>
+                <p>
+                    {% blocktranslate trimmed %}
+                        You can withdraw your proposal from the selection process here. You cannot undo this - if you are
+                        just uncertain if you can or should hold your session, please contact the organiser instead.
+                    {% endblocktranslate %}
+                </p>
+            {% endif %}
             <div class="row">
                 <div class="col-md-3 flip ml-auto">
                     <a href="{{ submission.urls.withdraw }}"

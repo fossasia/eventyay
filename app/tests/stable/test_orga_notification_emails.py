@@ -238,14 +238,14 @@ def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, 
 
 
 @pytest.mark.django_db
-def test_confirmed_withdraw_attempt_does_not_notify(event, team, user, client):
+def test_rejected_withdraw_attempt_does_not_notify(event, team, user, client):
     with scope(event=event):
         stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
         submission = Submission.objects.create(
             event=event,
-            title='Confirmed talk',
+            title='Rejected talk',
             submission_type=stype,
-            state=SubmissionStates.CONFIRMED,
+            state=SubmissionStates.REJECTED,
             content_locale=event.locale,
         )
         submission.speakers.add(user)
@@ -264,7 +264,7 @@ def test_confirmed_withdraw_attempt_does_not_notify(event, team, user, client):
 
     with scope(event=event):
         submission.refresh_from_db()
-        assert submission.state == SubmissionStates.CONFIRMED
+        assert submission.state == SubmissionStates.REJECTED
 
 
 @pytest.mark.django_db
