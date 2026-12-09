@@ -24,7 +24,7 @@ from django.views.static import serve as static_serve
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
-from eventyay.agenda.views.utils import build_public_schedule_exporters
+from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
@@ -352,7 +352,8 @@ class VideoSPAView(View):
                         return force_str(obj)
                     return super().default(obj)
 
-            extra_script = f'<script>window.eventyay={json.dumps(injected, cls=EventyayJSONEncoder)}</script>'
+            payload = escape_json_for_script(json.dumps(injected, cls=EventyayJSONEncoder))
+            extra_script = f'<script>window.eventyay={payload}</script>'
             # Inject extra_script before the first <script ...> occurrence (handles attributes like type/src)
             lower_html = html_content.lower()
             before, sep, _rest = lower_html.partition('<script ')

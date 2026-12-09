@@ -1,11 +1,15 @@
 from datetime import datetime, timezone as datetime_timezone
+from types import SimpleNamespace
 
+from django.contrib.auth.models import AnonymousUser
+from django.test import RequestFactory
 from django.utils import translation
 from django.utils.translation import gettext
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
+from eventyay.multidomain.views import VideoSPAView
 
 
 def test_build_video_theme_header_pattern_and_logo_large(event):
@@ -93,3 +97,23 @@ def test_public_header_hides_same_day_end_and_omits_the_clock(event):
     assert lines['end'] == ''
     assert '(' not in lines['start']
     assert '15' in lines['start']
+
+
+def test_video_page_escapes_event_names_inside_the_script(event):
+    event.name = LazyI18nString({'en': 'Fair</script><script>alert(1)</script>'})
+    event.save()
+    request = RequestFactory().get(f'/{event.organizer.slug}/{event.slug}/video/')
+    request.user = AnonymousUser()
+    request.session = SimpleNamespace(session_key=None)
+
+    with scope(event=event):
+        response = VideoSPAView.as_view()(
+            request,
+            organizer=event.organizer.slug,
+            event=event.slug,
+        )
+
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert r'\u003C/script\u003E' in body
+    assert '<script>alert(1)</script>' not in body
