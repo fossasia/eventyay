@@ -5,7 +5,7 @@
 			.navigation-title
 				h2 {{ $t('Video dashboard') }}
 				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
-		organiser-module-nav
+			organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -311,6 +311,17 @@ export default {
 			justify-content: space-between
 			gap: 16px
 			width: 100%
+			+below('m')
+				flex-wrap: wrap
+
+			.c-organiser-module-nav
+				flex: none
+				align-self: flex-start
+				margin-top: 8px
+				+below('m')
+					order: -1
+					flex: 1 0 100%
+					margin-top: 0
 
 		.navigation-title
 			flex: 1 1 auto

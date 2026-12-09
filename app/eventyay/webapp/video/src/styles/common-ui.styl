@@ -59,6 +59,18 @@
 		+below('m')
 			display: contents
 
+	// Title and module nav share the first row. Search and create drop to the next row.
+	> .header-filters,
+	> .actions:has(.search),
+	> .actions:has(.bunt-input),
+	> .actions:has(.btn-create),
+	> .actions:has(#btn-create)
+		order: 1
+		flex: 1 1 100%
+		width: 100%
+		margin-left: 0
+		justify-content: flex-end
+
 	.header-filters
 		display: flex
 		flex-wrap: wrap
@@ -107,11 +119,18 @@
 			font-weight: 500
 		.header-filters
 			display: contents
-		.search, .bunt-input.search, .search-bar,
-		.bunt-link-button
+		.search, .bunt-input.search, .search-bar
 			order: 3
 			flex: none
 			width: 100%
+			max-width: 100%
+			margin: 0
+		.bunt-link-button.btn-create,
+		#btn-create
+			order: 3
+			align-self: flex-start
+			flex: none
+			width: auto
 			max-width: 100%
 			margin: 0
 		> .c-video-provider-dropdown,
@@ -185,11 +204,19 @@
 		}
 		.ui-page-header .search,
 		.ui-page-header .bunt-input.search,
-		.ui-page-header .search-bar,
-		.ui-page-header .bunt-link-button {
+		.ui-page-header .search-bar {
 			order: 3;
 			flex: none;
 			width: 100%;
+			max-width: 100%;
+			margin: 0;
+		}
+		.ui-page-header .bunt-link-button.btn-create,
+		.ui-page-header #btn-create {
+			order: 3;
+			align-self: flex-start;
+			flex: none;
+			width: auto;
 			max-width: 100%;
 			margin: 0;
 		}

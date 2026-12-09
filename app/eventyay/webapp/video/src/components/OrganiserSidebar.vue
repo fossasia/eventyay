@@ -150,14 +150,14 @@ aside.c-organiser-sidebar(
 							i.fa.fa-angle-down(aria-hidden="true")
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.dms")
-							router-link.nav-link.nav-link-second-level(
+							router-link.nav-link.nav-link-second-level.nav-link-dm(
 								v-for="channel of directMessageChannels",
 								:key="channel.id",
 								:to="{name: 'channel', params: {channelId: channel.id}}",
 								:class="{active: channel.id === $route.params.channelId, unread: hasUnreadMessages(channel.id)}",
 								@click="onNavClick"
 							)
-								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-phone' : 'mdi-account-outline'")
+								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-video-outline' : 'mdi-account-outline'")
 								span {{ getDMChannelName(channel) }}
 							button.nav-link.nav-link-second-level.nav-link-add(type="button", @click.prevent="showDMCreationPrompt = true; onNavClick()")
 								span.mdi.mdi-plus(aria-hidden="true")
@@ -378,8 +378,7 @@ export default {
 			return this.notificationCount ? this.notificationCount(channelId) > 0 : false
 		},
 		getDMChannelName(channel) {
-			const otherUser = channel?.users?.find(u => u?.id !== this.$store?.state?.user?.id)
-			return otherUser?.profile?.display_name || otherUser?.profile?.name || this.$t('Unknown User')
+			return this.$store.getters['chat/directMessageChannelName'](channel) || this.$t('Unknown User')
 		},
 		onPointerdown(event) {
 			if (this.$mq?.above?.m) return
@@ -707,7 +706,7 @@ export default {
 				text-align: left
 				min-width: 0
 
-				> .room-name, > span:first-child
+				> .room-name, > span:first-child:not(.mdi)
 					display: block
 					box-sizing: border-box
 					padding-left: 1.6em
@@ -733,17 +732,15 @@ export default {
 						font-size: 14px
 						line-height: 1
 
-				&.nav-link-add
-					font-style: italic
-
+				&.nav-link-add, &.nav-link-dm
 					.mdi
 						font-size: 14px
 						padding-left: 0
 						margin-left: 1.6em
 						margin-right: 5px
 						flex: none
-						width: auto
-						height: auto
+						width: 14px
+						height: 14px
 
 					> span:last-child
 						display: block
@@ -753,5 +750,8 @@ export default {
 						overflow: hidden
 						text-overflow: ellipsis
 						white-space: nowrap
+
+				&.nav-link-add
+					font-style: italic
 
 </style>
