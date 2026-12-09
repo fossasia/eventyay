@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import DEFAULT_DB_ALIAS
 from django.db.models import (
     Count,
     Exists,
@@ -147,6 +148,12 @@ def get_grouped_products(
     base_qs_set = base_qs is not None
     base_qs = base_qs if base_qs is not None else event.products
     now_dt = now()
+    variations = ProductVariation.objects.using(settings.DATABASE_REPLICA)
+    if not allow_addons:
+        # Read sale deadlines from the primary so organizer edits take effect immediately.
+        variations = variations.using(DEFAULT_DB_ALIAS).filter(
+            Q(available_until__isnull=True) | Q(available_until__gte=now_dt)
+        )
 
     requires_seat = Exists(SeatCategoryMapping.objects.filter(product_id=OuterRef('pk'), subevent=subevent))
     if not event.settings.seating_choice:
@@ -199,8 +206,7 @@ def get_grouped_products(
             Prefetch(
                 'variations',
                 to_attr='available_variations',
-                # Keep upcoming variants visible so buyers can see future sales phases.
-                queryset=ProductVariation.objects.using(settings.DATABASE_REPLICA)
+                queryset=variations
                 .annotate(
                     subevent_disabled=Exists(
                         SubEventProductVariation.objects.filter(
@@ -210,12 +216,7 @@ def get_grouped_products(
                         )
                     ),
                 )
-                .filter(
-                    Q(available_until__isnull=True) | Q(available_until__gte=now_dt),
-                    active=True,
-                    quotas__isnull=False,
-                    subevent_disabled=False,
-                )
+                .filter(active=True, quotas__isnull=False, subevent_disabled=False)
                 .prefetch_related(
                     Prefetch(
                         'quotas',
@@ -406,7 +407,10 @@ def get_grouped_products(
                     if resp:
                         var.description += ('<br/>' if var.description else '') + resp
 
-                if var.available_from and var.available_from > now_dt:
+                # The add-on step still needs ended variants to edit existing reservations.
+                if var.available_until and var.available_until < now_dt:
+                    var.sales_state = 'expired'
+                elif var.available_from and var.available_from > now_dt:
                     if var._opened_early_by_sellout(subevent=subevent, _quota_cache=quota_cache):
                         var.sales_state = 'active'
                     else:
@@ -524,12 +528,11 @@ def get_grouped_products(
                 product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
 
             if len(product.available_variations) > 0:
-                # Headline range uses current offers (active + sold out), not
-                # upcoming phases, so sold-out prices still count like on classic pages.
+                # Keep sold-out prices in the range, excluding past and future phases.
                 price_vars = [
                     v
                     for v in product.available_variations
-                    if v.sales_state != 'upcoming'
+                    if v.sales_state not in ('expired', 'upcoming')
                 ]
                 if not price_vars:
                     price_vars = product.available_variations

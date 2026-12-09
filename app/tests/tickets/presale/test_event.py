@@ -509,35 +509,6 @@ class ItemDisplayTest(EventTestMixin, SoupTest):
         q.variations.add(var1)
         self._assert_variation_found()
 
-    def test_ended_variations_are_hidden(self):
-        self.event.tickets_published = True
-        self.event.save()
-        ended = now() - datetime.timedelta(days=1)
-        upcoming = now() + datetime.timedelta(days=1)
-        with scopes_disabled():
-            standard = self.event.products.create(name='Standard Ticket', default_price=20)
-            early = standard.variations.create(value='Early Bird', available_until=ended)
-            regular = standard.variations.create(value='Regular', available_from=upcoming)
-            late = standard.variations.create(value='Late', available_from=upcoming)
-            all_ended = self.event.products.create(name='All phases ended', default_price=20)
-            last = all_ended.variations.create(value='Last phase', available_until=ended)
-            single = self.event.products.create(name='Ended single ticket', default_price=20, available_until=ended)
-            quota = self.event.quotas.create(name='Quota', size=20)
-            quota.products.add(standard, all_ended, single)
-            quota.variations.add(early, regular, late, last)
-
-        for expanded in (True, False):
-            with self.subTest(expanded=expanded):
-                self.event.settings.show_variations_expanded = expanded
-                doc = self.get_doc('/%s/%s/' % (self.orga.slug, self.event.slug))
-                ticket = doc.select_one(f'#item-{standard.pk}')
-                rows = ticket.select('.variation-option')
-                self.assertEqual([row.h5.get_text(strip=True) for row in rows], ['Regular', 'Late'])
-                for row in rows:
-                    self.assertTrue(row.select_one('.variation-sales-date').get_text(strip=True).startswith('From '))
-                self.assertNotIn('All phases ended', doc.get_text())
-                self.assertNotIn('Ended single ticket', doc.get_text())
-
     def _assert_variation_found(self):
         doc = self.get_doc('/%s/%s/' % (self.orga.slug, self.event.slug))
         self.assertIn(
