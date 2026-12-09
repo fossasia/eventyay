@@ -1,0 +1,87 @@
+{% extends 'orga/base.html' %}
+
+{% load i18n %}
+
+{% block extra_title %}{{ heading }} :: {% endblock extra_title %}
+
+{% block content %}
+  <h2>{{ heading }}</h2>
+  <h3>
+    <span>
+      {{ count }}
+      {% blocktranslate trimmed count counter=count %}
+        session
+      {% plural %}
+        sessions
+      {% endblocktranslate %}
+    </span>
+    <i class="fa fa-arrow-right"></i>
+    {% include 'cfp/event/fragment_state.html' with state=target as_badge=True %}
+  </h3>
+  <p>
+    {% if is_delete %}
+      {% blocktranslate trimmed count counter=count %}
+        Please confirm that you really want to delete this session.
+      {% plural %}
+        Please confirm that you really want to delete these {{ counter }} sessions.
+      {% endblocktranslate %}
+    {% else %}
+      {% blocktranslate trimmed count counter=count %}
+        Please confirm that you really want to change the status of this session.
+      {% plural %}
+        Please confirm that you really want to change the status of these {{ counter }} sessions.
+      {% endblocktranslate %}
+    {% endif %}
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="snapshot" value="{{ snapshot_token }}">
+    <table class="table table-sm">
+      <thead>
+        <tr>
+          <th>{% translate 'Title' %}</th>
+          <th>{{ phrases.schedule.speakers }}</th>
+          <th>{% translate 'Current state' %}</th>
+          <th>{% translate 'New state' %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>
+              <a href="{{ row.submission.orga_urls.base }}">{{ row.submission.title }}</a>
+            </td>
+            <td>
+              {% for speaker in row.submission.speakers.all %}
+                {% include 'orga/includes/user_name.html' with user=speaker %}{% if not forloop.last %}<br>{% endif %}
+              {% endfor %}
+            </td>
+            <td>
+              {% include 'cfp/event/fragment_state.html' with state=row.submission.state as_badge=True %}
+            </td>
+            <td>
+              {% if row.skip_text %}
+                {{ row.skip_text }}
+              {% else %}
+                <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                {% include 'cfp/event/fragment_state.html' with state=target as_badge=True %}
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    {{ form.pending.as_field_group }}
+
+    <div class="submit-group"><span></span><span>
+      <a class="btn btn-lg btn-outline-info" href="{{ back_url }}">
+        {{ phrases.base.back_button }}
+      </a>
+      <button type="submit" class="btn btn-lg btn-info">
+        {% translate 'Do it' %}
+      </button>
+    </span></div>
+  </form>
+{% endblock content %}

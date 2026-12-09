@@ -12,7 +12,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0102_submitteraccesscode_tracks_submission_types'),
+        ('base', '0106_speakerprofile_display_name_photo'),
     ]
 
     operations = [

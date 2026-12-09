@@ -3,6 +3,7 @@
 	template(v-if="user")
 		.ui-page-header
 			h1 {{ $t('User') }} {{ (user.profile && user.profile.display_name) || user.id }}
+			organiser-module-nav
 			.actions(v-if="user.id !== ownUser.id")
 				bunt-button.btn-dm(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="openDM") {{ $t('message') }}
 				bunt-button.btn-call(v-if="hasPermission('world:chat.direct') && liveFeatures.direct_messaging && !user.deleted", @click="startCall") {{ $t('call') }}
@@ -44,10 +45,11 @@ import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
 import UserActionPrompt from 'components/UserActionPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { required } from 'lib/validators'
 
 export default {
-	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar },
+	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, OrganiserModuleNav },
 	props: {
 		userId: String
 	},

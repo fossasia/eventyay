@@ -11,7 +11,7 @@ from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.entitlements import record_usage
-from eventyay.base.models import Event, Organizer, Submission, SubmissionStates, User
+from eventyay.base.models import Event, Organizer, SpeakerProfile, Submission, SubmissionStates, User
 from eventyay.base.models.draft_reminder import (
     DraftReminderBatch,
     DraftReminderBatchStatus,
@@ -41,6 +41,7 @@ def task_process_image(*, model: str, pk: int, field: str, generate_thumbnail: b
         'Event': Event,
         'Submission': Submission,
         'User': User,
+        'Speakerprofile': SpeakerProfile,
     }
     if model not in models:
         return
@@ -64,6 +65,7 @@ def task_cleanup_file(*, model: str, pk: int, field: str, path: str):
         'Event': Event,
         'Submission': Submission,
         'User': User,
+        'Speakerprofile': SpeakerProfile,
     }
     if model not in models:
         return
