@@ -109,9 +109,13 @@ function async_task_check_error(jqXHR, textStatus, errorThrown) {
     "use strict";
     _notify_unsaved_changes_failed();
     var responseText = jqXHR.responseText || '';
-    var respdom = $(responseText);
+    // An offline poll has no body, so it must not replace the page.
+    var respdom = responseText ? $(responseText) : $();
     var c = respdom.filter('.container');
-    if (respdom.filter('form') && (respdom.filter('.has-error') || respdom.filter('.alert-danger'))) {
+    // A jQuery object is always truthy, so check the match counts.
+    var has_error_form = respdom.filter('form').length > 0 &&
+        (respdom.filter('.has-error').length > 0 || respdom.filter('.alert-danger').length > 0);
+    if (has_error_form) {
         // This is a failed form validation, let's just use it
         $("body").data('ajaxing', false);
         waitingDialog.hide();

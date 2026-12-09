@@ -852,11 +852,16 @@ const markFormSubmitted = (form, event) => {
     }, 0)
 }
 
+// A failed save can replace the form with server HTML that echoes the
+// unsaved values. Keep the old baseline, so leaving the page still warns.
+let failedSaveState = null
+
 const restoreAfterFailedSubmit = (form) => {
     const previous = pendingBaselines.get(form)
     if (!previous) return
     originalData.set(form, previous)
     pendingBaselines.delete(form)
+    failedSaveState = { action: form.action, form, state: previous }
 }
 
 /* Run the callback after widgets write their initial values. */
@@ -883,8 +888,16 @@ const initFormChanges = (form) => {
     initializedForms.add(form)
     trackedForms.add(form)
 
-    // Snapshot now, so an early edit still has a baseline to compare with.
-    if (!originalData.has(form)) takeBaseline(form)
+    // The form from a failed save holds values that were never saved.
+    const failed = failedSaveState
+    if (failed && failed.form !== form && !failed.form.isConnected && failed.action === form.action) {
+        originalData.set(form, failed.state)
+        userEditedForms.add(form)
+        failedSaveState = null
+    } else if (!originalData.has(form)) {
+        // Snapshot now, so an early edit still has a baseline to compare with.
+        takeBaseline(form)
+    }
 
     const baselineIfUntouched = () => {
         if (!userEditedForms.has(form)) takeBaseline(form)

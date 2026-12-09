@@ -52,3 +52,8 @@ def test_failed_async_save_warns_again():
     source = ASYNCTASK_JS.read_text()
     # Both the POST error and the polling error restore the warning.
     assert source.count("_notify_unsaved_changes_failed();") == 2
+    # An offline poll has no body, so it must not replace the page.
+    assert "var respdom = responseText ? $(responseText) : $();" in source
+    assert "respdom.filter('form').length > 0" in source
+    # The server form from a failed save echoes values that were never saved.
+    assert "failedSaveState" in FORM_TOOLS_JS.read_text()
