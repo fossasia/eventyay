@@ -9,7 +9,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from eventyay.api.serializers.waitinglist import WaitingListSerializer
 from eventyay.api.views.waitinglist import WaitingListViewSet
-from eventyay.base.models import Event
+from eventyay.base.models import Event, WaitingListEntry
 from eventyay.base.models.waitinglist import WaitingListException
 from eventyay.base.services.locking import LockReleaseException, LockTimeoutException, release_event
 from eventyay.base.services.waitinglist import assign_automatically
@@ -177,3 +177,51 @@ def test_patch_waits_for_reservation_before_validation(event, waiting_entry, api
     waiting_entry.refresh_from_db()
     assert waiting_entry.email == 'guest@example.test'
     assert waiting_entry.voucher_id
+
+
+@postgresql_transaction
+@requires_postgresql
+def test_delete_waits_for_reservation_before_deletion(event, waiting_entry, api_user, voucher_mail):
+    def delete_in_other_connection():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '500ms'")
+            return dispatch_waiting_list_request(event, waiting_entry, api_user, 'delete', 'destroy')
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            waiting_entry.send_voucher()
+            with pytest.raises(OperationalError) as error:
+                executor.submit(delete_in_other_connection).result(timeout=15)
+            cause = error.value.__cause__
+            assert (getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)) == '55P03'
+
+    response = dispatch_waiting_list_request(event, waiting_entry, api_user, 'delete', 'destroy')
+    assert response.status_code == 403
+    assert WaitingListEntry.objects.filter(pk=waiting_entry.pk).exists()
+    waiting_entry.refresh_from_db()
+    assert waiting_entry.voucher_id is not None
+
+
+def test_assign_automatically_skips_unavailable_product_after_first_check(event, ticket, voucher_mail, mocker):
+    sold_out = event.products.create(name='Sold out ticket', default_price=10)
+    sold_out_quota = event.quotas.create(name='Sold out quota', size=0)
+    sold_out_quota.products.add(sold_out)
+    for idx in range(3):
+        event.waitinglistentries.create(product=sold_out, email=f'soldout{idx}@example.test')
+
+    # An anonymized entry on the available ticket must not mark the ticket unavailable.
+    event.waitinglistentries.create(product=ticket, email='invalid-email')
+    eligible_entry = event.waitinglistentries.create(product=ticket, email='available@example.test')
+
+    lock_spy = mocker.spy(Event, 'lock')
+    result = assign_automatically.apply(kwargs={'event_id': event.pk})
+
+    assert result.get() == 1
+    # Locked once for sold_out (then skipped for its remaining 2 entries) + twice for ticket entries.
+    assert lock_spy.call_count == 3
+    eligible_entry.refresh_from_db()
+    assert eligible_entry.voucher_id is not None
+    assert [call.args[0] for call in voucher_mail.call_args_list] == ['available@example.test']

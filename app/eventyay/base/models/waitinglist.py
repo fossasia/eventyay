@@ -38,6 +38,10 @@ class WaitingListBusy(WaitingListException):  # NOQA: N818
     pass
 
 
+class WaitingListUnavailable(WaitingListException):  # NOQA: N818
+    pass
+
+
 class WaitingListEntry(LoggedModel):
     event = models.ForeignKey(
         Event,
@@ -158,7 +162,7 @@ class WaitingListEntry(LoggedModel):
             if '@' not in self.email or is_anonymized_email(self.email):
                 raise WaitingListException(_('This entry is anonymized and can no longer be used.'))
             if eligible is not None and not eligible(self):
-                raise WaitingListException(_('This product is currently not available.'))
+                raise WaitingListUnavailable(_('This product is currently not available.'))
 
             product = self.variation or self.product
             # A quota can be linked concurrently. Its foreign key check needs a lock on this product or variation.
@@ -169,7 +173,7 @@ class WaitingListEntry(LoggedModel):
             list(quotas.order_by('pk').select_for_update(nowait=True).values_list('pk', flat=True))
             remaining = product.check_quotas(count_waitinglist=False, subevent=self.subevent)[1]
             if remaining is not None and remaining < 1:
-                raise WaitingListException(_('This product is currently not available.'))
+                raise WaitingListUnavailable(_('This product is currently not available.'))
             v = Voucher.objects.create(
                 event=self.event,
                 max_usages=1,

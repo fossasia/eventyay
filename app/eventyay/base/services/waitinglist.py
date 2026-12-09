@@ -6,7 +6,12 @@ from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Event, User, WaitingListEntry
-from eventyay.base.models.waitinglist import RETRY_DELAY, WaitingListBusy, WaitingListException
+from eventyay.base.models.waitinglist import (
+    RETRY_DELAY,
+    WaitingListBusy,
+    WaitingListException,
+    WaitingListUnavailable,
+)
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.signals import order_canceled, order_changed, periodic_task
 from eventyay.celery_app import app
@@ -18,7 +23,9 @@ def assign_automatically(self, event: Event, user_id: int = None, subevent_id: i
     user = User.objects.get(pk=user_id) if user_id else None
     with scope(event=event):
         subevent_id = event.subevents.get(pk=subevent_id).pk if subevent_id and event.has_subevents else None
-        entries = WaitingListEntry.objects.filter(event=event, voucher__isnull=True).select_related('event')
+        entries = WaitingListEntry.objects.filter(event=event, voucher__isnull=True).select_related(
+            'event', 'product', 'variation', 'subevent'
+        )
         if subevent_id is not None:
             entries = entries.filter(subevent_id=subevent_id)
 
@@ -30,11 +37,18 @@ def assign_automatically(self, event: Event, user_id: int = None, subevent_id: i
                 and entry.product.is_available()
             )
 
+        unavailable = set()
         for entry in entries:
+            key = (entry.product_id, entry.variation_id, entry.subevent_id)
+            if key in unavailable:
+                continue
             try:
                 entry.send_voucher(user=user, eligible=eligible)
             except WaitingListBusy as exc:
                 raise self.retry(args=(event.pk, user_id, subevent_id, sent), kwargs={}, countdown=RETRY_DELAY, exc=exc)
+            except WaitingListUnavailable:
+                unavailable.add((entry.product_id, entry.variation_id, entry.subevent_id))
+                continue
             except WaitingListException:
                 continue
             sent += 1
