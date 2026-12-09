@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import TypedDict
 
 from django import template
 from django.http import HttpRequest
@@ -38,6 +39,12 @@ class SortOption:
     is_active: bool
 
 
+class SortLinksContext(TypedDict):
+    """Template context returned by the sort_links inclusion tag."""
+
+    sort_options: list[SortOption]
+
+
 def _build_sort_href(request: HttpRequest, sort_key: str | None) -> str:
     params = request.GET.copy()
     params.pop('page', None)
@@ -59,7 +66,7 @@ def sort_links(
     down_key: str | None = None,
     up_label: str | None = None,
     down_label: str | None = None,
-) -> dict[str, list[SortOption]]:
+) -> SortLinksContext:
     """Render paired up/down sort links with consistent direction, labels, and toggle-off."""
     if kind not in _DIRECTION_LABELS:
         raise ValueError(f'Unknown sort kind: {kind!r}')

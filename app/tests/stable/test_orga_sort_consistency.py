@@ -196,6 +196,16 @@ def _seed_all_tables(event, user: User) -> dict[str, object]:
             sent=now - timedelta(days=1),
         )
 
+        draft_1 = QueuedMail.objects.create(
+            event=event, subject='Zebra Draft', to='bob@example.org', text='Draft 1', is_draft=True
+        )
+        draft_2 = QueuedMail.objects.create(
+            event=event, subject='Alpha Draft', to='charlie@example.org', text='Draft 2', is_draft=True
+        )
+        draft_3 = QueuedMail.objects.create(
+            event=event, subject='Middle Draft', to='alice@example.org', text='Draft 3', is_draft=True
+        )
+
         return {
             'types': (type_keynote, type_talk, type_lightning),
             'tracks': (track_beta, track_alpha, track_gamma),
@@ -204,6 +214,7 @@ def _seed_all_tables(event, user: User) -> dict[str, object]:
             'submissions': (sub_zebra, sub_alpha, sub_middle),
             'outbox': (outbox_1, outbox_2, outbox_3),
             'sent': (sent_1, sent_2, sent_3),
+            'drafts': (draft_1, draft_2, draft_3),
             'score_two': score_two,
         }
 
@@ -267,6 +278,13 @@ TABLE_SORT_SPECS = [
     ),
     (
         'orga:mails.outbox.list',
+        (
+            ('subject', '-subject'),
+            ('to', '-to'),
+        ),
+    ),
+    (
+        'orga:mails.drafts',
         (
             ('subject', '-subject'),
             ('to', '-to'),
@@ -420,6 +438,17 @@ def test_email_outbox_and_sent_sort_directions(orga_client: Client, event, user:
     assert [m.subject for m in sent_oldest.context['mails']] == ['Beta Sent', 'Zebra Sent', 'Alpha Sent']
     assert [m.subject for m in sent_newest.context['mails']] == ['Alpha Sent', 'Zebra Sent', 'Beta Sent']
 
+    drafts_url = _table_url(event, 'orga:mails.drafts')
+    drafts_az = orga_client.get(drafts_url, {'sort': 'subject'})
+    drafts_za = orga_client.get(drafts_url, {'sort': '-subject'})
+    assert [m.subject for m in drafts_az.context['mails']] == ['Alpha Draft', 'Middle Draft', 'Zebra Draft']
+    assert [m.subject for m in drafts_za.context['mails']] == ['Zebra Draft', 'Middle Draft', 'Alpha Draft']
+
+    drafts_to_az = orga_client.get(drafts_url, {'sort': 'to'})
+    drafts_to_za = orga_client.get(drafts_url, {'sort': '-to'})
+    assert [m.to for m in drafts_to_az.context['mails']] == expected_to
+    assert [m.to for m in drafts_to_za.context['mails']] == list(reversed(expected_to))
+
 
 def _row_pks(response: HttpResponse, context_key: str) -> list[int]:
     return [obj.pk for obj in response.context[context_key]]
@@ -436,6 +465,7 @@ def _row_pks(response: HttpResponse, context_key: str) -> list[int]:
         ('orga:cfp.types.list', 'submissiontype_list', 'name', True),
         ('orga:reviews.dashboard', 'submissions', 'score', False),
         ('orga:mails.outbox.list', 'mails', 'subject', False),
+        ('orga:mails.drafts', 'mails', 'subject', False),
         ('orga:mails.sent', 'mails', 'subject', False),
     ],
 )
@@ -467,6 +497,10 @@ def test_click_active_sort_arrow_removes_sort_and_restores_default_order(
     active_link = active_links[0]
     assert active_link.get('aria-current') == 'true'
     assert 'sort=' not in active_link['href']
+    opposite_key = sort_key[1:] if sort_key.startswith('-') else f'-{sort_key}'
+    header_cell = active_link.find_parent('th')
+    assert header_cell is not None
+    assert _link_for(header_cell.select('a.sort-link'), opposite_key) is not None
     if has_dragsort:
         assert 'dragsort-url' not in sorted_res.text
         assert 'dragsort-button' not in sorted_res.text
@@ -494,6 +528,7 @@ def test_click_active_sort_arrow_removes_sort_and_restores_default_order(
         ('orga:cfp.types.list', 'name', {}),
         ('orga:reviews.dashboard', 'score', {'q': 'Talk'}),
         ('orga:mails.outbox.list', 'subject', {'q': 'Mail'}),
+        ('orga:mails.drafts', 'subject', {'q': 'Draft'}),
         ('orga:mails.sent', 'subject', {'q': 'Sent'}),
     ],
 )
