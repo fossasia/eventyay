@@ -261,6 +261,41 @@ def test_cfp_settings_form_does_not_clear_gravatar_when_saved(event):
     assert event.cfp.enable_gravatar is True
 
 
+def test_speaker_photo_source_and_license_public_visibility(event):
+    init_form = CfPSettingsForm(read_only=False, locales=event.locales, obj=event, prefix='settings')
+
+    assert init_form.fields['cfp_public_avatar_source'].initial is True
+    assert init_form.fields['cfp_public_avatar_license'].initial is True
+
+    post_data = {}
+    for name, field in init_form.fields.items():
+        if name == 'content_locales':
+            post_data[f'settings-{name}'] = event.locales
+        elif name in {'cfp_public_avatar_source', 'cfp_public_avatar_license'}:
+            continue
+        elif hasattr(field, 'choices'):
+            valid_choices = [c[0] for c in field.choices if c[0]]
+            fallback_val = valid_choices[0] if valid_choices else ''
+            post_data[f'settings-{name}'] = field.initial if field.initial in valid_choices else fallback_val
+        elif field.initial is not None:
+            post_data[f'settings-{name}'] = field.initial
+
+    post_data['settings-cfp_public_avatar_source'] = 'on'
+    bound_form = CfPSettingsForm(
+        read_only=False,
+        locales=event.locales,
+        obj=event,
+        data=post_data,
+        prefix='settings',
+    )
+    assert bound_form.is_valid(), bound_form.errors
+    bound_form.save()
+
+    event.cfp.refresh_from_db()
+    assert event.cfp.is_field_public('avatar_source') is True
+    assert event.cfp.is_field_public('avatar_license') is False
+
+
 def test_profile_step_social_links_context(event, rf):
     """Verify ProfileStep passes configured social_links label and help text to context."""
     event.cfp.settings['flow'] = {
