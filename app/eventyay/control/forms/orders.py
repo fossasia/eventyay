@@ -633,6 +633,9 @@ class OrderRefundForm(forms.Form):
     def __init__(self, *args, **kwargs):
         self.order = kwargs.pop('order')
         super().__init__(*args, **kwargs)
+        if self.is_bound and self.data.get(self.add_prefix('mode')) == 'full':
+            self.data = self.data.copy()
+            self.data[self.add_prefix('partial_amount')] = ''
         change_decimal_field(self.fields['partial_amount'], self.order.event.currency)
         if self.order.status == Order.STATUS_CANCELED:
             del self.fields['action']
