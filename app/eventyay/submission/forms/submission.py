@@ -47,7 +47,49 @@ from eventyay.submission.forms.resource import (
 
 class EventLocalizedSafeModelChoiceField(SafeModelChoiceField):
     def label_from_instance(self, obj):
-        return localize_event_text(getattr(obj, 'name', obj))
+        name = localize_event_text(getattr(obj, 'name', obj))
+        # Keep session-type duration in the public proposal form (Talk (30 minutes)).
+        get_choice_label = getattr(obj, 'get_choice_label', None)
+        if callable(get_choice_label):
+            return get_choice_label(name=name)
+        return name
+
+
+def persisted_choice(value):
+    """Return a track or session type only when it can be used in a query.
+
+    An unsaved model has no primary key, and Django refuses to filter a
+    relation with it. Posted primary keys and saved rows are usable.
+    """
+    if value in (None, ''):
+        return None
+    if getattr(value, 'pk', value) in (None, ''):
+        return None
+    return value
+
+
+def allowed_choice(choices, *candidates):
+    """Pick a track or session type the access code actually allows.
+
+    An empty ``choices`` list means the field is unrestricted. Exactly one
+    choice is always preselected. Several choices keep a posted or current
+    value only when it is in the set, so an excluded event default is not used.
+    """
+    if not choices:
+        for candidate in candidates:
+            if candidate not in (None, ''):
+                return candidate
+        return None
+    if len(choices) == 1:
+        return choices[0]
+    by_pk = {str(item.pk): item for item in choices}
+    for candidate in candidates:
+        if candidate in (None, ''):
+            continue
+        match = by_pk.get(str(getattr(candidate, 'pk', candidate)))
+        if match is not None:
+            return match
+    return None
 
 
 class InfoForm(
@@ -71,15 +113,23 @@ class InfoForm(
         initial = kwargs.pop('initial', {}) or {}
         if initial.get('title') == AUTO_DRAFT_TITLE or getattr(instance, 'title', None) == AUTO_DRAFT_TITLE:
             initial['title'] = ''
+        posted = kwargs.get('data')
+        restricted_types = []
+        restricted_tracks = []
+        if self.access_code:
+            restricted_types = list(self.access_code.submission_types.all())
+            restricted_tracks = list(self.access_code.tracks.all())
         if not instance or not instance.submission_type:
-            initial['submission_type'] = (
-                getattr(self.access_code, 'submission_type', None)
-                or initial.get('submission_type')
-                or (self.event.cfp.default_type if hasattr(self.event, 'cfp') else None)
-                or ''
+            posted_type = posted.get('submission_type') if posted else None
+            fallback = initial.get('submission_type') or (
+                self.event.cfp.default_type if hasattr(self.event, 'cfp') else None
             )
-        if not instance and self.access_code:
-            initial['track'] = self.access_code.track
+            initial['submission_type'] = allowed_choice(restricted_types, posted_type, fallback) or ''
+        if not instance and restricted_tracks:
+            posted_track = posted.get('track') if posted else None
+            chosen_track = allowed_choice(restricted_tracks, posted_track, initial.get('track'))
+            if chosen_track:
+                initial['track'] = chosen_track
         if not instance or not instance.content_locale:
             initial['content_locale'] = self.event.locale
 
@@ -103,12 +153,18 @@ class InfoForm(
             self.fields['slides'].widget.existing_resources = slides_resources
             self.fields['slides'].set_max_items(get_slides_max_count(self.event))
 
+        question_track = persisted_choice(initial.get('track')) or persisted_choice(getattr(instance, 'track', None))
+        question_type = persisted_choice(initial.get('submission_type')) or persisted_choice(
+            getattr(instance, 'submission_type', None)
+        )
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SUBMISSION,
             event=self.event,
             submission=instance,
-            track=initial.get('track'),
-            submission_type=initial.get('submission_type'),
+            track=question_track,
+            submission_type=question_type,
+            allowed_tracks=restricted_tracks if restricted_tracks and not question_track else None,
+            allowed_submission_types=restricted_types if restricted_types and not question_type else None,
             readonly=self.readonly,
         )
 
@@ -129,15 +185,19 @@ class InfoForm(
                 return
 
             access_code = self.access_code or getattr(instance, 'access_code', None)
-            if not access_code or not access_code.track:
+            if not access_code:
                 track_filter = self.event.tracks.filter(requires_access_code=False)
                 # ensure current track selection can be preserved
                 if instance and instance.track and instance.track.requires_access_code:
-                    track_filter = self.event.tracks.filter(Q(requires_access_code=False) | Q(pk=instance.track.pk))
-
+                    track_filter = self.event.tracks.filter(
+                        Q(requires_access_code=False) | Q(pk=instance.track.pk)
+                    )
                 self.fields['track'].queryset = track_filter
+            elif not access_code.tracks.exists():
+                # Empty selection means all tracks, including protected ones.
+                self.fields['track'].queryset = self.event.tracks.all()
             else:
-                self.fields['track'].queryset = self.event.tracks.filter(pk=access_code.track.pk)
+                self.fields['track'].queryset = access_code.tracks.all()
             if len(self.fields['track'].queryset) == 1 and self.fields['track'].required:
                 self.default_values['track'] = self.fields['track'].queryset.first()
                 self.fields.pop('track')
@@ -153,10 +213,10 @@ class InfoForm(
             self.fields['submission_type'].disabled = True
             return
         access_code = self.access_code or getattr(instance, 'access_code', None)
-        if access_code and not access_code.submission_type:
+        if access_code and not access_code.submission_types.exists():
             pks = set(submission_types.values_list('pk', flat=True))
         elif access_code:
-            pks = {access_code.submission_type.pk}
+            pks = set(access_code.submission_types.values_list('pk', flat=True))
         else:
             queryset = submission_types.filter(requires_access_code=False)
             _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
@@ -252,6 +312,71 @@ class InfoForm(
 
         if 'submission_type' in self.fields and not cleaned_data.get('submission_type') and not self.has_error('submission_type'):
             self.add_error('submission_type', forms.ValidationError(_('This field is required.'), code='required_step_field'))
+
+        access_code = self.access_code or getattr(self.instance, 'access_code', None)
+        if access_code:
+            track = cleaned_data.get('track') if 'track' in cleaned_data else None
+            if track is None:
+                track = self.default_values.get('track')
+            if access_code.tracks.exists():
+                if not track:
+                    # Draft saves skip required-step checks; keep missing track optional there.
+                    if 'track' in self.fields and not self.draft_save:
+                        self.add_error(
+                            'track',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed track.')
+                            ),
+                        )
+                elif not access_code.allows_track(track) and 'track' in self.fields:
+                    self.add_error(
+                        'track',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected track.')
+                        ),
+                    )
+
+            submission_type = (
+                cleaned_data.get('submission_type')
+                if 'submission_type' in cleaned_data
+                else None
+            )
+            if submission_type is None:
+                submission_type = self.default_values.get('submission_type')
+            saved_type_id = (
+                self.instance.submission_type_id
+                if self.instance and self.instance.pk
+                else None
+            )
+            if (
+                submission_type
+                and saved_type_id
+                and submission_type.pk == saved_type_id
+            ):
+                pass  # Keep the saved type valid even if the code changed later
+            elif access_code.submission_types.exists():
+                if not submission_type:
+                    if (
+                        'submission_type' in self.fields
+                        and not self.fields['submission_type'].disabled
+                        and not self.draft_save
+                    ):
+                        self.add_error(
+                            'submission_type',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed session type.')
+                            ),
+                        )
+                elif (
+                    not access_code.allows_submission_type(submission_type)
+                    and 'submission_type' in self.fields
+                ):
+                    self.add_error(
+                        'submission_type',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected session type.')
+                        ),
+                    )
 
         if self.not_strict and not self.draft_save:
             self._validate_required_step_fields(cleaned_data)
@@ -450,7 +575,9 @@ class InfoForm(
             'abstract': RichTextWidget,
             'description': RichTextWidget,
             'notes': RichTextWidget,
+            # Track colour swatches via data-color + Choices.js on the public CfP form.
             'track': EnhancedSelect(description_field='description', color_field='color'),
+            'submission_type': EnhancedSelect,
         }
         field_classes = {
             'submission_type': EventLocalizedSafeModelChoiceField,
