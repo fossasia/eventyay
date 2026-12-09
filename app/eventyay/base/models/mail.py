@@ -652,6 +652,7 @@ class QueuedMail(PretalxModel):
         new_mail = deepcopy(self)
         new_mail.pk = None
         new_mail.sent = None
+        new_mail.is_system_notice = False
         new_mail.save()
         for user in self.to_users.all():
             new_mail.to_users.add(user)

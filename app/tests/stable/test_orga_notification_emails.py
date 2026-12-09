@@ -14,7 +14,16 @@ from django.utils.translation import gettext as real_gettext
 from django_scopes import scope
 from kombu.exceptions import OperationalError as KombuOperationalError
 
-from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
+from eventyay.base.models import (
+    ActivityLog,
+    LogEntry,
+    QueuedMail,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    Team,
+    User,
+)
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.signals import process_scheduled_emails
 from eventyay.event.services import task_periodic_event_services
@@ -310,7 +319,7 @@ def test_backfill_system_notices_preserves_manual_raw_address_email(event, user)
             scheduled_at=now(),
             sent=now(),
         )
-        logged_manual_mail.log_action('eventyay.mail.sent', person=user, orga=True)
+        logged_manual_mail.log_action('eventyay.mail.create', person=user, orga=True)
 
     migration.backfill_system_notices(apps, None)
 
@@ -329,6 +338,56 @@ def test_backfill_system_notices_preserves_manual_raw_address_email(event, user)
         logged_manual_mail.delete()
 
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+
+@pytest.mark.django_db
+def test_backfill_system_notices_keeps_retried_historical_notice_as_system_notice(event, user):
+    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    with scope(event=event):
+        retried_notice = QueuedMail.objects.create(
+            event=event,
+            subject='News from your content system',
+            text='Historical system notice',
+            to='orga@example.com',
+            locale='en',
+            scheduled_at=now(),
+            is_system_notice=False,
+        )
+        with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
+            retried_notice.send(requestor=user)
+            apply_async.assert_called_once()
+
+        assert LogEntry.objects.filter(
+            object_id=retried_notice.pk,
+            action_type='eventyay.mail.sent',
+            user=user,
+        ).exists()
+
+    migration.backfill_system_notices(apps, None)
+
+    with scope(event=event):
+        retried_notice.refresh_from_db()
+        assert retried_notice.is_system_notice is True
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+
+@pytest.mark.django_db
+def test_copy_to_draft_clears_is_system_notice(event, team, user):
+    event.send_orga_mail('System notice')
+
+    with scope(event=event):
+        notice = QueuedMail.objects.get(event=event)
+        assert notice.is_system_notice is True
+
+        draft = notice.copy_to_draft()
+        notice.refresh_from_db()
+        draft.refresh_from_db()
+
+        assert notice.is_system_notice is True
+        assert draft.is_system_notice is False
+        assert draft.pk != notice.pk
+        assert draft.sent is None
 
 
 @pytest.mark.django_db

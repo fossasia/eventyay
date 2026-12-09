@@ -38,7 +38,6 @@ def backfill_system_notices(apps, schema_editor):
     mail_actions = (
         'eventyay.mail.create',
         'eventyay.mail.update',
-        'eventyay.mail.sent',
     )
 
     with scopes_disabled():
