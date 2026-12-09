@@ -2,6 +2,7 @@
 .c-admin-announcements
 	.ui-page-header
 		h1 {{ $t('Announcements') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
 	.page-content(v-if="announcements")
@@ -25,9 +26,10 @@
 import { mapState } from 'vuex'
 import moment from 'moment'
 import api from 'lib/api'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: {},
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			rawAnnouncements: null
@@ -81,9 +83,11 @@ export default {
 		flex: auto
 		display: flex
 		min-height: 0
+		min-width: 0
 		.announcements-list
 			flex-table()
 			min-height: 0
+			min-width: 0
 			.announcement
 				display: flex
 				align-items: center
@@ -96,12 +100,18 @@ export default {
 				width: 80px
 				padding: 0 4px 0 16px
 				text-align: center
+				+below('m')
+					width: 64px
+					padding: 0 4px 0 8px
 			.text
 				flex: auto
+				min-width: 0
 				ellipsis()
 			.show-until
 				flex: none
 				width: 160px
+				+below('m')
+					display: none
 			.announcement
 				.active
 					color: $clr-danger

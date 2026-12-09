@@ -163,6 +163,28 @@ class SpeakerRole(models.Model):
         return f'SpeakerRole(submission={self.submission.code}, speaker={self.user})'
 
 
+def load_speaker_event_names(event, user_ids) -> dict:
+    """Map user ids to their speaker name for ``event``, in one query.
+
+    Users without an event name are left out. Removed profiles map to a
+    placeholder, so callers never fall back to the account name for them.
+    """
+    user_ids = list(user_ids)
+    if not user_ids:
+        return {}
+    from .profile import REMOVED_SPEAKER_NAME, SpeakerProfile
+
+    with scope(event=event):
+        rows = SpeakerProfile.objects.filter(event=event, user_id__in=user_ids).values_list(
+            'user_id', 'display_name', 'removed_at'
+        )
+        return {
+            user_id: str(REMOVED_SPEAKER_NAME) if removed_at else display_name
+            for user_id, display_name, removed_at in rows
+            if removed_at or display_name
+        }
+
+
 class Submission(GenerateCode, PretalxModel):
     """Submissions are, next to :class:`~pretalx.event.models.event.Event`, the
     central model in pretalx.
@@ -643,29 +665,7 @@ class Submission(GenerateCode, PretalxModel):
             template.text = template_text
             template.save()
         if self.event.mail_settings['mail_on_new_submission']:
-            admin_emails = list(
-                filter(None, (
-                    self.event.teams.filter(can_change_event_settings=True)
-                    .values_list('members__email', flat=True)
-                    .distinct()
-                ))
-            )
-            admin_emails = [e for e in admin_emails if e and e.strip()]
-            if not admin_emails:
-                fallback_source = (
-                    self.event.settings.get('mail_reply_to')
-                    or self.event.organizer.settings.get('contact_mail')
-                    or self.event.settings.mail_from
-                )
-                if fallback_source:
-                    raw_fallback = next(
-                        (a.strip() for a in fallback_source.split(',') if a.strip()),
-                        None,
-                    )
-                    if raw_fallback:
-                        admin_emails = [raw_fallback]
-
-            for admin_email in admin_emails:
+            for admin_email in self.event.get_orga_notification_emails():
                 self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION_INTERNAL).to_mail(
                     user=admin_email,
                     event=self.event,
@@ -945,9 +945,34 @@ class Submission(GenerateCode, PretalxModel):
         return self.current_slots
 
     @cached_property
+    def speaker_event_names(self) -> dict:
+        """Each speaker's name for this event, keyed by user id.
+
+        Speakers without an event name are left out. Removed profiles map to
+        a placeholder. Exports fill this for many submissions at once with
+        :func:`load_speaker_event_names`.
+        """
+        return load_speaker_event_names(self.event, [speaker.pk for speaker in self.speakers.all()])
+
+    def speaker_event_name(self, speaker, *, account_fallback=True) -> str:
+        """The speaker's name for this event.
+
+        Falls back to the account's display name, or with
+        ``account_fallback=False`` to the account name only, never the email.
+        """
+        name = self.speaker_event_names.get(speaker.pk)
+        if name is not None:
+            return name
+        return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
+
+    @cached_property
     def display_speaker_names(self):
-        """Helper method for a consistent speaker name display."""
-        return ', '.join(speaker.get_display_name() for speaker in self.speakers.all())
+        """Helper method for a consistent speaker name display.
+
+        Uses each speaker's name for this event, falling back to the account name.
+        """
+        names = (self.speaker_event_name(speaker) for speaker in self.speakers.all())
+        return ', '.join(name for name in names if name)
 
     @property
     def display_title(self):
@@ -1136,7 +1161,7 @@ class Submission(GenerateCode, PretalxModel):
 
         from .auth import User
         from .mail import MailTemplateRoles
-        from .profile import SpeakerProfile
+        from .profile import SpeakerProfile, give_account_first_name
         from .speaker_invitation import SpeakerInvitation
 
         user_created = False
@@ -1146,9 +1171,14 @@ class Submission(GenerateCode, PretalxModel):
             if not speaker.profiles.filter(event=self.event).exists():
                 SpeakerProfile.objects.create(user=speaker, event=self.event)
             normalized_name = name.strip() if name else ""
-            if normalized_name and speaker.fullname != normalized_name:
-                speaker.fullname = normalized_name
-                speaker.save(update_fields=['fullname'])
+            if normalized_name:
+                # The organizer's name for this speaker applies to this event only.
+                profile = SpeakerProfile.objects.filter(user=speaker, event=self.event).first()
+                if profile and profile.display_name != normalized_name:
+                    profile.display_name = normalized_name
+                    profile.save(update_fields=['display_name'])
+                # An account without a name takes its first one from here.
+                give_account_first_name(speaker, normalized_name)
         except User.DoesNotExist:
             speaker = create_user(email=email, name=name, event=self.event)
             user_created = True

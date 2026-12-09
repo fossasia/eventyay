@@ -30,34 +30,14 @@
             <thead>
                 <tr>
                     <th>
-                        {% if request.GET.sort == 'name' %}
-                            <a href="{% querystring sort='-name' %}">{% translate 'Name' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% elif request.GET.sort == '-name' %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Name' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% else %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Name' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% endif %}
+                        {% translate 'Name' %}
+                        {% include 'orga/includes/sort_link.html' with key='name' icon='up' label=_('Sort by name (a-z)') %}
+                        {% include 'orga/includes/sort_link.html' with key='-name' icon='down' label=_('Sort by name (z-a)') %}
                     </th>
                     <th class="numeric">
-                        {% if request.GET.sort == '-capacity' %}
-                            <a href="{% querystring sort='capacity' %}">{% translate 'Capacity' %}</a>
-                            <a href="{% querystring sort='-capacity' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='capacity' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% elif request.GET.sort == 'capacity' %}
-                            <a href="{% querystring sort='-capacity' %}">{% translate 'Capacity' %}</a>
-                            <a href="{% querystring sort='-capacity' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='capacity' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% else %}
-                            <a href="{% querystring sort='-capacity' %}">{% translate 'Capacity' %}</a>
-                            <a href="{% querystring sort='-capacity' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='capacity' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% endif %}
+                        {% translate 'Capacity' %}
+                        {% include 'orga/includes/sort_link.html' with key='-capacity' icon='down' label=_('Sort by capacity (high to low)') %}
+                        {% include 'orga/includes/sort_link.html' with key='capacity' icon='up' label=_('Sort by capacity (low to high)') %}
                     </th>
                     <th></th>
                 </tr>

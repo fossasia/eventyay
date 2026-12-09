@@ -71,8 +71,8 @@
 								:error-message="deleteError"
 							) {{ $t('Delete this room') }}
 	.ui-form-actions
+		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
 		bunt-button.btn-save(@click="save", :loading="saving", :disabled="isSaveDisabled", :error="!!error") {{ creating ? $t('Create') : $t('Save') }}
-		.errors {{ error || validationErrors.join(', ') }}
 </template>
 <script>
 import { markRaw } from 'vue'
@@ -462,7 +462,7 @@ export default {
 		.room-info-card
 			background: #ffffff
 			border: 1px solid $clr-grey-200
-			border-radius: 8px
+			border-radius: 4px
 			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04)
 			padding: 16px
 			display: flex
@@ -493,7 +493,7 @@ export default {
 				height: 40px
 				padding: 0 12px
 				border: 1px solid $clr-grey-300
-				border-radius: 6px
+				border-radius: 4px
 				font-size: 14px
 				font-family: inherit
 				background: #ffffff
@@ -543,7 +543,7 @@ export default {
 		margin-top: 24px
 		padding: 16px
 		border: 1px solid $clr-danger
-		border-radius: 8px
+		border-radius: 4px
 		background-color: rgba($clr-danger, 0.05)
 		h3
 			margin: 0 0 8px

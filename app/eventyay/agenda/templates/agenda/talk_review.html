@@ -40,10 +40,10 @@
         {% for speaker in speakers %}
         <div class="speaker mb-2">
             {% if hide_speaker_links %}
-            <strong>{{ speaker.get_display_name }}</strong>
+            <strong>{% if speaker.talk_profile %}{{ speaker.talk_profile.get_display_name }}{% else %}{{ speaker.get_display_name }}{% endif %}</strong>
             {% else %}
             <a href="{{ speaker.talk_profile.urls.public }}">
-                <strong>{{ speaker.get_display_name }}</strong>
+                <strong>{% if speaker.talk_profile %}{{ speaker.talk_profile.get_display_name }}{% else %}{{ speaker.get_display_name }}{% endif %}</strong>
             </a>
             {% endif %}
             {% if speaker.talk_profile and speaker.talk_profile.biography %}
