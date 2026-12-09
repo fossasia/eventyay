@@ -256,7 +256,7 @@ def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes
 
 @pytest.mark.django_db
 def test_stage_has_sent_mails_excludes_historical_german_notice_after_backfill(event, user):
-    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    migration = importlib.import_module('eventyay.base.migrations.0108_queuedmail_is_system_notice')
     with scope(event=event):
         historical_notice = QueuedMail.objects.create(
             event=event,
@@ -290,7 +290,7 @@ def test_stage_has_sent_mails_excludes_historical_german_notice_after_backfill(e
 
 @pytest.mark.django_db
 def test_backfill_system_notices_preserves_manual_raw_address_email(event, user):
-    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    migration = importlib.import_module('eventyay.base.migrations.0108_queuedmail_is_system_notice')
     with scope(event=event):
         historical_notice = QueuedMail.objects.create(
             event=event,
@@ -342,7 +342,7 @@ def test_backfill_system_notices_preserves_manual_raw_address_email(event, user)
 
 @pytest.mark.django_db
 def test_backfill_system_notices_keeps_retried_historical_notice_as_system_notice(event, user):
-    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    migration = importlib.import_module('eventyay.base.migrations.0108_queuedmail_is_system_notice')
     with scope(event=event):
         retried_notice = QueuedMail.objects.create(
             event=event,

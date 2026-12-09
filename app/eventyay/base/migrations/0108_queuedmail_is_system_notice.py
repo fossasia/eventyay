@@ -81,7 +81,7 @@ def backfill_system_notices(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0106_speakerprofile_display_name_photo'),
+        ('base', '0107_queuedmail_outbox_body'),
     ]
 
     operations = [
