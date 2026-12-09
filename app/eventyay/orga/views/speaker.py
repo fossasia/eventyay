@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
+from django.db.models.functions import Coalesce, NullIf
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -81,27 +82,32 @@ from eventyay.talk_rules.submission import (
 )
 
 
+# The name a speaker profile shows: its event name, else the account name.
+SPEAKER_NAME = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
+
+
 class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
     template_name = 'orga/speaker/list.html'
     context_object_name = 'speakers'
-    default_filters = ('user__email__icontains', 'user__fullname__icontains')
+    default_filters = ('user__email__icontains', 'speaker_name__icontains')
     sortable_fields = (
         'position',
         'user__email',
-        'user__fullname',
+        'speaker_name',
         'is_featured',
         'accepted_submission_count',
         'submission_count',
         'has_arrived',
     )
     default_sort_field = 'position'
+    sort_aliases = {'user__fullname': 'speaker_name'}
     secondary_sort = {
-        'position': ('user__fullname',),
-        'is_featured': ('position', 'user__fullname'),
-        'accepted_submission_count': ('user__fullname',),
-        'submission_count': ('user__fullname',),
-        'voucher_sort': ('user__fullname',),
-        'has_arrived': ('user__fullname',),
+        'position': ('speaker_name',),
+        'is_featured': ('position', 'speaker_name'),
+        'accepted_submission_count': ('speaker_name',),
+        'submission_count': ('speaker_name',),
+        'voucher_sort': ('speaker_name',),
+        'has_arrived': ('speaker_name',),
     }
     permission_required = 'base.orga_list_speakerprofile'
 
@@ -121,18 +127,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             if descending
             else OrderBy(F('position'), nulls_last=True)
         )
-        return (direction, 'user__fullname', 'pk')
+        return (direction, 'speaker_name')
 
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
-        sort_key = self.request.GET.get('sort') or ''
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
         plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
         if plain_key == 'position':
-            return qs.order_by(*self._speaker_list_ordering(descending=sort_key.startswith('-')))
+            return self._sort_queryset(qs, list(self._speaker_list_ordering(descending=sort_key.startswith('-'))))
         return super().sort_queryset(qs)
 
     @context
@@ -157,6 +163,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
+                    speaker_name=SPEAKER_NAME,
                     submission_count=Count(
                         'user__submissions',
                         filter=Q(user__submissions__event=self.request.event)
@@ -298,9 +305,12 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
         with transaction.atomic(), scope(event=self.request.event):
             profiles = list(
-                speaker_profiles_for_user(self.request.event, self.request.user)
-                .select_related('user')
-                .order_by(*self._speaker_list_ordering())
+                self._sort_queryset(
+                    speaker_profiles_for_user(self.request.event, self.request.user)
+                    .select_related('user')
+                    .annotate(speaker_name=SPEAKER_NAME),
+                    list(self._speaker_list_ordering()),
+                )
             )
             profile_by_id = {profile.pk: profile for profile in profiles}
             valid_requested_ids = [pk for pk in requested_ids if pk in profile_by_id]

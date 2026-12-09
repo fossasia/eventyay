@@ -302,11 +302,17 @@ def _generate_thumbnails(image):
         create_thumbnail(image, size)
 
 
-def process_image(*, image, generate_thumbnail=False):
+def process_image(*, image, generate_thumbnail=False, on_rename=None):
     """
     This function receives an image that has been uploaded, and processes it
     by reducing its file size and stripping its metadata.
     Image must be an ImageFieldFile, e.g. user.avatar.
+
+    When the processed file gets a new name, the owning row is saved with it
+    and the original file is deleted. A caller can pass
+    ``on_rename(original_name, new_name)`` to store the new name itself; it
+    must delete whichever file is no longer used and return whether the new
+    name was stored.
 
     Returns True when processing completed (including intentional skips such as
     animated GIF originals), False when the image could not be processed.
@@ -383,7 +389,12 @@ def process_image(*, image, generate_thumbnail=False):
                 final_name = image.storage.save(new_name, ContentFile(buf.getvalue()), max_length=max_length)
                 
                 # 2. Update the database and delete the old file (only if name changed or extension changed)
-                if final_name != original_name:
+                if final_name != original_name and on_rename is not None:
+                    if not on_rename(original_name, final_name):
+                        # The caller kept the original; nothing more to do with this file.
+                        return True
+                    image.name = final_name
+                elif final_name != original_name:
                     image.name = final_name
                     if getattr(image, 'instance', None) is not None and getattr(image, 'field', None) is not None:
                         image.instance.save(update_fields=[image.field.name])
@@ -408,7 +419,12 @@ def get_thumbnail_field_name(image, size):
     return thumbnail_field_name
 
 
-def create_thumbnail(image, size):
+def create_thumbnail(image, size, *, save=True):
+    """Create and store a thumbnail of ``image``.
+
+    With ``save=False`` the file is written but the owning row is not saved,
+    so the caller can store the name without overwriting newer edits.
+    """
     if size not in THUMBNAIL_SIZES:
         return
     thumbnail_field_name = get_thumbnail_field_name(image, size)
@@ -446,6 +462,7 @@ def create_thumbnail(image, size):
     thumbnail_field.save(
         thumbnail_name,
         ContentFile(img_byte_array.getvalue()),
+        save=save,
     )
     return thumbnail_field
 

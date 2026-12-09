@@ -74,6 +74,13 @@ def public_image_url(image, event=None) -> str:
     return urljoin(settings.SITE_URL, image_url)
 
 
+def public_url_for_path(path, event=None) -> str:
+    """Absolute URL for a site-relative path, on the event's domain if it has one."""
+    if event and getattr(event, 'custom_domain', None):
+        return urljoin(event.custom_domain, path)
+    return urljoin(settings.SITE_URL, path)
+
+
 def list_avatar_urls(user, event=None, *, include=True) -> dict:
     """Avatar URLs for public lists without generating missing thumbnails."""
     empty = {
@@ -1106,9 +1113,7 @@ the eventyay team"""
                 return ''
             if external_avatar_url.startswith(('http://', 'https://')):
                 return external_avatar_url
-            if event and event.custom_domain:
-                return urljoin(event.custom_domain, external_avatar_url)
-            return urljoin(settings.SITE_URL, external_avatar_url)
+            return public_url_for_path(external_avatar_url, event)
 
         if not thumbnail:
             image = self.avatar
