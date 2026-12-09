@@ -146,8 +146,20 @@ def send_mail_now(
                 )
 
     try:
-        backend.send_messages([email])
+        sent_count = backend.send_messages([email])
+        if not sent_count:
+            log_event(
+                'mail',
+                'mail.send',
+                OUTCOME_FAILURE,
+                error_code='zero_sent',
+                event_id=event.pk if event else None,
+                mail_type='talk',
+            )
+            raise SendMailException('Mail backend did not send any message.', already_logged=True)
         log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.pk if event else None, mail_type='talk')
+    except SendMailException:
+        raise
     except SMTPRecipientsRefused as exception:
         smtp_codes = [item[0] for item in exception.recipients.values()]
         bounce_code = smtp_codes[0] if smtp_codes else None

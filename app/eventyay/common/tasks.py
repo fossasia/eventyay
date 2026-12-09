@@ -7,6 +7,7 @@ from celery.exceptions import MaxRetriesExceededError
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F, Q
+from django.dispatch import receiver
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
@@ -24,6 +25,7 @@ from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
 from eventyay.common.image import process_image
 from eventyay.common.mail import RETRY_ERRNOS, RETRY_SMTP_CODES, SendMailException
+from eventyay.helpers.periodic import minimum_interval
 
 
 logger = logging.getLogger(__name__)
@@ -171,45 +173,194 @@ def send_periodic_signal():
     logger.debug('Periodic_task signal sent successfully')
 
 
+DRAFT_REMINDER_LEASE_TIMEOUT = timedelta(minutes=5)
+
+
 def reconcile_draft_reminder_batch_allowance(batch: DraftReminderBatch) -> None:
-    """Reconciles unused allowance for a completed or failed draft reminder batch."""
+    """Record confirmed reminder deliveries once for a finalized draft reminder batch."""
     if batch.reconciled:
         return
     event = batch.event
-    accounting_period = (
-        batch.created_at.strftime('%Y-%m')
-        if batch.created_at
-        else now().strftime('%Y-%m')
-    )
     with transaction.atomic():
         b = DraftReminderBatch.objects.select_for_update().filter(pk=batch.pk).first()
         if not b or b.reconciled:
             batch.reconciled = True
             return
 
-        unsent_count = b.total_count - b.sent_count
-        if unsent_count > 0:
+        confirmed_sent = DraftReminderRecipient.objects.filter(
+            batch=b, status=DraftReminderRecipientStatus.SENT
+        ).count()
+        if confirmed_sent > 0:
             Organizer.objects.select_for_update().get(pk=event.organizer_id)
             source_id = b.uuid.hex
             record_usage(
                 event.organizer,
                 'email.bulk.monthly',
-                quantity=-unsent_count,
+                quantity=confirmed_sent,
                 unit='emails',
                 source_type='bulk_email',
                 source_id=source_id,
-                idempotency_key=f'bulk_mail_draft_reminders_{source_id}_release',
+                idempotency_key=f'bulk_mail_draft_reminders_{source_id}',
                 event=event,
-                accounting_period=accounting_period,
                 metadata={
                     'batch_uuid': source_id,
                     'batch_created_at': b.created_at.isoformat() if b.created_at else None,
-                    'accounting_period': accounting_period,
+                    'sent_count': confirmed_sent,
                 },
             )
         b.reconciled = True
         b.save(update_fields=['reconciled'])
         batch.reconciled = True
+
+
+def finalize_draft_reminder_batch(
+    batch_id: int,
+    *,
+    terminal_status_on_incomplete: DraftReminderBatchStatus | None = None,
+    mark_pending_failed: bool = False,
+) -> DraftReminderBatch | None:
+    """
+    Finalize a draft reminder batch if no worker holds a live delivery lease.
+
+    Expired SENDING leases transition to UNCONFIRMED rather than SENT so
+    unverified deliveries are never resent, never inflate confirmed sent_count,
+    and never charge quota without confirmed delivery.
+    """
+    with transaction.atomic():
+        batch = DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
+        if not batch or batch.status not in (
+            DraftReminderBatchStatus.PENDING,
+            DraftReminderBatchStatus.SENDING,
+        ):
+            return None
+
+        lease_cutoff = now() - DRAFT_REMINDER_LEASE_TIMEOUT
+        if DraftReminderRecipient.objects.filter(
+            batch=batch,
+            status=DraftReminderRecipientStatus.SENDING,
+            sent_at__gt=lease_cutoff,
+        ).exists():
+            return None
+
+        DraftReminderRecipient.objects.filter(
+            batch=batch,
+            status=DraftReminderRecipientStatus.SENDING,
+        ).filter(
+            Q(sent_at__lte=lease_cutoff) | Q(sent_at__isnull=True)
+        ).update(status=DraftReminderRecipientStatus.UNCONFIRMED)
+
+        if mark_pending_failed:
+            DraftReminderRecipient.objects.filter(
+                batch=batch,
+                status=DraftReminderRecipientStatus.PENDING,
+            ).update(status=DraftReminderRecipientStatus.FAILED)
+        elif DraftReminderRecipient.objects.filter(
+            batch=batch,
+            status=DraftReminderRecipientStatus.PENDING,
+        ).exists():
+            return None
+
+        actual_sent = DraftReminderRecipient.objects.filter(
+            batch=batch, status=DraftReminderRecipientStatus.SENT
+        ).count()
+        actual_failed = DraftReminderRecipient.objects.filter(
+            batch=batch, status=DraftReminderRecipientStatus.FAILED
+        ).count()
+        actual_skipped = DraftReminderRecipient.objects.filter(
+            batch=batch, status=DraftReminderRecipientStatus.SKIPPED
+        ).count()
+        unconfirmed_count = DraftReminderRecipient.objects.filter(
+            batch=batch, status=DraftReminderRecipientStatus.UNCONFIRMED
+        ).count()
+
+        batch.sent_count = actual_sent
+        batch.failed_count = actual_failed
+        batch.skipped_count = actual_skipped
+        if terminal_status_on_incomplete is not None:
+            batch.status = terminal_status_on_incomplete
+        elif batch.sent_count > 0 or (batch.failed_count == 0 and unconfirmed_count == 0):
+            batch.status = DraftReminderBatchStatus.COMPLETED
+        else:
+            batch.status = DraftReminderBatchStatus.FAILED
+        batch.completed_at = now()
+        batch.save(
+            update_fields=[
+                'status',
+                'completed_at',
+                'sent_count',
+                'failed_count',
+                'skipped_count',
+            ]
+        )
+
+    try:
+        reconcile_draft_reminder_batch_allowance(batch)
+    except Exception:
+        logger.exception(
+            'Allowance reconciliation failed for batch %s; will remain eligible for recovery retry',
+            batch_id,
+        )
+    return batch
+
+
+@receiver(periodic_task, dispatch_uid='recover_draft_reminder_batches')
+@minimum_interval(minutes_after_success=5)
+def recover_draft_reminder_batches(sender, **kwargs):
+    """Resume stalled draft reminder batches and retry failed usage reconciliation."""
+    lease_cutoff = now() - DRAFT_REMINDER_LEASE_TIMEOUT
+    with scopes_disabled():
+        stalled_ids = list(
+            DraftReminderBatch.all_objects.filter(
+                status__in=[
+                    DraftReminderBatchStatus.PENDING,
+                    DraftReminderBatchStatus.SENDING,
+                ],
+                created_at__lte=lease_cutoff,
+            ).values_list('pk', flat=True)
+        )
+        unreconciled_ids = list(
+            DraftReminderBatch.all_objects.filter(
+                status__in=[
+                    DraftReminderBatchStatus.COMPLETED,
+                    DraftReminderBatchStatus.FAILED,
+                ],
+                reconciled=False,
+            ).values_list('pk', flat=True)
+        )
+
+    for batch_id in stalled_ids:
+        try:
+            with scopes_disabled():
+                batch = DraftReminderBatch.all_objects.select_related('event').filter(pk=batch_id).first()
+            if not batch:
+                continue
+            with scope(event=batch.event):
+                if DraftReminderRecipient.objects.filter(
+                    batch=batch,
+                    status=DraftReminderRecipientStatus.SENDING,
+                    sent_at__gt=lease_cutoff,
+                ).exists():
+                    continue
+                if DraftReminderRecipient.objects.filter(
+                    batch=batch,
+                    status=DraftReminderRecipientStatus.PENDING,
+                ).exists():
+                    send_draft_reminder_batch.apply_async(args=[batch.pk])
+                else:
+                    finalize_draft_reminder_batch(batch.pk)
+        except Exception:
+            logger.exception('Failed periodic recovery for stalled draft reminder batch %s', batch_id)
+
+    for batch_id in unreconciled_ids:
+        try:
+            with scopes_disabled():
+                batch = DraftReminderBatch.all_objects.select_related('event').filter(pk=batch_id).first()
+            if not batch:
+                continue
+            with scope(event=batch.event):
+                reconcile_draft_reminder_batch_allowance(batch)
+        except Exception:
+            logger.exception('Failed periodic allowance reconciliation for draft reminder batch %s', batch_id)
 
 
 @app.task(
@@ -218,6 +369,7 @@ def reconcile_draft_reminder_batch_allowance(batch: DraftReminderBatch) -> None:
     max_retries=3,
     default_retry_delay=60,
     acks_late=True,
+    reject_on_worker_lost=True,
 )
 def send_draft_reminder_batch(self, batch_id: int):
     """Processes a draft reminder batch with crash-safe idempotency and privacy guarantees."""
@@ -285,10 +437,12 @@ def send_draft_reminder_batch(self, batch_id: int):
                         .filter(pk=recipient.submission_id)
                         .first()
                     )
-                    # Recheck submission state and speaker association atomically
+                    # Recheck submission state, valid email address, and speaker association atomically
                     if (
                         not sub
                         or sub.state != SubmissionStates.DRAFT
+                        or not recipient.user
+                        or not (recipient.user.email or '').strip()
                         or not sub.speakers.filter(pk=recipient.user_id).exists()
                     ):
                         recipient.status = DraftReminderRecipientStatus.SKIPPED
@@ -386,78 +540,18 @@ def send_draft_reminder_batch(self, batch_id: int):
                             sent_count=F('sent_count') + 1
                         )
 
-            with transaction.atomic():
-                batch = DraftReminderBatch.objects.select_for_update().get(pk=batch_id)
+            finalized_batch = finalize_draft_reminder_batch(batch_id)
+            if not finalized_batch:
+                return
 
-                # Recover genuinely abandoned SENDING deliveries whose lease expired (>5 mins)
-                lease_cutoff = now() - timedelta(minutes=5)
-                DraftReminderRecipient.objects.filter(
-                    batch=batch,
-                    status=DraftReminderRecipientStatus.SENDING,
-                ).filter(
-                    Q(sent_at__lte=lease_cutoff) | Q(sent_at__isnull=True)
-                ).update(status=DraftReminderRecipientStatus.SENT, sent_at=now())
-
-                remaining_in_flight = DraftReminderRecipient.objects.filter(
-                    batch=batch,
-                    status__in=[
-                        DraftReminderRecipientStatus.PENDING,
-                        DraftReminderRecipientStatus.SENDING,
-                    ],
-                ).count()
-
-                # If another worker is actively sending (live lease) or pending rows remain, do not finalize
-                if remaining_in_flight > 0:
-                    return
-
-                actual_sent = max(
-                    batch.sent_count,
-                    DraftReminderRecipient.objects.filter(
-                        batch=batch, status=DraftReminderRecipientStatus.SENT
-                    ).count(),
-                )
-                actual_failed = DraftReminderRecipient.objects.filter(
-                    batch=batch, status=DraftReminderRecipientStatus.FAILED
-                ).count()
-                actual_skipped = DraftReminderRecipient.objects.filter(
-                    batch=batch, status=DraftReminderRecipientStatus.SKIPPED
-                ).count()
-                batch.sent_count = actual_sent
-                batch.failed_count = actual_failed
-                batch.skipped_count = actual_skipped
-
-                if batch.sent_count > 0 or (batch.sent_count == 0 and batch.failed_count == 0):
-                    batch.status = DraftReminderBatchStatus.COMPLETED
-                else:
-                    batch.status = DraftReminderBatchStatus.FAILED
-                batch.completed_at = now()
-
-                batch.save(
-                    update_fields=[
-                        'status',
-                        'completed_at',
-                        'sent_count',
-                        'failed_count',
-                        'skipped_count',
-                    ]
-                )
-
-            try:
-                reconcile_draft_reminder_batch_allowance(batch)
-            except Exception:
-                logger.exception(
-                    'Allowance reconciliation failed for batch %s; will remain eligible for cleanup retry',
-                    batch_id,
-                )
-
-        outcome = OUTCOME_SUCCESS if batch.sent_count > 0 else OUTCOME_FAILURE
+        outcome = OUTCOME_SUCCESS if finalized_batch.sent_count > 0 else OUTCOME_FAILURE
         log_event(
             'mail',
             'mail.draft_reminder_batch',
             outcome,
             event_id=event.pk,
             object_id=batch_id,
-            recipient_count=batch.sent_count,
+            recipient_count=finalized_batch.sent_count,
         )
 
     except Exception as exc:
@@ -472,28 +566,10 @@ def send_draft_reminder_batch(self, batch_id: int):
                 event = batch.event if batch else None
             if batch and event:
                 with scope(event=event):
-                    with transaction.atomic():
-                        batch = DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
-                        if batch:
-                            DraftReminderRecipient.objects.filter(
-                                batch=batch,
-                                status__in=[
-                                    DraftReminderRecipientStatus.PENDING,
-                                    DraftReminderRecipientStatus.SENDING,
-                                ],
-                            ).update(status=DraftReminderRecipientStatus.FAILED)
-                            batch.status = DraftReminderBatchStatus.FAILED
-                            batch.completed_at = now()
-                            batch.failed_count = DraftReminderRecipient.objects.filter(
-                                batch=batch, status=DraftReminderRecipientStatus.FAILED
-                            ).count()
-                            batch.save(update_fields=['status', 'completed_at', 'failed_count'])
-                    try:
-                        reconcile_draft_reminder_batch_allowance(batch)
-                    except Exception:
-                        logger.exception(
-                            'Allowance reconciliation failed for exhausted batch %s; cleanup will retry',
-                            batch_id,
-                        )
+                    finalize_draft_reminder_batch(
+                        batch_id,
+                        terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                        mark_pending_failed=True,
+                    )
             log_event('mail', 'mail.draft_reminder_batch', OUTCOME_FAILURE, error_code='retries_exhausted')
             logger.error('[DraftReminder] Max retries exceeded for batch ID %s', batch_id)

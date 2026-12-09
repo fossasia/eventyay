@@ -17,6 +17,7 @@ class DraftReminderRecipientStatus(models.TextChoices):
     PENDING = 'pending', 'Pending'
     SENDING = 'sending', 'Sending'
     SENT = 'sent', 'Sent'
+    UNCONFIRMED = 'unconfirmed', 'Unconfirmed'
     FAILED = 'failed', 'Failed'
     SKIPPED = 'skipped', 'Skipped'
 
@@ -95,7 +96,7 @@ class DraftReminderRecipient(models.Model):
         related_name='+',
     )
     status = models.CharField(
-        max_length=10,
+        max_length=16,
         choices=DraftReminderRecipientStatus.choices,
         default=DraftReminderRecipientStatus.PENDING,
     )

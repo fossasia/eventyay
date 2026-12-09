@@ -2,23 +2,20 @@ import logging
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import (
     DraftReminderBatch,
     DraftReminderBatchStatus,
-    DraftReminderRecipient,
-    DraftReminderRecipientStatus,
     Event,
 )
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.models.event import EventView
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.models.storage_model import StoredFile
-from eventyay.common.tasks import reconcile_draft_reminder_batch_allowance
+from eventyay.common import tasks as common_tasks
 
 
 logger = logging.getLogger(__name__)
@@ -43,61 +40,17 @@ def cleanup_draft_reminder_batches():
             with scopes_disabled():
                 batch = DraftReminderBatch.all_objects.select_related('event').get(pk=batch_id)
             with scope(event=batch.event):
-                with transaction.atomic():
-                    # Consistent lock order across worker and cleanup: Batch first, then Recipient
-                    b = DraftReminderBatch.objects.select_for_update(skip_locked=True).filter(pk=batch_id).first()
-                    if not b:
-                        continue
-                    if b.status in [DraftReminderBatchStatus.PENDING, DraftReminderBatchStatus.SENDING]:
-                        lease_cutoff = now() - timedelta(minutes=5)
-                        # Exclude live SMTP operations: if any worker is actively in SMTP delivery, do not terminalize
-                        if DraftReminderRecipient.objects.filter(
-                            batch=b,
-                            status=DraftReminderRecipientStatus.SENDING,
-                            sent_at__gt=lease_cutoff,
-                        ).exists():
-                            continue
-
-                        # Account for genuinely abandoned SENDING recipients (lease expired) as sent
-                        DraftReminderRecipient.objects.filter(
-                            batch=b,
-                            status=DraftReminderRecipientStatus.SENDING,
-                        ).filter(
-                            Q(sent_at__lte=lease_cutoff) | Q(sent_at__isnull=True)
-                        ).update(status=DraftReminderRecipientStatus.SENT, sent_at=now())
-                        # Mark only unattempted recipients as failed
-                        DraftReminderRecipient.objects.filter(
-                            batch=b,
-                            status=DraftReminderRecipientStatus.PENDING,
-                        ).update(status=DraftReminderRecipientStatus.FAILED)
-
-                        actual_sent = max(
-                            b.sent_count,
-                            DraftReminderRecipient.objects.filter(
-                                batch=b, status=DraftReminderRecipientStatus.SENT
-                            ).count(),
-                        )
-                        actual_failed = DraftReminderRecipient.objects.filter(
-                            batch=b, status=DraftReminderRecipientStatus.FAILED
-                        ).count()
-                        actual_skipped = DraftReminderRecipient.objects.filter(
-                            batch=b, status=DraftReminderRecipientStatus.SKIPPED
-                        ).count()
-                        b.sent_count = actual_sent
-                        b.failed_count = actual_failed
-                        b.skipped_count = actual_skipped
-                        b.status = DraftReminderBatchStatus.FAILED
-                        b.completed_at = now()
-                        b.save(
-                            update_fields=[
-                                'status',
-                                'completed_at',
-                                'sent_count',
-                                'failed_count',
-                                'skipped_count',
-                            ]
-                        )
-                    reconcile_draft_reminder_batch_allowance(b)
+                if batch.status in (
+                    DraftReminderBatchStatus.PENDING,
+                    DraftReminderBatchStatus.SENDING,
+                ):
+                    common_tasks.finalize_draft_reminder_batch(
+                        batch_id,
+                        terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                        mark_pending_failed=True,
+                    )
+                else:
+                    common_tasks.reconcile_draft_reminder_batch_allowance(batch)
         except Exception:
             logger.exception('Failed to reconcile draft reminder batch %s during cleanup', batch_id)
 
