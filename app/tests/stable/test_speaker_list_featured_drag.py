@@ -156,6 +156,20 @@ def test_speaker_list_uses_vertical_drag_handle_on_the_left(orga_client, event, 
 
 
 @pytest.mark.django_db
+def test_speaker_list_drag_handle_label_uses_event_name(orga_client, event):
+    with scope(event=event):
+        profile = _speaker(event, 'ada@example.org', 'Account Ada', featured=False, position=0)
+        profile.display_name = 'Event Ada'
+        profile.save(update_fields=['display_name'])
+
+    response = orga_client.get(event.orga_urls.speakers)
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert 'aria-label="Move Event Ada"' in body
+    assert 'Move Account Ada' not in body
+
+
+@pytest.mark.django_db
 def test_speaker_list_drag_handle_is_disabled_outside_position_order(orga_client, event):
     with scope(event=event):
         _speaker(event, 'ada@example.org', 'Ada', featured=False, position=1)
