@@ -249,6 +249,10 @@ def test_forms_preview_uses_event_locale_when_ui_locale_not_enabled(organizer_cl
 def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client, event, user):
     """Verify explicitly blank non-English intro text is preserved instead of falling back to English."""
     from eventyay.cfp.flow import get_flow_step_texts
+    from eventyay.common.utils.language import (
+        get_event_enforce_ui_language_cookie_name,
+        get_event_language_cookie_name,
+    )
 
     event.talks_published = True
     event.locale_array = 'en,de'
@@ -294,3 +298,19 @@ def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client
     en_html = client.get(f'{start_url}?lang=en').content.decode()
     assert 'Heading' in en_html
     assert 'Custom introduction' in en_html
+
+    # Independent UI/event languages: UI=de with event=en keeps English intro text,
+    # while UI=en with event=de preserves the explicitly blank German text.
+    enforce_cookie = get_event_enforce_ui_language_cookie_name(event.slug, event.organizer.slug)
+    event_lang_cookie = get_event_language_cookie_name(event.slug, event.organizer.slug)
+    client.cookies[enforce_cookie] = '0'
+
+    client.cookies[event_lang_cookie] = 'en'
+    ui_de_event_en = client.get(f'{start_url}?lang=de').content.decode()
+    assert 'Heading' in ui_de_event_en
+    assert 'Custom introduction' in ui_de_event_en
+
+    client.cookies[event_lang_cookie] = 'de'
+    ui_en_event_de = client.get(f'{start_url}?lang=en').content.decode()
+    assert 'Überschrift' in ui_en_event_de
+    assert 'Custom introduction' not in ui_en_event_de

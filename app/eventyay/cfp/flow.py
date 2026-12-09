@@ -38,6 +38,7 @@ from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
+from eventyay.common.utils.language import get_current_event_language
 from eventyay.person.forms import (
     SpeakerProfileForm,
     UserForm,
@@ -867,9 +868,28 @@ class GenericFlowStep:
         result = super().get_context_data(**kwargs)
         text = self.text
         if isinstance(getattr(text, 'data', None), dict):
-            lang = get_language()
-            if lang and lang in text.data and text.data[lang] == '':
-                text = ''
+            for lang in (
+                get_current_event_language(),
+                get_language(),
+                settings.LANGUAGE_CODE,
+            ):
+                if not lang:
+                    continue
+                matched = (
+                    lang
+                    if lang in text.data
+                    else (
+                        lang.split('-')[0]
+                        if '-' in lang and lang.split('-')[0] in text.data
+                        else None
+                    )
+                )
+                if matched:
+                    if text.data[matched] == '':
+                        text = ''
+                    break
+                if text.localize(lang):
+                    break
         result['text'] = text
         result['title'] = self.title
         return result
