@@ -4,6 +4,7 @@
 		h1 {{ $t('New room') }}
 			template(v-if="chosenProvider")  : {{ $t(chosenProvider.label) }}
 		organiser-module-nav
+
 	.provider-disabled-warning(v-if="type && !chosenProvider")
 		i.mdi.mdi-alert-circle-outline
 		h2 {{ $t('Room Type Disabled') }}
@@ -86,12 +87,18 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
-	h1
-		font-size: 24px
-		font-weight: 500
+		h1
+			font-size: 24px
+			font-weight: 500
+			margin: 0
+			line-height: 1.35
+			padding-bottom: 0.12em
+			+below('m')
+				font-size: 22px
+
 	.provider-disabled-warning
 		margin: 40px auto
 		max-width: 500px
