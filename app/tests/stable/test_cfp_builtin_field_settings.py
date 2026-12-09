@@ -19,8 +19,8 @@ def _disable_scopes():
 
 
 def test_field_step_map_and_defaults_coverage():
-    """Verify all 22 built-in fields are mapped and have defaults."""
-    assert len(FIELD_STEP_MAP) == 22
+    """Verify all 23 built-in fields are mapped and have defaults."""
+    assert len(FIELD_STEP_MAP) == 23
     fields_without_help_text = {
         'title',
         'submission_type',
@@ -801,6 +801,118 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert 'request' not in avatar_field
     assert event.cfp.fields['avatar'] == default_fields()['avatar']
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
+
+
+def test_session_videos_field_settings_customize_sync_and_reset(organizer_client, event, team, room):
+    """Verify Session videos has a settings link, syncs custom texts across orga/public views, stays organizer-only, and resets."""
+    from datetime import timedelta
+    from django.utils import timezone
+    from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot
+    from eventyay.common.session_video import (
+        DEFAULT_SESSION_VIDEO_QUESTION_HELP,
+        DEFAULT_SESSION_VIDEO_QUESTION_LABEL,
+        ensure_session_video_question,
+        session_videos_enabled,
+        set_submission_video_urls,
+    )
+
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+    submission = Submission.objects.create(
+        event=event,
+        title='Video Demo Talk',
+        submission_type=stype,
+        state=SubmissionStates.CONFIRMED,
+        content_locale='en',
+    )
+    question = ensure_session_video_question(event)
+    set_submission_video_urls(submission, ['https://www.youtube.com/watch?v=dQw4w9WgXcQ'])
+
+    settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'session_videos'},
+    )
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+
+    forms_response = organizer_client.get(forms_url)
+    assert forms_response.status_code == 200
+    assert settings_url in forms_response.content.decode()
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+    post_response = organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Recording Links',
+            f'label_{de_idx}': 'Aufzeichnungslinks',
+            f'help_text_{en_idx}': 'Paste official recording URLs.',
+            f'help_text_{de_idx}': 'Offizielle Aufzeichnungs-URLs einfügen.',
+        },
+    )
+    assert post_response.status_code == 302
+    assert post_response.url == settings_url
+
+    # Customized label appears on Forms overview
+    forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Recording Links' in forms_html
+
+    # Customized label & help text appear on organizer submission views
+    content_html = organizer_client.get(submission.orga_urls.base).content.decode()
+    assert 'Recording Links' in content_html
+
+    edit_html = organizer_client.get(submission.orga_urls.edit).content.decode()
+    assert 'Recording Links' in edit_html
+    assert 'Paste official recording URLs.' in edit_html
+
+    list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    assert 'Recording Links' in list_html
+
+    # Synced to canonical TalkQuestion and public schedule data
+    question.refresh_from_db()
+    assert question.question.data['en'] == 'Recording Links'
+    assert question.question.data['de'] == 'Aufzeichnungslinks'
+    assert question.help_text.data['en'] == 'Paste official recording URLs.'
+    assert question.help_text.data['de'] == 'Offizielle Aufzeichnungs-URLs einfügen.'
+    now = timezone.now()
+    TalkSlot.objects.update_or_create(
+        submission=submission,
+        schedule=event.wip_schedule,
+        defaults={
+            'room': room,
+            'start': now,
+            'end': now + timedelta(minutes=30),
+            'is_visible': True,
+        },
+    )
+    event.release_schedule('v1')
+    public_data = event.current_schedule.build_data(enrich=True)
+    talk_entry = next(t for t in public_data['talks'] if t['code'] == submission.code)
+    assert any(a['question'] == 'Recording Links' for a in talk_entry['answers'])
+
+    # Remains organizer-only (not exposed on public CfP InfoForm)
+    event.cfp.refresh_from_db()
+    flow_fields = event.cfp.settings.get('flow', {}).get('steps', {}).get('info', {}).get('fields', [])
+    public_form = InfoForm(event=event, field_configuration=flow_fields)
+    assert 'session_videos' not in public_form.fields
+    assert f'question_{question.pk}' not in public_form.fields
+
+    # Reset to default restores texts while keeping session videos active
+    reset_response = organizer_client.post(settings_url, {'action': 'reset'})
+    assert reset_response.status_code == 302
+    question.refresh_from_db()
+    assert question.question.data['en'] == str(DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
+    assert question.help_text.data['en'] == str(DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+    assert session_videos_enabled(event) is True
 
 
 

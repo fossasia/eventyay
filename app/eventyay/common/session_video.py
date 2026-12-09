@@ -18,10 +18,16 @@ from eventyay.base.models import (
     TalkQuestionTarget,
     TalkQuestionVariant,
 )
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
 
 
 SESSION_VIDEO_IMPORT_KEY = 'session_video'
+DEFAULT_SESSION_VIDEO_QUESTION_LABEL = _('Video')
+DEFAULT_SESSION_VIDEO_QUESTION_HELP = _(
+    'YouTube, Vimeo, or Wikimedia Commons URLs (one per line). '
+    'Publish this field to embed the videos on the public session page.'
+)
 _IMPORTED_VIDEO_SPLIT_RE = re.compile(r'[,;]\s*(?=https?://)', re.IGNORECASE)
 # Each edit-form row is its own POST field. Stay far under Django's
 # DATA_UPLOAD_MAX_NUMBER_FIELDS so a long list still saves.
@@ -91,18 +97,55 @@ def get_session_video_question(event, *, create: bool = False):
             return questions.get(import_key=SESSION_VIDEO_IMPORT_KEY)
 
 
+def _to_lazy_i18n(value, fallback):
+    if isinstance(value, LazyI18nString):
+        return value
+    if isinstance(value, dict):
+        return LazyI18nString(value)
+    if value is not None:
+        return LazyI18nString(str(value))
+    return LazyI18nString.from_gettext(fallback)
+
+
+def _configured_session_video_question_texts(event):
+    # Local import avoids circular import with eventyay.submission.forms.question.
+    from eventyay.cfp.flow import get_flow_field_entry
+
+    _, field_entry = get_flow_field_entry(event, 'session_videos', create=False)
+    field_entry = field_entry or {}
+    label = (
+        _to_lazy_i18n(field_entry['label'], DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
+        if field_entry.get('label')
+        else LazyI18nString.from_gettext(DEFAULT_SESSION_VIDEO_QUESTION_LABEL)
+    )
+    help_text = (
+        _to_lazy_i18n(field_entry['help_text'], DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+        if 'help_text' in field_entry and field_entry['help_text'] is not None
+        else LazyI18nString.from_gettext(DEFAULT_SESSION_VIDEO_QUESTION_HELP)
+    )
+    return label, help_text
+
+
+def sync_session_video_question_texts(event) -> None:
+    """Sync canonical session video question texts from CfP field settings."""
+    question = get_session_video_question(event, create=False)
+    if question is not None:
+        label, help_text = _configured_session_video_question_texts(event)
+        question.question = label
+        question.help_text = help_text
+        question.save(update_fields=['question', 'help_text'])
+    if event.pk:
+        bump_schedule_cache_version_on_commit(event.pk)
+
+
 def _create_session_video_question(event):
+    label, help_text = _configured_session_video_question_texts(event)
     return TalkQuestion.all_objects.create(
         event=event,
         variant=TalkQuestionVariant.VIDEO,
         target=TalkQuestionTarget.SUBMISSION,
-        question=LazyI18nString.from_gettext(_('Video')),
-        help_text=LazyI18nString.from_gettext(
-            _(
-                'YouTube, Vimeo, or Wikimedia Commons URLs (one per line). '
-                'Publish this field to embed the videos on the public session page.'
-            )
-        ),
+        question=label,
+        help_text=help_text,
         question_required=TalkQuestionRequired.OPTIONAL,
         is_public=False,
         active=True,

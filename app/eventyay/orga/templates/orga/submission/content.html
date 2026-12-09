@@ -241,7 +241,7 @@
 
         {% if session_videos_enabled and session_video_links %}
             <div class="form-group row">
-                <label class="col-md-3 col-form-label">{% translate "Session videos" %}</label>
+                <label class="col-md-3 col-form-label">{{ session_videos_label }}</label>
                 <div class="col-md-9 session-video-urls">
                     <ul class="list-unstyled submission-detail-value mb-0">
                         {% for link in session_video_links %}

@@ -5,6 +5,7 @@ from collections import OrderedDict
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from django.conf import settings
 from django.contrib import messages
@@ -66,6 +67,7 @@ FIELD_STEP_MAP = {
     'content_locale': 'info',
     'image': 'info',
     'slides': 'info',
+    'session_videos': 'info',
     'do_not_record': 'info',
     # Speaker fields (ProfileStep)
     'fullname': 'profile',
@@ -124,6 +126,10 @@ FIELD_DEFAULTS = {
     'slides': {
         'label': _('Slides'),
         'help_text': '',
+    },
+    'session_videos': {
+        'label': _('Session videos'),
+        'help_text': _('YouTube, Vimeo, or Wikimedia Commons URL.'),
     },
     'do_not_record': {
         'label': _('Don’t record this session.'),
@@ -223,6 +229,59 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
         fields_list.append(field_entry)
 
     return config, field_entry
+
+
+class FlowFieldTexts(NamedTuple):
+    label: str
+    help_text: str
+    has_custom_label: bool
+    has_custom_help_text: bool
+
+
+def _localize_flow_value(value, locale: str) -> str | None:
+    if hasattr(value, 'localize'):
+        return value.localize(locale)
+    if isinstance(value, dict):
+        return value.get(locale)
+    return str(value) if value is not None else None
+
+
+def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
+    """Resolve customized label and help_text for a built-in field with default fallback."""
+    field_data = {}
+    step_id = FIELD_STEP_MAP.get(field_key, 'info')
+    cfp_flow = getattr(event, 'cfp_flow', None)
+    config = getattr(cfp_flow, 'config', None) if cfp_flow else None
+    if isinstance(config, dict):
+        fields_data = config.get('steps', {}).get(step_id, {}).get('fields', [])
+        if isinstance(fields_data, dict):
+            candidate = fields_data.get(field_key)
+            if isinstance(candidate, dict):
+                field_data = candidate
+        elif isinstance(fields_data, list):
+            field_data = next(
+                (f for f in fields_data if isinstance(f, dict) and f.get('key') == field_key),
+                {},
+            )
+
+    custom_label = _localize_flow_value(field_data.get('label'), locale) if field_data.get('label') else None
+    label = custom_label or get_field_default(field_key, 'label', locale)
+
+    help_text_val = None
+    if 'help_text' in field_data and field_data['help_text'] is not None:
+        help_text_val = _localize_flow_value(field_data['help_text'], locale)
+
+    has_custom_help_text = help_text_val is not None
+    if not has_custom_help_text:
+        help_text_val = get_field_default(field_key, 'help_text', locale)
+
+    help_text = sanitize_rich_text(str(help_text_val)) if help_text_val else ''
+    return FlowFieldTexts(
+        label=label,
+        help_text=help_text,
+        has_custom_label=bool(custom_label),
+        has_custom_help_text=has_custom_help_text,
+    )
 
 
 
@@ -977,42 +1036,9 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['social_link_prefixes'] = social_link_prefixes() if formset is not None else {}
         result['show_social_links'] = formset is not None
 
-        fields_config = self.config.get('fields', [])
-        if isinstance(fields_config, dict):
-            field_data = fields_config.get('social_links', {})
-        else:
-            field_data = next(
-                (f for f in fields_config if isinstance(f, dict) and f.get('key') == 'social_links'),
-                {},
-            )
-
-        social_links_label = None
-        if field_data.get('label'):
-            lbl = field_data['label']
-            social_links_label = (
-                lbl.localize(self.request.LANGUAGE_CODE)
-                if hasattr(lbl, 'localize')
-                else (lbl.get(self.request.LANGUAGE_CODE) if isinstance(lbl, dict) else str(lbl))
-            )
-        if not social_links_label:
-            social_links_label = get_field_default('social_links', 'label', self.request.LANGUAGE_CODE)
-
-        social_links_help_text = None
-        if 'help_text' in field_data and field_data['help_text'] is not None:
-            ht = field_data['help_text']
-            social_links_help_text = (
-                ht.localize(self.request.LANGUAGE_CODE)
-                if hasattr(ht, 'localize')
-                else (ht.get(self.request.LANGUAGE_CODE) if isinstance(ht, dict) else str(ht))
-            )
-        if social_links_help_text is None:
-            social_links_help_text = get_field_default('social_links', 'help_text', self.request.LANGUAGE_CODE)
-
-        if social_links_help_text:
-            social_links_help_text = sanitize_rich_text(str(social_links_help_text))
-
-        result['social_links_label'] = social_links_label
-        result['social_links_help_text'] = social_links_help_text
+        field_texts = get_flow_field_texts(self.event, 'social_links', self.request.LANGUAGE_CODE)
+        result['social_links_label'] = field_texts.label
+        result['social_links_help_text'] = field_texts.help_text
         return result
 
     def post(self, request):
