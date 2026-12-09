@@ -9,7 +9,7 @@ from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_
 from eventyay.common.signals import register_data_exporters
 
 
-def _export_answer_value(answer):
+def export_answer_value(answer):
     """Return CSV-safe answer text while preserving finite numeric answers."""
     value = answer.answer_string
     if answer.question.variant == TalkQuestionVariant.NUMBER:
@@ -56,7 +56,7 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
                     'name': answer.person.fullname,
                     'email': answer.person.email,
                     'question': answer.question.question,
-                    'answer': _export_answer_value(answer),
+                    'answer': export_answer_value(answer),
                 }
             )
         return field_names, data
@@ -95,7 +95,7 @@ class SubmissionQuestionData(CSVExporterMixin, BaseExporter):
                     'code': answer.submission.code,
                     'title': answer.submission.title,
                     'question': answer.question.question,
-                    'answer': _export_answer_value(answer),
+                    'answer': export_answer_value(answer),
                 }
             )
         return field_names, data
