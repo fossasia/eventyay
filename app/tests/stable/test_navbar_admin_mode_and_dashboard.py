@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
+from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scope
 
@@ -48,7 +49,11 @@ def _assert_inactive_admin_mode_in_dropdown(soup):
     assert navbar_right is not None
     assert navbar_right.select_one('#button-sudo') is None
     assert 'End admin session' not in navbar_right.get_text()
-    assert 'Admin mode' not in navbar_right.get_text()
+    for top_item in navbar_right.find_all(recursive=False):
+        if top_item.get('id') == 'profile-dropdown' or top_item.select_one('#profile-dropdown') is not None:
+            continue
+        assert 'Admin mode' not in top_item.get_text()
+        assert top_item.find('form', action=lambda href: href and reverse('control:user.sudo') in href) is None
 
     dropdown = soup.select_one('#profile-dropdown')
     assert dropdown is not None
@@ -99,6 +104,7 @@ def _assert_dashboard_link_first_in_navbar(soup):
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
@@ -124,6 +130,7 @@ def test_staff_inactive_admin_mode_moved_to_profile_dropdown_with_dashboard_link
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
@@ -153,6 +160,7 @@ def test_staff_active_admin_session_remains_prominent_in_navbar(
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
@@ -194,6 +202,7 @@ def test_anonymous_startpage_has_no_dashboard_or_admin_mode_controls(client):
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_event_navbar_places_dashboard_before_view_event_link(
     authenticated_client, user, team, organizer, event, allow_all_entitlements
 ):
