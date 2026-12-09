@@ -442,7 +442,8 @@ body:has(.td-dashboard) #page-content {
    heading can use the full card width before it wraps (#7837). */
 .td-kpi-top,
 .td-action-header,
-.od-kpi-top {
+.od-kpi-top,
+.od-action-header {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -451,7 +452,8 @@ body:has(.td-dashboard) #page-content {
 }
 .td-kpi-label,
 .td-action-title,
-.od-kpi-label {
+.od-kpi-label,
+.od-action-title {
   max-width: 100%;
   overflow-wrap: anywhere;
   hyphens: auto
@@ -460,7 +462,8 @@ body:has(.td-dashboard) #page-content {
    background and lines up with the text below it. */
 .td-kpi-icon,
 .td-action-icon,
-.od-kpi-icon {
+.od-kpi-icon,
+.od-action-icon {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent)
 }
 .td-action-icon {
@@ -793,7 +796,9 @@ body:has(.td-dashboard) #page-content {
   font-size: 22px;
   font-weight: 700;
   text-transform: capitalize;
-  min-height: 26px
+  margin-top: 6px;
+  line-height: 1;
+  min-height: 22px
 }
 .td-status-card-live .td-status-card-value {
   color: var(--td-green)
@@ -3080,7 +3085,7 @@ body:has(.od-dashboard) #page-content {
   border: 1px solid var(--od-border);
   border-radius: var(--od-radius);
   box-shadow: var(--od-shadow);
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3109,11 +3114,7 @@ body:has(.od-dashboard) #page-content {
   background: linear-gradient(180deg,var(--od-blue-soft) 0,var(--od-surface) 48%)
 }
 .od-action-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  min-width: 0
+  min-height: 26px
 }
 .od-action-icon {
   width: 26px;
@@ -3351,12 +3352,14 @@ body:has(.od-dashboard) #page-content {
 @supports (grid-template-rows: subgrid) {
   .td-kpi-grid,
   .td-action-grid,
-  .od-kpi-grid {
+  .od-kpi-grid,
+  .od-action-grid {
     grid-auto-rows: auto auto auto 1fr
   }
   .td-kpi-grid > .td-kpi-card,
   .td-action-grid > .td-action-card,
-  .od-kpi-grid > .od-kpi-card {
+  .od-kpi-grid > .od-kpi-card,
+  .od-action-grid > .od-action-card {
     display: grid;
     grid-row: span 4;
     grid-template-rows: subgrid;
@@ -3367,11 +3370,13 @@ body:has(.od-dashboard) #page-content {
   .td-kpi-grid .td-kpi-link,
   .td-action-grid .td-action-btn,
   .td-action-grid .td-action-ok,
-  .od-kpi-grid .od-kpi-link {
+  .od-kpi-grid .od-kpi-link,
+  .od-action-grid .od-action-btn {
     align-self: end
   }
   .td-action-grid .td-action-btn,
-  .td-action-grid .td-action-ok {
+  .td-action-grid .td-action-ok,
+  .od-action-grid .od-action-btn {
     justify-self: start
   }
 }

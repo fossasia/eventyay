@@ -6,7 +6,10 @@ from bs4 import BeautifulSoup
 from django.contrib.staticfiles import finders
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django_scopes import scopes_disabled
+
+from eventyay.base.models import Event
 
 
 def load_dashboard_css() -> str:
@@ -70,18 +73,20 @@ def test_dashboard_card_shared_header_wrapping_and_padding_rules():
     """Shared card rules stack icons above wrapping headings with consistent padding and tones."""
     css = load_dashboard_css()
 
-    header_rules = declarations_for(css, '.td-kpi-top', '.td-action-header', '.od-kpi-top')
+    header_rules = declarations_for(css, '.td-kpi-top', '.td-action-header', '.od-kpi-top', '.od-action-header')
     assert re.search(r'display:\s*flex', header_rules)
     assert re.search(r'flex-direction:\s*column', header_rules)
     assert re.search(r'align-items:\s*flex-start', header_rules)
     assert re.search(r'min-width:\s*0', header_rules)
+    assert 'align-items: center' not in header_rules
+    assert 'flex-direction: row' not in header_rules
 
-    label_rules = declarations_for(css, '.td-kpi-label', '.td-action-title', '.od-kpi-label')
+    label_rules = declarations_for(css, '.td-kpi-label', '.td-action-title', '.od-kpi-label', '.od-action-title')
     assert re.search(r'max-width:\s*100%', label_rules)
     assert re.search(r'overflow-wrap:\s*anywhere', label_rules)
     assert re.search(r'hyphens:\s*auto', label_rules)
 
-    icon_outline_rules = declarations_for(css, '.td-kpi-icon', '.td-action-icon', '.od-kpi-icon')
+    icon_outline_rules = declarations_for(css, '.td-kpi-icon', '.td-action-icon', '.od-kpi-icon', '.od-action-icon')
     assert 'box-shadow:' in icon_outline_rules
     assert 'inset 0 0 0 1px' in icon_outline_rules
 
@@ -98,8 +103,17 @@ def test_dashboard_card_shared_header_wrapping_and_padding_rules():
     assert re.search(r'padding:\s*var\(--td-card-padding\)', kpi_card_rules)
     assert re.search(r'box-sizing:\s*border-box', kpi_card_rules)
 
+    od_action_card_rules = declarations_for(css, '.od-action-card')
+    assert re.search(r'padding:\s*16px', od_action_card_rules)
+
     od_kpi_card_rules = declarations_for(css, '.od-kpi-card')
     assert re.search(r'padding:\s*16px', od_kpi_card_rules)
+
+    kpi_value_rules = declarations_for(css, '.td-kpi-value')
+    status_value_rules = declarations_for(css, '.td-status-card-value')
+    assert re.search(r'margin-top:\s*6px', kpi_value_rules)
+    assert re.search(r'margin-top:\s*6px', status_value_rules)
+    assert re.search(r'line-height:\s*1\b', status_value_rules)
 
     orange_card_rules = declarations_for(css, '.td-kpi-card.td-kpi-orange')
     assert 'var(--td-orange)' in orange_card_rules
@@ -121,7 +135,7 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         '@supports subgrid block must appear after base .od-kpi-grid column rules'
     )
 
-    grid_rules = declarations_for(subgrid_css, '.td-kpi-grid', '.td-action-grid', '.od-kpi-grid')
+    grid_rules = declarations_for(subgrid_css, '.td-kpi-grid', '.td-action-grid', '.od-kpi-grid', '.od-action-grid')
     assert re.search(r'grid-auto-rows:\s*auto auto auto 1fr', grid_rules)
 
     card_rules = declarations_for(
@@ -129,6 +143,7 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         '.td-kpi-grid > .td-kpi-card',
         '.td-action-grid > .td-action-card',
         '.od-kpi-grid > .od-kpi-card',
+        '.od-action-grid > .od-action-card',
     )
     assert re.search(r'display:\s*grid', card_rules)
     assert re.search(r'grid-row:\s*span 4', card_rules)
@@ -142,6 +157,7 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         '.td-action-grid .td-action-btn',
         '.td-action-grid .td-action-ok',
         '.od-kpi-grid .od-kpi-link',
+        '.od-action-grid .od-action-btn',
     )
     assert re.search(r'align-self:\s*end', link_rules)
 
@@ -149,12 +165,18 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         subgrid_css,
         '.td-action-grid .td-action-btn',
         '.td-action-grid .td-action-ok',
+        '.od-action-grid .od-action-btn',
     )
     assert re.search(r'justify-self:\s*start', action_footer_rules)
 
 
 @pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver', EVENTYAY_OBLIGATORY_2FA=False)
+@override_settings(
+    SITE_URL='https://testserver',
+    EVENTYAY_OBLIGATORY_2FA=False,
+    COMPRESS_ENABLED=False,
+    COMPRESS_OFFLINE=False,
+)
 def test_talks_dashboard_cards_have_four_part_structure_for_subgrid(organizer_client, organizer, event, team):
     """Every Talks dashboard KPI and action card renders the four child tracks expected by subgrid."""
     with scopes_disabled():
@@ -191,17 +213,43 @@ def test_talks_dashboard_cards_have_four_part_structure_for_subgrid(organizer_cl
 
 
 @pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver', EVENTYAY_OBLIGATORY_2FA=False)
-def test_organizer_dashboard_kpi_cards_have_four_part_structure_for_subgrid(organizer_client, organizer):
-    """Every Organizer dashboard KPI card renders four visible child tracks for subgrid alignment."""
+@override_settings(
+    SITE_URL='https://testserver',
+    EVENTYAY_OBLIGATORY_2FA=False,
+    COMPRESS_ENABLED=False,
+    COMPRESS_OFFLINE=False,
+)
+def test_organizer_dashboard_kpi_cards_have_four_part_structure_for_subgrid(organizer_client, organizer, event):
+    """Every Organizer dashboard KPI and action card renders four visible child tracks for subgrid alignment."""
+    with scopes_disabled():
+        event.live = True
+        event.date_from = timezone.now()
+        event.save()
+        Event.objects.create(
+            organizer=organizer,
+            name='Draft Event',
+            slug='draft-event',
+            live=False,
+            date_from=timezone.now(),
+        )
+
     url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
-    response = organizer_client.get(url)
+    response = organizer_client.get(url + '?refresh=1')
     assert response.status_code == 200
 
     html = response.content.decode()
     assert 'common_dashboard.css' in html
     soup = BeautifulSoup(html, 'html.parser')
 
+    assert_card_slots(
+        soup.select('.od-action-grid > .od-action-card'),
+        (
+            {'od-action-header'},
+            {'od-action-count'},
+            {'od-action-desc'},
+            {'od-action-btn'},
+        ),
+    )
     assert_card_slots(
         soup.select('.od-kpi-grid > .od-kpi-card'),
         (
