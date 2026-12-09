@@ -5,6 +5,7 @@
 			.navigation-title
 				h2 {{ $t('Video dashboard') }}
 				.dashboard-header-extra(v-if="dashboardSubtitle") {{ dashboardSubtitle }}
+		organiser-module-nav
 
 	.stats-grid
 		.stat-card
@@ -136,9 +137,11 @@ import moment from 'lib/timetravelMoment'
 import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'VideoOrganiserOverview',
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			configuredRooms: null

@@ -12,6 +12,7 @@
 				)
 				span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
 		bunt-icon-button(@click="startCall", :aria-label="$t('start video call')") phone_outline
+		organiser-module-nav(v-if="isOrganizerArea")
 	.main
 		media-source-placeholder.channel-call(v-if="hasCall")
 		chat(:mode="hasCall ? 'compact' : 'standalone'", :module="{channel_id: channelId}", :showUserlist="false")

@@ -48,11 +48,12 @@ import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import CopyableText from 'components/CopyableText'
 import Prompt from 'components/Prompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
 
 export default {
 	name: 'AdminKiosk',
-	components: { CopyableText, Prompt },
+	components: { CopyableText, Prompt, OrganiserModuleNav },
 	mixins: [ValidationErrorsMixin],
 	props: {
 		kioskId: String

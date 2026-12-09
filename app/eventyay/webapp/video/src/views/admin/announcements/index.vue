@@ -26,8 +26,10 @@
 import { mapState } from 'vuex'
 import moment from 'moment'
 import api from 'lib/api'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			rawAnnouncements: null

@@ -25,9 +25,11 @@
 import { mapGetters } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminKiosks',
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			kiosks: null,

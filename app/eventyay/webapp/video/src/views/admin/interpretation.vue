@@ -2,6 +2,7 @@
 .c-admin-interpretation
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
+		organiser-module-nav
 	bunt-progress-circular(size="huge", v-if="!isReady")
 	.unauthorized-notice(v-else-if="!hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
@@ -16,6 +17,7 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()
