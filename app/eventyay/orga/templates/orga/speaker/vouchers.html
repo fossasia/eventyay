@@ -75,7 +75,7 @@
                 <div class="form-group row speaker-voucher-row mb-0">
                   <div class="col-md-3 col-form-label speaker-voucher-label">{% translate "Vouchers remaining" %}</div>
                   <div class="col-md-9">
-                    <p class="speaker-voucher-remaining-value{% if not summary.remaining %} text-danger{% endif %}">
+                    <p class="speaker-voucher-remaining-value">
                       <strong>{{ summary.remaining }}</strong> / {{ summary.total }}
                     </p>
                     <p class="text-muted speaker-voucher-help">
@@ -83,6 +83,24 @@
                         {{ sent }} sent · {{ claimed }} claimed · {{ pending }} eligible speakers not sent yet
                       {% endblocktranslate %}
                     </p>
+                    {% if vouchers_to_create %}
+                      <p class="speaker-voucher-help mb-0">
+                        <strong>{{ vouchers_to_create }}</strong>
+                        {% blocktranslate trimmed count count=vouchers_to_create %}
+                          new code will be created when you send
+                        {% plural %}
+                          new codes will be created when you send
+                        {% endblocktranslate %}
+                      </p>
+                    {% elif summary.total %}
+                      <p class="text-muted speaker-voucher-help mb-0">
+                        {% translate "Missing codes are created automatically with the same settings as this batch." %}
+                      </p>
+                    {% elif send_blocker %}
+                      <p class="text-muted speaker-voucher-help mb-0">
+                        <a href="{{ create_batch_url }}">{% translate "Create a voucher in Tickets → Vouchers" %}</a>
+                      </p>
+                    {% endif %}
                   </div>
                 </div>
               {% endif %}
@@ -187,7 +205,7 @@
             <ul class="speaker-vouchers-tips">
               <li>{% translate "Use a dedicated batch for speakers." %}</li>
               <li>{% translate "Customize the email template for your event." %}</li>
-              <li>{% translate "Confirm the remaining code count before a bulk send." %}</li>
+              <li>{% translate "Missing codes are created automatically from this batch when you send." %}</li>
             </ul>
           </div>
         </section>
@@ -206,6 +224,19 @@
       <dd>{{ voucher_settings.voucher_tag|default:"—" }}</dd>
       <dt>{% translate "Vouchers used" %}</dt>
       <dd>{{ vouchers_to_use }}</dd>
+      {% if vouchers_to_create %}
+        <dt>{% translate "New codes to create" %}</dt>
+        <dd>
+          <strong>{{ vouchers_to_create }}</strong>
+          <span class="text-muted">
+            {% blocktranslate trimmed count count=vouchers_to_create %}
+              — new code will be created in Tickets → Vouchers
+            {% plural %}
+              — new codes will be created in Tickets → Vouchers
+            {% endblocktranslate %}
+          </span>
+        </dd>
+      {% endif %}
       <dt>{% translate "Vouchers remaining after send" %}</dt>
       <dd>{{ vouchers_remaining_after }}</dd>
     </dl>

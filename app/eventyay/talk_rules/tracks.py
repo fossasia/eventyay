@@ -34,7 +34,7 @@ def get_allowed_tracks(event, user, *, reviewers_only=False):
     """
     if not user or user.is_anonymous:
         return None
-    if getattr(user, 'is_administrator', False):
+    if getattr(user, 'admin_mode_active', False):
         return None
 
     teams = applicable_talk_teams(event, user, reviewers_only=reviewers_only)
