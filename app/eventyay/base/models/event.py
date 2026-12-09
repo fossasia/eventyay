@@ -2460,6 +2460,7 @@ class Event(
                     to=recipient,
                     locale=self.locale,
                     scheduled_at=scheduled_at,
+                    is_system_notice=True,
                 )
                 mail.save()
                 mails.append(mail)

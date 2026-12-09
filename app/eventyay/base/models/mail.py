@@ -447,6 +447,12 @@ class QueuedMail(PretalxModel):
         verbose_name=_('Draft'),
         help_text=_('Drafts are kept out of the outbox and are never sent until they are moved there.'),
     )
+    is_system_notice = models.BooleanField(
+        default=False,
+        # Keep a DB default so rolling-out workers on the previous release can
+        # still insert QueuedMail rows without specifying this column.
+        db_default=False,
+    )
     scheduled_at = models.DateTimeField(
         null=True,
         blank=True,

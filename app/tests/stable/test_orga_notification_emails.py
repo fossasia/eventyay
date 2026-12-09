@@ -1,8 +1,10 @@
 """Organizer notification recipients match new-proposal mail resolution (#8000)."""
 
+import importlib
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.apps import apps
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils.functional import lazy
@@ -176,6 +178,9 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
 @pytest.mark.django_db
 def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
     event.send_orga_mail('System notice')
+    with scope(event=event):
+        notice = QueuedMail.objects.get(event=event)
+        assert notice.is_system_notice is True
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
 
     with scope(event=event):
@@ -202,7 +207,6 @@ def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes
 
     fake_lazy = lazy(fake_gettext, str)
     monkeypatch.setattr('eventyay.base.models.event._', fake_lazy)
-    monkeypatch.setattr('eventyay.event.stages._', fake_lazy)
 
     event.locale = 'en'
     event.save(update_fields=['locale'])
@@ -211,6 +215,7 @@ def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes
     with scope(event=event):
         en_mail = QueuedMail.objects.get(event=event, locale='en')
         assert en_mail.subject == en_subject
+        assert en_mail.is_system_notice is True
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
 
     event.locale = 'de'
@@ -223,6 +228,7 @@ def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes
         de_mail = QueuedMail.objects.get(event=event, locale='de')
         assert de_mail.subject == de_subject
         assert de_mail.subject != en_mail.subject
+        assert de_mail.is_system_notice is True
     event.locale = 'en'
     event.save(update_fields=['locale'])
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
@@ -235,6 +241,106 @@ def test_stage_has_sent_mails_excludes_orga_system_notices_across_locale_changes
             sent=now(),
         )
         speaker_mail.to_users.add(user)
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
+
+
+@pytest.mark.django_db
+def test_stage_has_sent_mails_excludes_historical_german_notice_after_backfill(event, user):
+    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    with scope(event=event):
+        historical_notice = QueuedMail.objects.create(
+            event=event,
+            subject='Nachricht von deinem Vortrags-System',
+            text='Historical system notice',
+            to='orga@example.com',
+            locale='de',
+            scheduled_at=now(),
+            sent=now(),
+        )
+        manual_mail = QueuedMail.objects.create(
+            event=event,
+            subject='Nachricht von deinem Vortrags-System',
+            text='Manual speaker mail',
+            sent=now(),
+        )
+        manual_mail.to_users.add(user)
+
+    migration.backfill_system_notices(apps, None)
+
+    with scope(event=event):
+        historical_notice.refresh_from_db()
+        manual_mail.refresh_from_db()
+        assert historical_notice.is_system_notice is True
+        assert manual_mail.is_system_notice is False
+
+        manual_mail.delete()
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+
+@pytest.mark.django_db
+def test_backfill_system_notices_preserves_manual_raw_address_email(event, user):
+    migration = importlib.import_module('eventyay.base.migrations.0107_queuedmail_is_system_notice')
+    with scope(event=event):
+        historical_notice = QueuedMail.objects.create(
+            event=event,
+            subject='News from your content system',
+            text='Historical system notice',
+            to='orga@example.com',
+            locale='en',
+            scheduled_at=now(),
+            sent=now(),
+        )
+        raw_manual_mail = QueuedMail.objects.create(
+            event=event,
+            subject='News from your content system',
+            text='Manual email to external speaker',
+            to='speaker@example.com',
+            locale=None,
+            scheduled_at=None,
+            sent=now(),
+        )
+        logged_manual_mail = QueuedMail.objects.create(
+            event=event,
+            subject='News from your content system',
+            text='Scheduled manual email to external speaker',
+            to='speaker2@example.com',
+            locale='en',
+            scheduled_at=now(),
+            sent=now(),
+        )
+        logged_manual_mail.log_action('eventyay.mail.sent', person=user, orga=True)
+
+    migration.backfill_system_notices(apps, None)
+
+    with scope(event=event):
+        historical_notice.refresh_from_db()
+        raw_manual_mail.refresh_from_db()
+        logged_manual_mail.refresh_from_db()
+        assert historical_notice.is_system_notice is True
+        assert raw_manual_mail.is_system_notice is False
+        assert logged_manual_mail.is_system_notice is False
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
+
+    with scope(event=event):
+        raw_manual_mail.delete()
+        logged_manual_mail.delete()
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is False
+
+
+@pytest.mark.django_db
+def test_stage_has_sent_mails_counts_manual_email_with_notice_subject(event):
+    with scope(event=event):
+        QueuedMail.objects.create(
+            event=event,
+            subject='News from your content system',
+            text='Manual email to external speaker',
+            to='speaker@example.com',
+            sent=now(),
+        )
 
     assert _build_stage_check_cache(event)['has_sent_mails'] is True
 
