@@ -1,11 +1,47 @@
 // TODO handle mobile stuff
+import config from 'config'
 import theme from 'theme'
 import { renderUrl as renderIdenticonUrl } from 'lib/identicons'
 
+const DEFAULT_SETTINGS = () => ({
+	notify: true,
+	playSounds: false
+})
+
+const normalizeSettings = function(settings) {
+	if (!settings || typeof settings !== 'object') return null
+	return {
+		notify: typeof settings.notify === 'boolean' ? settings.notify : true,
+		playSounds: typeof settings.playSounds === 'boolean' ? settings.playSounds : false
+	}
+}
+
 const loadSettings = function() {
 	try {
-		return JSON.parse(localStorage.notificationSettings)
-	} catch (e) {}
+		const raw = localStorage.getItem('notificationSettings')
+		if (!raw) return null
+		return normalizeSettings(JSON.parse(raw))
+	} catch (error) {
+		console.error('Could not load desktop notification settings.', error)
+		return null
+	}
+}
+
+const isPermissionPromptDismissed = function() {
+	try {
+		return !!localStorage.getItem('notificationPermissionPromptDismissed')
+	} catch (error) {
+		console.error('Could not read notification prompt state.', error)
+		return false
+	}
+}
+
+const resolveNotificationSoundUrl = function() {
+	const rawBase = (typeof config !== 'undefined' && config?.basePath)
+		|| (typeof window !== 'undefined' && window.eventyay?.basePath)
+		|| ''
+	const basePath = rawBase === '/' ? '' : rawBase.replace(/\/+$/, '')
+	return `${basePath}/notify.wav`
 }
 
 const notificationsSupported = typeof Notification !== 'undefined' // false on mobile safari
@@ -16,12 +52,9 @@ export default {
 	namespaced: true,
 	state: {
 		permission: notificationsSupported && Notification.permission,
-		permissionPromptDismissed: !!localStorage.notificationPermissionPromptDismissed,
+		permissionPromptDismissed: isPermissionPromptDismissed(),
 		askingPermission: false,
-		settings: loadSettings() || {
-			notify: true,
-			playSounds: false
-		},
+		settings: loadSettings() || DEFAULT_SETTINGS(),
 		desktopNotifications: [],
 		externalPollInterval: null,
 		externalPollTimeout: null,
@@ -75,10 +108,19 @@ export default {
 		// TODO prevent switching of settings at app load
 		pollExternals({state}) {
 			state.permission = notificationsSupported && Notification.permission
-			state.permissionPromptDismissed = !!localStorage.notificationPermissionPromptDismissed
-			const settings = loadSettings()
-			if (settings) {
-				state.settings = settings
+			state.permissionPromptDismissed = isPermissionPromptDismissed()
+			try {
+				const raw = localStorage.getItem('notificationSettings')
+				if (raw == null) {
+					state.settings = DEFAULT_SETTINGS()
+					return
+				}
+				const settings = normalizeSettings(JSON.parse(raw))
+				if (settings) {
+					state.settings = settings
+				}
+			} catch (error) {
+				console.error('Could not refresh desktop notification settings.', error)
 			}
 		},
 		async askForPermission({state, dispatch}) {
@@ -97,11 +139,19 @@ export default {
 		},
 		dismissPermissionPrompt({state}) {
 			state.permissionPromptDismissed = true
-			localStorage.notificationPermissionPromptDismissed = true
+			try {
+				localStorage.setItem('notificationPermissionPromptDismissed', 'true')
+			} catch (error) {
+				console.error('Could not persist notification prompt dismissal.', error)
+			}
 		},
 		updateSettings({state}, settings) {
 			state.settings = Object.assign({}, state.settings, settings)
-			localStorage.notificationSettings = JSON.stringify(state.settings)
+			try {
+				localStorage.setItem('notificationSettings', JSON.stringify(state.settings))
+			} catch (error) {
+				console.error('Could not save desktop notification settings.', error)
+			}
 		},
 		async createDesktopNotification({state, getters, dispatch}, {title, body, tag, user, icon, onClose, onClick}) {
 			// Background tabs skip polling, so refresh the common account preferences before notifying.
@@ -122,15 +172,21 @@ export default {
 							ctx.drawImage(img, 0, 0, 192, 192)
 							resolve()
 						}
+						img.onerror = resolve
 					})
 					icon = canvas.toDataURL()
 				}
+				// Re-check preferences after awaiting async avatar loading in case the user opted out.
+				await dispatch('pollExternals')
+				if (!getters.shouldNotify || document.hasFocus()) return
 			}
 			// TODO set tag to handle multiple tabs
 			const desktopNotification = new Notification(title ?? '', {body, icon, tag})
 			if (state.settings.playSounds) {
-				const audio = new Audio('/notify.wav')
-				audio.play()
+				const audio = new Audio(resolveNotificationSoundUrl())
+				audio.play()?.catch?.((error) => {
+					console.error('Could not play notification sound.', error)
+				})
 			}
 			desktopNotification.onclose = () => {
 				onClose?.(desktopNotification)

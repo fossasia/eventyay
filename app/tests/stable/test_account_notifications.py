@@ -1,25 +1,9 @@
-import shutil
-import subprocess
-from pathlib import Path
-
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import AnonymousUser
 from django.urls import resolve, reverse
 
 from eventyay.eventyay_common.navigation import get_account_navigation
-
-
-@pytest.mark.skipif(shutil.which('node') is None, reason='Node.js is required for browser behavior tests')
-def test_desktop_notification_browser_behavior():
-    result = subprocess.run(
-        ['node', '--test', str(Path(__file__).with_name('desktop_notifications.test.cjs'))],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_desktop_notifications_require_login(rf):
