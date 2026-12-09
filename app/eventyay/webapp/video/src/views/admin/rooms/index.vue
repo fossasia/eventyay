@@ -1,14 +1,21 @@
 <template lang="pug">
 .c-admin-rooms
 	.ui-page-header
-		h2 {{ $t('Rooms & Stages') }}
-		.actions
-			VideoProviderDropdown(
+		.title-row
+			h2 {{ $t('Rooms & Stages') }}
+			VideoProviderDropdown.create-room-mobile(
+				:label="$t('Create Room')",
+				:show-empty-message="true",
+				@select="createRoomWithProvider"
+			)
+		.header-filters
+			VideoProviderDropdown.create-room-desktop(
 				:label="$t('Create Room')",
 				:show-empty-message="true",
 				@select="createRoomWithProvider"
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
+		organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
@@ -17,6 +24,7 @@
 		.header
 			.drag
 			.name {{ $t('Name') }}
+			.type {{ $t('Room Type') }}
 		SlickList.tbody(v-if="rooms", v-model:list="rooms", lockAxis="y", :useDragHandle="true", helperClass="sorting-helper", v-scrollbar.y="", @update:list="onListSort")
 			RoomListItem(
 				v-for="(room, index) of rooms",
@@ -37,10 +45,11 @@ import { mapGetters } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
@@ -132,7 +141,11 @@ export default {
 		},
 		getRoomTargetRoute(room) {
 			if (!room) return { name: 'admin:rooms:index' }
-			return { name: 'admin:rooms:item', params: { roomId: room.id } }
+			const hasVideoSetup = Array.isArray(room.module_config) && room.module_config.length > 0
+			if (!hasVideoSetup) {
+				return { name: 'admin:rooms:item', params: { roomId: room.id } }
+			}
+			return { name: 'room:manage', params: { roomId: room.id } }
 		}
 	}
 }
@@ -144,34 +157,82 @@ export default {
 	display: flex
 	flex-direction: column
 	min-height: 0
+	min-width: 0
+	overflow-x: hidden
 	background-color: $clr-white
 	.ui-page-header
-		.actions
-			display: flex
+		.title-row
 			align-items: center
-			gap: 8px
-			margin-left: auto
-			.btn-create
-				themed-button-primary()
+			.create-room-mobile
+				display: none
+				flex: none
+				margin: 0
+				align-items: flex-end
+				+below('m')
+					display: inline-flex
+		.header-filters
+			.create-room-desktop
+				flex: none
+				margin: 0
+				align-items: flex-end
+				+below('m')
+					display: none
 			.c-video-provider-dropdown
-				margin-right: 0
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
+				flex: none
+				margin: 0
+				align-items: flex-end
+
+	@css {
+		@container admin-content (max-width: 720px) {
+			.c-admin-rooms .ui-page-header .create-room-mobile {
+				display: inline-flex;
+			}
+			.c-admin-rooms .ui-page-header .create-room-desktop {
+				display: none;
+			}
+		}
+	}
 	.rooms-list
 		flex-table()
-		.room
-			display: flex
-			align-items: center
-			color: $clr-primary-text-light
-		.drag
-			width: 24px
-		.name
-			flex: auto
-			ellipsis()
+		min-width: 0
+		.header, .c-room-list-item
+			.drag, .handle
+				flex: none
+				flex-shrink: 0
+				width: 28px
+				min-width: 28px
+				max-width: 28px
+				overflow: visible
+				white-space: normal
+				text-overflow: clip
+				box-sizing: border-box
+				padding-left: 4px
+				padding-right: 4px
+			.name
+				flex: 1 1 auto
+				min-width: 0
+				ellipsis()
+			.type, .badge-cell
+				flex: 0 0 240px
+				width: 240px
+				max-width: 240px
+				box-sizing: border-box
+				display: flex
+				align-items: center
+				justify-content: flex-end
+				text-align: right
+				overflow: visible
+				white-space: normal
+				+below('m')
+					flex: 0 0 42%
+					width: 42%
+					max-width: 42%
+		.header .type
+			padding-right: 16px
+		.table-row
+			min-width: 0
+			> *
+				min-width: 0
 
 .sorting-helper
 	height: 48px
@@ -179,7 +240,7 @@ export default {
 	background-color: $clr-white
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15)
 	cursor: grabbing
-	z-index: 9999
+	z-index: 200
 	> *
 		padding: 0 24px
 </style>

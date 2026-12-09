@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import timedelta
 from functools import partial
+from html.parser import HTMLParser
 
 import dateutil.parser
 from django import forms
@@ -43,6 +44,71 @@ from eventyay.base.models import TalkQuestion, TalkQuestionTarget, TalkQuestionV
 from eventyay.base.models.cfp import BUILTIN_FIELD_KEYS, normalize_field_order, default_fields
 
 logger = logging.getLogger(__name__)
+
+# Tags that separate words in Tiptap HTML. Inline tags (strong, em, u, a) do not,
+# so a partly bold word still counts once. Mirrored in common/js/wordCounter.js.
+WORD_BREAK_TAGS = frozenset(
+    {
+        'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+        'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'title', 'tr', 'ul',
+    }
+)
+
+
+class _VisibleTextParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in WORD_BREAK_TAGS:
+            self.parts.append(' ')
+
+    def handle_endtag(self, tag):
+        if tag in WORD_BREAK_TAGS:
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def count_words(value, is_html=False):
+    """Count the words a speaker sees in ``value``.
+
+    Rich text fields arrive as Tiptap HTML, so markup must not change the
+    count. ``common/js/wordCounter.js`` applies the same rule in the browser.
+    """
+    text = value or ''
+    if is_html:
+        parser = _VisibleTextParser()
+        parser.feed(text)
+        parser.close()
+        text = ''.join(parser.parts)
+    return len(text.split())
+
+
+def add_word_counter_attrs(widget, min_length, max_length):
+    """Expose a word limit to ``common/js/wordCounter.js``.
+
+    The counter text is translated here so the script only has to fill in
+    ``{count}``.
+    """
+    if not min_length and not max_length:
+        return
+    if max_length and min_length:
+        text = _('{count} / {max_length} words (minimum {min_length})')
+    elif max_length:
+        text = _('{count} / {max_length} words')
+    else:
+        text = _('Word count: {count} (minimum {min_length})')
+    if max_length:
+        widget.attrs['data-word-counter-max'] = max_length
+    if min_length:
+        widget.attrs['data-word-counter-min'] = min_length
+    widget.attrs['data-word-counter-text'] = str(text).format(
+        count='{count}', min_length=min_length, max_length=max_length
+    )
+
 
 class EventLocalizedModelChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, obj):
@@ -110,12 +176,17 @@ class RequestRequire:
                         field.widget.attrs['minlength'] = min_value
                     if max_value and count_chars:
                         field.widget.attrs['maxlength'] = max_value
+                    # Tiptap mounts on this attribute and submits the field as HTML.
+                    is_html = 'data-tiptap-profile' in field.widget.attrs
+                    if not count_chars:
+                        add_word_counter_attrs(field.widget, min_value, max_value)
                     field.validators.append(
                         partial(
                             self.validate_field_length,
                             min_length=min_value,
                             max_length=max_value,
                             count_in=count_length_in,
+                            is_html=is_html,
                         )
                     )
                     field.original_help_text = getattr(field, 'original_help_text', '')
@@ -148,12 +219,13 @@ class RequestRequire:
         return (text + str(message)).strip()
 
     @staticmethod
-    def validate_field_length(value, min_length, max_length, count_in):
+    def validate_field_length(value, min_length, max_length, count_in, is_html=False):
+        """Raise a ValidationError when ``value`` is outside the configured length."""
         if count_in == 'chars':
             # Line breaks should only be counted as one character
             length = len(value.replace('\r\n', '\n'))
         else:
-            length = len(value.split())
+            length = count_words(value, is_html=is_html)
         if (min_length and min_length > length) or (max_length and max_length < length):
             error_message = RequestRequire.get_help_text('', min_length, max_length, count_in)
             errors = {
@@ -350,6 +422,8 @@ class QuestionFieldsMixin:
             )
             field.original_help_text = original_help_text
             field.widget.attrs['placeholder'] = ''  # XSS
+            if not count_chars:
+                add_word_counter_attrs(field.widget, question.min_length, question.max_length)
             field.validators.append(
                 partial(
                     RequestRequire.validate_field_length,
@@ -453,6 +527,8 @@ class QuestionFieldsMixin:
             )
             field.original_help_text = original_help_text
             field.widget.attrs['placeholder'] = ''  # XSS
+            if not count_chars:
+                add_word_counter_attrs(field.widget, question.min_length, question.max_length)
             return field
         if question.variant == TalkQuestionVariant.FILE:
             field = ExtensionFileField(
