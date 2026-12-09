@@ -194,6 +194,10 @@ class QuestionForm(I18nModelForm):
 
     def clean(self):
         d = super().clean()
+        if d.get('type') not in Question.OTHER_OPTION_TYPES:
+            d['allow_other'] = False
+        elif d.get('allow_other') and d.get('ask_during_checkin'):
+            self.add_error('allow_other', _('The “Other” option is only available on order forms.'))
         if d.get('dependency_question') and not d.get('dependency_values'):
             raise ValidationError({'dependency_values': [_('This field is required')]})
         if d.get('dependency_question') and d.get('ask_during_checkin'):
@@ -208,6 +212,8 @@ class QuestionForm(I18nModelForm):
             'help_text',
             'description',
             'type',
+            'allow_other',
+            'other_label',
             'required',
             'ask_during_checkin',
             'hidden',

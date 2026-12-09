@@ -475,7 +475,10 @@ class QuestionSerializer(I18nAwareModelSerializer):
             'valid_date_max',
             'valid_datetime_min',
             'valid_datetime_max',
+            'allow_other',
+            'other_label',
         )
+        read_only_fields = ('allow_other', 'other_label')
 
     def validate_identifier(self, value):
         Question._clean_identifier(self.context['event'], value, self.instance)

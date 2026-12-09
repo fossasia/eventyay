@@ -57,6 +57,7 @@
             <link rel="stylesheet" type="text/css" href="{% static 'eventyay-common/css/loading_modal.css' %}" />
         {% endcompress %}
         <link rel="stylesheet" type="text/css" href="{% static 'common/css/fileInput.css' %}" />
+        <link rel="stylesheet" href="{% static 'common/css/other-choice.css' %}">
         {% if request.event and request.event.visible_primary_color %}<link rel="stylesheet" type="text/css" href="{{ request.event.urls.settings_css }}?target=orga&c={{ request.event.visible_primary_color|urlencode }}" />{% endif %}
         {% block stylesheets %}{% endblock stylesheets %}
         {# Keep toastuiLoader outside the compress block so document.currentScript keeps data-toastui-* (see common/js/toastuiLoader.js). #}

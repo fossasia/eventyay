@@ -152,7 +152,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
     def to_representation(self, instance):
         r = super().to_representation(instance)
-        if r['answer'].startswith('file://') and instance.orderposition:
+        if instance.question.type == Question.TYPE_FILE and r['answer'].startswith('file://') and instance.orderposition:
             r['answer'] = reverse(
                 'api-v1:orderposition-answer',
                 kwargs={
@@ -170,6 +170,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
         fields = (
             'question',
             'answer',
+            'other_answer',
             'question_identifier',
             'options',
             'option_identifiers',
@@ -210,18 +211,29 @@ class AnswerSerializer(I18nAwareModelSerializer):
         return data
 
     def validate(self, data):
-        if data.get('question').type == Question.TYPE_FILE:
+        question = data['question']
+        other_answer = data.get('other_answer', '')
+        if other_answer and (
+            not question.allow_other or question.type not in Question.OTHER_OPTION_TYPES or question.ask_during_checkin
+        ):
+            raise ValidationError({'other_answer': gettext_lazy('This question does not accept a custom answer.')})
+        if question.type == Question.TYPE_FILE:
             return self._handle_file_upload(data)
-        elif data.get('question').type in Question.OPTION_TYPES:
-            if not data.get('options'):
+        elif question.type in Question.OPTION_TYPES:
+            options = data.get('options') or []
+            if not options and not other_answer:
                 raise ValidationError('You need to specify options if the question is of a choice type.')
-            if data.get('question').type in Question.SINGLE_CHOICE_TYPES and len(data.get('options')) > 1:
+            if question.type in Question.SINGLE_CHOICE_TYPES and len(options) + bool(other_answer) > 1:
                 raise ValidationError('You can specify at most one option for this question.')
-            for o in data.get('options'):
-                if o.question_id != data.get('question').pk:
+            for o in options:
+                if o.question_id != question.pk:
                     raise ValidationError('The specified option does not belong to this question.')
 
-            data['answer'] = ', '.join([str(o) for o in data.get('options')])
+            labels = [str(option) for option in options]
+            if other_answer:
+                labels.append(other_answer)
+            data['answer'] = ', '.join(labels)
+            data['other_answer'] = other_answer
 
         else:
             if data.get('options'):

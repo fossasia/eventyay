@@ -1,0 +1,9 @@
+form:has(#id_type):not(:has(#id_type option:checked:is([value="C"], [value="M"]))) .other-choice-settings,
+form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], [value="multiple_choice"]))) .other-choice-settings,
+.other-choice:not(:has([data-other-choice]:checked)) .other-choice-text {
+    display: none;
+}
+
+.other-choice-text {
+    margin-block-start: 0.5rem;
+}

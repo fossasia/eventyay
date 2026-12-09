@@ -87,7 +87,7 @@
                             {% for answer in grouped_answers %}
                                 <tr>
                                     <td>
-                                        {% if question.target != "reviewer" %}
+                                        {% if question.target != "reviewer" and not answer.other_answer %}
                                             <a href="{{ base_search_url }}{% if answer.answer %}answer={{ answer.answer|urlencode }}{% else %}answer__options={{ answer.options|urlencode }}{% endif %}">
                                         {% endif %}
                                         {% if answer.answer %}
@@ -95,7 +95,7 @@
                                         {% else %}
                                             {{ answer.options__answer|truncatechars:140 }}
                                         {% endif %}
-                                        {% if question.target != "reviewer" %}</a>{% endif %}
+                                        {% if question.target != "reviewer" and not answer.other_answer %}</a>{% endif %}
                                     </td>
                                     <td class="numeric">{{ answer.count }}</td>
                                     <td class="numeric">{% widthratio answer.count answer_count 100 %}&nbsp;%</td>
