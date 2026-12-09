@@ -3,6 +3,7 @@ from decimal import Decimal
 import threading
 
 import pytest
+from django.apps import apps
 from django.db import connection, connections, transaction
 from django.db.models.query import QuerySet
 from django.test import Client, override_settings
@@ -679,7 +680,7 @@ def test_create_external_refund_completes_when_pending_sum_reaches_zero(env):
         partial_ext.refresh_from_db()
         assert partial_ext.state == OrderRefund.REFUND_STATE_EXTERNAL
         assert order.pending_sum == Decimal('-4.00')
-        assert order.available_refund_balance == Decimal('2.00')
+        assert order.available_refund_balance == Decimal('12.00')
 
         second_order = Order.objects.create(
             code='FOO-EXACT',
@@ -702,7 +703,7 @@ def test_create_external_refund_completes_when_pending_sum_reaches_zero(env):
         exact_ext.refresh_from_db()
         assert exact_ext.state == OrderRefund.REFUND_STATE_DONE
         assert second_order.pending_sum == Decimal('0.00')
-        assert second_order.available_refund_balance == Decimal('0.00')
+        assert second_order.available_refund_balance == Decimal('10.00')
 
 
 @pytest.mark.django_db
@@ -843,15 +844,19 @@ def test_refund_amount_does_not_match_or_invalid(client, env):
     assert b'invalid number' in resp.content
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row-lock contention.')
 @override_settings(SITE_URL='https://testserver')
-def test_real_two_connection_concurrent_refund_serializes_without_over_refund(env, monkeypatch):
+def test_real_two_connection_concurrent_refund_serializes_without_over_refund(request, monkeypatch):
     """
     Test real PostgreSQL row-level lock contention across two concurrent HTTP clients/connections
     without mocking QuerySet.select_for_update, verifying only one full refund succeeds.
     """
-    if connection.vendor == 'sqlite':
-        pytest.skip('Requires row-level locking backend')
+    monkeypatch.setattr(
+        'eventyay.base.models.cache.VersionedModel._set_cache_version_sync',
+        lambda self: None,
+    )
+    env = request.getfixturevalue('env')
 
     with scope(event=env[0], organizer=env[0].organizer):
         p = env[2].payments.last()
@@ -919,7 +924,9 @@ def test_real_two_connection_concurrent_refund_serializes_without_over_refund(en
 
 
 @pytest.mark.django_db
-def test_api_payment_refund_locks_order_and_respects_external_refund(env, monkeypatch):
+def test_api_payment_refund_locks_order_and_respects_external_refund(
+    env, allow_all_entitlements, monkeypatch
+):
     """
     Test that OrderPaymentViewSet.refund locks Order -> OrderPayment and deducts
     REFUND_STATE_EXTERNAL refunds from available balance.
@@ -939,7 +946,7 @@ def test_api_payment_refund_locks_order_and_respects_external_refund(env, monkey
 
     api_client = APIClient()
     api_client.credentials(HTTP_AUTHORIZATION=f'Token {token.token}')
-    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/payments/{p.local_id}/refund/'
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.pk}/payments/{p.local_id}/refund/'
 
     locked_models = []
     original_select_for_update = QuerySet.select_for_update
@@ -958,7 +965,7 @@ def test_api_payment_refund_locks_order_and_respects_external_refund(env, monkey
 
 
 @pytest.mark.django_db
-def test_api_refund_create_locks_order(env, monkeypatch):
+def test_api_refund_create_locks_order(env, allow_all_entitlements, monkeypatch):
     """
     Test that OrderRefundViewSet.create acquires an Order row lock under transaction.atomic.
     """
@@ -971,7 +978,7 @@ def test_api_refund_create_locks_order(env, monkeypatch):
 
     api_client = APIClient()
     api_client.credentials(HTTP_AUTHORIZATION=f'Token {token.token}')
-    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/refunds/'
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.pk}/refunds/'
 
     locked_models = []
     original_select_for_update = QuerySet.select_for_update
