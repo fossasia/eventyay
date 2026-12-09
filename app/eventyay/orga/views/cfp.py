@@ -328,8 +328,9 @@ class CfPForms(EventPermissionRequired, TemplateView):
         context['field_labels'] = field_labels
         context['question_texts'] = field_labels
         context['field_help_texts'] = field_help_texts
+        preview_locale = self.request.LANGUAGE_CODE if self.request.LANGUAGE_CODE in event.locales else event.locale
         context['step_intros'] = {
-            step_id: dict(zip(('title', 'text'), get_flow_step_texts(event, step_id, self.request.LANGUAGE_CODE)))
+            step_id: dict(zip(('title', 'text'), get_flow_step_texts(event, step_id, preview_locale)))
             for step_id in STEP_INTRO_DEFAULTS
         }
 
@@ -1176,6 +1177,16 @@ class CfPStepIntroSettings(EventPermissionRequired, FormView):
             return self.reset_to_default(request)
         return super().post(request, *args, **kwargs)
 
+    def get_success_url(self):
+        return reverse(
+            'orga:cfp.step.settings',
+            kwargs={
+                'organizer': self.request.event.organizer.slug,
+                'event': self.request.event.slug,
+                'step': self.kwargs['step'],
+            },
+        )
+
     def reset_to_default(self, request):
         step_id = self.kwargs['step']
         event = request.event
@@ -1196,7 +1207,7 @@ class CfPStepIntroSettings(EventPermissionRequired, FormView):
             data={'step': step_id, 'action': 'reset'},
         )
         messages.success(request, _('Reset to default values.'))
-        return redirect(request.path)
+        return redirect(self.get_success_url())
 
     def form_valid(self, form):
         form.save()
@@ -1207,5 +1218,5 @@ class CfPStepIntroSettings(EventPermissionRequired, FormView):
             data={'step': self.kwargs['step']},
         )
         messages.success(self.request, phrases.base.saved)
-        return redirect(self.request.path)
+        return redirect(self.get_success_url())
 

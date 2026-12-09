@@ -212,3 +212,85 @@ def test_empty_intro_text_does_not_leak_gettext_header(organizer_client, event):
     assert step.text.data.get('en', '') == ''
     assert step.text.data.get('de', '') == ''
     assert 'Project-Id-Version' not in str(step.text)
+
+
+def test_forms_preview_uses_event_locale_when_ui_locale_not_enabled(organizer_client, event):
+    """Verify Forms intro preview falls back to event.locale when UI locale is not enabled for the event."""
+    event.locale = 'de'
+    event.locale_array = 'de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    de_idx = lang_codes.index('de')
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    response = organizer_client.post(
+        info_url,
+        {
+            f'title_{de_idx}': 'Deutscher Titel',
+            f'text_{de_idx}': 'Deutsche Einleitung.',
+        },
+    )
+    assert response.status_code == 302
+    assert response.url == info_url
+
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Deutscher Titel' in forms_html
+    assert 'Deutsche Einleitung.' in forms_html
+
+
+def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client, event, user):
+    """Verify explicitly blank non-English intro text is preserved instead of falling back to English."""
+    from eventyay.cfp.flow import get_flow_step_texts
+
+    event.talks_published = True
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Heading',
+            f'title_{de_idx}': 'Überschrift',
+            f'text_{en_idx}': 'Custom introduction',
+            f'text_{de_idx}': '',
+        },
+    )
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    assert get_flow_step_texts(event, 'info', 'en') == ('Heading', 'Custom introduction')
+    assert get_flow_step_texts(event, 'info', 'de') == ('Überschrift', '')
+
+    step = InfoStep(event)
+    assert step.text.data.get('en') == 'Custom introduction'
+    assert step.text.data.get('de') == ''
+
+    client.force_login(user)
+    start_url = reverse(
+        'cfp:event.submit',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info', 'tmpid': 'abc123'},
+    )
+    de_html = client.get(f'{start_url}?lang=de').content.decode()
+    assert 'Überschrift' in de_html
+    assert 'Custom introduction' not in de_html
+
+    en_html = client.get(f'{start_url}?lang=en').content.decode()
+    assert 'Heading' in en_html
+    assert 'Custom introduction' in en_html

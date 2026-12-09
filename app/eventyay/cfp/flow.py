@@ -20,7 +20,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
 from django.utils.functional import Promise, cached_property
-from django.utils.translation import gettext, override
+from django.utils.translation import get_language, gettext, override
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.base import TemplateResponseMixin
 from i18nfield.strings import LazyI18nString
@@ -242,6 +242,9 @@ def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
 
 
 def _localize_flow_value(value, locale: str) -> str | None:
+    if isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict):
+        if locale in value.data and value.data[locale] == '':
+            return ''
     if hasattr(value, 'localize'):
         return value.localize(locale)
     if isinstance(value, dict):
@@ -364,6 +367,8 @@ def i18n_string(data, locales):
 
     for locale in locales:
         if locale != 'en':
+            if locale in data and data[locale] == '':
+                continue
             stored = data.get(locale, '')
             # Re-evaluate if missing OR if the stored value is identical to English,
             # which indicates a failed gettext lookup that was cached as a fallback.
@@ -860,7 +865,12 @@ class GenericFlowStep:
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        result['text'] = self.text
+        text = self.text
+        if isinstance(getattr(text, 'data', None), dict):
+            lang = get_language()
+            if lang and lang in text.data and text.data[lang] == '':
+                text = ''
+        result['text'] = text
         result['title'] = self.title
         return result
 
