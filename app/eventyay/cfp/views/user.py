@@ -192,11 +192,38 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            if obj.state == SubmissionStates.ACCEPTED and hasattr(obj.event, 'send_orga_mail'):
-                with override(obj.event.locale):
-                    template = _(
-                        textwrap.dedent(
-                            """
+            # Lock, persist any orga notice with the withdraw, then deliver after
+            # commit so a broker failure cannot drop the notice or leave the
+            # proposal stuck in accepted.
+            pending_mails = []
+            with scope(event=request.event), transaction.atomic():
+                locked = (
+                    Submission.objects.select_for_update(of=('self',))
+                    .select_related('event')
+                    .filter(pk=obj.pk)
+                    .first()
+                )
+                if locked is None:
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if SubmissionStates.WITHDRAWN not in SubmissionStates.valid_next_states.get(
+                    locked.state, ()
+                ):
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if locked.state == SubmissionStates.ACCEPTED:
+                    with override(locked.event.locale):
+                        template = _(
+                            textwrap.dedent(
+                                """
                 Hi,
 
                 this is your content system at {event_dashboard}.
@@ -206,17 +233,21 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                 Best regards,
                 eventyay
                 """
+                            )
                         )
-                    )
-                    obj.event.send_orga_mail(
+                    pending_mails = locked.event.create_orga_mails(
                         template,
-                        title=obj.title,
-                        speakers=obj.display_speaker_names,
+                        title=locked.title,
+                        speakers=locked.display_speaker_names,
                         user=request.user.get_display_name(),
                         event_dashboard=request.event.orga_urls.base.full(),
-                        url=obj.orga_urls.edit.full(),
+                        url=locked.orga_urls.edit.full(),
                     )
-            obj.withdraw(person=request.user)
+                locked.withdraw(person=request.user)
+                obj = locked
+
+            if pending_mails:
+                obj.event.deliver_orga_mails(pending_mails)
             messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
