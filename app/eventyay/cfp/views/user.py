@@ -295,6 +295,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             subject=subject,
             text=text,
             locale=locale,
+            scheduled_at=timezone.now(),
         )
         mail.to_users.add(self.request.user)
         mail.submissions.add(locked)
@@ -318,16 +319,15 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                     .first()
                 )
                 is_confirmed = locked is not None and locked.state == SubmissionStates.CONFIRMED
-                speakers = list(locked.speakers.all()) if is_confirmed else []
+                speakers = list(locked.speakers.all()) if locked is not None else []
+                is_current_speaker = any(s.pk == request.user.pk for s in speakers)
                 can_withdraw_locked = (
                     locked is not None
+                    and is_current_speaker
                     and (
-                        (is_confirmed and any(s.pk == request.user.pk for s in speakers))
-                        or (
-                            not is_confirmed
-                            and SubmissionStates.WITHDRAWN
-                            in SubmissionStates.valid_next_states.get(locked.state, ())
-                        )
+                        is_confirmed
+                        or SubmissionStates.WITHDRAWN
+                        in SubmissionStates.valid_next_states.get(locked.state, ())
                     )
                 )
                 if not can_withdraw_locked:

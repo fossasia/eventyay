@@ -6,7 +6,8 @@ from django.core import mail
 from django.utils import timezone
 from django_scopes import scope
 
-from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot, Team
+from eventyay.base.models import QueuedMail, Submission, SubmissionStates, SubmissionType, TalkSlot
+
 
 User = get_user_model()
 
@@ -56,12 +57,8 @@ def test_confirmed_session_page_shows_withdraw_section_and_no_deadline(event, us
 
 
 @pytest.mark.django_db
-def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_speaker(
-    event, team, user, room, client
-):
-    orga_user = User.objects.create_user(
-        email='orga@example.com', password='secret', fullname='Event Orga'
-    )
+def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_speaker(event, team, user, room, client):
+    orga_user = User.objects.create_user(email='orga@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
         team.members.remove(user)
@@ -109,18 +106,12 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
 
 @pytest.mark.django_db
 def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, user, room, client):
-    co_speaker = User.objects.create_user(
-        email='cospeaker@example.com', password='secret', fullname='Co Speaker'
-    )
-    orga_user = User.objects.create_user(
-        email='orga2@example.com', password='secret', fullname='Event Orga'
-    )
+    co_speaker = User.objects.create_user(email='cospeaker@example.com', password='secret', fullname='Co Speaker')
+    orga_user = User.objects.create_user(email='orga2@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
         team.members.remove(user)
-    submission = _setup_confirmed_session(
-        event, [user, co_speaker], room=room, publish=False, title='Panel Session'
-    )
+    submission = _setup_confirmed_session(event, [user, co_speaker], room=room, publish=False, title='Panel Session')
 
     client.force_login(user)
 
@@ -158,17 +149,13 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
 
 @pytest.mark.django_db
 def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, team, user, client):
-    orga_user = User.objects.create_user(
-        email='orga3@example.com', password='secret', fullname='Event Orga'
-    )
+    orga_user = User.objects.create_user(email='orga3@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
         team.members.remove(user)
 
     long_title = 'X' * 195
-    submission = _setup_confirmed_session(
-        event, [user], room=None, publish=False, title=long_title
-    )
+    submission = _setup_confirmed_session(event, [user], room=None, publish=False, title=long_title)
     client.force_login(user)
     mail.outbox.clear()
 
@@ -183,24 +170,19 @@ def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, tea
     assert len(speaker_mails[0].subject) <= 200
     assert long_title in speaker_mails[0].body
     assert long_title in orga_mails[0].body
+    with scope(event=event):
+        queued = QueuedMail.objects.get(event=event, to_users=user)
+        assert queued.scheduled_at is not None
 
 
 @pytest.mark.django_db
-def test_confirmed_withdraw_stale_speaker_under_lock_does_not_duplicate(
-    event, team, user, client, monkeypatch
-):
-    co_speaker = User.objects.create_user(
-        email='cospeaker2@example.com', password='secret', fullname='Co Speaker'
-    )
-    orga_user = User.objects.create_user(
-        email='orga4@example.com', password='secret', fullname='Event Orga'
-    )
+def test_confirmed_withdraw_stale_speaker_under_lock_does_not_duplicate(event, team, user, client, monkeypatch):
+    co_speaker = User.objects.create_user(email='cospeaker2@example.com', password='secret', fullname='Co Speaker')
+    orga_user = User.objects.create_user(email='orga4@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
         team.members.remove(user)
-    submission = _setup_confirmed_session(
-        event, [user, co_speaker], room=None, publish=False, title='Race Test Talk'
-    )
+    submission = _setup_confirmed_session(event, [user, co_speaker], room=None, publish=False, title='Race Test Talk')
 
     original_has_perm = User.has_perm
 
@@ -222,4 +204,40 @@ def test_confirmed_withdraw_stale_speaker_under_lock_does_not_duplicate(
     with scope(event=event):
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.CONFIRMED
+        assert list(submission.speakers.all()) == [co_speaker]
+
+
+@pytest.mark.django_db
+def test_withdraw_stale_speaker_when_concurrently_moved_to_accepted_blocks_withdraw(
+    event, team, user, client, monkeypatch
+):
+    co_speaker = User.objects.create_user(email='cospeaker3@example.com', password='secret', fullname='Co Speaker')
+    orga_user = User.objects.create_user(email='orga5@example.com', password='secret', fullname='Event Orga')
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _setup_confirmed_session(event, [user, co_speaker], room=None, publish=False, title='State Race Talk')
+
+    original_has_perm = User.has_perm
+
+    def has_perm_with_state_and_speaker_change(self, perm, obj=None):
+        allowed = original_has_perm(self, perm, obj=obj)
+        if allowed and perm == 'base.withdraw_submission' and getattr(obj, 'pk', None) == submission.pk:
+            with scope(event=event):
+                submission.speakers.remove(user)
+                submission.state = SubmissionStates.ACCEPTED
+                submission.save(update_fields=['state'])
+        return allowed
+
+    monkeypatch.setattr(User, 'has_perm', has_perm_with_state_and_speaker_change)
+    client.force_login(user)
+    mail.outbox.clear()
+
+    response = client.post(submission.urls.withdraw, {'reason': 'Stale withdraw'})
+    assert response.status_code == 302
+    assert mail.outbox == []
+
+    with scope(event=event):
+        submission.refresh_from_db()
+        assert submission.state == SubmissionStates.ACCEPTED
         assert list(submission.speakers.all()) == [co_speaker]
