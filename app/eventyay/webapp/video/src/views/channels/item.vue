@@ -8,6 +8,7 @@
 				.online-status(v-if="!u.deleted", :class="onlineStatus[u.id] ? 'online' : (onlineStatus[u.id] === false ? 'offline' : 'unknown')", v-tooltip="onlineStatus[u.id] ? $t('Online') : (onlineStatus[u.id] === false ? $t('Offline') : '')")
 				span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
 		bunt-icon-button(@click="startCall", :tooltip="$t('start video call')", tooltipPlacement="left") phone_outline
+		organiser-module-nav(v-if="isOrganizerArea")
 	.main
 		media-source-placeholder.channel-call(v-if="hasCall")
 		chat(:mode="hasCall ? 'compact' : 'standalone'", :module="{channel_id: channelId}", :showUserlist="false")
@@ -17,9 +18,10 @@ import { mapState } from 'vuex'
 import api from 'lib/api'
 import Chat from 'components/Chat'
 import MediaSourcePlaceholder from 'components/MediaSourcePlaceholder'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { Chat, MediaSourcePlaceholder },
+	components: { Chat, MediaSourcePlaceholder, OrganiserModuleNav },
 	props: {
 		channelId: String
 	},
@@ -34,6 +36,9 @@ export default {
 		...mapState('chat', ['joinedChannels', 'call']),
 		hasCall() {
 			return this.call && this.call.channel === this.channelId
+		},
+		isOrganizerArea() {
+			return Boolean(window.eventyay?.isOrganizerArea)
 		},
 		channel() {
 			return this.joinedChannels?.find(channel => channel.id === this.channelId)
