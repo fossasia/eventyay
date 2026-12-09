@@ -305,6 +305,18 @@ def email_body_to_editor_html(source: str) -> str:
     return markdown_compile_email(source, preserve_line_breaks=True)
 
 
+def unwrap_resolved_email_chips(html_body: str) -> str:
+    """Unwrap Tiptap placeholder chips whose variable has already been resolved."""
+    if not html_body or 'data-variable' not in html_body:
+        return html_body
+    soup = BeautifulSoup(html_body, 'html.parser')
+    for span in soup.find_all('span', attrs={'data-variable': True}):
+        variable = span.get('data-variable')
+        if span.get_text().strip() != f'{{{variable}}}':
+            span.unwrap()
+    return str(soup)
+
+
 def email_html_to_plain_text(html_body: str, *, preserve_legacy_structure: bool = False) -> str:
     """Render the text/plain part for an editor (Tiptap) HTML email body.
 

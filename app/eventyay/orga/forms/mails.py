@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 from django import forms
 from django.db import transaction
 from django.db.models import Count, Q
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import escape
@@ -21,6 +22,7 @@ from eventyay.base.templatetags.rich_text import (
     email_body_to_editor_html,
     email_html_to_plain_text,
     is_tiptap_email_html,
+    unwrap_resolved_email_chips,
 )
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import EmailBodyField, I18nEmailBodyFormField
@@ -212,9 +214,17 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         self.original_body = self.instance.body_source
         original_body = self.original_body
         self.initial['text'] = original_body
-        editor_body = email_body_to_editor_html(original_body)
+        editor_body = unwrap_resolved_email_chips(email_body_to_editor_html(original_body))
         if self.supports_editor_body(original_body) and self.supports_editor_body(editor_body):
             self.initial['text'] = editor_body
+            if not self.read_only and getattr(self.instance, 'event_id', None):
+                self.fields['text'].widget.attrs['data-tiptap-preview-url'] = reverse(
+                    'orga:mails.compose.preview',
+                    kwargs={
+                        'organizer': self.instance.event.organizer.slug,
+                        'event': self.instance.event.slug,
+                    },
+                )
         else:
             self.fields['text'] = forms.CharField(
                 label=self.fields['text'].label,
@@ -248,13 +258,15 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         if submitted == initial:
             return self.original_body
         body = self.cleaned_data['text']
-        if isinstance(self.fields['text'], EmailBodyField) and not is_tiptap_email_html(body):
-            return email_body_to_editor_html(body)
+        if isinstance(self.fields['text'], EmailBodyField):
+            if not is_tiptap_email_html(body):
+                body = email_body_to_editor_html(body)
+            return unwrap_resolved_email_chips(body)
         return body
 
     def clean(self, *args, **kwargs):
         cleaned_data = super().clean(*args, **kwargs)
-        if not cleaned_data['to'] and not cleaned_data.get('to_users'):
+        if not cleaned_data.get('to') and not cleaned_data.get('to_users'):
             self.add_error(
                 'to',
                 forms.ValidationError(_('An email needs to have at least one recipient.')),
@@ -301,7 +313,7 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         widgets = {
             'to_users': EnhancedSelectMultiple,
             'scheduled_at': TalkSplitDateTimePickerWidget(),
-            'text': EmailEditorWidget(attrs={'data-tiptap-preserve-chip-content': 'true', 'aria-label': _('Text')}),
+            'text': EmailEditorWidget(attrs={'aria-label': _('Text')}),
         }
         help_texts = {
             'scheduled_at': _(

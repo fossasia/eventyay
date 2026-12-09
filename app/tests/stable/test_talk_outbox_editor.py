@@ -1,8 +1,9 @@
 import pytest
 from bs4 import BeautifulSoup
+from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import Team
+from eventyay.base.models import MailTemplate, Team
 from eventyay.base.templatetags.rich_text import rich_text_email
 from eventyay.common.mail import mail_send_task
 
@@ -47,12 +48,14 @@ def save_outbox_mail(client, mail, body, action='save'):
         mail.refresh_from_db()
 
 
-def test_outbox_saves_formatted_body_and_existing_chip(client, outbox_mail, mailoutbox):
+def test_outbox_saves_formatted_body_and_unwraps_resolved_chip(client, outbox_mail, mailoutbox):
     editor = editor_field(client.get(outbox_mail.urls.edit, secure=True))
     assert editor['data-tiptap-profile'] == 'email'
-    assert editor['data-tiptap-preserve-chip-content'] == 'true'
+    assert not editor.has_attr('data-tiptap-preserve-chip-content')
+    assert editor.has_attr('data-tiptap-preview-url')
     assert not editor.has_attr('data-tiptap-placeholders')
-    assert BeautifulSoup(editor.text, 'html.parser').select_one('[data-variable="name"]').text == 'Alice'
+    assert 'data-variable' not in editor.text
+    assert 'Alice' in editor.text
 
     body = editor.text.replace('Hello', '<strong>Welcome</strong>')
     save_outbox_mail(client, outbox_mail, body)
@@ -61,7 +64,8 @@ def test_outbox_saves_formatted_body_and_existing_chip(client, outbox_mail, mail
     assert not mailoutbox
     saved = BeautifulSoup(editor_field(client.get(outbox_mail.urls.edit, secure=True)).text, 'html.parser')
     assert saved.strong.text == 'Welcome'
-    assert saved.select_one('[data-variable="name"]').text == 'Alice'
+    assert 'Alice' in saved.get_text()
+    assert not saved.select('[data-variable]')
     assert 'Alice' in outbox_mail.text
     assert '<span' not in outbox_mail.text
 
@@ -142,7 +146,8 @@ def test_outbox_save_and_send_delivers_both_email_parts(client, outbox_mail, mai
     assert '<strong>' not in email.body
     html = next(part.content for part in email.alternatives if part.mimetype == 'text/html')
     assert '<strong>Welcome</strong>' in html
-    assert BeautifulSoup(html, 'html.parser').select_one('[data-variable="name"]').text == 'Alice'
+    assert 'Alice' in html
+    assert 'data-variable' not in html
 
 
 def test_outbox_converts_inline_html_from_source_mode_to_plain_text(client, outbox_mail):
@@ -152,3 +157,56 @@ def test_outbox_converts_inline_html_from_source_mode_to_plain_text(client, outb
     assert '<strong>' not in outbox_mail.text
     assert '<strong>' not in outbox_mail.make_text()
     assert 'Welcome' in outbox_mail.make_text()
+
+
+def test_mail_template_to_mail_unwraps_resolved_placeholder_chips(event, user):
+    user.fullname = 'Alice'
+    user.save(update_fields=['fullname'])
+    with scope(event=event):
+        template = MailTemplate.objects.create(
+            event=event,
+            subject='Speaker briefing',
+            text='<p>Hello <span class="tiptap-placeholder-chip" data-variable="name">{name}</span>.</p>',
+        )
+        mail = template.to_mail(user=user, event=event, context_kwargs={'user': user}, commit=False)
+    assert mail.text == '<p>Hello Alice.</p>'
+    assert 'data-variable' not in mail.text
+
+
+def test_sent_mail_is_read_only_even_for_superuser(client, event, user):
+    user.is_superuser = True
+    user.save(update_fields=['is_superuser'])
+    client.force_login(user)
+    with scope(event=event):
+        sent_mail = event.queued_mails.create(
+            to='speaker@example.com',
+            subject='Already sent',
+            text='<p><strong>Done</strong></p>',
+            sent=now(),
+        )
+
+    response = client.get(sent_mail.urls.edit, secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert not soup.select('textarea[name="text"]')
+    assert soup.select_one('strong').text == 'Done'
+    assert not soup.select('button[name="form"][value="save"]')
+
+    post_response = client.post(
+        sent_mail.urls.edit,
+        {'to': sent_mail.to, 'subject': 'Tampered', 'text': '<p>Changed</p>', 'form': 'save'},
+        secure=True,
+    )
+    assert post_response.status_code == 200
+    with scope(event=event):
+        sent_mail.refresh_from_db()
+    assert sent_mail.subject == 'Already sent'
+    assert sent_mail.text == '<p><strong>Done</strong></p>'
+
+
+def test_copy_to_draft_preserves_outbox_body(client, outbox_mail):
+    save_outbox_mail(client, outbox_mail, '<p><u>Formatted</u> update</p>')
+    with scope(event=outbox_mail.event):
+        copied = outbox_mail.copy_to_draft()
+        assert copied.outbox_body == outbox_mail.outbox_body
+        assert copied.body_source == '<p><u>Formatted</u> update</p>'

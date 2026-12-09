@@ -94,7 +94,7 @@
 
         <div class="submit-group">
             {% if action == "edit" %}
-                <a class="btn btn-lg btn-danger mr-1" href={{ form.instance.urls.delete }}>{% translate "Discard" %}</a>
+                <a class="btn btn-lg btn-danger mr-1" href="{{ form.instance.urls.delete }}">{% translate "Discard" %}</a>
                 <a class="btn btn-lg btn-outline-danger flip mr-auto" href="{{ form.instance.urls.delete }}?all">{% translate "Discard all from this template" %}</a>
                 <span></span>
                 <button type="submit" class="btn btn-lg btn-success mr-1" name="form" value="save">

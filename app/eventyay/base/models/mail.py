@@ -276,8 +276,10 @@ class MailTemplate(PretalxModel):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='missing_placeholders', event_id=event.pk if event else None, object_id=self.pk)
                 logger.warning('Mail template (pk=%s, role=%s) uses placeholders not available in this context', self.pk, self.role)
             try:
+                rich_text = import_module('eventyay.base.templatetags.rich_text')
                 subject = escape_stray_braces(str(self.subject)).format_map(defaultdict(str, context))
                 text = escape_stray_braces(str(self.text)).format_map(defaultdict(str, context))
+                text = rich_text.unwrap_resolved_email_chips(text)
             except (KeyError, IndexError, ValueError):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='render_error', event_id=event.pk if event else None, object_id=self.pk)
                 raise SendMailException('Experienced error when rendering email text.', already_logged=True)
