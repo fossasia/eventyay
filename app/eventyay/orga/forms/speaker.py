@@ -18,16 +18,14 @@ logger = logging.getLogger(__name__)
 
 
 class SpeakerVoucherSettingsForm(forms.Form):
-    enabled = forms.BooleanField(
-        required=False,
-        label=_('Enable speaker vouchers'),
-        help_text=_('When enabled, organisers can send ticket vouchers to speakers with confirmed sessions.'),
-    )
     voucher_tag = forms.ChoiceField(
         required=False,
         label=_('Voucher batch'),
-        help_text=_('Select the voucher batch (tag) created in Tickets → Vouchers.'),
-        widget=forms.Select,
+        help_text=_(
+            'Select a voucher batch (tag) created in Tickets → Vouchers. '
+            'Selecting a batch turns speaker vouchers on for this event.'
+        ),
+        widget=forms.Select(attrs={'class': 'form-control'}),
     )
 
     def __init__(self, *args, event=None, **kwargs):
@@ -46,15 +44,7 @@ class SpeakerVoucherSettingsForm(forms.Form):
                 )
                 tag_choices += [(tag, tag) for tag in tags]
         self.fields['voucher_tag'].choices = tag_choices
-        # Required when enabled (validated in clean); show required marker, not Optional.
-        self.fields['voucher_tag'].hide_optional = True
-        self.fields['voucher_tag'].one_required = True
 
-    def clean(self):
-        cleaned = super().clean()
-        if cleaned.get('enabled') and not cleaned.get('voucher_tag'):
-            self.add_error('voucher_tag', _('Select a voucher batch when vouchers are enabled.'))
-        return cleaned
 
 
 
@@ -185,8 +175,17 @@ class SpeakerExportForm(ExportForm):
                 Prefetch('submissions', queryset=self.event.submissions.all(), to_attr='event_submissions')
             ).order_by('code')
 
+    def _get_fullname_value(self, obj):
+        return obj._profile.get_display_name()
+
     def _get_avatar_value(self, obj):
-        return obj.get_avatar_url(event=self.event)
+        return obj._profile.get_photo_url()
+
+    def _get_avatar_source_value(self, obj):
+        return obj._profile.photo_source if obj._profile.has_photo else ''
+
+    def _get_avatar_license_value(self, obj):
+        return obj._profile.photo_license if obj._profile.has_photo else ''
 
     def _get_biography_value(self, obj):
         return obj._profile.biography
