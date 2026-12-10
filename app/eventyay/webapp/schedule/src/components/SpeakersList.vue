@@ -111,6 +111,8 @@
 			.speaker-info
 				.name {{ speaker.name || t.speaker_fallback }}
 				p.speaker-role(v-if="speaker.speaker_role") {{ speaker.speaker_role }}
+				p.speaker-attribution(v-if="speaker.avatar_source") {{ speaker.avatar_source }}
+				p.speaker-attribution(v-if="speaker.avatar_license") {{ speaker.avatar_license }}
 				.biography(v-if="speaker.biography")
 					markdown-content(:markdown="speaker.biography")
 				.sessions-list(v-if="speaker.sessions && speaker.sessions.length")
@@ -139,6 +141,8 @@
 										span.speaker-clamp {{ speaker.name || t.speaker_fallback }}
 									p.speaker-role-caption
 										span.speaker-clamp {{ speaker.speaker_role }}
+									p.speaker-attribution(v-if="speaker.avatar_source") {{ speaker.avatar_source }}
+									p.speaker-attribution(v-if="speaker.avatar_license") {{ speaker.avatar_license }}
 									markdown-content.featured-speaker-preview-bio(v-if="speaker.biography", :markdown="speaker.biography")
 							.featured-speaker-social-row
 								speaker-social-links(:links="speaker.social_links", alignment="flex-start")

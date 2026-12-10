@@ -16,6 +16,8 @@
 					h2 {{ resolvedSpeaker.name || t.speaker_fallback }}
 					p.speaker-role(v-if="resolvedSpeaker.speaker_role") {{ resolvedSpeaker.speaker_role }}
 				speaker-social-links(:links="socialLinks", alignment="flex-start")
+				p.speaker-attribution(v-if="resolvedSpeaker.avatar_source") {{ resolvedSpeaker.avatar_source }}
+				p.speaker-attribution(v-if="resolvedSpeaker.avatar_license") {{ resolvedSpeaker.avatar_license }}
 		.field-section.biography-section(v-if="resolvedSpeaker.biography")
 			h2.field-heading {{ t.biography }}
 			.field-content

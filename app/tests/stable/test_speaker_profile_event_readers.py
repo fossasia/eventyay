@@ -224,6 +224,39 @@ def test_schedule_and_speaker_cards_show_event_name_and_photo(speaker, event, re
 
 
 @pytest.mark.django_db
+def test_public_speaker_photo_attribution_respects_request_and_visibility(
+    speaker, event, profile_for
+):
+    profile = profile_for(speaker, event)
+    profile.photo_source = 'Photo by Example'
+    profile.photo_license = 'CC BY 4.0'
+    profile.save()
+    event.cfp.fields['avatar_source']['public'] = True
+    event.cfp.fields['avatar_license']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    request = Request(APIRequestFactory().get('/'))
+    request.user = AnonymousUser()
+
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+
+    assert card['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in card
+    assert api_data['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in api_data
+
+    event.cfp.fields['avatar_source']['visibility'] = 'do_not_ask'
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+
+    assert 'avatar_source' not in card
+    assert 'avatar_source' not in api_data
+
+
+@pytest.mark.django_db
 def test_removed_event_photo_is_not_replaced_by_account_photo(speaker, event, released_schedule, profile_for):
     profile = profile_for(speaker, event)
     profile.photo = None

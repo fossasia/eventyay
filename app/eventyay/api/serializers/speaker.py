@@ -66,9 +66,13 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             is_public_view and not self.event.cfp.is_field_public('organization')
         ):
             self.fields.pop('organization', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_source'):
+        if not self.event.cfp.request_avatar_source or (
+            is_public_view and not self.event.cfp.is_field_public('avatar_source')
+        ):
             self.fields.pop('avatar_source', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_license'):
+        if not self.event.cfp.request_avatar_license or (
+            is_public_view and not self.event.cfp.is_field_public('avatar_license')
+        ):
             self.fields.pop('avatar_license', None)
         if not self.event.cfp.request_social_links or (
             is_public_view and not self.event.cfp.is_field_public('social_links')

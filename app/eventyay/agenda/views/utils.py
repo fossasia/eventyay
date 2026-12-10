@@ -216,6 +216,18 @@ def speaker_public_social_links_enabled(event) -> bool:
     return bool(getattr(cfp, 'request_social_links', False) and cfp.is_field_public('social_links'))
 
 
+def speaker_public_photo_attribution_flags(event) -> tuple[bool, bool]:
+    """Return visibility flags for public speaker photo attribution."""
+    try:
+        cfp = event.cfp
+    except ObjectDoesNotExist:
+        return False, False
+    return (
+        bool(cfp.request_avatar_source and cfp.is_field_public('avatar_source')),
+        bool(cfp.request_avatar_license and cfp.is_field_public('avatar_license')),
+    )
+
+
 def speaker_public_content_locale_enabled(event) -> bool:
     """Whether public speaker cards may include session content locales."""
     try:
@@ -454,6 +466,11 @@ def speaker_dict_from_profile(
         'featured_position': profile.position if is_featured else None,
     }
     speaker_data.update(profile.list_photo_urls(include=include_avatar))
+    include_avatar_source, include_avatar_license = speaker_public_photo_attribution_flags(event)
+    if include_avatar_source and profile.has_photo and profile.photo_source:
+        speaker_data['avatar_source'] = profile.photo_source
+    if include_avatar_license and profile.has_photo and profile.photo_license:
+        speaker_data['avatar_license'] = profile.photo_license
     if speaker_public_social_links_enabled(event):
         speaker_data['social_links'] = [
             serialize_social_link(link) for link in profile.social_links.all()
