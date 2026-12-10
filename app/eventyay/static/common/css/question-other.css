@@ -16,8 +16,14 @@ form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], 
     min-width: 0;
 }
 
-.other-choice-text .form-control {
+.other-choice .other-choice-text .form-control {
     background-color: transparent;
     border-width: 0 0 1px;
     border-radius: 0;
+    box-shadow: none;
+}
+
+.other-choice .other-choice-text .form-control:focus {
+    border-bottom: 2px solid var(--color-primary);
+    box-shadow: none;
 }
