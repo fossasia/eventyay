@@ -27,3 +27,12 @@ form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], 
     border-bottom: 2px solid var(--color-primary);
     box-shadow: none;
 }
+
+.other-choice-clear {
+    display: block;
+    margin-inline-start: auto;
+}
+
+[data-other-choice-group]:not(:has(input[type='radio']:checked)) .other-choice-clear {
+    display: none;
+}

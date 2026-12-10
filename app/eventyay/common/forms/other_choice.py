@@ -24,7 +24,7 @@ class OtherChoice:
 
 
 class OtherChoiceWidget(forms.MultiWidget):
-    def __init__(self, choice_widget, marker):
+    def __init__(self, choice_widget, marker, *, allow_clear=False):
         super().__init__({
             '': choice_widget,
             'other': forms.TextInput(attrs={
@@ -34,7 +34,10 @@ class OtherChoiceWidget(forms.MultiWidget):
             }),
         })
         self.marker = marker
-        self.template_name = choice_widget.template_name
+        self.allow_clear = allow_clear
+        self.template_name = (
+            'common/forms/widgets/other_choice_group.html' if allow_clear else choice_widget.template_name
+        )
 
     def decompress(self, value):
         if isinstance(value, tuple):
@@ -68,6 +71,8 @@ class OtherChoiceWidget(forms.MultiWidget):
                     option['choice_template'] = f"django/forms/widgets/{option['type']}_option.html"
                     option['template_name'] = 'common/forms/widgets/other_choice.html'
                     option['other_input'] = text
+        if self.allow_clear:
+            choice['choice_group_template'] = self.widgets[0].template_name
         return {'widget': choice}
 
 
@@ -81,7 +86,11 @@ class OtherChoiceField(forms.Field):
         if saved_text:
             initial = [*(initial or []), self.marker] if self.multiple else self.marker
         super().__init__(
-            widget=OtherChoiceWidget(choice_field.widget, self.marker),
+            widget=OtherChoiceWidget(
+                choice_field.widget,
+                self.marker,
+                allow_clear=not self.multiple and not choice_field.required and not choice_field.disabled,
+            ),
             required=choice_field.required,
             disabled=choice_field.disabled,
             label=choice_field.label,

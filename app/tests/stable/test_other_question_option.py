@@ -59,6 +59,11 @@ def test_ticket_radio_other_saves_and_can_be_replaced(event):
         other = widget.select_one('.other-choice')
         assert other.find('input', attrs={'name': name, 'value': field.marker})
         assert other.find('input', attrs={'name': f'{name}_other'})
+        assert widget.select_one('[data-clear-other-choice]') is None
+        question.required = False
+        optional_widget = BeautifulSoup(str(BaseQuestionsForm(**kwargs)[name]), 'html.parser')
+        assert optional_widget.select_one('[data-clear-other-choice]')['type'] == 'button'
+        question.required = True
         invalid_form = BaseQuestionsForm(data={name: field.marker, f'{name}_other': '   '}, **kwargs)
         assert name in invalid_form.errors
 
@@ -107,6 +112,8 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
         try:
             field = TalkQuestionsForm(**kwargs)[name]
             assert 'Sonstiges' in str(field)
+            checkbox_widget = BeautifulSoup(str(field), 'html.parser')
+            assert checkbox_widget.select_one('[data-clear-other-choice]') is None
         finally:
             set_current_event_language(previous_language)
         marker = field.field.marker
