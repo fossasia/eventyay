@@ -507,3 +507,25 @@ def test_mixed_order_hides_badge_button_for_non_badge_position(badge_event, clie
     assert printable_dl in html
     assert no_badge_dl not in html
     assert f'download/{no_badge_pos.pk}/pdf' in html
+
+
+@pytest.mark.django_db
+def test_multiple_default_badge_layouts_do_not_break_public_order_page(badge_event, client):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    event.badge_layouts.create(name='Duplicate Default', default=True)
+    order, positions = _create_order(
+        event,
+        [(badge_event['general_product'], Decimal('20.00'), 'Resilient Page Guest')],
+    )
+
+    with scope(organizer=event.organizer):
+        provider = BadgeOutputProvider(event)
+        assert provider.is_available_for_order(order) is False
+        assert provider.is_available_for_position(positions[0]) is False
+
+    resp = client.get(_presale_order_url(event, order))
+    assert resp.status_code == 200
+    html = resp.content.decode()
+    assert f'download/{positions[0].pk}/pdf' in html
+    assert f'download/{positions[0].pk}/badge' not in html

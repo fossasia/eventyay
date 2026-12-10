@@ -236,6 +236,12 @@ def get_badge_layout_assignment_maps(event):
         default_layout = event.badge_layouts.get(default=True)
     except BadgeLayout.DoesNotExist:
         default_layout = None
+    except BadgeLayout.MultipleObjectsReturned:
+        logger.warning(
+            'Multiple default badge layouts found for event %s; ignoring default fallback.',
+            event.pk,
+        )
+        default_layout = None
 
     maps = (product_map, voucher_map, default_layout)
     setattr(event, _ASSIGNMENT_CACHE_ATTR, (version, maps))
