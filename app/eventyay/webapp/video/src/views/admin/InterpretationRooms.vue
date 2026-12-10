@@ -7,13 +7,13 @@
 		.list-header
 			.col-name {{ $t('Name') }}
 			.col-meta {{ $t('Interpretation') }}
-		.list-body
+		p.empty(v-if="!visibleRooms.length") {{ $t('No rooms match this search.') }}
+		.list-body(v-else)
 			.room-card(v-for="room in visibleRooms", :key="room.id")
 				.col-name {{ room.name }}
 				.col-meta
 					.service-badge(:class="serviceClass(room)")
-						VoxbentoLogo(v-if="room.logo === 'voxbento'")
-						ManualLogo(v-else-if="room.logo === 'manual'")
+						img.interpreter-logo(v-if="room.logo_url", :src="room.logo_url", alt="")
 						i.mdi.mdi-translate-off(v-else, aria-hidden="true")
 						span {{ room.service_muted ? $t('Not configured') : serviceText(room) }}
 					.lang-badges(v-if="visibleLanguages(room).length")
@@ -21,12 +21,12 @@
 						span.lang-badge(v-if="extraLanguageCount(room)", :title="room.languages.join(', ')") +{{ extraLanguageCount(room) }}
 					.actions
 						a.action-link(
-							v-if="room.voxbento_room_url",
-							:href="room.voxbento_room_url",
+							v-if="room.external_url && room.external_label",
+							:href="room.external_url",
 							target="_blank",
 							rel="noopener noreferrer"
 						)
-							| {{ $t('Open VoxBento') }}
+							| {{ room.external_label }}
 							i.mdi.mdi-open-in-new(aria-hidden="true")
 						button.action-link(
 							v-if="room.can_sync",
@@ -34,15 +34,20 @@
 							:disabled="acting",
 							@click="runAction(room, 'sync/')"
 						) {{ $t('Sync') }}
-						router-link.action-btn(:to="{ name: 'admin:rooms:item', params: { roomId: room.id } }") {{ $t('Configure') }}
+						router-link.action-btn(
+							v-if="canConfigure",
+							:to="{ name: 'admin:rooms:item', params: { roomId: room.id } }"
+						) {{ $t('Configure') }}
 	p.action-error(v-if="actionError") {{ actionError }}
 </template>
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
+import api from 'lib/api'
+import { localize } from '../../i18n.js'
 import { apiErrorDetail, interpretationAuthHeaders, interpretationApiUrl, interpretationRouting } from 'lib/interpretation-api'
-import VoxbentoLogo from './interpretation/VoxbentoLogo.vue'
-import ManualLogo from './interpretation/ManualLogo.vue'
+
+const REQUEST_TIMEOUT_MS = 20000
 
 const props = defineProps({
 	search: { type: String, default: '' },
@@ -55,6 +60,11 @@ const loading = ref(true)
 const error = ref('')
 const actionError = ref('')
 const acting = ref(false)
+let stopConnectedWatch = null
+
+const canConfigure = computed(() => Boolean(
+	store.getters.isAdminMode || store.getters.hasPermission?.('room:update')
+))
 
 const visibleRooms = computed(() => {
 	const query = props.search.trim().toLowerCase()
@@ -76,8 +86,7 @@ function serviceClass(room) {
 	return {
 		muted: room.service_muted,
 		running: room.status_key === 'running',
-		voxbento: room.logo === 'voxbento',
-		manual: room.logo === 'manual'
+		...(room.badge ? { [room.badge]: true } : {})
 	}
 }
 
@@ -96,29 +105,149 @@ function listUrl() {
 	return `/api/v1/organizers/${organizer}/events/${event}/interpretation/`
 }
 
-async function loadRooms() {
-	const url = listUrl()
-	if (!url) {
-		loading.value = false
-		error.value = 'Interpretation API route unavailable'
-		return
+function blankStatus() {
+	return {
+		status_key: 'not-configured',
+		status_label: '',
+		service_label: '',
+		service_muted: true,
+		languages: [],
+		logo_url: '',
+		badge: '',
+		external_url: '',
+		external_label: '',
+		can_sync: false
 	}
-	loading.value = true
-	error.value = ''
+}
+
+function roomDisplayName(room) {
+	const name = localize(room?.name)
+	if (typeof name === 'string' && name) return name
+	return String(room?.id || '')
+}
+
+function whenConnected() {
+	if (store.state.connected && api) return Promise.resolve()
+	return new Promise((resolve) => {
+		stopConnectedWatch = store.watch(
+			(state) => state.connected,
+			(connected) => {
+				if (!connected || !api) return
+				stopConnectedWatch()
+				stopConnectedWatch = null
+				resolve()
+			}
+		)
+	})
+}
+
+async function fetchWithTimeout(url, options) {
+	const controller = new AbortController()
+	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+	try {
+		return await fetch(url, { ...options, signal: controller.signal })
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+function statusFromRow(row) {
+	const status = blankStatus()
+	if (!row || typeof row !== 'object') return status
+	status.status_key = typeof row.status_key === 'string' ? row.status_key : status.status_key
+	status.status_label = typeof row.status_label === 'string' ? row.status_label : ''
+	status.service_label = typeof row.service_label === 'string' ? row.service_label : ''
+	status.service_muted = Boolean(row.service_muted)
+	status.languages = Array.isArray(row.languages) ? row.languages.filter((lang) => typeof lang === 'string') : []
+	status.logo_url = typeof row.logo_url === 'string' ? row.logo_url : ''
+	status.badge = typeof row.badge === 'string' ? row.badge : ''
+	status.external_url = typeof row.external_url === 'string' ? row.external_url : ''
+	status.external_label = typeof row.external_label === 'string' ? row.external_label : ''
+	status.can_sync = Boolean(row.can_sync)
+	return status
+}
+
+function indexOverlay(payload) {
+	if (Array.isArray(payload)) {
+		const indexed = {}
+		payload.forEach((row) => {
+			if (row && row.id != null) indexed[String(row.id)] = row
+		})
+		return indexed
+	}
+	if (payload && typeof payload === 'object') return payload
+	return null
+}
+
+async function loadCoreRooms() {
+	await whenConnected()
+	const listed = await api.call('room.config.list')
+	if (!Array.isArray(listed)) {
+		throw new Error('Room list was not an array')
+	}
+	return listed
+}
+
+async function loadOverlay() {
+	const url = listUrl()
+	if (!url) return null
 	try {
 		const headers = await interpretationAuthHeaders(false)
-		const response = await fetch(url, { headers, credentials: 'include' })
-		const data = await response.json().catch(() => ({}))
-		if (!response.ok) {
-			error.value = apiErrorDetail(data) || 'Could not load interpretation rooms.'
-			rooms.value = []
-			return
+		const response = await fetchWithTimeout(url, { headers, credentials: 'include' })
+		const data = await response.json().catch(() => null)
+		if (!response.ok || !data || indexOverlay(data.rooms) == null) {
+			console.error('Failed to load interpretation status', { url, status: response.status })
+			return null
 		}
-		rooms.value = Array.isArray(data.rooms) ? data.rooms : []
+		return indexOverlay(data.rooms)
+	} catch (err) {
+		console.error('Failed to load interpretation status', err)
+		return null
+	}
+}
+
+function keptStatus(room) {
+	if (!room) return blankStatus()
+	return {
+		status_key: room.status_key,
+		status_label: room.status_label,
+		service_label: room.service_label,
+		service_muted: room.service_muted,
+		languages: room.languages,
+		logo_url: room.logo_url,
+		badge: room.badge,
+		external_url: room.external_url,
+		external_label: room.external_label,
+		can_sync: room.can_sync
+	}
+}
+
+function mergeRooms(listed, overlay, previous) {
+	const previousById = Object.fromEntries(previous.map((room) => [String(room.id), room]))
+	return listed.map((room) => {
+		const id = String(room.id)
+		const status = overlay ? statusFromRow(overlay[id]) : keptStatus(previousById[id])
+		return { id: room.id, name: roomDisplayName(room), ...status }
+	})
+}
+
+async function loadRooms({ preserveOnFailure = false } = {}) {
+	if (!preserveOnFailure) {
+		loading.value = true
+		error.value = ''
+	}
+	try {
+		const listed = await loadCoreRooms()
+		const overlay = await loadOverlay()
+		rooms.value = mergeRooms(listed, overlay, rooms.value)
+		error.value = ''
 	} catch (err) {
 		console.error('Failed to load interpretation rooms', err)
+		if (preserveOnFailure && rooms.value.length) {
+			actionError.value = 'Could not refresh interpretation rooms.'
+			return
+		}
 		error.value = 'Could not load interpretation rooms.'
-		rooms.value = []
 	} finally {
 		loading.value = false
 	}
@@ -134,13 +263,14 @@ async function runAction(room, suffix) {
 	actionError.value = ''
 	try {
 		const headers = await interpretationAuthHeaders(true)
-		const response = await fetch(url, { method: 'POST', headers, credentials: 'include' })
-		const data = await response.json().catch(() => ({}))
+		const response = await fetchWithTimeout(url, { method: 'POST', headers, credentials: 'include' })
+		const data = await response.json().catch(() => null)
 		if (!response.ok) {
+			console.error('Interpretation room action failed', { url, status: response.status })
 			actionError.value = apiErrorDetail(data) || 'Could not update this room.'
 			return
 		}
-		await loadRooms()
+		await loadRooms({ preserveOnFailure: true })
 	} catch (err) {
 		console.error('Interpretation room action failed', err)
 		actionError.value = 'Could not update this room.'
@@ -149,7 +279,13 @@ async function runAction(room, suffix) {
 	}
 }
 
-onMounted(loadRooms)
+onMounted(() => {
+	loadRooms()
+})
+
+onBeforeUnmount(() => {
+	if (stopConnectedWatch) stopConnectedWatch()
+})
 </script>
 <style lang="stylus">
 .c-interpretation-rooms
@@ -241,15 +377,12 @@ onMounted(loadRooms)
 		.mdi
 			font-size: 14px
 			flex: none
-		svg.interpreter-logo-voxbento
-			width: 22px
+		img.interpreter-logo
 			height: 18px
+			width: auto
+			max-width: 22px
 			flex: none
-		svg.interpreter-logo-manual
-			width: 18px
-			height: 18px
-			flex: none
-			border-radius: 4px
+			display: block
 		&.muted
 			color: #888
 		&.voxbento
