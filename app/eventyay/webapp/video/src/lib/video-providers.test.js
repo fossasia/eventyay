@@ -158,10 +158,7 @@ test('applying a provider sets the starting module config', () => {
 		{
 			type: 'call.loungemesh',
 			config: {
-				prefer_server: '',
-				enable_notes: true,
-				enable_whiteboard: true,
-				enable_spatial_chat: true
+				prefer_server: ''
 			}
 		}
 	])
