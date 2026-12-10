@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions
 from rest_framework.serializers import PrimaryKeyRelatedField, SlugRelatedField
@@ -182,8 +183,23 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     review = PrimaryKeyRelatedField(read_only=True, required=False)
     answer_file = UploadedFileField(required=False)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not data.get("other_answer"):
+            data.pop("other_answer", None)
+        return data
+
     def validate(self, data):
         question = self.get_with_fallback(data, "question")
+        replaces_options = "options" in data
+        other_answer = (
+            data.get("other_answer", "") if replaces_options else self.get_with_fallback(data, "other_answer") or ""
+        )
+
+        if data.get("other_answer") and (
+            not question or not question.allow_other or question.variant not in TalkQuestion.OTHER_OPTION_TYPES
+        ):
+            raise exceptions.ValidationError({"other_answer": _("This question does not accept a custom answer.")})
 
         if question and question.variant in (
             TalkQuestionVariant.CHOICES,
@@ -195,17 +211,20 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             # For partial PATCH requests that touch neither field (e.g. updating
             # only `person` or `submission`), fall back to the existing instance
             # options so no DB inconsistency is introduced.
-            if "options" not in data:
-                if "answer" in data:
+            replaces_radio_with_other = bool(data.get("other_answer")) and question.variant == TalkQuestionVariant.CHOICES
+            if replaces_options:
+                options = data["options"]
+            elif replaces_radio_with_other:
+                options = []
+            else:
+                if "answer" in data and "other_answer" not in data:
                     raise exceptions.ValidationError(
                         {
                             "options": "This field is required for choice, select, or multiple-choice questions."
                         }
                     )
                 options = list(self.instance.options.all()) if self.instance else []
-            else:
-                options = data["options"]
-            if not options:
+            if not options and not other_answer:
                 raise exceptions.ValidationError(
                     {
                         "options": "This field is required for choice, select, or multiple-choice questions."
@@ -218,15 +237,26 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                             "options": f"Option {option.pk} does not belong to question {question.pk}."
                         }
                     )
-            if question.variant in (TalkQuestionVariant.SELECT, TalkQuestionVariant.CHOICES) and len(options) > 1:
+            if (
+                question.variant in (TalkQuestionVariant.SELECT, TalkQuestionVariant.CHOICES)
+                and len(options) + bool(other_answer) > 1
+            ):
                 raise exceptions.ValidationError(
                     {"options": "Only one option may be selected for this question type."}
                 )
             # Synchronize answer text to match options for consistency.
             # The Answer model stores both a human-readable text field and a
             # structured M2M relation; keeping them in sync is intentional.
-            data["answer"] = ", ".join(f"{option.answer}" for option in options)
+            labels = [str(option.answer) for option in options]
+            if other_answer:
+                labels.append(other_answer)
+            data["answer"] = ", ".join(labels)
+            data["other_answer"] = other_answer
+            if not self.instance or replaces_options or replaces_radio_with_other:
+                data["options"] = options
         elif question:
+            if not self.instance and "answer" not in data:
+                raise exceptions.ValidationError({"answer": _("This field is required.")})
             if "options" in data:
                 raise exceptions.ValidationError(
                     {"options": "This question type does not accept answer options."}
@@ -272,12 +302,14 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             "id",
             "question",
             "answer",
+            "other_answer",
             "answer_file",
             "submission",
             "review",
             "person",
             "options",
         )
+        extra_kwargs = {"options": {"allow_empty": True}}
         expandable_fields = {
             "question": (
                 "eventyay.api.serializers.question.QuestionSerializer",
@@ -336,9 +368,10 @@ class AnswerCreateSerializer(AnswerSerializer):
             submissions__event=request.event
         )
         self.fields["review"].queryset = request.event.reviews.all()
-        self.fields["options"].queryset = AnswerOption.objects.filter(
+        self.fields["options"].child_relation.queryset = AnswerOption.objects.filter(
             question__in=event_questions
         )
 
     class Meta(AnswerSerializer.Meta):
         expandable_fields = None
+        extra_kwargs = {"answer": {"required": False}}

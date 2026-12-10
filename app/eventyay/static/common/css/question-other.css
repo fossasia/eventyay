@@ -1,0 +1,38 @@
+form:has(#id_type):not(:has(#id_type option:checked:is([value="C"], [value="M"]))) .other-choice-settings,
+form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], [value="multiple_choice"]))) .other-choice-settings,
+.other-choice:not(:has([data-other-choice]:checked)) .other-choice-text {
+    display: none;
+}
+
+.other-choice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+}
+
+.other-choice-text {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.other-choice .other-choice-text .form-control {
+    background-color: transparent;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.other-choice .other-choice-text .form-control:focus {
+    border-bottom: 2px solid var(--color-primary);
+    box-shadow: none;
+}
+
+.other-choice-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+[data-other-choice-group]:not(:has(input[type='radio']:checked)) .other-choice-actions {
+    display: none;
+}

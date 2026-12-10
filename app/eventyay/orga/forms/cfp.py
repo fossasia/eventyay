@@ -554,6 +554,8 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
     def clean(self):
         """Validate deadlines, option uploads and dependency choices together."""
         d = super().clean()
+        if d.get('variant') not in TalkQuestion.OTHER_OPTION_TYPES:
+            d['allow_other'] = False
         deadline = d.get('deadline')
         question_required = d.get('question_required')
         if (not deadline) and (question_required == TalkQuestionRequired.AFTER_DEADLINE):
@@ -685,6 +687,8 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         fields = [
             'target',
             'variant',
+            'allow_other',
+            'other_label',
             'question',
             'help_text',
             'is_public',
@@ -977,11 +981,21 @@ class QuestionFilterForm(forms.Form):
         result['answer_count'] = answers.count()
         result['missing_answers'] = question.missing_answers(filter_speakers=speakers, filter_talks=talks)
         if question.variant in (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT):
-            grouped_answers = (
-                answers.order_by('options')
+            option_answers = (
+                answers.exclude(options__isnull=True, other_answer__gt='')
+                .order_by('options')
                 .values('options', 'options__answer')
                 .annotate(count=Count('id'))
-                .order_by('-count')
+            )
+            custom_answers = (
+                answers.exclude(other_answer='')
+                .order_by()
+                .values('other_answer')
+                .annotate(count=Count('id'))
+            )
+            grouped_answers = sorted(
+                [*option_answers, *(dict(a, answer=a['other_answer']) for a in custom_answers)],
+                key=lambda answer: -answer['count'],
             )
         elif question.variant == TalkQuestionVariant.FILE:
             grouped_answers = [{'answer': answer, 'count': 1} for answer in answers]

@@ -1,0 +1,9 @@
+{% load i18n %}
+<div data-other-choice-group>
+  {% include widget.choice_group_template %}
+  <div class="other-choice-actions">
+    <button type="button" class="btn btn-link" data-clear-other-choice>
+      {% translate "Clear selection" %}
+    </button>
+  </div>
+</div>

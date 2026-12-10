@@ -487,3 +487,28 @@ def test_info_form_requires_submission_type_existing_error(event):
     assert len(form.errors['submission_type']) == 1
     error = form.errors.as_data()['submission_type'][0]
     assert error.code == 'invalid_choice'
+
+
+@pytest.mark.django_db
+def test_info_form_ignores_untouched_radio_default_with_other_enabled(event):
+    question = TalkQuestion.all_objects.create(
+        event=event, question='Session format', variant=TalkQuestionVariant.CHOICES,
+        target=TalkQuestionTarget.SUBMISSION, allow_other=True,
+    )
+    option = question.options.create(answer='Workshop')
+    name = f'question_{question.pk}'
+    form = InfoForm(
+        event,
+        data={
+            'title': AUTO_DRAFT_TITLE,
+            'submission_type': event.cfp.default_type.pk,
+            'content_locale': event.locale,
+            'slot_count': 1,
+            name: str(option.pk),
+        },
+        initial={name: option.pk},
+        not_strict=True,
+        draft_save=True,
+    )
+    assert not form.is_valid()
+    assert form.non_field_errors() == ['Please fill at least one field.']

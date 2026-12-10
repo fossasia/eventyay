@@ -5,7 +5,7 @@ const renderChart = () => {
     // Fields without answers, file fields and fields with 50+ different answers have no chart.
     if (!serverData || !canvas) return
     const data = JSON.parse(serverData.dataset.states)
-    let url = serverData.dataset.url
+    const url = serverData.dataset.url
     const options = {
       series: data.map(e => e.count),
       labels: data.map(e => e.answer || e.options__answer),
@@ -14,18 +14,18 @@ const renderChart = () => {
         type: 'donut',
         events: {
           dataPointSelection: (event, chartContext, config) => {
-            // Reviewer fields have no list to filter, so like their table rows the slices aren't links.
-            if (!url) return
             const clickedData = data[config.dataPointIndex]
+            // Match the table: reviewers and custom responses have no matching list filter.
+            if (!url || !clickedData || clickedData.other_answer) return
             if (clickedData.answer) {
-              url = url + "answer=" + encodeURIComponent(clickedData.answer)
+              window.location.href = url + "answer=" + encodeURIComponent(clickedData.answer)
             } else {
-              url = url + "answer__options=" + encodeURIComponent(clickedData.options)
+              window.location.href = url + "answer__options=" + encodeURIComponent(clickedData.options)
             }
-            window.location.href = url
           },
-          dataPointMouseEnter: () => {
-            if (url) canvas.style.cursor = "pointer"
+          dataPointMouseEnter: (event, chartContext, config) => {
+            const hoveredData = data[config.dataPointIndex]
+            if (url && hoveredData && !hoveredData.other_answer) canvas.style.cursor = "pointer"
           },
           dataPointMouseLeave: () => {
             canvas.style.cursor = "inherit"

@@ -84,3 +84,31 @@ def test_question_statistics_answer_link_finds_canceled_orders(organizer_client,
     answer_link = doc.select_one('#question-stats a[href*="/orders/"]')
 
     assert 'BAZ' in organizer_client.get(answer_link['href']).content.decode()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_checkbox_statistics_count_other_without_a_filter_link(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        ticket = Product.objects.create(event=event, name='Ticket', default_price=10)
+        question = Question.objects.create(
+            event=event, question='Equipment', type=Question.TYPE_CHOICE_MULTIPLE, allow_other=True,
+        )
+        question.products.add(ticket)
+        option = question.options.create(answer='Projector')
+        create_answer(event, question, ticket, 'Whiteboard', 'ONLY')
+        create_answer(event, question, ticket, 'Projector, Whiteboard', 'BOTH')
+        for answer in question.answers.all():
+            answer.other_answer = 'Whiteboard'
+            answer.save(update_fields=['other_answer'])
+            if answer.answer.startswith('Projector'):
+                answer.options.add(option)
+
+    response = organizer_client.get(statistics_url(event, question))
+    assert response.status_code == 200
+    rows = BeautifulSoup(response.content, 'lxml').select('#question-stats tbody tr')
+    by_name = {row.td.get_text(strip=True): row for row in rows}
+    assert by_name['Whiteboard'].find_all('td')[1].get_text(strip=True) == '2'
+    assert by_name['Whiteboard'].find('a') is None
+    assert by_name['Projector'].find_all('td')[1].get_text(strip=True) == '1'
+    assert by_name['Projector'].find('a')

@@ -26,6 +26,7 @@ from eventyay.base.services.system_questions import (
     get_system_question_base_states,
     get_system_question_product_overrides,
 )
+from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField
 from eventyay.helpers.image_optimize import optimize_question_image
 from eventyay.presale.signals import contact_form_fields_overrides
 
@@ -249,6 +250,12 @@ class BaseQuestionsViewMixin:
         return not failed
 
     def _save_to_answer(self, field, answer, value):
+        if isinstance(value, OtherChoice):
+            value.save(answer)
+            return
+        if isinstance(field, OtherChoiceField):
+            field = field.choice_field
+            answer.other_answer = ''
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(o) for o in value])
             if not answer.pk:
