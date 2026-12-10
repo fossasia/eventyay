@@ -3,6 +3,7 @@ import re
 from functools import partial
 from pathlib import Path
 
+from django.contrib.auth import get_user_model
 from django.core.files import File
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
@@ -393,8 +394,7 @@ def give_account_first_name(user, name) -> bool:
     if not name or not user or not user.pk:
         return False
     updated = (
-        type(user)
-        .objects.filter(pk=user.pk)
+        get_user_model().objects.filter(pk=user.pk)
         .filter(models.Q(fullname__isnull=True) | models.Q(fullname=''))
         .update(fullname=name)
     )
