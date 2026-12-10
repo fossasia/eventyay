@@ -311,6 +311,16 @@ class Voucher(LoggedModel):
         price_mode = data.get('price_mode')
         budget = data.get('budget')
 
+        if value is None and price_mode in (
+            'set',
+            'subtract',
+            'percent',
+            PriceModeChoices.SET,
+            PriceModeChoices.SUBTRACT,
+            PriceModeChoices.PERCENT,
+        ):
+            raise ValidationError({'value': _('Please enter a value for this price effect.')})
+
         if value is not None:
             if value < Decimal('0.00'):
                 raise ValidationError({'value': _('Voucher value cannot be negative.')})
