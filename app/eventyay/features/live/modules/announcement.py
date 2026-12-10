@@ -1,23 +1,25 @@
 import logging
 
-from eventyay.core.permissions import Permission
+from channels.db import database_sync_to_async
+
 from eventyay.base.services.announcement import (
     create_announcement,
     get_announcement,
     get_announcements,
+    is_announcements_enabled,
     update_announcement,
 )
+from eventyay.core.permissions import Permission
 from eventyay.features.live.channels import GROUP_EVENT
 from eventyay.features.live.decorators import command, event, require_event_permission
 from eventyay.features.live.modules.base import BaseModule
 
+
 logger = logging.getLogger(__name__)
 
 
-def is_announcements_enabled(event) -> bool:
-    """Return True if announcements feature is enabled for the event (default False)."""
-    live_features = (getattr(event, "config", None) or {}).get("live_features", {})
-    return bool(live_features.get("announcements", False))
+async def announcements_enabled_async(event) -> bool:
+    return await database_sync_to_async(is_announcements_enabled)(event)
 
 
 class AnnouncementModule(BaseModule):
@@ -26,7 +28,7 @@ class AnnouncementModule(BaseModule):
     @command("create")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def create_announcement(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
@@ -50,7 +52,7 @@ class AnnouncementModule(BaseModule):
     @command("update")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def update_announcement(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
@@ -75,7 +77,7 @@ class AnnouncementModule(BaseModule):
     @command("list")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def list_announcements(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
@@ -92,7 +94,7 @@ class AnnouncementModule(BaseModule):
 
     @event("created_or_updated")
     async def push_announce(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             return
         await self.consumer.send_json(
             [

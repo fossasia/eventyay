@@ -49,12 +49,6 @@
 				.card-details
 					.card-title {{ $t('Interpretation') }}
 					.card-desc {{ $t('A plugin for live interpretation of video streams') }}
-			router-link.action-card(:to="{name: 'admin:announcements'}", v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-				.card-icon
-					i.mdi.mdi-bullhorn
-				.card-details
-					.card-title {{ $t('Announcements') }}
-					.card-desc {{ $t('Broadcast announcements to all attendees') }}
 			router-link.action-card(:to="{name: 'admin:users'}", v-if="hasPermission('world:users.list') || isAdminMode")
 				.card-icon
 					i.mdi.mdi-account-multiple
@@ -119,9 +113,6 @@
 	.section-block(v-if="announcementsList.length && (hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
 		.section-header
 			h2 {{ $t('Recent Announcements') }}
-			router-link.section-link(:to="{name: 'admin:announcements'}", v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-				span {{ $t('Manage announcements') }}
-				i.mdi.mdi-chevron-right(aria-hidden="true")
 		.announcements-card
 			.announcement-item(v-for="item in announcementsList.slice(0, 4)", :key="item.id")
 				.announcement-icon

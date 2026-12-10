@@ -169,12 +169,6 @@ aside.c-organiser-sidebar(
 						span.fa.mdi.mdi-account-multiple-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Users') }}
 
-				//- 7. Announcements
-				li(v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-					router-link.nav-link(:to="{name: 'admin:announcements'}", @click="onNavClick")
-						span.fa.mdi.mdi-bullhorn-outline(aria-hidden="true")
-						span.sidebar-text {{ $t('Announcements') }}
-
 				//- 8. Reports
 				li(v-if="hasPermission('world:graphs') || isAdminMode")
 					router-link.nav-link(:to="{name: 'admin:reports'}", :class="{active: isReportsActive}", @click="onNavClick")

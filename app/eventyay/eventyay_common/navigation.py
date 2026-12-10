@@ -8,6 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Event
+from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.control.navigation import global_nav_label_key, merge_in
 from eventyay.control.signals import nav_event_common, nav_global, nav_organizer
 
@@ -351,6 +352,22 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
                 ),
                 'active': (url.url_name == 'event.live'),
                 'icon': 'tachometer',
+            }
+        )
+
+    if has_settings_perm and is_announcements_enabled(event):
+        nav.append(
+            {
+                'label': _('Announcements'),
+                'url': reverse(
+                    'eventyay_common:event.announcements',
+                    kwargs={
+                        'event': event.slug,
+                        'organizer': event.organizer.slug,
+                    },
+                ),
+                'active': (url.url_name or '').startswith('event.announcements'),
+                'icon': 'bullhorn',
             }
         )
 

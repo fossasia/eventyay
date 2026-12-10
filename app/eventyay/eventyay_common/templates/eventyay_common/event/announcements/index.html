@@ -1,0 +1,44 @@
+{% extends "eventyay_common/event/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Announcements" %}{% endblock %}
+{% block content %}
+    {% trans "Announcements" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+    {% url "eventyay_common:event.announcements.add" organizer=request.event.organizer.slug event=request.event.slug as add_url %}
+    {% if not announcements %}
+        <div class="empty-collection">
+            <p>{% trans "You haven't created any announcements yet." %}</p>
+            <a href="{{ add_url }}" class="btn btn-primary btn-lg"><i class="fa fa-plus"></i> {% trans "Create a new announcement" %}</a>
+        </div>
+    {% else %}
+        <p>
+            <a href="{{ add_url }}" class="btn btn-default"><i class="fa fa-plus"></i> {% trans "Create a new announcement" %}</a>
+        </p>
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead>
+                <tr>
+                    <th>{% trans "State" %}</th>
+                    <th>{% trans "Text" %}</th>
+                    <th>{% trans "Show until" %}</th>
+                    <th class="action-col-2"></th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for announcement in announcements %}
+                    {% url "eventyay_common:event.announcements.edit" organizer=request.event.organizer.slug event=request.event.slug announcement=announcement.pk as edit_url %}
+                    <tr>
+                        <td>{% include "eventyay_common/event/announcements/state_label.html" %}</td>
+                        <td><a href="{{ edit_url }}">{{ announcement.text|truncatechars:120 }}</a></td>
+                        <td>{% if announcement.show_until %}{{ announcement.show_until|date:"SHORT_DATETIME_FORMAT" }}{% else %}&mdash;{% endif %}</td>
+                        <td class="text-right flip">
+                            <a href="{{ edit_url }}" class="btn btn-default btn-sm" title="{% trans "Edit" %}"><i class="fa fa-edit"></i></a>
+                            <a href="{{ add_url }}?clone={{ announcement.pk }}" class="btn btn-default btn-sm" title="{% trans "Clone" %}"><i class="fa fa-copy"></i></a>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% endblock %}

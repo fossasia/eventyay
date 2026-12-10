@@ -1,0 +1,263 @@
+import datetime as dt
+import importlib
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.apps import apps
+from django.urls import reverse
+from django_scopes import scope, scopes_disabled
+
+from eventyay.base.models import Announcement, LogEntry, Team, User
+
+
+BROADCAST = 'eventyay.eventyay_common.views.announcements.broadcast_announcement'
+
+
+@pytest.fixture(autouse=True)
+def site_url(settings):
+    # The control middleware redirects requests for other hosts to SITE_URL.
+    settings.SITE_URL = 'https://testserver'
+
+
+def url(event, name, **kwargs):
+    return reverse(
+        f'eventyay_common:{name}',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, **kwargs},
+    )
+
+
+@pytest.fixture
+def enabled_event(event):
+    event.settings.announcements_enabled = True
+    return event
+
+
+@pytest.fixture
+def draft(enabled_event):
+    return Announcement.objects.create(event=enabled_event, text='Keynote moves to Hall B')
+
+
+def log_types(event):
+    with scopes_disabled():
+        return list(
+            LogEntry.objects.filter(event=event, action_type__startswith='eventyay.event.announcement.').values_list(
+                'action_type', flat=True
+            )
+        )
+
+
+@pytest.mark.django_db
+def test_setting_is_off_by_default_and_hides_everything(organizer_client, event):
+    assert event.settings.announcements_enabled is False
+
+    response = organizer_client.get(url(event, 'event.live'))
+    assert response.status_code == 200
+    assert url(event, 'event.announcements') not in response.content.decode()
+
+    assert organizer_client.get(url(event, 'event.announcements')).status_code == 404
+    assert organizer_client.get(url(event, 'event.announcements.add')).status_code == 404
+
+
+@pytest.mark.django_db
+def test_settings_display_tab_has_the_checkbox(organizer_client, event):
+    response = organizer_client.get(url(event, 'event.update'))
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'name="settings-announcements_enabled"' in content
+    assert 'Enable announcements' in content
+
+
+@pytest.mark.django_db
+def test_enabled_setting_shows_nav_item_and_list(organizer_client, enabled_event, draft):
+    response = organizer_client.get(url(enabled_event, 'event.live'))
+    assert url(enabled_event, 'event.announcements') in response.content.decode()
+
+    response = organizer_client.get(url(enabled_event, 'event.announcements'))
+    assert response.status_code == 200
+    assert 'Keynote moves to Hall B' in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_user_without_settings_permission_gets_403(client, organizer, enabled_event):
+    other = User.objects.create_user(email='viewer@example.com', password='pw')
+    team = Team.objects.create(organizer=organizer, name='Viewers', all_events=True, can_view_orders=True)
+    team.members.add(other)
+    client.force_login(other)
+
+    assert client.get(url(enabled_event, 'event.announcements')).status_code == 403
+
+
+@pytest.mark.django_db
+def test_create_saves_a_draft_and_logs(organizer_client, enabled_event):
+    with patch(BROADCAST) as broadcast:
+        response = organizer_client.post(
+            url(enabled_event, 'event.announcements.add'),
+            {'text': 'Lunch is in Hall B', 'show_until_0': '', 'show_until_1': ''},
+        )
+    announcement = enabled_event.announcements.get()
+    assert response.status_code == 302
+    assert response['Location'] == url(enabled_event, 'event.announcements.edit', announcement=announcement.pk)
+    assert announcement.state == Announcement.States.DRAFT
+    assert announcement.show_until is None
+    assert log_types(enabled_event) == ['eventyay.event.announcement.added']
+    broadcast.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_show_until_uses_the_event_timezone(organizer_client, enabled_event):
+    enabled_event.settings.timezone = 'Asia/Kolkata'
+    organizer_client.post(
+        url(enabled_event, 'event.announcements.add'),
+        {'text': 'Doors open', 'show_until_0': '2030-01-01', 'show_until_1': '10:00:00'},
+    )
+    announcement = enabled_event.announcements.get()
+    assert announcement.show_until == dt.datetime(2030, 1, 1, 10, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+
+
+@pytest.mark.django_db
+def test_draft_can_be_edited(organizer_client, enabled_event, draft):
+    organizer_client.post(
+        url(enabled_event, 'event.announcements.edit', announcement=draft.pk),
+        {'text': 'Keynote moves to Hall C', 'show_until_0': '', 'show_until_1': ''},
+    )
+    draft.refresh_from_db()
+    assert draft.text == 'Keynote moves to Hall C'
+    assert log_types(enabled_event) == ['eventyay.event.announcement.changed']
+
+
+@pytest.mark.django_db
+def test_activate_then_archive_broadcasts_each_change(organizer_client, enabled_event, draft):
+    state_url = url(enabled_event, 'event.announcements.state', announcement=draft.pk)
+
+    with patch(BROADCAST) as broadcast:
+        organizer_client.post(state_url, {'state': 'active'})
+        draft.refresh_from_db()
+        assert draft.state == Announcement.States.ACTIVE
+        assert broadcast.call_count == 1
+
+        organizer_client.post(state_url, {'state': 'archived'})
+        draft.refresh_from_db()
+        assert draft.state == Announcement.States.ARCHIVED
+        assert broadcast.call_count == 2
+
+        # Archived is final, the video admin did not allow going back either.
+        organizer_client.post(state_url, {'state': 'active'})
+        draft.refresh_from_db()
+        assert draft.state == Announcement.States.ARCHIVED
+        assert broadcast.call_count == 2
+
+    assert sorted(log_types(enabled_event)) == [
+        'eventyay.event.announcement.activated',
+        'eventyay.event.announcement.archived',
+    ]
+
+
+@pytest.mark.django_db
+def test_state_change_rejects_unknown_state_and_get(organizer_client, enabled_event, draft):
+    state_url = url(enabled_event, 'event.announcements.state', announcement=draft.pk)
+    with patch(BROADCAST) as broadcast:
+        organizer_client.post(state_url, {'state': 'draft'})
+        assert organizer_client.get(state_url).status_code == 405
+    draft.refresh_from_db()
+    assert draft.state == Announcement.States.DRAFT
+    broadcast.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_active_announcement_cannot_be_edited(organizer_client, enabled_event, draft):
+    draft.state = Announcement.States.ACTIVE
+    draft.save()
+    organizer_client.post(
+        url(enabled_event, 'event.announcements.edit', announcement=draft.pk),
+        {'text': 'Changed after going live', 'show_until_0': '', 'show_until_1': ''},
+    )
+    draft.refresh_from_db()
+    assert draft.text == 'Keynote moves to Hall B'
+
+
+@pytest.mark.django_db
+def test_clone_prefills_the_form(organizer_client, enabled_event, draft):
+    response = organizer_client.get(url(enabled_event, 'event.announcements.add') + f'?clone={draft.pk}')
+    assert response.status_code == 200
+    assert response.context['form'].initial['text'] == 'Keynote moves to Hall B'
+
+
+@pytest.mark.django_db
+def test_announcement_of_another_event_is_404(organizer_client, enabled_event, organizer):
+    from eventyay.base.models import Event
+
+    other_event = Event.objects.create(
+        organizer=organizer,
+        name='Other',
+        slug='other',
+        date_from=enabled_event.date_from,
+        currency='USD',
+    )
+    foreign = Announcement.objects.create(event=other_event, text='Not yours')
+    for pk in (foreign.pk, 'not-a-uuid'):
+        response = organizer_client.get(url(enabled_event, 'event.announcements.edit', announcement=pk))
+        assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_broadcast_sends_to_the_event_group_after_commit(enabled_event, draft, django_capture_on_commit_callbacks):
+    from eventyay.base.services.announcement import broadcast_announcement
+
+    layer = MagicMock()
+    layer.group_send = AsyncMock()
+    with patch('eventyay.base.services.announcement.get_channel_layer', return_value=layer):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            broadcast_announcement(draft)
+        layer.group_send.assert_not_awaited()
+        for callback in callbacks:
+            callback()
+
+    group, message = layer.group_send.await_args.args
+    assert group == f'event.{enabled_event.pk}'
+    assert message['type'] == 'announcement.created_or_updated'
+    assert message['announcement']['id'] == str(draft.pk)
+    assert 'is_visible' not in message['announcement']
+
+
+@pytest.mark.django_db
+def test_video_config_follows_the_event_setting(event):
+    from eventyay.base.services.event import _config_serializer
+
+    event.config = {'live_features': {'announcements': True, 'chat_rooms': True}}
+    event.save()
+    with scope(event=event):
+        assert _config_serializer(event).data['live_features']['announcements'] is False
+        event.settings.announcements_enabled = True
+        assert _config_serializer(event).data['live_features']['announcements'] is True
+
+
+@pytest.mark.django_db
+def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
+    from eventyay.base.models import Event
+
+    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
+    disabled = Event.objects.create(
+        organizer=organizer,
+        name='Disabled',
+        slug='disabled',
+        date_from=event.date_from,
+        currency='USD',
+        config={'live_features': {'announcements': False, 'kiosks': True}},
+    )
+    event.config = {'live_features': {'announcements': True, 'chat_rooms': True}}
+    event.save()
+
+    migration.move_flag_to_settings(apps, None)
+    event.refresh_from_db()
+    disabled.refresh_from_db()
+    assert event.config == {'live_features': {'chat_rooms': True}}
+    assert disabled.config == {'live_features': {'kiosks': True}}
+    stored = Event_SettingsStore.objects.filter(key='announcements_enabled')
+    assert list(stored.values_list('object_id', 'value')) == [(event.pk, 'True')]
+
+    migration.move_flag_back_to_config(apps, None)
+    event.refresh_from_db()
+    assert event.config == {'live_features': {'chat_rooms': True, 'announcements': True}}
+    assert not stored.exists()
