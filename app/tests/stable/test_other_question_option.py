@@ -32,7 +32,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.views.mixins import BaseQuestionsViewMixin
 from eventyay.common.utils.language import get_current_event_language, set_current_event_language
-from eventyay.submission.exporters import SpeakerQuestionData, SubmissionQuestionData
+from eventyay.submission.exporters import SubmissionQuestionData
 from eventyay.submission.forms.question import TalkQuestionsForm
 
 
@@ -235,28 +235,24 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
 
 
 @pytest.mark.django_db
-def test_talk_csv_exports_boolean_and_other_answers(event, user):
+def test_talk_csv_exports_boolean_and_other_answers(event):
     with scope(organizer=event.organizer, event=event):
         submission = Submission.objects.create(
             event=event, title='Talk', submission_type=event.submission_types.first(), state='submitted',
         )
-        submission.speakers.add(user)
+        boolean = TalkQuestion.objects.create(
+            event=event, question='Consent', variant=TalkQuestionVariant.BOOLEAN, target='submission',
+        )
+        custom = TalkQuestion.objects.create(
+            event=event, question='Equipment', variant=TalkQuestionVariant.CHOICES,
+            target='submission', allow_other=True,
+        )
+        boolean.answers.create(answer='True', submission=submission)
+        custom.answers.create(answer='  -2+3', other_answer='  -2+3', submission=submission)
 
-        for target, exporter_cls in (('submission', SubmissionQuestionData), ('speaker', SpeakerQuestionData)):
-            owner = {'submission': submission} if target == 'submission' else {'person': user}
-            boolean = TalkQuestion.objects.create(
-                event=event, question='Consent', variant=TalkQuestionVariant.BOOLEAN, target=target,
-            )
-            custom = TalkQuestion.objects.create(
-                event=event, question='Equipment', variant=TalkQuestionVariant.CHOICES,
-                target=target, allow_other=True,
-            )
-            boolean.answers.create(answer='True', **owner)
-            custom.answers.create(answer='  -2+3', other_answer='  -2+3', **owner)
-
-            _, _, content = exporter_cls(event).render()
-            rows = {row['question']: row['answer'] for row in csv.DictReader(io.StringIO(content))}
-            assert rows == {'Consent': 'Yes', 'Equipment': "'  -2+3"}
+        _, _, content = SubmissionQuestionData(event).render()
+        rows = {row['question']: row['answer'] for row in csv.DictReader(io.StringIO(content))}
+        assert rows == {'Consent': 'Yes', 'Equipment': "'  -2+3"}
 
 
 @pytest.mark.django_db

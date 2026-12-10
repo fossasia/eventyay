@@ -130,6 +130,18 @@ function saveFormData() {
         formData[name] = getFieldValue(form, name);
     });
 
+    // FormData omits radio groups with no checked option. Store an empty value
+    // so restore clears the group instead of keeping the server-rendered choice.
+    const radioNames = new Set();
+    form.querySelectorAll('input[type="radio"][name]').forEach((radio) => {
+        if (radio.name && radio.name !== 'csrfmiddlewaretoken' && radio.name !== 'action') {
+            radioNames.add(radio.name);
+        }
+    });
+    radioNames.forEach((name) => {
+        formData[name] = getFieldValue(form, name);
+    });
+
     try {
         sessionStorage.setItem(getStorageKey(), JSON.stringify(formData));
     } catch (e) {

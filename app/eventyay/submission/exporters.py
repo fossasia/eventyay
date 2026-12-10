@@ -4,7 +4,6 @@ from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import Answer
-from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_csv_formula
 from eventyay.common.signals import register_data_exporters
 
@@ -42,15 +41,13 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
                 person__isnull=False,
             )
             .select_related('question', 'person')
-            .order_by('person__fullname')
+            .order_by('person__name')
         )
-        answers = list(qs)
-        names = load_speaker_event_names(self.event, {answer.person_id for answer in answers})
-        for answer in answers:
+        for answer in qs:
             data.append(
                 {
                     'code': answer.person.code,
-                    'name': names.get(answer.person_id, answer.person.fullname),
+                    'name': answer.person.name,
                     'email': answer.person.email,
                     'question': answer.question.question,
                     'answer': export_answer_value(answer),
