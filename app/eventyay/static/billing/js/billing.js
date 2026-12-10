@@ -67,9 +67,24 @@ $(document).ready(function () {
                 }
             })
             .catch((error) => {
-                const parsedError = JSON.parse(error.message);
-                const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
-                const errorMessage = errorArray[0];
+                let errorMessage = 'Could not load payment settings. Please complete the General tab and try again.';
+                try {
+                    const parsedError = JSON.parse(error.message);
+                    if (Array.isArray(parsedError.error) && parsedError.error.length) {
+                        errorMessage = parsedError.error[0];
+                    } else if (typeof parsedError.error === 'string') {
+                        try {
+                            const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
+                            errorMessage = Array.isArray(errorArray) ? errorArray[0] : parsedError.error;
+                        } catch {
+                            errorMessage = parsedError.error.replace(/^\['|'\]$/g, '');
+                        }
+                    }
+                } catch {
+                    if (error && error.message) {
+                        errorMessage = error.message;
+                    }
+                }
                 notification.style.display = 'block';
                 notification.innerText = errorMessage;
             });
@@ -156,9 +171,24 @@ $(document).ready(function () {
                 window.location.reload()
             })
             .catch((error) => {
-                const parsedError = JSON.parse(error.message);
-                const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
-                const errorMessage = errorArray[0];
+                let errorMessage = 'Could not load payment settings. Please complete the General tab and try again.';
+                try {
+                    const parsedError = JSON.parse(error.message);
+                    if (Array.isArray(parsedError.error) && parsedError.error.length) {
+                        errorMessage = parsedError.error[0];
+                    } else if (typeof parsedError.error === 'string') {
+                        try {
+                            const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
+                            errorMessage = Array.isArray(errorArray) ? errorArray[0] : parsedError.error;
+                        } catch {
+                            errorMessage = parsedError.error.replace(/^\['|'\]$/g, '');
+                        }
+                    }
+                } catch {
+                    if (error && error.message) {
+                        errorMessage = error.message;
+                    }
+                }
                 notification.style.display = 'block';
                 notification.innerText = errorMessage;
             });

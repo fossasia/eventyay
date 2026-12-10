@@ -32,3 +32,25 @@ def test_setup_intent_renders_saved_payment_method(payment_method):
     JSONRenderer().render(response.data)
     expected = None if payment_method is None else {'id': 'pm_1', 'card': {'last4': '4242'}}
     assert response.data['payment_method_info'] == expected
+
+
+def test_setup_intent_resource_missing_returns_clear_message():
+    request = APIRequestFactory().get('/')
+    request.session = {}
+    missing_err = stripe.error.InvalidRequestError(
+        message="No such customer: 'cus_missing'",
+        param='customer',
+        code='resource_missing',
+    )
+    with (
+        patch.object(setup_intent.cls, 'permission_classes', []),
+        patch(f'{VIEW}.get_stripe_customer_id', return_value='cus_missing'),
+        patch(f'{VIEW}.get_payment_method_info', return_value=None),
+        patch('eventyay.helpers.stripe_utils.get_stripe_secret_key', return_value='sk_test'),
+        patch('eventyay.helpers.stripe_utils.stripe.SetupIntent.create', side_effect=missing_err),
+    ):
+        response = setup_intent(request, organizer='org')
+
+    assert response.status_code == 400
+    assert 'General tab' in response.data['error']
+    assert 'Invalid request.' not in response.data['error']
