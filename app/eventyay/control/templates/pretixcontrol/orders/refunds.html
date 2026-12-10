@@ -31,6 +31,13 @@
                     <button class="btn btn-primary" type="submit" aria-label="{% trans 'Apply filters' %}">
                         <span class="fa fa-filter" aria-hidden="true"></span>
                     </button>
+                    {% if "can_change_orders" in request.eventpermset %}
+                        <a href="{% url 'control:event.orders.refunds.bulk' event=request.event.slug organizer=request.event.organizer.slug %}"
+                           class="btn btn-default">
+                            <span class="fa fa-undo" aria-hidden="true"></span>
+                            {% trans "Bulk refund" %}
+                        </a>
+                    {% endif %}
                 </div>
             </div>
         </form>
@@ -144,4 +151,47 @@
             {% include "pretixcontrol/pagination.html" %}
         {% endif %}
     </div>
+    {% if "can_change_orders" in request.eventpermset and recent_bulk_batches %}
+        <div class="panel panel-default">
+            <div class="panel-heading">
+                <h3 class="panel-title">{% trans "Recent bulk refund batches" %}</h3>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-condensed table-hover">
+                    <thead>
+                    <tr>
+                        <th>{% trans "Created" %}</th>
+                        <th>{% trans "Mode" %}</th>
+                        <th>{% trans "Method" %}</th>
+                        <th>{% trans "Progress" %}</th>
+                        <th>{% trans "Status" %}</th>
+                        <th class="text-right flip">{% trans "Actions" %}</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for batch in recent_bulk_batches %}
+                        <tr>
+                            <td>{{ batch.created|date:"SHORT_DATETIME_FORMAT" }}</td>
+                            <td>{{ batch.get_mode_display }}</td>
+                            <td>{{ batch.get_refund_method_display }}</td>
+                            <td>{{ batch.processed_orders }} / {{ batch.total_orders }}</td>
+                            <td>
+                                <span class="label label-{{ batch.status_label_class }}">
+                                    {{ batch.get_status_display }}
+                                </span>
+                            </td>
+                            <td class="text-right flip">
+                                <a href="{% url 'control:event.orders.refunds.bulk.detail' event=request.event.slug organizer=request.event.organizer.slug batch=batch.pk %}"
+                                   class="btn btn-default btn-xs">
+                                    <span class="fa fa-eye" aria-hidden="true"></span>
+                                    {% trans "View outcomes" %}
+                                </a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
 {% endblock %}

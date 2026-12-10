@@ -98,6 +98,23 @@ def _cap_to_currency(amount: Decimal, cap: Decimal, currency: str) -> Decimal:
     return min(round_decimal(amount, currency), max_valid)
 
 
+def allowed_bulk_refund_methods(event: Event) -> dict[str, bool]:
+    allow_giftcard = event.allows_refund('giftcard')
+    allow_manual = event.allows_refund('manual')
+    allow_auto = bool(
+        event.settings.refund_original_method
+        or (
+            event.settings.refund_specific_methods
+            and ({'stripe', 'giftcard'} & set(event.settings.refund_methods or ()))
+        )
+    )
+    return {
+        OrderRefundBatch.METHOD_AUTO: allow_auto,
+        OrderRefundBatch.METHOD_GIFTCARD: allow_giftcard,
+        OrderRefundBatch.METHOD_MANUAL: allow_manual,
+    }
+
+
 def compute_order_refund_amount(
     order: Order,
     mode: str,

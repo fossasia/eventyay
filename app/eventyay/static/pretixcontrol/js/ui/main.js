@@ -1139,86 +1139,151 @@ $(function () {
         });
 
         var $form = $toggle.closest("form");
+        var formEl = $form.get(0);
+        var batchActionsEl = $batchSelectActions.get(0);
+        var actionButtonEls = Array.from($actionButtons);
+        var hasPerActionEligibility = actionButtonEls.some(function (btn) {
+            return btn.hasAttribute("data-batch-eligibility-attr");
+        });
         var update = function() {
-             var nrOfChecked = $checkboxes.filter(":checked").length;
-             var allChecked = nrOfChecked == $checkboxes.length;
-             var $checked = $checkboxes.filter(":checked");
-             var eligibilityMode = $batchSelectActions.is("[data-batch-disabled-reason-ineligible]");
-             var nrEligibleChecked = eligibilityMode ? $checked.filter('[data-batch-eligible="true"]').length : nrOfChecked;
-             var nrIneligibleChecked = eligibilityMode ? (nrOfChecked - nrEligibleChecked) : 0;
-             var $actionHint = $batchSelectActions.find("[data-batch-action-hint]");
-            var reasonNone = $batchSelectActions.attr("data-batch-disabled-reason-none");
-            var reasonAllIneligible = $batchSelectActions.attr("data-batch-disabled-reason-ineligible");
-            var reasonPartialSkip = $batchSelectActions.attr("data-batch-partial-skip-notice");
+            var checkboxEls = Array.from($checkboxes);
+            var checkedEls = checkboxEls.filter(function (cb) { return cb.checked; });
+            var nrOfChecked = checkedEls.length;
+            var allChecked = nrOfChecked == checkboxEls.length;
+            var $checked = $checkboxes.filter(":checked");
+            var eligibilityMode = batchActionsEl ? batchActionsEl.hasAttribute("data-batch-disabled-reason-ineligible") : false;
+            var actionHintEl = batchActionsEl ? batchActionsEl.querySelector("[data-batch-action-hint]") : null;
+            var reasonNone = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-disabled-reason-none") || "") : "";
+            var reasonAllIneligible = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-disabled-reason-ineligible") || "") : "";
+            var reasonPartialSkip = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-partial-skip-notice") || "") : "";
             var actionsDisabled = false;
-            var disabledReason = "";
 
             if (!nrOfChecked) countLabels.empty();
             else countLabels.text(" ("+nrOfChecked+")");
 
             if (!allChecked) $selectAll.find("input").prop("checked", false);
 
-            if (!nrOfChecked) {
-                // Nothing selected at all — disable
-                actionsDisabled = true;
-                disabledReason = reasonNone || "";
-            } else if (nrEligibleChecked === 0) {
-                // All selected are ineligible — disable
-                actionsDisabled = true;
-                disabledReason = reasonAllIneligible || "";
-            }
-            // else: at least one eligible order — keep enabled (mixed or all eligible)
-
-            $actionButtons.prop("disabled", actionsDisabled);
-            if (actionsDisabled && disabledReason) {
-                $actionButtons.attr("title", disabledReason);
+            if (hasPerActionEligibility) {
+                var anyActionEnabled = false;
+                var partialSkipMessages = [];
+                actionButtonEls.forEach(function (btn) {
+                    var attr = btn.getAttribute("data-batch-eligibility-attr") || "data-batch-eligible";
+                    var btnEligible = checkedEls.filter(function (cb) {
+                        return cb.getAttribute(attr) === "true";
+                    }).length;
+                    var btnDisabled = !nrOfChecked || btnEligible === 0;
+                    btn.disabled = btnDisabled;
+                    if (btnDisabled) {
+                        var btnReason = !nrOfChecked
+                            ? reasonNone
+                            : (btn.getAttribute("data-batch-disabled-reason-ineligible") || reasonAllIneligible);
+                        if (btnReason) btn.title = btnReason;
+                        else btn.removeAttribute("title");
+                    } else {
+                        anyActionEnabled = true;
+                        btn.removeAttribute("title");
+                        var btnIneligible = nrOfChecked - btnEligible;
+                        var btnPartialNotice = btn.getAttribute("data-batch-partial-skip-notice");
+                        if (btnIneligible > 0 && btnPartialNotice) {
+                            var formattedNotice = btnPartialNotice.replace("{count}", String(btnIneligible));
+                            btn.title = formattedNotice;
+                            if (partialSkipMessages.indexOf(formattedNotice) === -1) {
+                                partialSkipMessages.push(formattedNotice);
+                            }
+                        }
+                    }
+                });
+                actionsDisabled = !nrOfChecked || !anyActionEnabled;
+                if (actionHintEl) {
+                    if (!nrOfChecked) {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    } else if (!anyActionEnabled) {
+                        actionHintEl.textContent = reasonAllIneligible;
+                        actionHintEl.hidden = false;
+                    } else if (partialSkipMessages.length > 0) {
+                        actionHintEl.textContent = partialSkipMessages.join(" ");
+                        actionHintEl.hidden = false;
+                    } else {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    }
+                }
             } else {
-                $actionButtons.removeAttr("title");
-            }
-            if ($actionHint.length) {
+                var nrEligibleChecked = eligibilityMode ? $checked.filter('[data-batch-eligible="true"]').length : nrOfChecked;
+                var nrIneligibleChecked = eligibilityMode ? (nrOfChecked - nrEligibleChecked) : 0;
+                var disabledReason = "";
+
                 if (!nrOfChecked) {
-                    $actionHint.text("").prop("hidden", true);
+                    actionsDisabled = true;
+                    disabledReason = reasonNone;
                 } else if (nrEligibleChecked === 0) {
-                    // All ineligible: show hard error hint
-                    $actionHint.text(reasonAllIneligible || "").prop("hidden", false);
-                } else if (nrIneligibleChecked > 0 && reasonPartialSkip) {
-                    // Mixed: show partial-skip notice
-                    var skipMsg = reasonPartialSkip.replace("{count}", nrIneligibleChecked);
-                    $actionHint.text(skipMsg).prop("hidden", false);
+                    actionsDisabled = true;
+                    disabledReason = reasonAllIneligible;
+                }
+
+                $actionButtons.prop("disabled", actionsDisabled);
+                if (actionsDisabled && disabledReason) {
+                    $actionButtons.attr("title", disabledReason);
                 } else {
-                    $actionHint.text("").prop("hidden", true);
+                    $actionButtons.removeAttr("title");
+                }
+                if (actionHintEl) {
+                    if (!nrOfChecked) {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    } else if (nrEligibleChecked === 0) {
+                        actionHintEl.textContent = reasonAllIneligible;
+                        actionHintEl.hidden = false;
+                    } else if (nrIneligibleChecked > 0 && reasonPartialSkip) {
+                        actionHintEl.textContent = reasonPartialSkip.replace("{count}", String(nrIneligibleChecked));
+                        actionHintEl.hidden = false;
+                    } else {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    }
                 }
             }
+
             $toggle.prop("checked", allChecked).prop("indeterminate", nrOfChecked > 0 && !allChecked);
-            $selectAll.toggleClass("hidden", nrOfChecked !== $checkboxes.length).prop("hidden", nrOfChecked !== $checkboxes.length);
-            
+            $selectAll.toggleClass("hidden", nrOfChecked !== checkboxEls.length).prop("hidden", nrOfChecked !== checkboxEls.length);
             $batchSelectActions.toggleClass("hidden", actionsDisabled);
         }
 
-        if ($batchSelectActions.attr("data-batch-disabled-reason-ineligible") && !$form.data("batch-selection-submit-bound")) {
-            $form.data("batch-selection-submit-bound", true);
-            $form.on("submit", function(ev) {
-                var $batchSelectActions = $(this).find(".batch-select-actions");
-                var $checkboxes = $(this).find("tbody input[type=checkbox]");
-                var reasonNone = $batchSelectActions.attr("data-batch-disabled-reason-none");
-                var $actionHint = $batchSelectActions.find("[data-batch-action-hint]");
-                var nrOfChecked = $checkboxes.filter(":checked").length;
-                var nrEligibleChecked = $checkboxes.filter(":checked").filter('[data-batch-eligible="true"]').length;
+        var hasIneligibleGuard = batchActionsEl ? batchActionsEl.hasAttribute("data-batch-disabled-reason-ineligible") : false;
+        if (formEl && (hasIneligibleGuard || hasPerActionEligibility) && !formEl.hasAttribute("data-batch-selection-submit-bound")) {
+            formEl.setAttribute("data-batch-selection-submit-bound", "1");
+            formEl.addEventListener("submit", function(ev) {
+                var currentBatchActions = formEl.querySelector(".batch-select-actions");
+                var checkedInputs = Array.from(formEl.querySelectorAll("tbody input[type=checkbox]")).filter(function (cb) {
+                    return cb.checked;
+                });
+                var submitReasonNone = currentBatchActions ? (currentBatchActions.getAttribute("data-batch-disabled-reason-none") || "") : "";
+                var currentHint = currentBatchActions ? currentBatchActions.querySelector("[data-batch-action-hint]") : null;
+                var submitterEl = ev.submitter || null;
+                var eligibilityAttr = (submitterEl && submitterEl.getAttribute("data-batch-eligibility-attr")) || "data-batch-eligible";
+                var nrEligibleChecked = checkedInputs.filter(function (cb) {
+                    return cb.getAttribute(eligibilityAttr) === "true";
+                }).length;
 
-                if (!nrOfChecked) {
+                if (checkedInputs.length === 0) {
                     ev.preventDefault();
-                    if ($actionHint.length) {
-                        $actionHint.text(reasonNone || "").prop("hidden", false);
+                    if (currentHint) {
+                        currentHint.textContent = submitReasonNone;
+                        currentHint.hidden = false;
                     }
-                    return false;
+                    return;
                 }
                 if (nrEligibleChecked === 0) {
-                    var reasonAllIneligible = $batchSelectActions.attr("data-batch-disabled-reason-ineligible");
+                    var submitReasonIneligible =
+                        (submitterEl && submitterEl.getAttribute("data-batch-disabled-reason-ineligible")) ||
+                        (currentBatchActions && currentBatchActions.getAttribute("data-batch-disabled-reason-ineligible")) ||
+                        "";
                     ev.preventDefault();
-                    if ($actionHint.length) {
-                        $actionHint.text(reasonAllIneligible || "").prop("hidden", false);
+                    if (currentHint) {
+                        currentHint.textContent = submitReasonIneligible;
+                        currentHint.hidden = false;
                     }
-                    return false;
                 }
             });
         }

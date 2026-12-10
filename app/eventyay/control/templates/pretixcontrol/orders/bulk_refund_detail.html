@@ -1,0 +1,160 @@
+{% extends "pretixcontrol/event/base.html" %}
+{% load i18n %}
+{% load money %}
+{% load static %}
+{% block title %}{% trans "Bulk refund results" %}{% endblock %}
+{% block custom_header %}
+  {{ block.super }}
+  <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/bulk-refund.css' %}" />
+  <script type="module" src="{% static 'pretixcontrol/js/bulk-refund.js' %}"></script>
+{% endblock %}
+{% block content %}
+  {% trans "Bulk refund results" as header_title %}
+  {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
+
+  <div class="panel panel-default bulk-refund-progress-panel"
+       {% if is_in_progress %}
+         data-bulk-refund-poll-url="{% url 'control:event.orders.refunds.bulk.detail' event=request.event.slug organizer=request.event.organizer.slug batch=batch.pk %}?format=json"
+         data-bulk-refund-unavailable-message="{% trans 'Progress updates are currently unavailable. Reload the page or check your permissions.' %}"
+       {% endif %}>
+    <div class="panel-heading">
+      <h3 class="panel-title">
+        {% trans "Batch status" %}
+        <span class="label label-{{ batch_status_label_class }}">
+          {{ batch.get_status_display }}
+        </span>
+      </h3>
+    </div>
+    <div class="panel-body">
+      <div class="progress">
+        <div class="{{ progress_bar_class }}"
+             role="progressbar"
+             data-bulk-refund-progress-bar
+             aria-valuenow="{{ batch.progress_percent }}"
+             aria-valuemin="0"
+             aria-valuemax="100"
+             style="width: {{ batch.progress_percent }}%;">
+          <span class="sr-only">{{ batch.progress_percent }}%</span>
+        </div>
+      </div>
+      <p class="text-muted">
+        {% trans "Processed orders:" %}
+        <strong data-bulk-refund-progress-text>{{ batch.processed_orders }} / {{ batch.total_orders }}</strong>
+        · {% trans "Mode:" %} {{ batch.get_mode_display }}
+        {% if batch.mode == 'percentage' and batch.percentage %}({{ batch.percentage }}%){% endif %}
+        {% if batch.mode == 'partial' and batch.partial_amount %}({{ batch.partial_amount|money:request.event.currency }}){% endif %}
+        · {% trans "Method:" %} {{ batch.get_refund_method_display }}
+        · {% trans "Order action:" %} {{ batch.get_order_action_display }}
+      </p>
+      {% if is_in_progress %}
+        <p class="text-info" data-bulk-refund-status-note>
+          <span class="fa fa-spinner fa-spin" aria-hidden="true"></span>
+          {% trans "Refunds are being processed in the background. This page refreshes automatically when finished." %}
+        </p>
+      {% elif needs_dispatch %}
+        <form method="post" action="" class="form-inline">
+          {% csrf_token %}
+          <p class="text-warning">
+            {% trans "This batch is saved but could not be queued for processing yet." %}
+          </p>
+          <button type="submit" class="btn btn-primary">
+            <span class="fa fa-repeat" aria-hidden="true"></span>
+            {% trans "Queue batch again" %}
+          </button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if summary.deleted %}
+    <div class="alert alert-info">
+      {% blocktrans trimmed count count=summary.deleted %}
+        1 order of this batch has been deleted since and is no longer listed.
+      {% plural %}
+        {{ count }} orders of this batch have been deleted since and are no longer listed.
+      {% endblocktrans %}
+    </div>
+  {% endif %}
+
+  <div class="bulk-refund-outcome-cards">
+    <div class="bulk-refund-outcome-card is-success">
+      <div class="bulk-refund-stat-label">{% trans "Succeeded" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.succeeded }}</div>
+    </div>
+    <div class="bulk-refund-outcome-card is-warning">
+      <div class="bulk-refund-stat-label">{% trans "Pending" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.pending }}</div>
+    </div>
+    <div class="bulk-refund-outcome-card is-danger">
+      <div class="bulk-refund-stat-label">{% trans "Failed" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.failed }}</div>
+    </div>
+    <div class="bulk-refund-outcome-card is-muted">
+      <div class="bulk-refund-stat-label">{% trans "Skipped" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.skipped }}</div>
+    </div>
+    <div class="bulk-refund-outcome-card">
+      <div class="bulk-refund-stat-label">{% trans "Total refunded" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.total_refunded|money:request.event.currency }}</div>
+    </div>
+    <div class="bulk-refund-outcome-card is-warning">
+      <div class="bulk-refund-stat-label">{% trans "Total pending" %}</div>
+      <div class="bulk-refund-stat-value">{{ summary.total_pending|money:request.event.currency }}</div>
+    </div>
+  </div>
+
+  <div class="panel panel-default">
+    <div class="panel-heading">
+      <h3 class="panel-title">{% trans "Per-order outcomes" %}</h3>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-condensed table-hover">
+        <thead>
+          <tr>
+            <th>{% trans "Order code" %}</th>
+            <th>{% trans "Email" %}</th>
+            <th>{% trans "Outcome" %}</th>
+            <th class="text-right flip">{% trans "Requested" %}</th>
+            <th class="text-right flip">{% trans "Refunded" %}</th>
+            <th class="text-right flip">{% trans "Pending" %}</th>
+            <th>{% trans "Result at execution" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td>
+                <a href="{% url 'control:event.order' event=request.event.slug organizer=request.event.organizer.slug code=item.order.code %}">
+                  <strong>{{ item.order.code }}</strong>
+                </a>
+              </td>
+              <td>{{ item.order.email|default_if_none:"" }}</td>
+              <td>
+                <span class="label label-{{ item.status_label_class }}">
+                  {{ item.get_status_display }}
+                </span>
+              </td>
+              <td class="text-right flip">{{ item.requested_amount|money:request.event.currency }}</td>
+              <td class="text-right flip">{{ item.refunded_amount|money:request.event.currency }}</td>
+              <td class="text-right flip">{{ item.pending_amount|money:request.event.currency }}</td>
+              <td>{{ item.message|default:"—" }}</td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="7" class="text-muted">{% trans "No orders in this batch." %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p>
+    <a href="{% url 'control:event.orders.refunds' event=request.event.slug organizer=request.event.organizer.slug %}" class="btn btn-primary">
+      {% trans "View all refunds" %}
+    </a>
+    <a href="{% url 'control:event.orders' event=request.event.slug organizer=request.event.organizer.slug %}" class="btn btn-default">
+      {% trans "Back to orders" %}
+    </a>
+  </p>
+{% endblock %}

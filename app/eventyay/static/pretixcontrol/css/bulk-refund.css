@@ -1,0 +1,127 @@
+/* Bulk refund configuration & outcome pages — aligned with refund-choose.css and Bootstrap 3 panels */
+
+.bulk-refund-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  background: #f8fafc;
+  border: 1px solid #dde3ec;
+  border-radius: 8px;
+}
+
+.bulk-refund-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+
+.bulk-refund-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bulk-refund-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #475569;
+}
+
+.bulk-refund-stat-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.bulk-refund-mode-group .radio,
+.bulk-refund-method-group .radio,
+.bulk-refund-action-group .radio {
+  margin: 8px 0;
+}
+
+.bulk-refund-mode-group .input-group {
+  display: inline-table;
+  vertical-align: middle;
+  width: 170px;
+  margin-left: 8px;
+}
+
+.bulk-refund-suboptions {
+  margin: 10px 0 6px 22px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-left: 3px solid #cbd5e1;
+  border-radius: 4px;
+}
+
+.bulk-refund-details-panel {
+  margin-top: 18px;
+  padding: 16px 18px;
+  background: #f8fafc;
+  border: 1px solid #dde3ec;
+  border-radius: 8px;
+}
+
+.bulk-refund-notify-checkbox {
+  margin-top: 10px;
+}
+
+.bulk-refund-notify-checkbox label {
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bulk-refund-filter-panel {
+  margin-bottom: 18px;
+}
+
+.bulk-refund-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 16px;
+}
+
+.bulk-refund-outcome-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.bulk-refund-outcome-card {
+  padding: 12px 16px;
+  background: #ffffff;
+  border: 1px solid #dde3ec;
+  border-radius: 8px;
+}
+
+.bulk-refund-outcome-card.is-success {
+  border-left: 4px solid #16a34a;
+}
+
+.bulk-refund-outcome-card.is-warning {
+  border-left: 4px solid #d97706;
+}
+
+.bulk-refund-outcome-card.is-danger {
+  border-left: 4px solid #dc2626;
+}
+
+.bulk-refund-outcome-card.is-muted {
+  border-left: 4px solid #64748b;
+}
+
+.bulk-refund-progress-panel {
+  margin-bottom: 18px;
+}
+
+.bulk-refund-progress-panel .progress {
+  margin-bottom: 8px;
+}

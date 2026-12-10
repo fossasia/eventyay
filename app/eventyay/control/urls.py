@@ -557,6 +557,12 @@ urlpatterns = [
                 url(r'^orders/export/$', orders.ExportView.as_view(), name='event.orders.export'),
                 url(r'^orders/export/do$', orders.ExportDoView.as_view(), name='event.orders.export.do'),
                 url(r'^orders/refunds/$', orders.RefundList.as_view(), name='event.orders.refunds'),
+                url(r'^orders/refunds/bulk/$', orders.OrderBulkRefundView.as_view(), name='event.orders.refunds.bulk'),
+                url(
+                    r'^orders/refunds/bulk/(?P<batch>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/$',
+                    orders.OrderBulkRefundDetailView.as_view(),
+                    name='event.orders.refunds.bulk.detail',
+                ),
                 url(r'^orders/go$', orders.OrderGo.as_view(), name='event.orders.go'),
                 url(r'^orders/bulk-action$', orders.OrderBulkAction.as_view(), name='event.orders.bulk_action'),
                 url(r'^orders/$', orders.OrderList.as_view(), name='event.orders'),
