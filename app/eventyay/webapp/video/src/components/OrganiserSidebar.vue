@@ -1,6 +1,6 @@
 <template lang="pug">
 aside.c-organiser-sidebar(
-	:class="{'sidebar-collapsed': collapsed, 'sidebar-mobile-open': showMobile && !snapBack}",
+	:class="{'sidebar-collapsed': collapsed, 'sidebar-mobile-open': showMobile && !snapBack, 'sidebar-no-anim': suppressAnim}",
 	:style="sidebarStyle",
 	role="navigation",
 	:aria-label="$t('Video Organiser Navigation')",
@@ -226,6 +226,7 @@ export default {
 			lastPointer: null,
 			pointerMovementX: 0,
 			snapBack: false,
+			suppressAnim: false,
 			kiosks: [],
 			showDMCreationPrompt: false,
 			openFolds: {
@@ -315,6 +316,11 @@ export default {
 		}
 	},
 	watch: {
+		// The toggle must snap (like the Tickets sidebar); only the hover/focus peek is animated.
+		collapsed() {
+			this.suppressAnim = true
+			requestAnimationFrame(() => requestAnimationFrame(() => { this.suppressAnim = false }))
+		},
 		'$store.state.connected': {
 			immediate: true,
 			handler(connected) {
@@ -429,53 +435,61 @@ export default {
 	font-size: 14px
 	overflow-y: auto
 	overflow-x: hidden
-	transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 
 	+above('m')
 		transform: translateX(0)
 		box-shadow: none
 
-		&.sidebar-collapsed:not(:hover)
+		// Collapsed icon rail. The inner wrapper keeps its full width so labels and the
+		// event title never wrap or squish while the rail grows (same idea as sidebar-hold-width).
+		&.sidebar-collapsed
 			width: 45px
 
-			.startpage-sidebar-context
-				.context-indicator
-					display: none
-				.context-icon-badge
-					margin-right: 0
+			.startpage-sidebar-inner
+				min-width: 250px
 
-			.startpage-sidebar-nav
+			// Labels stay laid out (no reflow) but must not poke out of the 45px rail.
+			.sidebar-text,
+			.context-indicator
+				visibility: hidden
+
+			.startpage-sidebar-nav .nav-fold .nav-sub-list
+				display: none
+
+			@media (prefers-reduced-motion: no-preference)
+				&:not(.sidebar-no-anim)
+					transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1)
+
+			// Peek open over the page: keyboard focus (not mouse clicks, which would pin it open in this SPA),
+			// and hover on devices that really hover.
+			// No shadow, no z-index change. Closed groups stay closed (v-show sets inline display: none).
+			&:has(:focus-visible)
+				width: 250px
+
 				.sidebar-text,
-				.notifications
-					display: none
-				.nav-fold
-					.arrow-btn,
-					.nav-sub-list
-						display: none
-
-		&.sidebar-collapsed:hover
-			width: 250px
-			box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15)
-			z-index: 160
-
-			.startpage-sidebar-context
 				.context-indicator
+					visibility: visible
+
+				.startpage-sidebar-nav .nav-fold .nav-sub-list
 					display: flex
 
-			.sidebar-text
-				display: inline-block
+			@media (hover: hover)
+				&:hover
+					width: 250px
 
-			.arrow-btn
-				display: flex
+					.sidebar-text,
+					.context-indicator
+						visibility: visible
 
-			.nav-sub-list
-				display: flex
+					.startpage-sidebar-nav .nav-fold .nav-sub-list
+						display: flex
 
 	+below('m')
 		z-index: 150
 		width: min(260px, 85vw)
 		box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2)
 		transform: translateX(-100%)
+		transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 		&.sidebar-mobile-open
 			transform: translateX(0)
 

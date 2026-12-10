@@ -584,6 +584,8 @@ export default {
 			container-type: inline-size
 			container-name: admin-content
 			background: #ffffff !important
+			// Organiser sidebar toggle snaps the content offset (matches Tickets); attendee rooms keep their transition
+			transition: none
 		+above('m')
 			padding-left: 250px !important
 			&.sidebar-collapsed
