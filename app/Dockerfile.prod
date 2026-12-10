@@ -135,7 +135,10 @@ ENV EVY_RUNNING_ENVIRONMENT=production
 RUN python manage.py compilemessages -i .venv
 RUN python manage.py compilejsi18n
 RUN python manage.py collectstatic --noinput
-#RUN python manage.py compress
+# Offline compression at build time keeps ~40s out of every container start.
+# EVY_DOCS_BUILD=1 swaps the Redis caches for in-memory ones (no Redis during build);
+# the manifest keys do not depend on runtime settings.
+RUN EVY_DOCS_BUILD=1 python manage.py compress
 
 # Now all the files are in $APP_HOME/eventyay/static.dist
 # but this will be overloaded with a shared volume
