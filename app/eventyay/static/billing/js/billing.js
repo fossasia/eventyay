@@ -1,4 +1,34 @@
-$(document).ready(function () {
+function extractBillingErrorMessage(error, fallback) {
+    let errorMessage = fallback;
+    try {
+        const parsedError = JSON.parse(error.message);
+        if (Array.isArray(parsedError.error) && parsedError.error.length) {
+            errorMessage = parsedError.error[0];
+        } else if (typeof parsedError.error === 'string' && parsedError.error.trim()) {
+            const raw = parsedError.error.trim();
+            try {
+                const parsed = JSON.parse(raw);
+                errorMessage = Array.isArray(parsed) && parsed.length ? parsed[0] : raw;
+            } catch {
+                const singleQuotedList = raw.match(/^\['([\s\S]*)'\]$/);
+                errorMessage = singleQuotedList
+                    ? singleQuotedList[1].replace(/\\'/g, "'")
+                    : raw;
+            }
+        }
+    } catch {
+        if (error && error.message) {
+            errorMessage = error.message;
+        }
+    }
+    return errorMessage;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { extractBillingErrorMessage };
+}
+
+if (typeof $ === 'function') $(document).ready(function () {
     const url = window.location.href;
     const organizerMatch = url.match(/organizer\/([^/]+)/);
     const organizerSlug = organizerMatch ? organizerMatch[1] : null;
@@ -67,11 +97,12 @@ $(document).ready(function () {
                 }
             })
             .catch((error) => {
-                const parsedError = JSON.parse(error.message);
-                const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
-                const errorMessage = errorArray[0];
+                console.error('Failed to load Stripe setup intent:', error);
                 notification.style.display = 'block';
-                notification.innerText = errorMessage;
+                notification.innerText = extractBillingErrorMessage(
+                    error,
+                    'Could not load payment settings. Please try again or contact support.'
+                );
             });
     }
 
@@ -156,11 +187,12 @@ $(document).ready(function () {
                 window.location.reload()
             })
             .catch((error) => {
-                const parsedError = JSON.parse(error.message);
-                const errorArray = JSON.parse(parsedError.error.replace(/'/g, '"'));
-                const errorMessage = errorArray[0];
+                console.error('Failed to save payment information:', error);
                 notification.style.display = 'block';
-                notification.innerText = errorMessage;
+                notification.innerText = extractBillingErrorMessage(
+                    error,
+                    'Could not save payment information. Please try again or contact support.'
+                );
             });
             }
         } catch (error) {

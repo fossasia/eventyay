@@ -10,7 +10,7 @@
 				:title="$t('Interpretation channels')"
 				:entries="pluginLanguageStreamEntries"
 				:roomId="roomId"
-				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 				:fallbackEntries="pluginLanguageStreamEntries"
 				:interpreter="currentInterpreter"
 				:autoPopulateWhep="currentInterpreter === 'voxbento'"
@@ -570,13 +570,13 @@ export default {
 		line-height: 18px
 		color: $clr-secondary-text-light
 
-.c-stream-schedule-prompt
-	.content
+.c-prompt.c-stream-schedule-prompt
+	.prompt-wrapper > .content
 		display: flex
 		flex-direction: column
 		padding: 32px
 		position: relative
-		overflow-y: auto !important
+		overflow-y: auto
 		h1
 			margin: 0 0 24px 0
 			font-size: 20px

@@ -299,6 +299,7 @@ asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "ignore::PendingDeprecationWarning",
+    "error::celery.exceptions.CDeprecationWarning",
 ]
 
 [tool.pytest_env]
