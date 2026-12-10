@@ -31,7 +31,7 @@
 					avatar.avatar(:user="user", :size="24")
 					.id(:title="user.id") {{ user.id }}
 					.tokenid(:title="user.token_id || ''") {{ user.token_id || '–' }}
-					.name
+					.name(:title="userIdentityTitle(user)")
 						| {{ user.profile.display_name }}
 						.ui-badge(v-for="badge in user.badges") {{ badge }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
@@ -87,6 +87,7 @@
 							| {{ user.profile.display_name }}
 							.ui-badge(v-for="badge in user.badges") {{ badge }}
 						.email {{ user.email || '–' }}
+						.account-name(v-if="showsAccountName(user)") {{ user.account_name }}
 					.state.state-pill(v-if="user.moderation_state", :class="stateClass(user)") {{ user.moderation_state }}
 				.user-card-meta
 					.meta-item
@@ -251,8 +252,19 @@ export default {
 		goToUser(user) {
 			this.$router.push({ name: 'admin:user', params: { userId: user.id } })
 		},
+		userIdentityTitle(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			if (account && account !== display) return `${display} (${account})`
+			return display
+		},
+		showsAccountName(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			return Boolean(account && account !== display)
+		},
 		userRowAriaLabel(user) {
-			const name = user.profile?.display_name
+			const name = this.userIdentityTitle(user)
 			return name ? `User ${name}` : `User ${user.id}`
 		},
 		stateClass(user) {
@@ -522,7 +534,7 @@ export default {
 				.ui-badge
 					margin-left: 6px
 					vertical-align: middle
-			.email
+			.email, .account-name
 				font-size: 13px
 				line-height: 1.35
 				color: #64748b
