@@ -242,10 +242,15 @@ def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
     return config, step_data
 
 
-def _localize_flow_value(value, locale: str) -> str | None:
-    if isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict):
-        if locale in value.data and value.data[locale] == '':
-            return ''
+def _localize_flow_value(value, locale: str, *, preserve_empty: bool = False) -> str | None:
+    if preserve_empty and (isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict)):
+        if locale in value.data:
+            if value.data[locale] == '':
+                return ''
+        elif '-' in locale:
+            base_locale = locale.split('-')[0]
+            if base_locale in value.data and value.data[base_locale] == '':
+                return ''
     if hasattr(value, 'localize'):
         return value.localize(locale)
     if isinstance(value, dict):
@@ -256,13 +261,23 @@ def _localize_flow_value(value, locale: str) -> str | None:
 def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
     """Resolve customized heading and introductory text for a step with default fallback."""
     _, step_data = get_flow_step_entry(event, step_id)
+    locales = getattr(event, 'locales', None) or [event.locale]
+
     raw_title = step_data.get('title')
-    title = _localize_flow_value(raw_title, locale) if raw_title else None
+    if raw_title:
+        normalized_title = i18n_string(raw_title, locales)
+        title = _localize_flow_value(normalized_title, locale, preserve_empty=False)
+    else:
+        title = None
     if not title:
         title = get_step_default(step_id, 'title', locale)
 
     raw_text = step_data.get('text') if 'text' in step_data else None
-    text_val = _localize_flow_value(raw_text, locale) if raw_text is not None else None
+    if raw_text is not None:
+        normalized_text = i18n_string(raw_text, locales)
+        text_val = _localize_flow_value(normalized_text, locale, preserve_empty=True)
+    else:
+        text_val = None
     if text_val is None:
         text_val = get_step_default(step_id, 'text', locale)
     text = sanitize_rich_text(str(text_val)) if text_val else ''

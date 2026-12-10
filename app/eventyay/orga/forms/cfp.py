@@ -1029,6 +1029,14 @@ def _sanitize_i18n_rich_text(val):
 
 
 def _init_i18n_field_initial(stored_value, locales, primary_locale, default_fn, attr, *, allow_empty=False):
+    has_non_empty = False
+    if isinstance(stored_value, LazyI18nString):
+        has_non_empty = any(bool(stored_value.data.get(loc)) for loc in locales)
+    elif isinstance(stored_value, dict):
+        has_non_empty = any(bool(stored_value.get(loc)) for loc in locales)
+    elif isinstance(stored_value, str):
+        has_non_empty = bool(stored_value)
+
     result = {}
     for loc in locales:
         val = None
@@ -1042,7 +1050,7 @@ def _init_i18n_field_initial(stored_value, locales, primary_locale, default_fn, 
             elif isinstance(stored_value, str):
                 if loc == primary_locale:
                     val = stored_value
-        if (val is None) if allow_empty else (not val):
+        if (val is None) if (allow_empty or has_non_empty) else (not val):
             val = default_fn(attr, loc)
         result[loc] = val
     return LazyI18nString(result)

@@ -7,7 +7,11 @@ from django.urls import reverse
 from django.utils.translation import override
 from django_scopes import scopes_disabled
 
-from eventyay.cfp.flow import CfPFlow, InfoStep, ProfileStep, get_step_default
+from eventyay.cfp.flow import CfPFlow, InfoStep, ProfileStep, get_flow_step_texts, get_step_default
+from eventyay.common.utils.language import (
+    get_event_enforce_ui_language_cookie_name,
+    get_event_language_cookie_name,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -245,12 +249,6 @@ def test_forms_preview_uses_event_locale_when_ui_locale_not_enabled(organizer_cl
 
 def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client, event, user):
     """Verify explicitly blank non-English intro text is preserved instead of falling back to English."""
-    from eventyay.cfp.flow import get_flow_step_texts
-    from eventyay.common.utils.language import (
-        get_event_enforce_ui_language_cookie_name,
-        get_event_language_cookie_name,
-    )
-
     event.talks_published = True
     event.locale_array = 'en,de'
     event.save()
@@ -311,3 +309,93 @@ def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client
     ui_en_event_de = client.get(f'{start_url}?lang=en').content.decode()
     assert 'Überschrift' in ui_en_event_de
     assert 'Custom introduction' not in ui_en_event_de
+
+
+def test_forms_preview_uses_public_fallback_for_missing_locale(organizer_client, event):
+    """Verify enabling a new locale after saving English intro uses public fallback in Forms preview."""
+    event.locale = 'en'
+    event.locale_array = 'en'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Custom English heading',
+            f'text_{en_idx}': 'Custom English intro',
+        },
+    )
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    assert get_flow_step_texts(event, 'info', 'de') == ('Custom English heading', 'Custom English intro')
+
+
+def test_blank_heading_translation_preserves_setting_and_uses_public_fallback(organizer_client, client, event, user):
+    """Verify blank localized heading preserves blank setting on reopen and matches public fallback."""
+    event.talks_published = True
+    event.locale = 'en'
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Custom heading',
+            f'title_{de_idx}': '',
+            f'text_{en_idx}': 'Custom introduction',
+            f'text_{de_idx}': '',
+        },
+    )
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    assert get_flow_step_texts(event, 'info', 'de') == ('Custom heading', '')
+
+    client.force_login(user)
+    start_url = reverse(
+        'cfp:event.submit',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info', 'tmpid': 'abc456'},
+    )
+    de_html = client.get(f'{start_url}?lang=de').content.decode()
+    assert 'Custom heading' in de_html
+    assert get_step_default('info', 'title', 'de') not in de_html
+
+    # Reopening settings must keep the blank German heading so an unchanged save doesn't overwrite it
+    settings_html = organizer_client.get(info_url).content.decode()
+    assert f'name="title_{de_idx}"' in settings_html
+    assert get_step_default('info', 'title', 'de') not in settings_html
+
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Custom heading',
+            f'title_{de_idx}': '',
+            f'text_{en_idx}': 'Updated introduction',
+            f'text_{de_idx}': '',
+        },
+    )
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    assert event.cfp.settings['flow']['steps']['info']['title']['de'] == ''
+    assert get_flow_step_texts(event, 'info', 'de') == ('Custom heading', '')
