@@ -51,7 +51,7 @@ function ensureEventSettingsCssLoaded() {
   document.head.appendChild(settingsCssLink)
 }
 
-async function init({ token, inviteToken, authMode }) {
+async function init({ token, inviteToken }) {
   ensureWebsiteFontsLoaded()
   ensureEventSettingsCssLoaded()
   await loadThemeConfig()
@@ -75,7 +75,7 @@ async function init({ token, inviteToken, authMode }) {
   const basePath = config.basePath || ''
   let relativePath = location.pathname.replace(basePath, '')
   const isOrganizerArea = Boolean(window.eventyay?.isOrganizerArea)
-  if (isOrganizerArea || authMode === 'organizer') {
+  if (isOrganizerArea) {
     try {
       sessionStorage.setItem('video_auth_mode', 'organizer')
       localStorage.removeItem('token')
@@ -204,13 +204,12 @@ async function init({ token, inviteToken, authMode }) {
 const hashParams = new URLSearchParams(window.location.hash.substring(1))
 const token = hashParams.get('token')
 const inviteToken = hashParams.get('invite')
-const authMode = hashParams.get('auth_mode')
 
 // Handle external auth
 if (config.externalAuthUrl && !token) {
   window.location = config.externalAuthUrl
 } else {
-  init({ token, inviteToken, authMode })
+  init({ token, inviteToken })
 }
 
 // Clean up old service workers
