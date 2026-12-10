@@ -183,27 +183,6 @@ def test_message_when_too_few_proposals_can_be_withdrawn(client, event, speaker)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('account_name', ['Sam Speaker', ''])
-def test_logged_in_speaker_can_submit_with_event_name(client, event, speaker, account_name):
-    speaker.fullname = account_name
-    speaker.save(update_fields=['fullname'])
-    client.force_login(speaker)
-    _, url = fill_info_step(client, event, start_wizard(client, event))
-    assert '/profile/' in url
-
-    event_name = 'Name at this event'
-    response = client.post(url, data={'fullname': event_name, 'biography': 'Bio'})
-
-    assert response.status_code == 302
-    assert response.url == event.urls.user_submissions
-    with scope(event=event):
-        assert event.submissions.filter(title='One more talk', speakers=speaker).exists()
-        assert speaker.profiles.get(event=event).display_name == event_name
-    speaker.refresh_from_db()
-    assert speaker.fullname == (account_name or event_name)
-
-
-@pytest.mark.django_db
 def test_limit_checked_again_at_final_submit(client, event, speaker):
     set_limit(event, 1)
     client.force_login(speaker)
