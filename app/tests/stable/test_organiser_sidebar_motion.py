@@ -80,6 +80,30 @@ def test_motion_is_enabled_only_after_load(script):
     assert re.search(deferred, source)
 
 
+@pytest.mark.parametrize(
+    ('script', 'toggle'),
+    [
+        (TICKETS_JS, r"\$body\.toggleClass\('sidebar-minimized'\)"),
+        (TALKS_JS, r'sidebar\.classList\.toggle\(cls\)'),
+    ],
+)
+def test_first_toggle_turns_motion_on_before_changing_state(script, toggle):
+    # A click before the deferred frames still animates.
+    source = script.read_text()
+    assert re.search(r'classList\.add\(.sidebar-motion.\);?\s*' + toggle, source)
+
+
+def test_tickets_closed_phone_drawer_leaves_the_tab_order(video):
+    css = TICKETS_HOVER.read_text()
+    phone = css[css.index('@media (max-width: 767px) {') :]
+    assert 'visibility: hidden;' in rule_body(phone, 'body.sidebar-minimized .sidebar')
+    motion = css[css.index('@media (max-width: 767px) and (prefers-reduced-motion') :]
+    assert 'visibility 0s linear 0.2s' in rule_body(motion, 'body.sidebar-motion .sidebar')
+    opening = rule_body(motion, 'body.sidebar-motion:not(.sidebar-minimized) .sidebar')
+    assert f'transform {video["easing"]}' in opening
+    assert 'visibility' not in opening
+
+
 @pytest.mark.parametrize('base', ['pretixcontrol/base.html', 'eventyay_common/base.html'])
 def test_tickets_sidebar_pages_load_the_motion_styles(base):
     # eventyay_common/base.html renders the Tickets event home.

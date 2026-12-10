@@ -10,8 +10,13 @@
   }
 }
 
+/* Closing hides the drawer only after it has slid out; opening shows it
+   at once. Hidden links stay out of the tab order while it is closed. */
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
   body.sidebar-motion .sidebar {
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.2s;
+  }
+  body.sidebar-motion:not(.sidebar-minimized) .sidebar {
     transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
@@ -21,6 +26,7 @@
 @media (max-width: 767px) {
   body.sidebar-minimized .sidebar {
     width: 250px;
+    visibility: hidden;
   }
   body.sidebar-minimized .sidebar .nav > li > a .sidebar-text {
     display: inline-block;
