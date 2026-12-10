@@ -39,7 +39,7 @@
                 <form action="{% url 'control:user.sudo' %}?next={{ request.get_full_path|urlencode }}" method="post">
                     {% csrf_token %}
                     <button type="submit" class="dropdown-item" data-no-loading aria-label="{% translate 'Admin mode' %}">
-                        <i class="fa fa-id-card" aria-hidden="true"></i> {% translate "Admin mode" %}
+                        <i class="fa fa-id-card" aria-hidden="true"></i> {% translate 'Admin mode' %}
                     </button>
                 </form>
             {% elif request.user.is_staff and staff_session %}

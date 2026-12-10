@@ -221,8 +221,19 @@ const showAdminModeEnd = computed(() => {
 })
 
 const isAnonymous = computed(() => Object.keys(user.value.profile || {}).length === 0)
-const showDashboardLink = computed(() => props.showUser && !isAnonymous.value)
-const dashboardUrl = computed(() => `${buildBaseSansVideo()}common/`)
+const isPlatformAuthenticated = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.isAuthenticated != null) {
+		return Boolean(window.eventyay.isAuthenticated)
+	}
+	return !isAnonymous.value
+})
+const showDashboardLink = computed(() => props.showUser && isPlatformAuthenticated.value)
+const dashboardUrl = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.dashboardUrl) {
+		return window.eventyay.dashboardUrl
+	}
+	return '/common/'
+})
 
 function buildMenuExternalHref(item) {
 	const base = buildBaseSansVideo()

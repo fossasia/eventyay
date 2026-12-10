@@ -49,11 +49,17 @@ def _assert_inactive_admin_mode_in_dropdown(soup):
     assert navbar_right is not None
     assert navbar_right.select_one('#button-sudo') is None
     assert 'End admin session' not in navbar_right.get_text()
-    for top_item in navbar_right.find_all(recursive=False):
-        if top_item.get('id') == 'profile-dropdown' or top_item.select_one('#profile-dropdown') is not None:
-            continue
-        assert 'Admin mode' not in top_item.get_text()
-        assert top_item.find('form', action=lambda href: href and reverse('control:user.sudo') in href) is None
+
+    navbar_right_without_dropdown = BeautifulSoup(str(navbar_right), 'html.parser')
+    for dropdown_node in navbar_right_without_dropdown.select('#profile-dropdown'):
+        dropdown_node.decompose()
+    assert 'Admin mode' not in navbar_right_without_dropdown.get_text()
+    assert (
+        navbar_right_without_dropdown.find(
+            'form', action=lambda href: href and reverse('control:user.sudo') in href
+        )
+        is None
+    )
 
     dropdown = soup.select_one('#profile-dropdown')
     assert dropdown is not None
@@ -81,7 +87,10 @@ def _assert_active_admin_session_in_navbar(soup):
 
     dropdown = soup.select_one('#profile-dropdown')
     assert dropdown is not None
-    assert dropdown.find('form', action=lambda href: href and reverse('control:user.sudo') in href) is None
+    sudo_url = reverse('control:user.sudo')
+    assert 'Admin mode' not in dropdown.get_text()
+    assert dropdown.find('form', action=lambda href: href and sudo_url in href) is None
+    assert dropdown.find('a', href=lambda href: href and sudo_url in href) is None
     assert dropdown.find('a', href=reverse('eventyay_admin:admin.dashboard')) is not None
 
 
@@ -218,21 +227,52 @@ def test_event_navbar_places_dashboard_before_view_event_link(
     assert 'View event' in soup.select('.navbar-left a[href]')[1].get_text()
 
 
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_stop_staff_session_ends_all_duplicate_active_sessions(staff_client, staff_user):
+    _start_staff_session(staff_client, staff_user)
+    _start_staff_session(staff_client, staff_user)
+    assert StaffSession.objects.filter(
+        user=staff_user,
+        session_key=staff_client.session.session_key,
+        date_end__isnull=True,
+    ).count() == 2
+
+    response = staff_client.get(reverse('control:user.sudo.stop'))
+    assert response.status_code == 302
+    assert not StaffSession.objects.filter(
+        user=staff_user,
+        session_key=staff_client.session.session_key,
+        date_end__isnull=True,
+    ).exists()
+
+
 def test_video_app_bar_moves_admin_mode_into_dropdown_and_adds_dashboard_link():
     source = APP_BAR_VUE.read_text(encoding='utf-8')
+    template_start = source.index('<template')
+    template_end = source.index('</template>')
+    template_block = source[template_start:template_end]
 
-    brand_pos = source.index('a.navbar-brand')
-    dashboard_pos = source.index(':href="dashboardUrl"')
-    public_video_pos = source.index('v-if="showPublicVideoLink"')
+    brand_pos = template_block.index('a.navbar-brand')
+    dashboard_pos = template_block.index(':href="dashboardUrl"')
+    public_video_pos = template_block.index('v-if="showPublicVideoLink"')
     assert brand_pos < dashboard_pos < public_video_pos
 
-    assert 'fa-tachometer' in source
-    assert "button.admin-mode-btn(v-if=\"showAdminModeStart\"" not in source
-    assert '.admin-session-actions(v-if="showAdminModeEnd")' in source
-    assert "key: 'adminMode'" in source
+    assert 'fa-tachometer' in template_block
+    assert 'showAdminModeStart' not in template_block
+    assert '.admin-session-actions(v-if="showAdminModeEnd")' in template_block
 
+    assert "window.eventyay?.dashboardUrl" in source
+    assert "return '/common/'" in source
+    assert "window.eventyay?.isAuthenticated" in source
+    assert 'props.showUser && isPlatformAuthenticated.value' in source
+
+    admin_mode_entry = (
+        "{ key: 'adminMode', icon: 'adminMode', action: 'startAdminSession', adminModeInactiveOnly: true }"
+    )
+    assert admin_mode_entry in source
     account_idx = source.index("key: 'account'")
-    admin_mode_idx = source.index("key: 'adminMode'")
+    admin_mode_idx = source.index(admin_mode_entry)
     logout_idx = source.index("key: 'logout'")
     assert account_idx < admin_mode_idx < logout_idx
-    assert "item.adminModeInactiveOnly && !showAdminModeStart.value" in source
+    assert 'item.adminModeInactiveOnly && !showAdminModeStart.value' in source
