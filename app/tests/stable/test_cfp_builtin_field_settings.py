@@ -960,22 +960,27 @@ def test_session_videos_field_settings_customize_sync_and_reset(
     with override_settings(
         CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
     ):
+        organizer_client.force_login(team.members.first())
         cache.set(enriched_cache_key, '{"stale": true}')
         assert cache.get(enriched_cache_key) == '{"stale": true}'
         with django_capture_on_commit_callbacks(execute=True):
-            organizer_client.post(
+            save_resp = organizer_client.post(
                 settings_url,
                 {
                     f'label_{en_idx}': 'Resources Updated',
                     f'help_text_{en_idx}': '',
                 },
             )
+        assert save_resp.status_code == 302
+        assert save_resp.url == settings_url
         assert cache.get(enriched_cache_key) is None
 
         cache.set(enriched_cache_key, '{"stale": true}')
         assert cache.get(enriched_cache_key) == '{"stale": true}'
         with django_capture_on_commit_callbacks(execute=True):
-            organizer_client.post(settings_url, {'action': 'reset'})
+            reset_resp = organizer_client.post(settings_url, {'action': 'reset'})
+        assert reset_resp.status_code == 302
+        assert reset_resp.url == settings_url
         assert cache.get(enriched_cache_key) is None
 
     # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
