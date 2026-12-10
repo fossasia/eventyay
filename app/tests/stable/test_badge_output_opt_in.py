@@ -422,9 +422,27 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
     assert 'Print Badges' in control_html
     assert 'Print Badge' in control_html
 
-    # 2. Check-in device API exposes badge downloads (including for badge-only products) and serves PDFs.
+    # 2. Check-in device / organizer API exposes combined order and position badge downloads
+    # (including position downloads for badge-only products) when attendee output is disabled.
     device = _create_checkin_device(event.organizer)
     device_client = _device_client(device)
+
+    order_resp = device_client.get(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/'
+    )
+    assert order_resp.status_code == 200
+    assert any(d['output'] == 'badge' for d in order_resp.data['downloads'])
+
+    no_badge_order, _ = _create_order(
+        event,
+        [(badge_event['no_badge_product'], Decimal('10.00'), 'No Badge Order')],
+        total=Decimal('10.00'),
+    )
+    no_badge_order_resp = device_client.get(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{no_badge_order.code}/'
+    )
+    assert no_badge_order_resp.status_code == 200
+    assert not any(d['output'] == 'badge' for d in no_badge_order_resp.data['downloads'])
 
     for pos in (regular_pos, badge_only_pos):
         pos_resp = device_client.get(

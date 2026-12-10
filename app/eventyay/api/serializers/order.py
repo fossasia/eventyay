@@ -266,22 +266,32 @@ class OrderDownloadsField(serializers.Field):
         responses = register_ticket_outputs.send(instance.event)
         for receiver, response in responses:
             provider = response(instance.event)
-            if provider.is_enabled:
-                res.append(
-                    {
-                        'output': provider.identifier,
-                        'url': reverse(
-                            'api-v1:order-download',
-                            kwargs={
-                                'organizer': instance.event.organizer.slug,
-                                'event': instance.event.slug,
-                                'code': instance.code,
-                                'output': provider.identifier,
-                            },
-                            request=request,
-                        ),
-                    }
-                )
+            if provider.identifier == 'badge':
+                if 'eventyay.plugins.badges' not in instance.event.plugins:
+                    continue
+                from eventyay.plugins.badges.utils import position_has_printable_badge
+
+                if not any(
+                    position_has_printable_badge(instance.event, pos) for pos in instance.positions_with_tickets
+                ):
+                    continue
+            elif not provider.is_enabled:
+                continue
+            res.append(
+                {
+                    'output': provider.identifier,
+                    'url': reverse(
+                        'api-v1:order-download',
+                        kwargs={
+                            'organizer': instance.event.organizer.slug,
+                            'event': instance.event.slug,
+                            'code': instance.code,
+                            'output': provider.identifier,
+                        },
+                        request=request,
+                    ),
+                }
+            )
         return res
 
 
