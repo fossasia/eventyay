@@ -1,8 +1,10 @@
 import rules
 from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django_scopes import scope
+
+from eventyay.talk_rules.tracks import apply_team_track_limit, apply_track_limit, get_allowed_tracks
 
 from .person import is_only_reviewer, is_reviewer
-from .tracks import apply_track_limit, get_allowed_tracks
 
 
 @rules.predicate
@@ -27,7 +29,7 @@ def orga_can_change_submissions(user, obj):
     event = getattr(obj, 'event', None)
     if not user or user.is_anonymous or not obj or not event:
         return False
-    if user.is_administrator:
+    if getattr(user, 'admin_mode_active', False):
         return True
     return 'can_change_submissions' in user.get_permissions_for_event(event)
 
@@ -140,11 +142,14 @@ def _after_schedule_featured_speakers_visible(event):
 def schedule_widget_featured_cache_key_part(event):
     """Vary schedule JSON cache when featured rules, popularity, or release state change."""
     popularity_enabled = bool(event.get_feature_flag('session_popularity_enabled'))
+    show_schedule = bool(event.get_feature_flag('show_schedule'))
+    show_accepted = bool(event.get_feature_flag('show_accepted_publicly'))
     return (
         f'sess={_show_featured_setting(event)}|'
         f'spk={_show_featured_speakers_setting(event)}|'
         f'rel={int(_event_has_published_schedule(event))}|'
-        f'pub={int(bool(event.get_feature_flag("show_schedule")))}|'
+        f'pub={int(show_schedule)}|'
+        f'acc={int(show_accepted)}|'
         f'pop={int(popularity_enabled)}|'
         f'popshow={int(event.session_popularity_show_on_schedule())}'
     )
@@ -427,9 +432,32 @@ def limit_for_reviewers(queryset, event, user, reviewer_tracks=None, add_assignm
     return queryset
 
 
-def submissions_for_user(event, user):
+def get_request_team(request):
+    """Return the team behind a team API token request, or None for any other caller."""
+    from eventyay.base.models.organizer import TeamAPIToken
+
+    token = getattr(request, 'auth', None)
+    return token.team if isinstance(token, TeamAPIToken) else None
+
+
+def can_list_submissions(request, event):
+    """Whether the caller may see non-public submission data, including team API tokens."""
+    if request.user.has_perm('base.orga_list_submission', event):
+        return True
+    return get_request_team(request) is not None and 'can_change_submissions' in getattr(
+        request, 'eventpermset', ()
+    )
+
+
+def submissions_for_user(event, user, eventpermset=None, team=None):
     from eventyay.base.models import Submission
     from eventyay.talk_rules.agenda import can_view_wip_schedule
+
+    # Team API tokens authenticate as AnonymousUser, so their rights arrive as a permission
+    # set plus the token's team, whose track limits still apply.
+    if user.is_anonymous and team is not None and eventpermset and 'can_change_submissions' in eventpermset:
+        with scope(event=event):
+            return apply_team_track_limit(event.submissions.all(), event, team)
 
     if not user.is_anonymous:
         if is_only_reviewer(user, event):

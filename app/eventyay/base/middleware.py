@@ -347,8 +347,6 @@ class SecurityMiddleware(MiddlewareMixin):
                 'data:',
                 'https://*.stripe.com',
                 'https://twemoji.maxcdn.com',
-                'https://www.gravatar.com',
-                'https://secure.gravatar.com',
             ]
             + external_img_src
             + img_src,

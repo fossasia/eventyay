@@ -743,7 +743,9 @@ async function exitFullscreen(): Promise<void> {
         await (document as any).webkitExitFullscreen()
       }
     }
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to exit browser fullscreen mode', error)
+  }
   if (container) {
     container.classList.remove('is-fullscreen')
   }
@@ -825,7 +827,9 @@ function selectTimezone(tz: string): void {
   moment.tz.setDefault(tz)
   try {
     localStorage.setItem(`schedule_editor_${eventSlug.value || 'default'}_timezone`, tz)
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to save the schedule timezone preference', error)
+  }
   showTimezoneMenu.value = false
   if (days.value && days.value.length > 0) {
     const prevDateStr = currentDay.value ? currentDay.value.format('YYYY-MM-DD') : ''
@@ -1865,7 +1869,9 @@ onBeforeMount(async () => {
   let savedTz: string | null = null
   try {
     savedTz = localStorage.getItem(`schedule_editor_${eventSlug.value || 'default'}_timezone`)
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to read the schedule timezone preference', error)
+  }
 
   currentTimezone.value = savedTz || schedule.value.timezone || 'UTC'
   moment.tz.setDefault(currentTimezone.value)

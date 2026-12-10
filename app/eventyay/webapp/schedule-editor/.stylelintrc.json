@@ -1,7 +1,7 @@
 {
   "extends": [
     "stylelint-config-standard",
-    "stylelint-stylus/standard"
+    "stylelint-stylus/standard/index.js"
   ],
   "customSyntax": "stylelint-stylus/custom-syntax/index.js",
   "rules": {

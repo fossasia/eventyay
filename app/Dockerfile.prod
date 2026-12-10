@@ -16,12 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # install system dependencies
-# Repo for newer NodeJS
-RUN apt-get update && apt-get install -y wget gnupg
-RUN wget -qO- https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && \
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git build-essential gettext make nodejs
+    apt-get install -y --no-install-recommends git build-essential gettext make
 
 # Build mode: "production" (default) uses locked deps, "dev" refreshes plugins
 ARG BUILD_MODE=production
@@ -40,9 +36,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       echo "=== Dev build: refreshing plugins (CACHE_BUST=$CACHE_BUST) ===" && \
       sed -i '/^\[tool.uv.sources\]/,/^\[/{s/branch = "main"/branch = "dev"/}' pyproject.toml && \
       uv sync --no-install-project --no-editable --refresh \
-        --upgrade-package eventyay-paypal \
         --upgrade-package eventyay-stripe \
-        --upgrade-package eventyay-bitpay \
         --upgrade-package eventyay-socialmedia \
         --upgrade-package exhibition \
         --upgrade-package eventyay-teamshifts \
@@ -58,10 +52,29 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Log installed plugin versions for build traceability
 RUN echo "=== Installed plugin versions ===" && \
     uv pip freeze 2>/dev/null \
-      | grep -iE 'eventyay-paypal|eventyay-stripe|eventyay-bitpay|eventyay-socialmedia|exhibition|eventyay-teamshifts|eventyay-interpretation|eventyay-hubspot|eventyay-business|eventyay-veditor' \
+      | grep -iE 'eventyay-stripe|eventyay-socialmedia|exhibition|eventyay-teamshifts|eventyay-interpretation|eventyay-hubspot|eventyay-business|eventyay-veditor' \
     || echo "(no plugins found — check build output above)"
 
 COPY Makefile Makefile
+
+
+####################
+# FRONTEND BUILDER #
+####################
+
+FROM node:22-slim AS frontend-builder
+WORKDIR /app
+
+# Copy webapp source files for frontend compilation
+COPY eventyay/webapp ./eventyay/webapp
+
+# Build schedule-editor, schedule, and video SPAs into /app/compiled-frontend
+RUN npm ci --prefix=./eventyay/webapp/schedule-editor && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/schedule-editor && \
+    npm ci --prefix=./eventyay/webapp/schedule && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/schedule && \
+    npm ci --prefix=./eventyay/webapp/video && \
+    OUT_DIR=/app/compiled-frontend npm run build --prefix=./eventyay/webapp/video
 
 
 #########
@@ -97,18 +110,9 @@ COPY . $APP_HOME
 RUN sed -i 's/\r$//g'  $APP_HOME/entrypoint.prod.sh
 RUN chmod +x  $APP_HOME/entrypoint.prod.sh
 
-# schedule editor
-COPY eventyay/webapp/schedule-editor eventyay/webapp/schedule-editor
-RUN npm ci --prefix=eventyay/webapp/schedule-editor
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/schedule-editor
-# schedule widget
-COPY eventyay/webapp/schedule eventyay/webapp/schedule
-RUN npm ci --prefix=eventyay/webapp/schedule
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/schedule
-# Video SPA app
-COPY eventyay/webapp/video eventyay/webapp/video
-RUN npm ci --prefix=eventyay/webapp/video
-RUN OUT_DIR=/home/app/web/eventyay/data/compiled-frontend npm run build --prefix=eventyay/webapp/video
+# Copy compiled frontend assets from frontend-builder (leaves all node_modules behind)
+COPY --from=frontend-builder /app/compiled-frontend $APP_HOME/eventyay/data/compiled-frontend
+
 # esbuild needed by Django-Compressor
 RUN npm install -g esbuild
 
@@ -131,7 +135,10 @@ ENV EVY_RUNNING_ENVIRONMENT=production
 RUN python manage.py compilemessages -i .venv
 RUN python manage.py compilejsi18n
 RUN python manage.py collectstatic --noinput
-#RUN python manage.py compress
+# Offline compression at build time keeps ~40s out of every container start.
+# EVY_DOCS_BUILD=1 swaps the Redis caches for in-memory ones (no Redis during build);
+# the manifest keys do not depend on runtime settings.
+RUN EVY_DOCS_BUILD=1 python manage.py compress
 
 # Now all the files are in $APP_HOME/eventyay/static.dist
 # but this will be overloaded with a shared volume

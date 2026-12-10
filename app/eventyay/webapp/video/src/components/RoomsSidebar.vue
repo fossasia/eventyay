@@ -11,7 +11,7 @@ aside.c-rooms-sidebar(
 )
 		.startpage-sidebar-inner
 			.startpage-sidebar-context
-				router-link.dropdown-toggle(:to="{name: 'about'}", @click="onNavClick")
+				a.dropdown-toggle(:href="eventStartUrl", @click="onNavClick")
 					span.fa-stack.context-icon-badge
 						i.mdi.mdi-video-vintage
 					.context-indicator
@@ -132,14 +132,14 @@ aside.c-rooms-sidebar(
 							i.fa(:class="openFolds.dms ? 'fa-angle-down' : 'fa-angle-left'", aria-hidden="true")
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.dms")
-							router-link.nav-sub-link(
+							router-link.nav-sub-link.nav-sub-link--dm(
 								v-for="channel of directMessageChannels",
 								:key="channel.id",
 								:to="{name: 'channel', params: {channelId: channel.id}}",
 								:class="{active: channel.id === $route.params.channelId, unread: hasUnreadMessages(channel.id)}",
 								@click="onNavClick"
 							)
-								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-phone' : 'mdi-account-outline'")
+								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-video-outline' : 'mdi-account-outline'")
 								span {{ getDMChannelName(channel) }}
 							button.nav-sub-link.nav-sub-link--add(type="button", @click.prevent="showDMCreationPrompt = true; onNavClick()")
 								span.mdi.mdi-plus(aria-hidden="true")
@@ -164,6 +164,7 @@ import { isRoomVisibleToAttendee } from 'lib/video-providers'
 export default {
 	name: 'RoomsSidebar',
 	components: { Avatar, ChannelBrowser, CreateDmPrompt },
+	inject: ['eventUrl'],
 	props: {
 		collapsed: {
 			type: Boolean,
@@ -196,6 +197,9 @@ export default {
 		...mapGetters(['hasPermission']),
 		...mapGetters('chat', ['notificationCount']),
 		...mapGetters('schedule', ['currentSessionPerRoom']),
+		eventStartUrl() {
+			return this.eventUrl || this.$router.options.history.base.replace(/\/video\/?$/, '/')
+		},
 		eventDateSubtitle() {
 			const dateFrom = this.world?.date_from || window.eventyay?.eventDates?.date_from
 			const dateTo = this.world?.date_to || window.eventyay?.eventDates?.date_to
@@ -339,8 +343,7 @@ export default {
 			return this.notificationCount ? this.notificationCount(channelId) > 0 : false
 		},
 		getDMChannelName(channel) {
-			const otherUser = channel?.users?.find(u => u?.id !== this.$store?.state?.user?.id)
-			return otherUser?.profile?.display_name || otherUser?.profile?.name || this.$t('Unknown User')
+			return this.$store.getters['chat/directMessageChannelName'](channel) || this.$t('Unknown User')
 		},
 		onPointerdown(event) {
 			if (this.$mq?.above?.m) return
@@ -657,7 +660,7 @@ export default {
 					width: 100%
 					transition: background-color 0.15s ease, color 0.15s ease
 
-					> .room-name, > span:first-child
+					> .room-name, > span:first-child:not(.mdi)
 						padding-left: 1.6em
 						ellipsis()
 						flex: auto
@@ -693,8 +696,7 @@ export default {
 						font-weight: 600
 						flex-shrink: 0
 
-					&.nav-sub-link--action, &.nav-sub-link--add
-						font-style: italic
+					&.nav-sub-link--action, &.nav-sub-link--add, &.nav-sub-link--dm
 						color: #337ab7
 						gap: 6px
 
@@ -707,16 +709,19 @@ export default {
 							margin-left: 1.6em
 							flex: none !important
 
+						> span:last-child
+							flex: auto
+							min-width: 0
+							ellipsis()
+
+					&.nav-sub-link--action, &.nav-sub-link--add
+						font-style: italic
+
 						&.nav-sub-link--nested
 							> span:first-child
 								padding-left: 0 !important
 							.mdi
 								margin-left: 2.6em
-
-						> span:last-child
-							flex: auto
-							min-width: 0
-							ellipsis()
 
 					&:hover, &:focus
 						background-color: #eeeeee

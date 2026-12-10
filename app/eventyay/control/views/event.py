@@ -7,13 +7,16 @@ import operator
 import re
 import tempfile
 from collections import OrderedDict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from itertools import groupby
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files import File
 from django.db import transaction
 from django.db.models import ProtectedError, Q
@@ -36,8 +39,10 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import DeleteView, FormView, ListView
 from django.views.generic.base import TemplateView, View
 from django.views.generic.detail import SingleObjectMixin
+from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 from i18nfield.utils import I18nJSONEncoder
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.email import get_available_placeholders
@@ -45,9 +50,13 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.common.sanitizers import sanitize_email_html
 from eventyay.timezones import localize_datetime
 from eventyay.base.models import (
+    CachedFile,
     Event,
+    EventAnonymizationRun,
+    Invoice,
     LogEntry,
     Order,
+    OrderPosition,
     RequiredAction,
     TaxRule,
     Voucher,
@@ -56,7 +65,19 @@ from eventyay.base.models.event import EventMetaValue
 from eventyay.base.models.global_plugin_config import GlobalPluginConfig
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services import tickets
+from eventyay.base.services.anonymization_export import export_anonymization_data
+from eventyay.base.services.anonymization_trash import snapshot_is_live
+from eventyay.base.services.event_anonymization import (
+    ANONYMIZATION_RUN_QUEUE_TIMEOUT,
+    anonymization_available_from,
+    anonymize_event,
+    clear_anonymization_run_active,
+    is_anonymization_run_stalled,
+    mark_anonymization_run_active,
+)
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.services.invoices import build_preview_invoice_pdf
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.base.templatetags.rich_text import (
     expand_email_preview_placeholders,
@@ -64,9 +85,12 @@ from eventyay.base.templatetags.rich_text import (
     is_tiptap_email_html,
     markdown_compile_email,
 )
+from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.forms.event import (
+    AnonymizationExportForm,
     CancelSettingsForm,
     CommentForm,
+    EventAnonymizeForm,
     EventDeleteForm,
     EventMetaValueForm,
     GeneralEventSettingsForm,
@@ -82,6 +106,7 @@ from eventyay.control.forms.event import (
     TaxRuleLineFormSet,
     TicketSettingsForm,
     WidgetCodeForm,
+    can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
@@ -1272,6 +1297,179 @@ class EventDelete(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixi
         return reverse('eventyay_common:dashboard')
 
 
+class EventAnonymizationAccessMixin(RecentAuthenticationRequiredMixin, EventPermissionRequiredMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if not (
+            is_event_core_team_member(request.user, request.event)
+            or (request.user.is_authenticated and request.user.has_active_staff_session(request.session.session_key))
+        ):
+            raise PermissionDenied(_('Only members of the Core Organizing Team can anonymize ticketing data.'))
+        return super().dispatch(request, *args, **kwargs)
+
+
+class EventAnonymize(EventAnonymizationAccessMixin, FormView):
+    """
+    Anonymize the buyer and attendee identity of every order of the event.
+
+    Only members of the Core Organizing Team or platform administrators with an active staff session may open
+    this page, and only once the event has ended and the waiting period configured by the platform
+    administrators has passed.
+    """
+
+    permission = 'can_change_event_settings'
+    template_name = 'pretixcontrol/event/anonymize.html'
+    form_class = EventAnonymizeForm
+
+    @cached_property
+    def run(self):
+        return EventAnonymizationRun.objects.filter(event=self.request.event).first()
+
+    @cached_property
+    def available_from(self):
+        return anonymization_available_from(self.request.event)
+
+    @property
+    def waiting_period_over(self) -> bool:
+        return self.available_from is not None and now() >= self.available_from
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['event'] = self.request.event
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        event = self.request.event
+        orders = Order.objects.filter(event=event)
+        finished = bool(self.run and self.run.status == EventAnonymizationRun.Status.COMPLETED)
+        stalled = bool(self.run and is_anonymization_run_stalled(self.run))
+        running = bool(self.run and self.run.status == EventAnonymizationRun.Status.RUNNING and not stalled)
+        ctx.update(
+            run=self.run,
+            available_from=self.available_from,
+            waiting_period_over=self.waiting_period_over,
+            order_count=orders.count(),
+            remaining_order_count=orders.filter(is_anonymized=False).count(),
+            position_count=OrderPosition.all.filter(order__event=event, order__is_anonymized=False).count(),
+            invoice_count=Invoice.objects.filter(event=event, order__is_anonymized=False).count(),
+            export_form=AnonymizationExportForm()
+            if self.run is None or self.run.status == EventAnonymizationRun.Status.FAILED
+            else None,
+            finished=finished,
+            running=running,
+        )
+        return ctx
+
+    def get_success_url(self) -> str:
+        return reverse(
+            'control:event.anonymize',
+            kwargs={'organizer': self.request.organizer.slug, 'event': self.request.event.slug},
+        )
+
+    def post(self, request, *args, **kwargs):
+        if not self.waiting_period_over:
+            messages.error(request, _('The waiting period after this event has not ended.'))
+            return redirect(self.get_success_url())
+        if (
+            self.run
+            and self.run.status != EventAnonymizationRun.Status.FAILED
+            and not is_anonymization_run_stalled(self.run)
+        ):
+            messages.error(request, _('The ticketing data of this event is already being anonymized or has been.'))
+            return redirect(self.get_success_url())
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        event = self.request.event
+        keep_trash = bool(GlobalSettingsObject().settings.ticketing_retention_allow_trash)
+        with transaction.atomic():
+            # Two requests must not both pass the admission check, so they queue up on the event row first.
+            Event.objects.select_for_update().filter(pk=event.pk).first()
+            run, created = EventAnonymizationRun.objects.get_or_create(
+                event=event,
+                defaults={
+                    'trigger': EventAnonymizationRun.Trigger.MANUAL,
+                    'requested_by': self.request.user,
+                    'keep_trash': keep_trash,
+                },
+            )
+            if not created:
+                run = EventAnonymizationRun.objects.select_for_update().get(pk=run.pk)
+                if run.status != EventAnonymizationRun.Status.FAILED and not is_anonymization_run_stalled(run):
+                    messages.error(
+                        self.request, _('The ticketing data of this event is already being anonymized or has been.')
+                    )
+                    return redirect(self.get_success_url())
+                update_fields = ['status', 'started', 'error', 'finished']
+                if can_change_run_keep_trash(run):
+                    run.keep_trash = keep_trash
+                    update_fields.append('keep_trash')
+                    if not run.keep_trash or not snapshot_is_live(run):
+                        run.snapshot_key = ''
+                        # Keep the abandoned path discoverable by cleanup when opting out.
+                        run.snapshot_expires = now() if run.snapshot_path and not run.keep_trash else None
+                        update_fields += ['snapshot_key', 'snapshot_expires']
+                run.status = EventAnonymizationRun.Status.RUNNING
+                run.started = now()
+                run.error = ''
+                run.finished = None
+                run.save(update_fields=update_fields)
+            mark_anonymization_run_active(run.pk, timeout=ANONYMIZATION_RUN_QUEUE_TIMEOUT)
+            event.log_action('eventyay.event.ticketing_data.anonymization.requested', user=self.request.user)
+            transaction.on_commit(partial(self._queue_run, run.pk, run.trigger, self.request.user.pk))
+        return redirect(self.get_success_url())
+
+    def _queue_run(self, run_pk: int, trigger: str, user_pk: int) -> None:
+        event = self.request.event
+        try:
+            anonymize_event.apply_async(args=(event.pk, trigger, user_pk), kwargs={'run_id': run_pk})
+            messages.success(self.request, _('The ticketing data of this event is being anonymized.'))
+        except BrokerOperationalError:
+            logger.exception('Could not queue the anonymization of event %s', event.pk)
+            clear_anonymization_run_active(run_pk)
+            # The task never started, so leave the run in a state the page offers to resume.
+            with scope(event=event):
+                EventAnonymizationRun.objects.filter(pk=run_pk).update(
+                    status=EventAnonymizationRun.Status.FAILED, error='QueueUnavailable', finished=now()
+                )
+            messages.error(
+                self.request, _('The anonymization could not be started. Please try again in a few minutes.')
+            )
+
+
+class EventAnonymizationExport(EventAnonymizationAccessMixin, AsyncAction, View):
+    permission = 'can_view_orders'
+    task = export_anonymization_data
+    known_errortypes = ['ValidationError', 'ExportError']
+
+    def post(self, request, *args, **kwargs):
+        form = AnonymizationExportForm(request.POST)
+        if not form.is_valid():
+            return self.error(ValidationError(' '.join(form.errors['categories'])))
+        created = now()
+        cached_file = CachedFile.objects.create(
+            date=created,
+            expires=created + timedelta(hours=24),
+            filename=f'{request.event.slug}-ticketing-data.zip',
+            type='application/zip',
+            session_key=request.session.session_key,
+            web_download=True,
+        )
+        return self.do(request.event.pk, str(cached_file.pk), form.cleaned_data['categories'])
+
+    def get_success_message(self, value):
+        return None
+
+    def get_success_url(self, value):
+        return reverse('cachedfile.download', kwargs={'id': value})
+
+    def get_error_url(self):
+        return reverse(
+            'control:event.anonymize',
+            kwargs={'organizer': self.request.organizer.slug, 'event': self.request.event.slug},
+        )
+
+
 def _csv_text(value):
     """Keep spreadsheet apps from running exported text as a formula."""
     value = str(value)
@@ -1705,7 +1903,7 @@ class WidgetSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         return ctx
 
 
-class QuickSetupView(FormView):
+class QuickSetupView(EventPermissionRequiredMixin, FormView):
     template_name = 'pretixcontrol/event/quick_setup.html'
     permission = 'can_change_event_settings'
     form_class = QuickSetupForm
@@ -1777,7 +1975,6 @@ class QuickSetupView(FormView):
                 payment_enabled = any(
                     bool(form.cleaned_data.get(k))
                     for k in (
-                        'payment_banktransfer__enabled',
                         'payment_manualpayment__enabled',
                         'payment_stripe__enabled',
                         'payment_paypal__enabled',
@@ -1792,7 +1989,6 @@ class QuickSetupView(FormView):
         else:
             plugins_active = self.request.event.get_plugins()
             payment_plugins = {
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.stripe',
                 'eventyay.plugins.paypal',
                 'eventyay.plugins.manualpayment',
@@ -1887,28 +2083,6 @@ class QuickSetupView(FormView):
 
         else:
             self.request.event.settings.ticket_download = False
-
-        if form.cleaned_data.get('payment_banktransfer__enabled', None):
-            if 'eventyay.plugins.banktransfer' not in plugins_active:
-                self.request.event.log_action(
-                    'eventyay.event.plugins.enabled',
-                    user=self.request.user,
-                    data={'plugin': 'eventyay.plugins.banktransfer'},
-                )
-                plugins_active.append('eventyay.plugins.banktransfer')
-            self.request.event.settings.payment_banktransfer__enabled = True
-            for f in (
-                'bank_details',
-                'bank_details_type',
-                'bank_details_sepa_name',
-                'bank_details_sepa_iban',
-                'bank_details_sepa_bic',
-                'bank_details_sepa_bank',
-            ):
-                self.request.event.settings.set(
-                    'payment_banktransfer_%s' % f,
-                    form.cleaned_data.get('payment_banktransfer_%s' % f),
-                )
 
         if form.cleaned_data.get('payment_stripe__enabled', None):
             if 'eventyay.plugins.stripe' not in plugins_active:
