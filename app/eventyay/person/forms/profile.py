@@ -242,6 +242,7 @@ class SpeakerProfileForm(
                         min_length=min_value,
                         max_length=max_value,
                         count_in=count_length_in,
+                        required=field.required,
                     )
                 )
                 field.original_help_text = getattr(field, 'original_help_text', field.help_text)

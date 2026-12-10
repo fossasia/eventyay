@@ -20,11 +20,11 @@ from eventyay.submission.forms.submission import InfoForm
 WORD_COUNTER_JS = Path(eventyay.__file__).parent / 'static' / 'common' / 'js' / 'wordCounter.js'
 
 
-def set_field_limit(event, field, max_length, min_length=None, count_in='words'):
+def set_field_limit(event, field, max_length, min_length=None, count_in='words', visibility='required'):
     with scope(event=event):
         event.cfp.settings['count_length_in'] = count_in
         event.cfp.fields[field] = {
-            'visibility': 'required',
+            'visibility': visibility,
             'min_length': min_length,
             'max_length': max_length,
         }
@@ -54,6 +54,10 @@ def set_word_limit(event, field, max_length, min_length=None):
         ('<p>half<strong>bold</strong> word</p>', True, 2),
         ('a < b > c', True, 5),
         ('<p></p>', True, 0),
+        ('<hr>', True, 0),
+        ('<p>a</p><hr><p>b</p>', True, 2),
+        ('<p>a</p><hr/><p>b</p>', True, 2),
+        ('<p>a<hr>b</p>', True, 2),
         ('<title>Talk</title><p>one two</p>', True, 3),
         ('<p>x <title>y</title> z</p>', True, 3),
         ('<p>a<title>b</title></p>', True, 2),
@@ -121,6 +125,14 @@ CHAR_CASES = [
     ('\u0085<p>a</p>\u0085', True, 1),
     ('<p>  a  </p>', True, 5),
     ('a < b > c', True, 9),
+    ('<p>a</p><hr><p>b</p>', True, 4),
+    ('<p>a</p><hr/><p>b</p>', True, 4),
+    ('<hr>', True, 0),
+    ('<p>a<hr>b</p>', True, 5),
+    ('<div><p>a<hr>b</p></div>', True, 5),
+    ('<p><hr></p>', True, 0),
+    ('a</p>b', True, 4),
+    ('<p>a</p><p>b</p>', True, 3),
 ]
 
 
@@ -504,3 +516,26 @@ def test_custom_question_exposes_char_limit_and_normalizes_crlf(event, variant):
     field.run_validators('😀😀😀😀😀')
     with pytest.raises(forms.ValidationError, match='You wrote 6 characters'):
         field.run_validators('😀😀😀😀😀😀')
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('count_in', ('chars', 'words'))
+def test_optional_richtext_field_with_min_length_allows_empty_but_rejects_short(event, count_in):
+    set_field_limit(event, 'description', None, min_length=5, count_in=count_in, visibility='optional')
+    with scope(event=event):
+        optional_form = InfoForm(event=event)
+    optional_field = optional_form.fields['description']
+    assert optional_field.required is False
+    assert optional_field.clean('') == ''
+    assert optional_field.clean('<p></p>') == '<p></p>'
+    assert optional_field.clean('<p><br></p>') == '<p><br></p>'
+    with pytest.raises(forms.ValidationError):
+        optional_field.clean('<p>ab</p>')
+
+    set_field_limit(event, 'description', None, min_length=5, count_in=count_in, visibility='required')
+    with scope(event=event):
+        required_form = InfoForm(event=event)
+    required_field = required_form.fields['description']
+    assert required_field.required is True
+    with pytest.raises(forms.ValidationError):
+        required_field.clean('<p></p>')

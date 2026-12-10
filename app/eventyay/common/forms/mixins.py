@@ -62,21 +62,34 @@ class _VisibleTextParser(HTMLParser):
         self.preserve_breaks = preserve_breaks
         self.parts = []
         self.needs_break = False
-        self.block_has_content = []
+        self.open_blocks = []
+
+    def _emit_empty_block_break(self):
+        if self.parts:
+            if self.needs_break or not self.parts[-1].endswith('\n'):
+                self.parts.append('\n')
+            self.needs_break = True
 
     def handle_starttag(self, tag, attrs):
         if self.preserve_breaks:
             if tag == 'br':
-                if self.block_has_content:
-                    self.block_has_content[-1] = True
+                if self.open_blocks:
+                    self.open_blocks[-1][1] = True
                 if self.needs_break and self.parts:
                     self.parts.append('\n')
                     self.needs_break = False
                 self.parts.append('\n')
+            elif tag == 'hr':
+                # HTML5 implicitly closes an open <p> when <hr> appears.
+                if self.open_blocks and self.open_blocks[-1][0] == 'p':
+                    self.handle_endtag('p')
+                if self.open_blocks:
+                    self.open_blocks[-1][1] = True
+                self._emit_empty_block_break()
             elif tag in BLOCK_BREAK_TAGS:
-                if self.block_has_content:
-                    self.block_has_content[-1] = True
-                self.block_has_content.append(False)
+                if self.open_blocks:
+                    self.open_blocks[-1][1] = True
+                self.open_blocks.append([tag, False])
                 if self.parts and not self.parts[-1].endswith('\n'):
                     self.needs_break = True
         elif tag in WORD_BREAK_TAGS:
@@ -84,8 +97,14 @@ class _VisibleTextParser(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.preserve_breaks:
+            if tag == 'hr':
+                return
             if tag in BLOCK_BREAK_TAGS:
-                has_content = self.block_has_content.pop() if self.block_has_content else True
+                if tag == 'p' and (not self.open_blocks or self.open_blocks[-1][0] != 'p'):
+                    # HTML5 parses an unmatched </p> as an empty <p></p>.
+                    self._emit_empty_block_break()
+                    return
+                has_content = self.open_blocks.pop()[1] if self.open_blocks else True
                 if not has_content:
                     if self.parts:
                         if self.needs_break:
@@ -98,8 +117,8 @@ class _VisibleTextParser(HTMLParser):
 
     def handle_data(self, data):
         if self.preserve_breaks:
-            if data and self.block_has_content:
-                self.block_has_content[-1] = True
+            if data and self.open_blocks:
+                self.open_blocks[-1][1] = True
             if self.needs_break and self.parts:
                 self.parts.append('\n')
                 self.needs_break = False
@@ -242,6 +261,7 @@ class RequestRequire:
                             max_length=max_value,
                             count_in=count_length_in,
                             is_html=is_html,
+                            required=field.required,
                         )
                     )
                     field.original_help_text = getattr(field, 'original_help_text', '')
@@ -274,12 +294,14 @@ class RequestRequire:
         return (text + str(message)).strip()
 
     @staticmethod
-    def validate_field_length(value, min_length, max_length, count_in, is_html=False):
+    def validate_field_length(value, min_length, max_length, count_in, is_html=False, required=True):
         """Raise a ValidationError when ``value`` is outside the configured length."""
         if count_in == 'chars':
             length = count_chars(value, is_html=is_html)
         else:
             length = count_words(value, is_html=is_html)
+        if not required and length == 0:
+            return
         if (min_length and min_length > length) or (max_length and max_length < length):
             error_message = RequestRequire.get_help_text('', min_length, max_length, count_in)
             errors = {
@@ -481,6 +503,7 @@ class QuestionFieldsMixin:
                     min_length=question.min_length,
                     max_length=question.max_length,
                     count_in=count_length_in,
+                    required=field.required,
                 )
             )
             return field
@@ -572,6 +595,7 @@ class QuestionFieldsMixin:
                     min_length=question.min_length,
                     max_length=question.max_length,
                     count_in=count_length_in,
+                    required=field.required,
                 )
             )
             field.original_help_text = original_help_text
