@@ -79,19 +79,18 @@ class _VisibleTextParser(HTMLParser):
                     self.parts.append('\n')
                     self.needs_break = False
                 self.parts.append('\n')
-            elif tag == 'hr':
-                # HTML5 implicitly closes an open <p> when <hr> appears.
+            elif tag in BLOCK_BREAK_TAGS:
+                # HTML5 implicitly closes an open <p> when a block-level tag starts.
                 if self.open_blocks and self.open_blocks[-1][0] == 'p':
                     self.handle_endtag('p')
                 if self.open_blocks:
                     self.open_blocks[-1][1] = True
-                self._emit_empty_block_break()
-            elif tag in BLOCK_BREAK_TAGS:
-                if self.open_blocks:
-                    self.open_blocks[-1][1] = True
-                self.open_blocks.append([tag, False])
-                if self.parts and not self.parts[-1].endswith('\n'):
-                    self.needs_break = True
+                if tag == 'hr':
+                    self._emit_empty_block_break()
+                else:
+                    self.open_blocks.append([tag, False])
+                    if self.parts and not self.parts[-1].endswith('\n'):
+                        self.needs_break = True
         elif tag in WORD_BREAK_TAGS:
             self.parts.append(' ')
 
