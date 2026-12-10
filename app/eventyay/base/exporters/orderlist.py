@@ -53,6 +53,7 @@ from ..signals import (
     register_data_exporters,
     register_multievent_data_exporters,
 )
+from eventyay.common.exporter import neutralize_csv_formula
 
 
 class OrderListExporter(MultiSheetListExporter):
@@ -835,6 +836,7 @@ class OrderListExporter(MultiSheetListExporter):
             .annotate(has_other_answers=Exists(other_answers))
         )
         group_multiple_choice = form_data.get('group_multiple_choice', False)
+        is_xlsx = form_data.get('_format') == 'xlsx'
         options = {}
         for q in questions:
             if q.type == Question.TYPE_CHOICE_MULTIPLE:
@@ -985,7 +987,8 @@ class OrderListExporter(MultiSheetListExporter):
                     elif a.question.type in Question.UNLOCALIZED_TYPES:
                         acache[a.question_id] = a.answer
                     else:
-                        acache[a.question_id] = str(a)
+                        value = str(a)
+                        acache[a.question_id] = neutralize_csv_formula(value) if is_xlsx and a.other_answer else value
                 for q in questions:
                     if q.type == Question.TYPE_CHOICE_MULTIPLE:
                         selected = acache.get(q.pk, ())
@@ -994,12 +997,13 @@ class OrderListExporter(MultiSheetListExporter):
                             labels = [str(o.answer) for o in options[q.pk] if o.pk in selected]
                             if custom:
                                 labels.append(custom)
-                            row.append(', '.join(labels))
+                            value = ', '.join(labels)
+                            row.append(neutralize_csv_formula(value) if is_xlsx and custom else value)
                         else:
                             for o in options[q.pk]:
                                 row.append(_('Yes') if o.pk in selected else _('No'))
                             if q.allow_other or q.has_other_answers:
-                                row.append(custom)
+                                row.append(neutralize_csv_formula(custom) if is_xlsx else custom)
                     else:
                         row.append(acache.get(q.pk, ''))
 

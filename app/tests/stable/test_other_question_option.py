@@ -6,8 +6,10 @@ from types import SimpleNamespace
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.sessions.backends.db import SessionStore
+from django.test import override_settings
 from django.utils.timezone import now
 from django_scopes import scope
+from openpyxl import load_workbook
 from rest_framework.request import Request
 
 from eventyay.api.serializers.order import AnswerSerializer as TicketAnswerSerializer
@@ -17,6 +19,7 @@ from eventyay.api.views.question import AnswerViewSet
 from eventyay.base.exporters.orderlist import OrderListExporter
 from eventyay.base.forms.questions import BaseQuestionsForm
 from eventyay.base.models import (
+    Answer,
     CartPosition,
     Order,
     OrderPosition,
@@ -53,7 +56,9 @@ def test_ticket_radio_other_saves_and_can_be_replaced(event):
         field = initial.fields[name]
         assert field.marker != option.identifier
         widget = BeautifulSoup(str(initial[name]), 'html.parser')
-        assert widget.find('input', attrs={'name': name, 'value': field.marker})
+        other = widget.select_one('.other-choice')
+        assert other.find('input', attrs={'name': name, 'value': field.marker})
+        assert other.find('input', attrs={'name': f'{name}_other'})
         invalid_form = BaseQuestionsForm(data={name: field.marker, f'{name}_other': '   '}, **kwargs)
         assert name in invalid_form.errors
 
@@ -176,6 +181,14 @@ def test_talk_api_replaces_choices_and_custom_text(event, user, rf):
         assert answer.other_answer == ''
         assert answer.answer_string == 'Panel'
 
+        serializer = TalkAnswerSerializer(
+            answer, data={'options': [], 'other_answer': 'HDMI adapter'}, partial=True, context=context,
+        )
+        assert serializer.is_valid(), serializer.errors
+        serializer.save()
+        assert not answer.options.exists()
+        assert answer.answer_string == 'HDMI adapter'
+
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('group_multiple_choice', [False, True])
@@ -201,6 +214,17 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
             assert row[headers.index('Materials')] == 'Notebook, Large print'
         else:
             assert row[headers.index('Materials – Other response')] == 'Large print'
+
+        answer.options.clear()
+        answer.answer = answer.other_answer = '=1+1'
+        answer.save(update_fields=['answer', 'other_answer'])
+        _, _, content = OrderListExporter(event).render(
+            {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}
+        )
+        rows = list(load_workbook(io.BytesIO(content), read_only=True)['Order positions'].rows)
+        header = 'Materials' if group_multiple_choice else 'Materials – Other response'
+        column = [cell.value for cell in rows[0]].index(header)
+        assert rows[1][column].data_type == 's'
 
 
 @pytest.mark.django_db
@@ -234,6 +258,10 @@ def test_submission_exporters_neutralize_formulas_and_preserve_numbers(event, us
                 target=target,
             )
             owner = {'submission': submission} if target == 'submission' else {'person': user}
+            neg_q = TalkQuestion.objects.create(
+                event=event, question=f'{target}-negative-text', variant=TalkQuestionVariant.STRING, target=target,
+            )
+            neg_q.answers.create(answer='-42', **owner)
             text_q.answers.create(answer='=1+1', **owner)
             ws_q.answers.create(answer='  -2+3', **owner)
             num_q.answers.create(answer='-42', **owner)
@@ -243,3 +271,72 @@ def test_submission_exporters_neutralize_formulas_and_preserve_numbers(event, us
             assert rows[f'{target}-text'] == "'=1+1"
             assert rows[f'{target}-ws'] == "'  -2+3"
             assert rows[f'{target}-num'] == '-42'
+            assert rows[f'{target}-negative-text'] == '-42'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_order_edit_saves_and_logs_other_answer(authenticated_client, user, event):
+    with scope(event=event, organizer=event.organizer):
+        event.tickets_published = True
+        event.save(update_fields=['tickets_published'])
+        event.settings.allow_modifications = 'attendee'
+        product = Product.objects.create(event=event, name='Workshop', default_price=10)
+        question = Question.objects.create(
+            event=event, question='Meal', type=Question.TYPE_CHOICE, allow_other=True, required=True,
+        )
+        question.products.add(product)
+        order = Order.objects.create(
+            event=event, email=user.email, status=Order.STATUS_PAID,
+            datetime=now(), expires=now() + timedelta(days=1), total=10,
+        )
+        position = OrderPosition.objects.create(order=order, product=product, price=10)
+        name = f'{position.pk}-question_{question.pk}'
+        url = f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/modify'
+        response = authenticated_client.post(url, {name: '__other__', f'{name}_other': 'Jain'})
+        assert response.status_code == 302, response.context
+        assert position.answers.get().other_answer == 'Jain'
+        log = order.all_logentries().get(action_type='eventyay.event.order.modified')
+        assert log.parsed_data['data'][0][f'question_{question.pk}'] == {'options': [], 'other_answer': 'Jain'}
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_choice_statistics_keep_the_table_at_fifty_groups(organizer_client, team, event):
+    with scope(event=event, organizer=event.organizer):
+        team.can_change_submissions = True
+        team.save(update_fields=['can_change_submissions'])
+        event.talks_published = True
+        event.save(update_fields=['talks_published'])
+        question = TalkQuestion.objects.create(
+            event=event, question='Equipment', variant=TalkQuestionVariant.MULTIPLE, allow_other=True,
+        )
+        option = question.options.create(answer='Projector')
+        submission_type = event.submission_types.first()
+        talks = Submission.objects.bulk_create([
+            Submission(
+                event=event, title=f'Workshop {index}', code=f'OTHER{index}',
+                submission_type=submission_type, state='submitted',
+            )
+            for index in range(49)
+        ])
+        answers = Answer.objects.bulk_create([
+            Answer(question=question, submission=talk, answer=f'Custom {index}', other_answer=f'Custom {index}')
+            for index, talk in enumerate(talks)
+        ])
+        answers[0].options.add(option)
+        answers[-1].delete()
+
+    def statistics():
+        response = organizer_client.get(question.urls.base)
+        assert response.status_code == 200
+        return BeautifulSoup(response.content, 'html.parser')
+
+    assert statistics().select_one('#question-answers')
+    with scope(event=event, organizer=event.organizer):
+        Answer.objects.create(question=question, submission=talks[-1], answer='Custom 48', other_answer='Custom 48')
+    page = statistics()
+    assert page.select_one('#question-answers') is None
+    rows = page.select('#question-stats tbody tr')
+    assert len(rows) == 50
+    assert any(row.td.get_text(strip=True) == 'Custom 48' and row.find('a') is None for row in rows)

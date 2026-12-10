@@ -309,6 +309,7 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             "person",
             "options",
         )
+        extra_kwargs = {"options": {"allow_empty": True}}
         expandable_fields = {
             "question": (
                 "eventyay.api.serializers.question.QuestionSerializer",

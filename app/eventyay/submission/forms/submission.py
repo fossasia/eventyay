@@ -24,7 +24,7 @@ from eventyay.base.models.resource import get_slide_resources
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import ImageField
 from eventyay.common.forms.mixins import ConfiguredFieldOrderMixin, PublicContent, QuestionFieldsMixin, RequestRequire
-from eventyay.common.forms.other_choice import OtherChoice
+from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -479,6 +479,12 @@ class InfoForm(
     def _counts_as_draft_content(self, key, value):
         if key.startswith('question_'):
             field = self.fields.get(key)
+            if (
+                isinstance(field, OtherChoiceField)
+                and not getattr(field, 'answer', None)
+                and key not in self.changed_data
+            ):
+                return False
             if not self._question_field_has_user_content(field, value):
                 return False
         return self._has_real_draft_value(key, value)

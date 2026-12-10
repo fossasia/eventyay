@@ -24,14 +24,13 @@ class OtherChoice:
 
 
 class OtherChoiceWidget(forms.MultiWidget):
-    template_name = 'common/forms/widgets/other_choice.html'
-
     def __init__(self, choice_widget, marker):
         super().__init__({
             '': choice_widget,
             'other': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 1000}),
         })
         self.marker = marker
+        self.template_name = choice_widget.template_name
 
     def decompress(self, value):
         if isinstance(value, tuple):
@@ -54,17 +53,18 @@ class OtherChoiceWidget(forms.MultiWidget):
     def get_context(self, name, value, attrs):
         context = super().get_context(name, value, attrs)
         choice, text = context['widget']['subwidgets']
-        for _, options, _ in choice['optgroups']:
-            for option in options:
-                if option['value'] == self.marker:
-                    option['attrs']['data-other-choice'] = True
-                    option['template_name'] = f"django/forms/widgets/{option['type']}_option.html"
         text['attrs'] = {
             key: val for key, val in text['attrs'].items()
             if key in ('id', 'class', 'maxlength', 'disabled', 'aria-describedby', 'aria-invalid')
         }
-        text['attrs']['class'] = 'form-control'
-        return context
+        for _group_name, options, _group_index in choice['optgroups']:
+            for option in options:
+                if option['value'] == self.marker:
+                    option['attrs']['data-other-choice'] = True
+                    option['choice_template'] = f"django/forms/widgets/{option['type']}_option.html"
+                    option['template_name'] = 'common/forms/widgets/other_choice.html'
+                    option['other_input'] = text
+        return {'widget': choice}
 
 
 class OtherChoiceField(forms.Field):

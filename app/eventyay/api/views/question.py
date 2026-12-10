@@ -230,6 +230,8 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
                     queryset=profile_qs
                 )
             )
+        if self.action in ("update", "partial_update"):
+            queryset = queryset.select_for_update(of=("self",))
         question_fields = self.check_expanded_fields(
             "question.tracks", "question.submissions"
         )
@@ -244,6 +246,10 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         if self.action == "create":
             return AnswerCreateSerializer
         return self.serializer_class
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
 
     @transaction.atomic
     def perform_create(self, serializer):

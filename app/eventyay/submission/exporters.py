@@ -1,23 +1,18 @@
-from decimal import Decimal, InvalidOperation
+import re
 
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import Answer
-from eventyay.base.models.question import TalkQuestionVariant
+from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_csv_formula
 from eventyay.common.signals import register_data_exporters
 
 
 def export_answer_value(answer):
-    """Return CSV-safe answer text while preserving finite numeric answers."""
     value = answer.answer_string
-    if answer.question.variant == TalkQuestionVariant.NUMBER:
-        try:
-            if Decimal(value).is_finite():
-                return value
-        except (InvalidOperation, TypeError):
-            pass
+    if re.fullmatch(r"-?[0-9,.]+", value):
+        return value
     return neutralize_csv_formula(value)
 
 
@@ -49,11 +44,13 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
             .select_related('question', 'person')
             .order_by('person__fullname')
         )
-        for answer in qs:
+        answers = list(qs)
+        names = load_speaker_event_names(self.event, {answer.person_id for answer in answers})
+        for answer in answers:
             data.append(
                 {
                     'code': answer.person.code,
-                    'name': answer.person.fullname,
+                    'name': names.get(answer.person_id, answer.person.fullname),
                     'email': answer.person.email,
                     'question': answer.question.question,
                     'answer': export_answer_value(answer),

@@ -1,8 +1,8 @@
 {% load i18n %}
 <div class="other-choice">
-  {% include widget.subwidgets.0.template_name with widget=widget.subwidgets.0 %}
+  {% include widget.choice_template %}
   <div class="other-choice-text">
-    <label{% if widget.subwidgets.1.attrs.id %} for="{{ widget.subwidgets.1.attrs.id }}"{% endif %}>{% translate "Please specify" %}</label>
-    {% include widget.subwidgets.1.template_name with widget=widget.subwidgets.1 %}
+    <label{% if widget.other_input.attrs.id %} for="{{ widget.other_input.attrs.id }}"{% endif %}>{% translate "Please specify" %}</label>
+    {% include widget.other_input.template_name with widget=widget.other_input %}
   </div>
 </div>
