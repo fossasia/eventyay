@@ -9,6 +9,7 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event
 from eventyay.base.models.auth import User, public_profile
+from eventyay.base.models.orders import Order
 from eventyay.base.services.user import (
     get_public_users,
     get_user,
@@ -133,6 +134,31 @@ def test_public_profile_is_shared_across_events(event, organizer):
         there.refresh_from_db()
         assert there.profile['display_name'] == 'Shared Nick'
         assert there.show_publicly is True
+
+
+@pytest.mark.django_db
+def test_mixed_case_order_email_matches_the_account(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        mixed = 'Owner@Example.com'
+        Order.objects.create(
+            event=event,
+            code='MIX01',
+            email=mixed,
+            status=Order.STATUS_PAID,
+            total=0,
+            expires=timezone.now() + timedelta(days=1),
+        )
+        persona = _video_user(event, encode_email(mixed), 'Order Nick', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(persona)
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        assert account.profile['display_name'] == 'Order Nick'
+        assert persona.serialize_public(include_personal_data=True)['account_name'] == 'Owner Name'
 
 
 @pytest.mark.django_db

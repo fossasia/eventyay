@@ -81,6 +81,24 @@ def _order_email_hash_keys(email):
     return tuple(keys)
 
 
+def _account_email_token_ids(email, *, scan_orders=True):
+    """Email-hash tokens for an account, including stored order-email capitalization."""
+    tokens = {key.upper() for key in _order_email_hash_keys(email)}
+    if not scan_orders:
+        return tokens
+    with scopes_disabled():
+        stored_emails = (
+            Order.objects.filter(email__iexact=email)
+            .exclude(email__isnull=True)
+            .exclude(email__exact="")
+            .values_list("email", flat=True)
+            .distinct()
+        )
+        for stored in stored_emails.iterator():
+            tokens.update(key.upper() for key in _order_email_hash_keys(stored))
+    return tokens
+
+
 def _make_ticket_row(order_code, ticket_code, contact_email):
     return {
         "order_code": order_code,
@@ -757,9 +775,10 @@ def platform_user_for_video_user(video_user):
     if contact and email and contact.lower() != email.lower():
         return None
     if not email:
-        if not contact or encode_email(contact).upper() != base.upper():
-            return None
         email = contact
+    known = _account_email_token_ids(email, scan_orders=False)
+    if not email or (base.upper() not in known and base.upper() not in _account_email_token_ids(email)):
+        return None
     with scopes_disabled():
         return User.objects.filter(event__isnull=True, email__iexact=email).first()
 
@@ -786,13 +805,18 @@ def account_video_users(platform_user):
     email = (platform_user.email or "").strip()
     if not email:
         return []
-    token = encode_email(email)
+    token_ids = _account_email_token_ids(email)
+    if not token_ids:
+        return []
+    token_query = Q()
+    for token in token_ids:
+        token_query |= Q(token_id=token) | Q(token_id=f"{token}:orga")
     with scopes_disabled():
         rows = User.objects.filter(
             event__isnull=False,
             deleted=False,
             type=User.UserType.PERSON,
-        ).filter(Q(token_id=token) | Q(token_id=f"{token}:orga"))
+        ).filter(token_query)
         seen = set()
         users = []
         account_email = email.lower()
