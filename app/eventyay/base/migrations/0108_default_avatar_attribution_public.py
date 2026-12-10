@@ -1,4 +1,11 @@
+from django.contrib.postgres.fields import ArrayField
 from django.db import migrations, transaction
+from django.db.models import BooleanField, F, Func, JSONField, Q, TextField, Value
+
+
+class JSONBSet(Func):
+    function = 'jsonb_set'
+    output_field = JSONField()
 
 
 def make_avatar_attribution_public(apps, schema_editor):
@@ -6,25 +13,21 @@ def make_avatar_attribution_public(apps, schema_editor):
     database = schema_editor.connection.alias
 
     if schema_editor.connection.vendor == 'postgresql':
-        table_name = schema_editor.connection.ops.quote_name(CfP._meta.db_table)
-        fields_column = schema_editor.connection.ops.quote_name('fields')
-        with schema_editor.connection.cursor() as cursor:
-            cursor.execute(
-                f"""
-            UPDATE {table_name}
-            SET {fields_column} = jsonb_set(
-                jsonb_set({fields_column}, '{{avatar_source,public}}', 'true'::jsonb, false),
-                '{{avatar_license,public}}',
-                'true'::jsonb,
-                false
+        CfP._base_manager.using(database).filter(
+            Q(fields__avatar_source__public=False) | Q(fields__avatar_license__public=False)
+        ).update(
+            fields=JSONBSet(
+                JSONBSet(
+                    F('fields'),
+                    Value(['avatar_source', 'public'], output_field=ArrayField(base_field=TextField())),
+                    Value(True, output_field=JSONField()),
+                    Value(False, output_field=BooleanField()),
+                ),
+                Value(['avatar_license', 'public'], output_field=ArrayField(base_field=TextField())),
+                Value(True, output_field=JSONField()),
+                Value(False, output_field=BooleanField()),
             )
-            WHERE jsonb_typeof({fields_column}) = 'object'
-              AND (
-                  {fields_column} #> '{{avatar_source,public}}' = 'false'::jsonb
-                  OR {fields_column} #> '{{avatar_license,public}}' = 'false'::jsonb
-              )
-            """
-            )
+        )
         return
 
     with transaction.atomic(using=database):
