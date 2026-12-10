@@ -30138,6 +30138,10 @@ msgstr "Die Transaktion wurde zurückgebucht."
 msgid "Your input was invalid, please try again."
 msgstr "Die Eingabe war nicht korrekt, bitte erneut versuchen."
 
+#: eventyay/control/views/organizer_views/gift_card_view.py
+msgid "Please enter a value."
+msgstr "Bitte geben Sie einen Wert ein."
+
 #: eventyay/control/views/organizer_views/gift_card_view.py:174
 msgid "The manual transaction has been saved."
 msgstr "Die manuelle Transaktion wurde gespeichert."
