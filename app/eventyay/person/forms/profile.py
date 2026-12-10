@@ -238,10 +238,7 @@ class SpeakerProfileForm(
             if min_value or max_value:
                 if min_value and count_chars:
                     field.widget.attrs['minlength'] = min_value
-                if max_value and count_chars:
-                    field.widget.attrs['maxlength'] = max_value
-                if not count_chars:
-                    add_word_counter_attrs(field.widget, min_value, max_value)
+                add_word_counter_attrs(field.widget, min_value, max_value, count_in=count_length_in)
                 field.validators.append(
                     partial(
                         self.validate_field_length,
