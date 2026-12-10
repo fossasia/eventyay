@@ -134,7 +134,7 @@ def sync_session_video_question_texts(event) -> None:
         # Local import avoids circular import with eventyay.agenda.views.utils.
         from eventyay.agenda.views.utils import clear_schedule_caches
 
-        clear_schedule_caches(event)
+        transaction.on_commit(lambda: clear_schedule_caches(event))
 
 
 def _create_session_video_question(event):

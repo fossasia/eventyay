@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.template.loader import render_to_string
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import override
@@ -820,7 +821,9 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
 
 
-def test_session_videos_field_settings_customize_sync_and_reset(organizer_client, event, team, room):
+def test_session_videos_field_settings_customize_sync_and_reset(
+    organizer_client, event, team, room, django_capture_on_commit_callbacks
+):
     """Verify Session videos has a settings link, syncs custom texts across orga/public views, stays organizer-only, and resets."""
     team.can_change_submissions = True
     team.save(update_fields=['can_change_submissions'])
@@ -946,26 +949,34 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     assert preserved_entry['label']['de'] == 'Resources'
 
     # German organizer views also preserve explicit identical-to-English override
-    with override('de'):
-        de_list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    de_list_html = organizer_client.get(f'{event.orga_urls.submissions}?lang=de').content.decode()
+    assert 'lang="de"' in de_list_html
     assert 'Resources' in de_list_html
     assert 'Ressourcen' not in de_list_html
+    organizer_client.get(f'{event.orga_urls.submissions}?lang=en')
 
-    # Enriched agenda cache is cleared on both save and reset
+    # Enriched agenda cache is cleared after commit on both save and reset
     enriched_cache_key = f'eagenda:enriched:{event.current_schedule.pk}:0'
-    cache.set(enriched_cache_key, '{"stale": true}')
-    organizer_client.post(
-        settings_url,
-        {
-            f'label_{en_idx}': 'Resources Updated',
-            f'help_text_{en_idx}': '',
-        },
-    )
-    assert cache.get(enriched_cache_key) is None
+    with override_settings(
+        CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+    ):
+        cache.set(enriched_cache_key, '{"stale": true}')
+        assert cache.get(enriched_cache_key) == '{"stale": true}'
+        with django_capture_on_commit_callbacks(execute=True):
+            organizer_client.post(
+                settings_url,
+                {
+                    f'label_{en_idx}': 'Resources Updated',
+                    f'help_text_{en_idx}': '',
+                },
+            )
+        assert cache.get(enriched_cache_key) is None
 
-    cache.set(enriched_cache_key, '{"stale": true}')
-    organizer_client.post(settings_url, {'action': 'reset'})
-    assert cache.get(enriched_cache_key) is None
+        cache.set(enriched_cache_key, '{"stale": true}')
+        assert cache.get(enriched_cache_key) == '{"stale": true}'
+        with django_capture_on_commit_callbacks(execute=True):
+            organizer_client.post(settings_url, {'action': 'reset'})
+        assert cache.get(enriched_cache_key) is None
 
     # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
     organizer_client.post(
