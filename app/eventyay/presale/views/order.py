@@ -379,27 +379,6 @@ class TicketPageMixin:
         return ctx
 
 
-def _build_download_buttons(event, is_available):
-    buttons = []
-    responses = register_ticket_outputs.send(event)
-    for _receiver, response in responses:
-        provider = response(event)
-        if not is_available(provider):
-            continue
-        buttons.append(
-            {
-                'text': provider.download_button_text or 'Download',
-                'multi_text': provider.multi_download_button_text or 'Download',
-                'long_text': provider.long_download_button_text or 'Download',
-                'icon': provider.download_button_icon or 'fa-download',
-                'identifier': provider.identifier,
-                'multi': provider.multi_download_enabled,
-                'javascript_required': provider.javascript_required,
-            }
-        )
-    return buttons
-
-
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, CartMixin, TicketPageMixin, TemplateView):
     template_name = 'pretixpresale/event/order.html'
@@ -412,10 +391,25 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
 
     @cached_property
     def download_buttons(self):
-        return _build_download_buttons(
-            self.request.event,
-            lambda provider: provider.is_available_for_order(self.order),
-        )
+        buttons = []
+
+        responses = register_ticket_outputs.send(self.request.event)
+        for receiver, response in responses:
+            provider = response(self.request.event)
+            if not provider.is_available_for_order(self.order):
+                continue
+            buttons.append(
+                {
+                    'text': provider.download_button_text or 'Download',
+                    'multi_text': provider.multi_download_button_text or 'Download',
+                    'long_text': provider.long_download_button_text or 'Download',
+                    'icon': provider.download_button_icon or 'fa-download',
+                    'identifier': provider.identifier,
+                    'multi': provider.multi_download_enabled,
+                    'javascript_required': provider.javascript_required,
+                }
+            )
+        return buttons
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -517,11 +511,26 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
 
     @cached_property
     def download_buttons(self):
+        buttons = []
         positions = [self.position, *self.position.addons.all()]
-        return _build_download_buttons(
-            self.request.event,
-            lambda provider: any(provider.is_available_for_position(pos) for pos in positions),
-        )
+
+        responses = register_ticket_outputs.send(self.request.event)
+        for receiver, response in responses:
+            provider = response(self.request.event)
+            if not any(provider.is_available_for_position(pos) for pos in positions):
+                continue
+            buttons.append(
+                {
+                    'text': provider.download_button_text or 'Download',
+                    'icon': provider.download_button_icon or 'fa-download',
+                    'identifier': provider.identifier,
+                    'multi': provider.multi_download_enabled,
+                    'multi_text': provider.multi_download_button_text or 'Download',
+                    'long_text': provider.long_download_button_text or 'Download',
+                    'javascript_required': provider.javascript_required,
+                }
+            )
+        return buttons
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
