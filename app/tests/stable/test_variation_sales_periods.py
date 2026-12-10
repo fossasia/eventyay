@@ -14,6 +14,7 @@ from django_scopes import scope
 from eventyay.base.models import (
     CartPosition,
     Product,
+    ProductAddOn,
     ProductBundle,
     ProductCategory,
     ProductVariation,
@@ -21,6 +22,7 @@ from eventyay.base.models import (
     TaxRule,
 )
 from eventyay.base.services.cart import CartError, CartManager
+from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.helpers.daterange import format_variation_sales_date
 
 
@@ -372,6 +374,59 @@ def test_variation_not_yet_available(client, event, variation_cart_setup):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(('min_count', 'ticket_count'), [(0, 2), (1, 1)])
+def test_checkout_keeps_reserved_ended_addon(client, event, variation_cart_setup, min_count, ticket_count):
+    setup = variation_cart_setup
+    event_url = f'/{event.organizer.slug}/{event.slug}/'
+    with scope(organizer=event.organizer, event=event):
+        addon_category = event.categories.create(name='Add-ons', is_addon=True)
+        setup.shirt.category = addon_category
+        setup.shirt.save(update_fields=['category'])
+        ProductAddOn.objects.create(
+            base_product=setup.ticket,
+            addon_category=addon_category,
+            min_count=min_count,
+            max_count=1,
+        )
+    client.post(f'{event_url}cart/add', {f'item_{setup.ticket.pk}': str(ticket_count)}, secure=True)
+    cart_id = client.session[f'current_cart_event_{event.pk}']
+    with scope(organizer=event.organizer, event=event):
+        base_positions = list(
+            CartPosition.objects.filter(event=event, cart_id=cart_id, product=setup.ticket).order_by('pk')
+        )
+        assert len(base_positions) == ticket_count
+        base_position = base_positions[0]
+        reserved = CartPosition.objects.create(
+            event=event,
+            cart_id=cart_id,
+            product=setup.shirt,
+            variation=setup.shirt_red,
+            addon_to=base_position,
+            expires=base_position.expires,
+            price=Decimal('14.00'),
+        )
+        setup.shirt.variations.update(available_until=now() - timedelta(minutes=1))
+
+    url = f'{event_url}checkout/addons/'
+    response = client.get(url, secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    prefix = f'cp_{base_position.pk}_variation_{setup.shirt.pk}'
+    field = soup.select_one(f'input[name="{prefix}_{setup.shirt_red.pk}"]')
+    assert field is not None and field.has_attr('checked')
+    assert soup.select_one(f'input[name="{prefix}_{setup.shirt_blue.pk}"]') is None
+    if ticket_count == 2:
+        unreserved = f'cp_{base_positions[1].pk}_variation_{setup.shirt.pk}_{setup.shirt_red.pk}'
+        assert soup.select_one(f'input[name="{unreserved}"]') is None
+
+    response = client.post(url, {field['name']: field['value']}, secure=True)
+    assert response.status_code == 302
+    assert response.url == f'{event_url}checkout/questions/'
+    with scope(organizer=event.organizer, event=event):
+        assert CartPosition.objects.filter(pk=reserved.pk).exists()
+
+
+@pytest.mark.django_db
 def test_extend_expired_removes_unavailable_variation(event, variation_cart_setup):
     """Expired cart lines past variation available_until are removed, not aborting commit."""
     cart_id = 'test-cart-expired-variation'
@@ -553,7 +608,8 @@ def _row_has_quantity(article, product_id: int, var_id: int) -> bool:
 
 
 @pytest.mark.django_db
-def test_ticket_page_variation_sales_state_matrix(client, event):
+@pytest.mark.parametrize('expanded', [False, True])
+def test_ticket_page_variation_sales_state_matrix(client, event, expanded, monkeypatch):
     """
     Available from/until → label, colour class, and quantity (Hong Phuc matrix).
 
@@ -565,6 +621,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         event.save(update_fields=['tickets_published', 'sales_channels'])
         event.settings.set('require_registered_account_for_tickets', False)
         event.settings.set('timezone', 'Europe/Berlin')
+        event.settings.show_variations_expanded = expanded
         tz = ZoneInfo('Europe/Berlin')
 
         past_until = (now().astimezone(tz) - timedelta(days=7)).replace(
@@ -588,6 +645,12 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         quota = Quota.objects.create(event=event, name='Phased', size=50)
         quota.products.add(product)
 
+        ended_product = event.products.create(name='Ended phased ticket', default_price=10)
+        ended_variant = ended_product.variations.create(value='Ended phase', available_until=past_until)
+        ended_single = event.products.create(name='Ended single ticket', default_price=10, available_until=past_until)
+        quota.products.add(ended_product, ended_single)
+        quota.variations.add(ended_variant)
+
         specs = [
             ('Row1', None, None),
             ('Row2', None, future_until_midnight),
@@ -598,7 +661,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
             ('Row7', future_from, None),
             ('Row8', future_from, future_until_later),
             # Row9: opens early after sold-out previous while from is still future
-            ('Early Bird sold out', None, None),
+            ('Early Bird sold out', None, past_until),
             ('Row9', future_from, future_until_midnight),
         ]
 
@@ -623,7 +686,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         q_prev.variations.add(created[prev_name])
 
         include_year = _phase_spans_multiple_years(
-            tz, [(avail_from, avail_until) for _value, avail_from, avail_until in specs]
+            tz, [(start, end) for _name, start, end in specs if end != past_until]
         )
         expected_until = format_variation_sales_date(
             future_until_midnight, tz, until=True, include_year=include_year
@@ -634,17 +697,31 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
         product_id = product.id
         row_ids = {name: var.id for name, var in created.items()}
 
+    computed_batches = []
+    compute = QuotaAvailability.compute
+
+    def record_batch(availability, *args, **kwargs):
+        compute(availability, *args, **kwargs)
+        computed_batches.append(set(availability.results))
+
+    monkeypatch.setattr(QuotaAvailability, 'compute', record_batch)
     response = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
     assert response.status_code == 200
+    assert any({quota, q_prev} <= batch for batch in computed_batches)
     soup = BeautifulSoup(response.content, 'html.parser')
+
+    assert soup.select_one(f'#item-{product_id}').name == ('div' if expanded else 'details')
+    assert soup.select_one(f'#item-{ended_product.pk}') is None
+    assert soup.select_one(f'#item-{ended_single.pk}') is None
+    assert _compact_row_by_name(soup, 'Row3') is None
+    assert _compact_row_by_name(soup, 'Row6') is None
+    assert _compact_row_by_name(soup, prev_name) is None
 
     cases = [
         ('Row1', '', True, None),
         ('Row2', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
-        ('Row3', 'Ended', False, 'variation-expired'),
         ('Row4', '', True, None),
         ('Row5', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
-        ('Row6', 'Ended', False, 'variation-expired'),
         ('Row7', f'From {expected_from}', False, 'variation-upcoming'),
         ('Row8', f'From {expected_from}', False, 'variation-upcoming'),
         ('Row9', f'On sale until {expected_until}', True, 'variation-sales-date--active'),
@@ -658,7 +735,7 @@ def test_ticket_page_variation_sales_state_matrix(client, event):
             assert row.select_one('.variation-sales-date--active') is not None, name
         elif css:
             assert css in row.get('class', []), name
-        # Upcoming/ended rows must not show the until date for the future window
+        # Upcoming variants show the opening date.
         if name == 'Row8':
             assert 'On sale until' not in _row_sales_label(row)
 

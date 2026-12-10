@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import DEFAULT_DB_ALIAS
 from django.db.models import (
     Count,
     Exists,
@@ -146,6 +147,15 @@ def get_grouped_products(
 ):
     base_qs_set = base_qs is not None
     base_qs = base_qs if base_qs is not None else event.products
+    now_dt = now()
+    variations = ProductVariation.objects.using(settings.DATABASE_REPLICA)
+    if not allow_addons:
+        # Read sale deadlines from the primary so organizer edits take effect immediately.
+        variations = variations.using(DEFAULT_DB_ALIAS).filter(
+            Q(available_until__isnull=True)
+            | Q(available_until__gte=now_dt)
+            | Q(product__start_next_variation_on_sellout=True)
+        )
 
     requires_seat = Exists(SeatCategoryMapping.objects.filter(product_id=OuterRef('pk'), subevent=subevent))
     if not event.settings.seating_choice:
@@ -198,10 +208,7 @@ def get_grouped_products(
             Prefetch(
                 'variations',
                 to_attr='available_variations',
-                # Include upcoming/ended active variations so the ticket page can
-                # show them as compact non-buyable rows (#7674). Buyability is
-                # decided later via sales_state / order_max.
-                queryset=ProductVariation.objects.using(settings.DATABASE_REPLICA)
+                queryset=variations
                 .annotate(
                     subevent_disabled=Exists(
                         SubEventProductVariation.objects.filter(
@@ -274,6 +281,11 @@ def get_grouped_products(
                 for q in v._subevent_quotas:
                     if q.pk not in quota_cache:
                         quotas_to_compute.append(q)
+            if not allow_addons:
+                # Ended phases can still supply quota data for the next phase.
+                product.available_variations = [
+                    v for v in product.available_variations if not v.available_until or v.available_until >= now_dt
+                ]
         else:
             for q in product._subevent_quotas:
                 if q.pk not in quota_cache:
@@ -381,7 +393,6 @@ def get_grouped_products(
             if product.limit_one_per_user and product.min_per_order and product.min_per_order > 1:
                 product.min_per_order = 1
 
-            now_dt = now()
             # Event.timezone is the Talk CharField (often UTC); ticket sales use settings.
             event_tz = ZoneInfo(key=event.settings.timezone)
             current_year = now_dt.astimezone(event_tz).year
@@ -403,6 +414,7 @@ def get_grouped_products(
                     if resp:
                         var.description += ('<br/>' if var.description else '') + resp
 
+                # The add-on step still needs ended variants to edit existing reservations.
                 if var.available_until and var.available_until < now_dt:
                     var.sales_state = 'expired'
                 elif var.available_from and var.available_from > now_dt:
@@ -452,7 +464,6 @@ def get_grouped_products(
                         var.available_from, event_tz, until=False, include_year=include_year
                     )
                 else:
-                    # Expired shows plain "Ended" (no date); sold out has none
                     var.sales_date_display = None
 
                 original_price = var_price_override.get(var.pk, var.price)
@@ -524,13 +535,11 @@ def get_grouped_products(
                 product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
 
             if len(product.available_variations) > 0:
-                # Headline range uses current offers (active + sold out), not
-                # ended/upcoming phases, so an expired Early Bird cannot widen
-                # the range while sold-out prices still count like on classic pages.
+                # Keep sold-out prices in the range, excluding past and future phases.
                 price_vars = [
                     v
                     for v in product.available_variations
-                    if getattr(v, 'sales_state', None) not in ('expired', 'upcoming')
+                    if v.sales_state not in ('expired', 'upcoming')
                 ]
                 if not price_vars:
                     price_vars = product.available_variations

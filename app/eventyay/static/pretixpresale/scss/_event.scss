@@ -238,9 +238,8 @@
         color: inherit;
     }
 
-    // Ended / upcoming / sold out: compact, normal weight, muted colours
+    // Upcoming / sold out: compact, normal weight, muted colours
     &.variation-upcoming,
-    &.variation-expired,
     &.variation-sold-out {
         padding-top: 3px;
         padding-bottom: 3px;

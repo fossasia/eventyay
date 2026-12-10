@@ -1136,6 +1136,7 @@ HAS_CELERY = True
 CELERY_BROKER_URL = 'memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 1)
 CELERY_RESULT_BACKEND = 'cache+memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 2)
 CELERY_TASK_ALWAYS_EAGER = True if DOCS_BUILD else conf.celery_always_eager
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_DEFAULT_QUEUE = 'default'
@@ -1164,6 +1165,9 @@ CELERY_TASK_ROUTES = {
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
+    'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
+    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.ticketing_retention.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},

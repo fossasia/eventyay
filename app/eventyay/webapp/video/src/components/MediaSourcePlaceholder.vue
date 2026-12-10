@@ -13,8 +13,10 @@ export default {
 	data() {
 		return {
 			layoutRaf: 0,
+			scrollRaf: 0,
 			layoutObservers: [],
-			layoutRoots: []
+			layoutRoots: [],
+			scrollRoots: []
 		}
 	},
 	computed: {},
@@ -30,11 +32,13 @@ export default {
 	async mounted() {
 		await this.$nextTick()
 		this.onResize()
-		window.addEventListener('scroll', this.onResize, { passive: true })
+		window.addEventListener('scroll', this.onScroll, { passive: true })
 		window.addEventListener('resize', this.onResize, { passive: true })
 		this.observeLayoutAncestors()
+		this.observeScrollAncestors()
 		this.layoutRoots = [
 			this.$el.closest('.c-room'),
+			this.$el.closest('.c-room-manager'),
 			this.$el.closest('.app-content')
 		].filter(Boolean)
 		for (const el of this.layoutRoots) {
@@ -43,14 +47,22 @@ export default {
 		}
 	},
 	beforeUnmount() {
-		window.removeEventListener('scroll', this.onResize)
+		window.removeEventListener('scroll', this.onScroll)
 		window.removeEventListener('resize', this.onResize)
+		for (const el of this.scrollRoots) {
+			el.removeEventListener('scroll', this.onScroll)
+		}
+		this.scrollRoots = []
 		for (const el of this.layoutRoots) {
 			el.removeEventListener('transitionrun', this.onLayoutTransition)
 			el.removeEventListener('transitionend', this.onResize)
 		}
 		this.layoutRoots = []
 		this.stopFollowingLayout()
+		if (this.scrollRaf) {
+			cancelAnimationFrame(this.scrollRaf)
+			this.scrollRaf = 0
+		}
 		for (const observer of this.layoutObservers) {
 			observer.disconnect()
 		}
@@ -65,14 +77,41 @@ export default {
 				this.$el.getBoundingClientRect(),
 			)
 		},
+		onScroll() {
+			if (this.scrollRaf) return
+			this.scrollRaf = requestAnimationFrame(() => {
+				this.scrollRaf = 0
+				this.onResize()
+			})
+		},
 		onLayoutTransition(event) {
 			if (event.propertyName !== 'width' && event.propertyName !== 'padding-left') return
 			this.followLayoutTransition()
+		},
+		observeScrollAncestors() {
+			if (!this.$el) return
+			const seen = new Set()
+			let node = this.$el.parentElement
+			while (node && node !== document.body) {
+				const style = window.getComputedStyle(node)
+				const overflowY = style.overflowY
+				const overflowX = style.overflowX
+				const scrollable = /(auto|scroll|overlay)/.test(overflowY) || /(auto|scroll|overlay)/.test(overflowX)
+				if (scrollable && !seen.has(node)) {
+					seen.add(node)
+					node.addEventListener('scroll', this.onScroll, { passive: true })
+					this.scrollRoots.push(node)
+				}
+				node = node.parentElement
+			}
 		},
 		observeLayoutAncestors() {
 			if (typeof ResizeObserver === 'undefined' || !this.$el) return
 			const ancestors = [
 				this.$el.closest('.stage-canvas-container'),
+				this.$el.closest('.player-viewport'),
+				this.$el.closest('.media-stage-wrapper'),
+				this.$el.closest('.c-room-manager'),
 				this.$el.closest('.c-room'),
 				this.$el.closest('.app-content')
 			].filter(Boolean)

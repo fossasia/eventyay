@@ -494,23 +494,18 @@ article:last-child > .item-with-variations {
 }
 
 .product-row.variation-compact.variation-upcoming,
-.product-row.variation-compact.variation-expired,
 .product-row.variation-compact.variation-sold-out {
     padding-top: 3px;
     padding-bottom: 3px;
 }
 
 .product-row.variation-compact.variation-upcoming h5,
-.product-row.variation-compact.variation-expired h5,
 .product-row.variation-compact.variation-sold-out h5,
 .product-row.variation-compact.variation-upcoming h5 label,
-.product-row.variation-compact.variation-expired h5 label,
 .product-row.variation-compact.variation-sold-out h5 label,
 .product-row.variation-compact.variation-upcoming h5 span,
-.product-row.variation-compact.variation-expired h5 span,
 .product-row.variation-compact.variation-sold-out h5 span,
 .product-row.variation-compact.variation-upcoming>.price,
-.product-row.variation-compact.variation-expired>.price,
 .product-row.variation-compact.variation-sold-out>.price {
     font-weight: normal;
     color: var(--color-text-muted, #6c757d);

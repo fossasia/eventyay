@@ -143,18 +143,8 @@ export default {
 	background-color: $clr-white
 	.ui-page-header
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			margin-left: auto
 			.btn-create
 				themed-button-primary()
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.rooms-list
 		flex-table()
 		.drag
@@ -169,7 +159,7 @@ export default {
 	background-color: $clr-white
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15)
 	cursor: grabbing
-	z-index: 9999
+	z-index: 200
 	> *
 		padding: 0 24px
 </style>

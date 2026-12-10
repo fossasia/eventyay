@@ -45,7 +45,7 @@
 					InterpretationRooms(:search="search", :status-filter="statusFilter")
 				.tab-content.services-panel(v-show="section === 'services'", role="tabpanel")
 					.interpretation-frame-wrap
-						iframe(:src="iframeUrl", class="interpretation-iframe")
+						iframe(ref="iframe", :src="iframeUrl", class="interpretation-iframe", @load="onIframeLoad")
 </template>
 
 <script setup>
@@ -58,6 +58,7 @@ import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()
+const iframe = ref(null)
 const section = ref('rooms')
 const search = ref('')
 const statusFilter = ref('all')
@@ -98,6 +99,85 @@ const iframeUrl = computed(() => {
 	return url
 })
 
+const MOBILE_IFRAME_CSS = `
+@media (max-width: 992px) {
+  html body .interpretation-content,
+  html body .tab-content,
+  html body .container,
+  html body .container-fluid {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    padding-left: 12px;
+    padding-right: 12px;
+    overflow-x: hidden;
+  }
+  html body .interpretation-service-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  html body .interpretation-service-icon {
+    margin-right: 0;
+  }
+  html body .interpretation-service-info {
+    min-width: 0;
+    max-width: 100%;
+  }
+  html body .interpretation-service-title {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  html body .interpretation-service-actions {
+    margin-left: 0;
+    min-width: 0;
+    width: 100%;
+  }
+  html body .interpretation-service-actions .btn {
+    width: 100%;
+  }
+  html body .search-container,
+  html body .rooms-search-bar {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  html body .interpretation-rooms-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  html body .rooms-filters {
+    flex-wrap: wrap;
+  }
+  html body .table-responsive,
+  html body table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+`
+
+function onIframeLoad() {
+	const frame = iframe.value
+	if (!frame) return
+	try {
+		const doc = frame.contentDocument
+		if (!doc?.head) return
+		if (doc.getElementById('eventyay-interpretation-mobile')) return
+		const style = doc.createElement('style')
+		style.id = 'eventyay-interpretation-mobile'
+		style.textContent = MOBILE_IFRAME_CSS
+		doc.head.appendChild(style)
+	} catch (error) {
+		console.warn('Could not inject interpretation mobile styles', error)
+	}
+}
 </script>
 
 <style lang="stylus">
