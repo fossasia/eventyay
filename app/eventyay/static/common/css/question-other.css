@@ -28,11 +28,11 @@ form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], 
     box-shadow: none;
 }
 
-.other-choice-clear {
-    display: block;
-    margin-inline-start: auto;
+.other-choice-actions {
+    display: flex;
+    justify-content: flex-end;
 }
 
-[data-other-choice-group]:not(:has(input[type='radio']:checked)) .other-choice-clear {
+[data-other-choice-group]:not(:has(input[type='radio']:checked)) .other-choice-actions {
     display: none;
 }
