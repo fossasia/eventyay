@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint . --ext .js,.vue",
     "lint:fix": "eslint . --ext .js,.vue --fix",
+    "test": "vitest run",
     "test:i18n": "node --test \"../i18n/*.test.js\"",
     "i18n:extract": "node ../i18n/extract.js",
     "analyze": "ANALYZE=true vite build"
@@ -71,11 +72,13 @@
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue-macros/reactivity-transform": "^3.1.2",
     "@vue/language-plugin-pug": "^3.4.0",
+    "@vue/test-utils": "^2.6.0",
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
     "globals": "^17.15.0",
     "i18next-conv": "^17.0.0",
+    "jsdom": "^31.1.0",
     "pug": "^3.0.4",
     "rollup-plugin-visualizer": "^7.3.0",
     "sass": "^1.108.2",
@@ -83,6 +86,7 @@
     "vite": "^8.4.1",
     "vite-plugin-eslint": "^1.8.1",
     "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^5.1.2",
     "vue-eslint-parser": "^10.5.1"
   },
   "overrides": {
