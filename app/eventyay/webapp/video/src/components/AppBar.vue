@@ -13,7 +13,7 @@
 			span.brand-text eventyay
 		a.nav-view-event(
 			v-if="showPublicVideoLink",
-			:href="publicVideoUrl",
+			:href="publicVideoHref",
 			:title="publicVideoLabel",
 			target="_blank",
 			rel="noopener noreferrer",
@@ -195,6 +195,12 @@ const isOrganizerNavVisible = computed(() => {
 
 const showPublicVideoLink = computed(() => Boolean(window.eventyay?.isOrganizerArea))
 const publicVideoUrl = computed(() => window.eventyay?.publicVideoUrl || '/')
+const publicVideoHref = computed(() => {
+	const [base, hash] = publicVideoUrl.value.split('#')
+	const params = new URLSearchParams(hash || '')
+	params.set('auth_mode', 'organizer')
+	return `${base}#${params.toString()}`
+})
 const platformHomeUrl = computed(() => window.eventyay?.platformHomeUrl || '/')
 const homeUrl = computed(() => window.eventyay?.homeUrl || null)
 const ticketUrl = computed(() => window.eventyay?.ticketUrl || null)
