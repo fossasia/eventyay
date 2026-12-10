@@ -1055,8 +1055,12 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         form = self.get_form(from_storage=True)
         form.is_valid()
         form.user = request.user
+        # SubmitWizard undoes a default photo copy if its transaction rolls back later.
+        rollback_forms = getattr(request, 'default_photo_rollback_forms', None)
+        if rollback_forms is not None:
+            rollback_forms.append(form)
         form.save()
-        for warning in form.warning_messages:
+        for warning in getattr(form, 'warning_messages', ()):
             messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()

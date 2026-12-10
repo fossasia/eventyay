@@ -71,8 +71,21 @@ class SubmitStartView(EventPageMixin, View):
 
 
 class SubmitWizard(EventPageMixin, View):
-    @transaction.atomic
     def dispatch(self, request, *args, **kwargs):
+        # Profile forms that copied a default photo; undone if the transaction rolls back.
+        request.default_photo_rollback_forms = []
+        committed = False
+        try:
+            response = self.dispatch_atomic(request, *args, **kwargs)
+            committed = True
+        finally:
+            if not committed:
+                for form in request.default_photo_rollback_forms:
+                    form.rollback_default_photo()
+        return response
+
+    @transaction.atomic
+    def dispatch_atomic(self, request, *args, **kwargs):
         self.event = self.request.event
         request.access_code = None
         if access_code := request.GET.get('access_code'):

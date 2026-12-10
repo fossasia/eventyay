@@ -16,7 +16,8 @@ from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 
-from eventyay.base.models import Event, SpeakerProfile, SubmissionType, User
+from eventyay.base.models import Event, SpeakerProfile, Submission, SubmissionType, User
+from eventyay.base.models.profile import copy_image_file
 from eventyay.cfp.flow import CfPFlow
 from eventyay.cfp.views.user import ProfileView
 from eventyay.common.image import create_thumbnail, process_image
@@ -86,6 +87,35 @@ def profile_for(django_capture_on_commit_callbacks):
         return profile
 
     return _get
+
+
+def open_cfp(event):
+    with scope(event=event):
+        event.is_public = True
+        event.talks_published = True
+        event.feature_flags['use_tracks'] = False
+        event.save()
+        submission_type, _ = SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
+    return submission_type
+
+
+def start_wizard_submission(client, event, submission_type, title):
+    """Complete the info step of the CfP wizard and return the profile step URL."""
+    start_url = reverse('cfp:event.submit', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    redirect_resp = client.get(start_url)
+    assert redirect_resp.status_code == 302
+    post_info = client.post(
+        redirect_resp['Location'],
+        {
+            'title': title,
+            'submission_type': submission_type.pk,
+            'abstract': 'A talk abstract.',
+            'content_locale': 'en',
+            'action': 'submit',
+        },
+    )
+    assert post_info.status_code == 302
+    return post_info['Location']
 
 
 @pytest.mark.django_db
@@ -472,38 +502,10 @@ def test_cfp_profile_view_prefills_and_honors_save_as_default_checkbox(
 def test_cfp_submission_wizard_prefills_from_defaults_across_two_events(
     authenticated_client, user_with_defaults, event, other_event
 ):
-    submission_types = {}
-    for target_event in (event, other_event):
-        with scope(event=target_event):
-            target_event.is_public = True
-            target_event.talks_published = True
-            target_event.feature_flags['use_tracks'] = False
-            target_event.save()
-            submission_types[target_event.pk], _ = SubmissionType.objects.get_or_create(
-                event=target_event,
-                defaults={'name': 'Talk'},
-            )
+    submission_types = {target_event.pk: open_cfp(target_event) for target_event in (event, other_event)}
 
     def start_submission(target_event, title):
-        start_url = reverse(
-            'cfp:event.submit',
-            kwargs={'organizer': target_event.organizer.slug, 'event': target_event.slug},
-        )
-        redirect_resp = authenticated_client.get(start_url)
-        assert redirect_resp.status_code == 302
-        info_url = redirect_resp['Location']
-        post_info = authenticated_client.post(
-            info_url,
-            {
-                'title': title,
-                'submission_type': submission_types[target_event.pk].pk,
-                'abstract': 'A talk abstract.',
-                'content_locale': 'en',
-                'action': 'submit',
-            },
-        )
-        assert post_info.status_code == 302
-        return post_info['Location']
+        return start_wizard_submission(authenticated_client, target_event, submission_types[target_event.pk], title)
 
     # Event A: profile step is prefilled from account defaults; edit job_title without saving as default.
     event_a_profile_url = start_submission(event, 'Talk at Event A')
@@ -575,11 +577,79 @@ def test_save_default_profile_cleans_up_copied_photo_on_database_error(
         monkeypatch.setattr(type(user_with_defaults), 'save', fail_user_save)
         with pytest.raises(DatabaseError):
             form.save()
+    # The test transaction encloses the save, so the enclosing owner undoes the copy.
+    form.rollback_default_photo()
 
     assert user_with_defaults.profile_picture.name == original_name
     pic_files = list((media_root / 'profile_pictures').rglob('*.*'))
     assert len(pic_files) == 1
     assert pic_files[0].name == original_name.rsplit('/', 1)[-1]
+
+
+@pytest.mark.django_db
+def test_rollback_keeps_default_photo_copy_used_by_committed_account(user_with_defaults, event, profile_for):
+    profile_for(user_with_defaults, event)
+    with scope(event=event):
+        form = SpeakerProfileForm(
+            data={'fullname': 'Ana Speaker', 'biography': '<p>Bio</p>', 'save_as_default': 'on'},
+            files={'avatar': SimpleUploadedFile('kept.png', _png_bytes('olive'), content_type='image/png')},
+            event=event,
+            user=user_with_defaults,
+            with_email=False,
+            allow_save_as_default=True,
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+    user_with_defaults.refresh_from_db()
+    copied_name = user_with_defaults.profile_picture.name
+
+    # As if the row committed and a post-commit callback then raised out of the atomic block.
+    form.rollback_default_photo()
+
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name == copied_name
+    assert default_storage.exists(copied_name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
+    authenticated_client, user_with_defaults, event, monkeypatch
+):
+    submission_type = open_cfp(event)
+    original_name = user_with_defaults.profile_picture.name
+    copied = []
+
+    def recording_copy(source, target):
+        result = copy_image_file(source, target)
+        if result:
+            copied.append(target.name)
+        return result
+
+    def fail_mails(self, person):
+        raise RuntimeError('mail step failed')
+
+    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', recording_copy)
+    monkeypatch.setattr(Submission, 'send_initial_mails', fail_mails)
+
+    profile_url = start_wizard_submission(authenticated_client, event, submission_type, 'Rolled back talk')
+    with pytest.raises(RuntimeError, match='mail step failed'):
+        authenticated_client.post(
+            profile_url,
+            {
+                'fullname': 'Ana Speaker',
+                'biography': '<p>Bio</p>',
+                'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy'), content_type='image/png'),
+                'save_as_default': 'on',
+                'action': 'submit',
+            },
+        )
+
+    assert copied
+    assert not any(default_storage.exists(name) for name in copied)
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name == original_name
+    assert default_storage.exists(original_name)
 
 
 @pytest.mark.django_db

@@ -10,7 +10,7 @@ from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
 from django.db.models.functions import Trim
 from django.utils.crypto import get_random_string
@@ -508,7 +508,12 @@ class SpeakerProfileForm(
         return result
 
     def rollback_default_photo(self):
-        """Delete any copied default photo file and restore the previous user photo state."""
+        """Undo the default photo copy once the transaction that saved it has rolled back.
+
+        Call this only after that transaction has ended. The copy is kept when the
+        committed account row still uses it, e.g. when a post-commit callback failed
+        after the row was saved.
+        """
         pending = self._pending_default_photo_rollback
         if not pending:
             return
@@ -521,6 +526,17 @@ class SpeakerProfileForm(
             previous_tiny_name,
             previous_photo_cleared,
         ) = pending
+        try:
+            still_used = User.objects.filter(pk=self.user.pk, profile_picture=copied_photo_name).exists()
+        except DatabaseError:
+            # Keeping an unused file is safer than deleting one the account may use.
+            logging.getLogger(__name__).warning(
+                'Could not check whether default profile picture %s is in use; keeping it',
+                copied_photo_name,
+            )
+            return
+        if still_used:
+            return
         try:
             storage.delete(copied_photo_name)
         except OSError:
@@ -618,6 +634,8 @@ class SpeakerProfileForm(
 
         if not update_fields:
             return
+        # Inside a caller's transaction, the caller undoes the copy after it rolls back.
+        owns_transaction = not transaction.get_connection().in_atomic_block
         saved = False
         try:
             with transaction.atomic():
@@ -630,7 +648,7 @@ class SpeakerProfileForm(
                 self.user.save(update_fields=update_fields)
             saved = True
         finally:
-            if not saved:
+            if not saved and owns_transaction:
                 self.rollback_default_photo()
         if copied_photo_name:
             transaction.on_commit(self._clear_default_photo_rollback, robust=True)
