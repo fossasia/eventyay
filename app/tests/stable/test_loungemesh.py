@@ -910,9 +910,9 @@ def test_loungemesh_security_improvements(test_setup):
 
     # 2. VIDEO_SERVER_ALLOW_PRIVATE_HOSTS setting check
     with override_settings(VIDEO_SERVER_ALLOW_PRIVATE_HOSTS=False):
-        valid, msg = validate_loungemesh_server_url("http://192.168.1.5:8000")
+        valid, msg = validate_loungemesh_server_url("https://192.168.1.5:8000")
         assert valid is False
-        assert "private" in str(msg).lower() or "https://" in str(msg).lower()
+        assert "private" in str(msg).lower()
 
     # 3. Connection error sanitization (no str(e) leakage)
     ssl_err = requests.exceptions.SSLError("secret internal socket /dev/ssl error")
@@ -930,6 +930,7 @@ def test_loungemesh_security_improvements(test_setup):
     assert adapter.pinned_ip == pinned_target_ip
 
     s = requests.Session()
+    s.trust_env = False
     s.mount("https://", adapter)
     s.mount("http://", adapter)
 
