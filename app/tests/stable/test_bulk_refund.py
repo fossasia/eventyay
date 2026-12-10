@@ -1,0 +1,632 @@
+from decimal import Decimal
+from unittest.mock import patch
+
+import pytest
+from celery.exceptions import BackendError
+from django.core import mail
+from django.db import DatabaseError
+from django_scopes import scope
+from kombu.exceptions import OperationalError as KombuOperationalError
+
+from eventyay.base.models import (
+    GiftCard,
+    LogEntry,
+    Order,
+    OrderPayment,
+    OrderRefund,
+    OrderRefundBatch,
+    OrderRefundBatchItem,
+)
+from eventyay.base.payment import GiftCardPayment, PaymentException
+from eventyay.base.services import bulk_refunds
+from eventyay.base.services.bulk_refunds import (
+    compute_order_refund_amount,
+    create_bulk_refund_batch,
+    process_bulk_refund_batch,
+    process_bulk_refund_item,
+    reconcile_bulk_refund_items,
+)
+from eventyay.base.services.orders import OrderError
+from eventyay.control.logdisplay import eventyaycontrol_logentry_display
+from tests.testutils.bulk_refunds import (
+    create_paid_order,
+    create_split_paid_order,
+    create_unpaid_order,
+    enable_refund_methods,
+)
+
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def site_url(settings):
+    settings.SITE_URL = 'https://testserver'
+
+
+def run_batch(event, user, codes, key, **options):
+    options.setdefault('mode', OrderRefundBatch.MODE_FULL)
+    batch, _created = create_bulk_refund_batch(
+        event=event, order_codes=codes, idempotency_key=key, user=user, **options
+    )
+    batch.refresh_from_db()
+    return batch
+
+
+def items_by_code(event, batch):
+    with scope(event=event, organizer=event.organizer):
+        return {item.order.code: item for item in batch.items.select_related('order')}
+
+
+def test_percentage_refund_logs_note_and_notifies_attendees(event, user):
+    enable_refund_methods(event, 'manual')
+    first = create_paid_order(event, code='PCT001', amount='100.00', email='a@example.com')
+    second = create_paid_order(event, code='PCT002', amount='40.00', email='b@example.com')
+
+    mail.outbox.clear()
+    batch = run_batch(
+        event,
+        user,
+        [first.code, second.code],
+        'pct-50',
+        mode=OrderRefundBatch.MODE_PERCENTAGE,
+        percentage=Decimal('50'),
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        manual_state='done',
+        internal_note='Approved by finance',
+        notify_attendee=True,
+    )
+
+    assert batch.status == OrderRefundBatch.STATUS_COMPLETED
+    assert batch.processed_orders == 2
+    items = items_by_code(event, batch)
+    assert items['PCT001'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert items['PCT001'].refunded_amount == Decimal('50.00')
+    assert items['PCT002'].refunded_amount == Decimal('20.00')
+    with scope(event=event, organizer=event.organizer):
+        assert first.payment_refund_sum == Decimal('50.00')
+        assert second.payment_refund_sum == Decimal('20.00')
+        for order in (first, second):
+            assert order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
+    assert len(mail.outbox) == 2
+
+
+def test_fixed_amount_is_capped_to_balance_and_pending_amounts_are_reported_separately(event, user):
+    enable_refund_methods(event, 'manual')
+    large = create_paid_order(event, code='FIX001', amount='100.00')
+    small = create_paid_order(event, code='FIX002', amount='20.00')
+
+    batch = run_batch(
+        event,
+        user,
+        [large.code, small.code],
+        'fixed-30',
+        mode=OrderRefundBatch.MODE_PARTIAL,
+        partial_amount=Decimal('30.00'),
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        manual_state='created',
+        order_action=OrderRefundBatch.ACTION_MARK_REFUNDED,
+    )
+
+    items = items_by_code(event, batch)
+    assert items['FIX001'].requested_amount == Decimal('30.00')
+    assert items['FIX002'].requested_amount == Decimal('20.00')
+    for item in items.values():
+        # Manual refunds kept as to-do are pending: reserved on the balance, not counted as refunded.
+        assert item.status == OrderRefundBatchItem.STATUS_PENDING
+        assert item.refunded_amount == Decimal('0.00')
+    with scope(event=event, organizer=event.organizer):
+        large.refresh_from_db()
+        small.refresh_from_db()
+        assert large.payment_refund_sum == Decimal('70.00')
+        assert small.payment_refund_sum == Decimal('0.00')
+        assert large.status == Order.STATUS_CANCELED
+        assert small.status == Order.STATUS_CANCELED
+        reconciled = list(batch.items.order_by('pk'))
+        reconcile_bulk_refund_items(reconciled)
+    assert [item.pending_amount for item in reconciled] == [Decimal('30.00'), Decimal('20.00')]
+
+
+def test_auto_refund_falls_back_to_manual_and_issues_new_gift_cards(event, user):
+    enable_refund_methods(event, 'manual', 'giftcard', original=True)
+    card = event.organizer.issued_gift_cards.create(secret='BULKGC01', currency='USD')
+    card_order = create_paid_order(
+        event,
+        code='GCORD1',
+        amount='30.00',
+        provider='giftcard',
+        email='existing-gc@example.com',
+        payment_info={'gift_card': card.pk},
+    )
+    manual_order = create_paid_order(event, code='MANOR1', amount='25.00')
+
+    mail.outbox.clear()
+    batch = run_batch(
+        event,
+        user,
+        [card_order.code, manual_order.code],
+        'auto-fallback',
+        refund_method=OrderRefundBatch.METHOD_AUTO,
+        manual_fallback=True,
+        notify_attendee=True,
+    )
+    items = items_by_code(event, batch)
+    assert items['GCORD1'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert items['GCORD1'].refunded_amount == Decimal('30.00')
+    assert items['MANOR1'].status == OrderRefundBatchItem.STATUS_PENDING
+    assert card.value == Decimal('30.00')
+    # Refunding to an existing card must not mail that card's secret.
+    assert len(mail.outbox) == 1
+    assert 'BULKGC01' not in mail.outbox[0].body
+
+    new_card_order = create_paid_order(event, code='NEWGC1', amount='15.00', email='new-gc@example.com')
+    mail.outbox.clear()
+    batch = run_batch(
+        event, user, [new_card_order.code], 'new-gift-cards', refund_method=OrderRefundBatch.METHOD_GIFTCARD,
+        notify_attendee=True,
+    )
+    item = items_by_code(event, batch)['NEWGC1']
+    assert item.status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    with scope(event=event, organizer=event.organizer):
+        refund = OrderRefund.objects.get(pk=item.refund_ids[0])
+        new_card = GiftCard.objects.get(pk=refund.info_data['gift_card'])
+    assert new_card.value == Decimal('15.00')
+    # A newly issued card is the refund itself, so its code is sent to the attendee.
+    assert new_card.secret in mail.outbox[0].body
+
+
+def test_provider_failure_does_not_block_other_orders(event, user, caplog):
+    enable_refund_methods(event, original=True)
+    ok_card = event.organizer.issued_gift_cards.create(secret='OKCARD1', currency='USD')
+    failing_card = event.organizer.issued_gift_cards.create(secret='FAILCARD1', currency='USD')
+    ok_order = create_paid_order(
+        event, code='FAILOK', amount='20.00', provider='giftcard', payment_info={'gift_card': ok_card.pk}
+    )
+    failing_order = create_paid_order(
+        event, code='FAILER', amount='25.00', provider='giftcard', payment_info={'gift_card': failing_card.pk}
+    )
+    real_execute = GiftCardPayment.execute_refund
+
+    def flaky_execute(self, refund):
+        if refund.order.code == 'FAILER':
+            raise PaymentException('Provider temporarily unavailable')
+        return real_execute(self, refund)
+
+    with patch.object(GiftCardPayment, 'execute_refund', flaky_execute):
+        batch = run_batch(
+            event,
+            user,
+            [failing_order.code, ok_order.code],
+            'partial-failure',
+            refund_method=OrderRefundBatch.METHOD_AUTO,
+            order_action=OrderRefundBatch.ACTION_MARK_REFUNDED,
+        )
+
+    assert batch.status == OrderRefundBatch.STATUS_COMPLETED
+    items = items_by_code(event, batch)
+    assert items['FAILER'].status == OrderRefundBatchItem.STATUS_FAILED
+    assert 'payment_exception' in items['FAILER'].message
+    # The raw provider error reaches neither the organizer nor the logs.
+    assert 'Provider temporarily unavailable' not in items['FAILER'].message
+    assert 'Provider temporarily unavailable' not in caplog.text
+    assert items['FAILOK'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    with scope(event=event, organizer=event.organizer):
+        failing_order.refresh_from_db()
+        ok_order.refresh_from_db()
+        assert failing_order.status == Order.STATUS_PAID
+        assert failing_order.payment_refund_sum == Decimal('25.00')
+        assert ok_order.status == Order.STATUS_CANCELED
+
+
+def test_same_key_returns_existing_batch_and_completed_batch_is_not_rerun(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='IDEMP1', amount='50.00')
+    options = {
+        'mode': OrderRefundBatch.MODE_PARTIAL,
+        'partial_amount': Decimal('20.00'),
+        'refund_method': OrderRefundBatch.METHOD_MANUAL,
+        'manual_state': 'done',
+    }
+    first, created = create_bulk_refund_batch(
+        event=event, order_codes=[order.code], idempotency_key='same-key', user=user, **options
+    )
+    second, created_again = create_bulk_refund_batch(
+        event=event, order_codes=[order.code], idempotency_key='same-key', user=user, **options
+    )
+    assert created is True
+    assert created_again is False
+    assert second.pk == first.pk
+
+    process_bulk_refund_batch(event.pk, str(first.pk))
+    with scope(event=event, organizer=event.organizer):
+        assert order.refunds.count() == 1
+        assert order.payment_refund_sum == Decimal('30.00')
+
+
+def test_refund_history_change_before_execution_skips_the_order(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='STALE1', amount='40.00')
+    batch, _created = create_bulk_refund_batch(
+        event=event,
+        order_codes=[order.code],
+        idempotency_key='stale-revision',
+        mode=OrderRefundBatch.MODE_FULL,
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        user=user,
+        enqueue=False,
+    )
+    with scope(event=event, organizer=event.organizer):
+        order.refunds.create(
+            provider='manual',
+            amount=Decimal('10.00'),
+            state=OrderRefund.REFUND_STATE_DONE,
+            source=OrderRefund.REFUND_SOURCE_ADMIN,
+        )
+
+    process_bulk_refund_batch(event.pk, str(batch.pk))
+
+    item = items_by_code(event, batch)['STALE1']
+    assert item.status == OrderRefundBatchItem.STATUS_SKIPPED
+    assert 'Refund history changed' in item.message
+    with scope(event=event, organizer=event.organizer):
+        assert order.refunds.count() == 1
+
+
+def test_creation_rejects_a_selection_with_missing_orders(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='EXIST1', amount='10.00')
+
+    with pytest.raises(OrderError, match='NOPE99'):
+        create_bulk_refund_batch(
+            event=event,
+            order_codes=[order.code, 'NOPE99'],
+            idempotency_key='missing-order',
+            mode=OrderRefundBatch.MODE_FULL,
+            refund_method=OrderRefundBatch.METHOD_MANUAL,
+            user=user,
+        )
+    with scope(event=event, organizer=event.organizer):
+        assert not OrderRefundBatch.objects.filter(event=event).exists()
+
+
+def test_amounts_are_capped_after_currency_rounding(event):
+    order = create_paid_order(event, code='JPYCAP', amount='10.60')
+
+    # Rounding 10.60 JPY half-up would give 11, more than the balance.
+    assert compute_order_refund_amount(order, OrderRefundBatch.MODE_FULL, 'JPY') == Decimal('10')
+    assert compute_order_refund_amount(
+        order, OrderRefundBatch.MODE_PERCENTAGE, 'USD', percentage=Decimal('50'), available_amount=Decimal('4.27')
+    ) == Decimal('2.14')
+
+
+def test_execution_never_exceeds_the_recorded_amount(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='CAP001', amount='40.00')
+    batch, _created = create_bulk_refund_batch(
+        event=event,
+        order_codes=[order.code],
+        idempotency_key='recorded-amount',
+        mode=OrderRefundBatch.MODE_FULL,
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        manual_state='done',
+        user=user,
+        enqueue=False,
+    )
+    with scope(event=event, organizer=event.organizer):
+        order.payments.create(provider='manual', amount=Decimal('25.00'), state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+
+    process_bulk_refund_batch(event.pk, str(batch.pk))
+
+    item = items_by_code(event, batch)['CAP001']
+    assert item.status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert item.refunded_amount == Decimal('40.00')
+
+
+def test_resubmitting_the_key_retries_a_failed_dispatch(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='DISP01', amount='30.00')
+    options = {
+        'mode': OrderRefundBatch.MODE_FULL,
+        'refund_method': OrderRefundBatch.METHOD_MANUAL,
+        'manual_state': 'done',
+    }
+    with patch.object(process_bulk_refund_batch, 'apply_async', side_effect=KombuOperationalError('broker down')):
+        batch, created = create_bulk_refund_batch(
+            event=event, order_codes=[order.code], idempotency_key='dispatch-retry', user=user, **options
+        )
+    assert created is True
+    assert batch.status == OrderRefundBatch.STATUS_PENDING
+    assert batch.dispatched_at is None
+
+    reused, created_again = create_bulk_refund_batch(
+        event=event, order_codes=[order.code], idempotency_key='dispatch-retry', user=user, **options
+    )
+    assert created_again is False
+    assert reused.pk == batch.pk
+    reused.refresh_from_db()
+    assert reused.status == OrderRefundBatch.STATUS_COMPLETED
+    assert reused.dispatched_at is not None
+
+
+def test_worker_survives_a_deleted_item_and_result_backend_errors(event, user):
+    enable_refund_methods(event, 'manual')
+    deleted = create_paid_order(event, code='DEL001', amount='15.00')
+    kept = create_paid_order(event, code='KEEP01', amount='20.00')
+    batch, _created = create_bulk_refund_batch(
+        event=event,
+        order_codes=[deleted.code, kept.code],
+        idempotency_key='resilient-worker',
+        mode=OrderRefundBatch.MODE_FULL,
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        manual_state='done',
+        user=user,
+        enqueue=False,
+    )
+    deleted_item_pk = items_by_code(event, batch)['DEL001'].pk
+
+    def delete_item_then_process(ev, b, item_pk, u):
+        if item_pk == deleted_item_pk:
+            OrderRefundBatchItem.objects.filter(pk=deleted_item_pk).delete()
+        return process_bulk_refund_item(ev, b, item_pk, u)
+
+    with (
+        patch.object(process_bulk_refund_batch, 'update_state', side_effect=BackendError('redis down')),
+        patch.object(bulk_refunds, 'process_bulk_refund_item', side_effect=delete_item_then_process),
+    ):
+        process_bulk_refund_batch.apply(args=(event.pk, str(batch.pk)))
+
+    batch.refresh_from_db()
+    assert batch.status == OrderRefundBatch.STATUS_COMPLETED
+    assert batch.total_orders == 1
+    assert batch.processed_orders == 1
+    assert items_by_code(event, batch)['KEEP01'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+
+
+def test_order_canceled_during_execution_is_not_reopened(event, user):
+    enable_refund_methods(event, original=True)
+    card = event.organizer.issued_gift_cards.create(secret='CONCCARD1', currency='USD')
+    order = create_paid_order(
+        event, code='CONC01', amount='25.00', provider='giftcard', payment_info={'gift_card': card.pk}
+    )
+    real_execute = GiftCardPayment.execute_refund
+
+    def cancel_during_refund(self, refund):
+        real_execute(self, refund)
+        Order.objects.filter(pk=refund.order_id).update(status=Order.STATUS_CANCELED)
+
+    with patch.object(GiftCardPayment, 'execute_refund', cancel_during_refund):
+        batch = run_batch(
+            event,
+            user,
+            [order.code],
+            'concurrent-cancel',
+            refund_method=OrderRefundBatch.METHOD_AUTO,
+            order_action=OrderRefundBatch.ACTION_MARK_PENDING,
+        )
+
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+    assert order.status == Order.STATUS_CANCELED
+    assert items_by_code(event, batch)['CONC01'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+
+
+@pytest.mark.parametrize(
+    'manual_state,cancel_before_execution',
+    [
+        # Canceled after creation but before the worker marks it done.
+        ('done', True),
+        # Canceled after execution while it waits as a to-do, before the order action runs.
+        ('created', False),
+    ],
+)
+def test_refund_canceled_meanwhile_fails_the_item_and_skips_the_order_action(
+    event, user, manual_state, cancel_before_execution
+):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='RACE01', amount='30.00')
+    real_execute = bulk_refunds._execute_refund
+
+    def cancel_concurrently(ev, b, o, refund, u):
+        cancel = OrderRefund.objects.filter(pk=refund.pk).update
+        if cancel_before_execution:
+            cancel(state=OrderRefund.REFUND_STATE_CANCELED)
+            return real_execute(ev, b, o, refund, u)
+        result = real_execute(ev, b, o, refund, u)
+        cancel(state=OrderRefund.REFUND_STATE_CANCELED)
+        return result
+
+    with patch.object(bulk_refunds, '_execute_refund', side_effect=cancel_concurrently):
+        batch = run_batch(
+            event,
+            user,
+            [order.code],
+            'refund-race',
+            refund_method=OrderRefundBatch.METHOD_MANUAL,
+            manual_state=manual_state,
+            order_action=OrderRefundBatch.ACTION_MARK_REFUNDED,
+        )
+
+    assert items_by_code(event, batch)['RACE01'].status == OrderRefundBatchItem.STATUS_FAILED
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+        assert order.refunds.get().state == OrderRefund.REFUND_STATE_CANCELED
+    assert order.status == Order.STATUS_PAID
+
+
+@pytest.mark.parametrize('gift_card_is_local', [True, False])
+def test_unexpected_error_fails_the_batch_and_releases_only_unsent_refunds(event, user, gift_card_is_local):
+    enable_refund_methods(event, 'manual', 'giftcard', original=True)
+    broken = create_split_paid_order(event, code='BRKN01', card_secret='BRKNCARD')
+    untouched = create_paid_order(event, code='UNTCH1', amount='15.00')
+    batch, _created = create_bulk_refund_batch(
+        event=event,
+        order_codes=[broken.code, untouched.code],
+        idempotency_key='unexpected-error',
+        mode=OrderRefundBatch.MODE_FULL,
+        refund_method=OrderRefundBatch.METHOD_AUTO,
+        manual_fallback=True,
+        user=user,
+        enqueue=False,
+    )
+    local_providers = frozenset({'manual', 'giftcard'} if gift_card_is_local else {'manual'})
+
+    with (
+        patch.object(bulk_refunds, '_LOCAL_REFUND_PROVIDERS', local_providers),
+        patch.object(GiftCardPayment, 'execute_refund', side_effect=RuntimeError('provider SDK crashed')),
+        pytest.raises(RuntimeError),
+    ):
+        process_bulk_refund_batch(event.pk, str(batch.pk))
+
+    batch.refresh_from_db()
+    assert batch.status == OrderRefundBatch.STATUS_FAILED
+    assert batch.finished is not None
+    assert batch.processed_orders == 1
+    items = items_by_code(event, batch)
+    assert items['BRKN01'].status == OrderRefundBatchItem.STATUS_FAILED
+    assert items['UNTCH1'].status == OrderRefundBatchItem.STATUS_QUEUED
+    with scope(event=event, organizer=event.organizer):
+        refunds = {refund.provider: refund for refund in broken.refunds.all()}
+        # The manual refund was never attempted, so it no longer blocks the order balance.
+        assert refunds['manual'].state == OrderRefund.REFUND_STATE_CANCELED
+        if gift_card_is_local:
+            # A failed local gift card refund rolled back, so it is released as well.
+            assert refunds['giftcard'].state == OrderRefund.REFUND_STATE_CANCELED
+        else:
+            # An external provider may have paid out despite the error, so the refund stays reserved.
+            assert refunds['giftcard'].state == OrderRefund.REFUND_STATE_CREATED
+        assert untouched.refunds.count() == 0
+
+
+def test_failure_outside_item_processing_still_marks_the_batch_failed(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='SYNC01', amount='10.00')
+    batch, _created = create_bulk_refund_batch(
+        event=event,
+        order_codes=[order.code],
+        idempotency_key='sync-failure',
+        mode=OrderRefundBatch.MODE_FULL,
+        refund_method=OrderRefundBatch.METHOD_MANUAL,
+        user=user,
+        enqueue=False,
+    )
+
+    with (
+        patch.object(bulk_refunds, '_sync_batch_progress', side_effect=DatabaseError('database unavailable')),
+        pytest.raises(DatabaseError),
+    ):
+        process_bulk_refund_batch(event.pk, str(batch.pk))
+
+    batch.refresh_from_db()
+    assert batch.status == OrderRefundBatch.STATUS_FAILED
+    assert batch.finished is not None
+
+
+def test_reconciliation_reflects_refunds_changed_after_the_batch(organizer_client, event, user):
+    enable_refund_methods(event, 'manual', 'giftcard', original=True)
+    manual_order = create_paid_order(event, code='LATE01', amount='30.00')
+    split_order = create_split_paid_order(event, code='SPLIT1', card_secret='SPLITCARD')
+    batch = run_batch(
+        event,
+        user,
+        [manual_order.code, split_order.code],
+        'late-changes',
+        refund_method=OrderRefundBatch.METHOD_AUTO,
+        manual_fallback=True,
+        manual_state='created',
+    )
+    items = items_by_code(event, batch)
+    assert items['LATE01'].status == OrderRefundBatchItem.STATUS_PENDING
+    assert items['SPLIT1'].status == OrderRefundBatchItem.STATUS_PENDING
+
+    base = f'/control/event/{event.organizer.slug}/{event.slug}/orders'
+    with scope(event=event, organizer=event.organizer):
+        late_refund = manual_order.refunds.get()
+        split_manual_refund = split_order.refunds.get(provider='manual')
+    assert organizer_client.post(f'{base}/{manual_order.code}/refunds/{late_refund.pk}/done').status_code == 302
+    assert (
+        organizer_client.post(f'{base}/{split_order.code}/refunds/{split_manual_refund.pk}/cancel').status_code
+        == 302
+    )
+
+    with scope(event=event, organizer=event.organizer):
+        reconciled = {item.order.code: item for item in batch.items.select_related('order')}
+        reconcile_bulk_refund_items(list(reconciled.values()))
+        stored = {item.order.code: item for item in batch.items.select_related('order')}
+    assert reconciled['LATE01'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert reconciled['LATE01'].refunded_amount == Decimal('30.00')
+    # One part of the split refund was canceled, so the order was not refunded as requested.
+    assert reconciled['SPLIT1'].status == OrderRefundBatchItem.STATUS_FAILED
+    assert reconciled['SPLIT1'].refunded_amount == Decimal('20.00')
+    assert stored['LATE01'].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert stored['SPLIT1'].status == OrderRefundBatchItem.STATUS_FAILED
+
+
+def test_shortfall_without_a_currency_valid_amount_is_skipped(event, user):
+    event.currency = 'JPY'
+    event.save(update_fields=['currency'])
+    enable_refund_methods(event, 'manual', 'giftcard', original=True)
+    card = event.organizer.issued_gift_cards.create(secret='JPYGC01', currency='JPY')
+    order = create_paid_order(
+        event, code='JPYSF1', amount='9.60', provider='giftcard', payment_info={'gift_card': card.pk}
+    )
+    with scope(event=event, organizer=event.organizer):
+        order.total = Decimal('10.60')
+        order.save(update_fields=['total'])
+        order.payments.create(provider='manual', amount=Decimal('1.00'), state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+
+    # A full refund targets 10 JPY; the gift card covers 9.60, leaving 0.40 that has no valid JPY amount.
+    batch = run_batch(
+        event, user, [order.code], 'jpy-shortfall', refund_method=OrderRefundBatch.METHOD_AUTO, manual_fallback=True
+    )
+
+    assert items_by_code(event, batch)['JPYSF1'].status == OrderRefundBatchItem.STATUS_SKIPPED
+    with scope(event=event, organizer=event.organizer):
+        assert order.refunds.count() == 0
+
+
+def test_unpaid_orders_are_skipped(event, user):
+    enable_refund_methods(event, 'manual')
+    order = create_unpaid_order(event, code='UNPAID')
+
+    batch = run_batch(event, user, [order.code], 'unpaid', refund_method=OrderRefundBatch.METHOD_MANUAL)
+
+    item = items_by_code(event, batch)['UNPAID']
+    assert item.status == OrderRefundBatchItem.STATUS_SKIPPED
+    assert item.message == 'No refundable balance remaining.'
+
+
+@pytest.mark.parametrize('processed,expected', [(0, 0), (199, 99), (200, 100)])
+def test_progress_only_reaches_100_percent_when_every_order_is_processed(processed, expected):
+    batch = OrderRefundBatch(status=OrderRefundBatch.STATUS_RUNNING, total_orders=200, processed_orders=processed)
+    assert batch.progress_percent == expected
+
+
+def test_audit_log_uses_count_aware_wording(event):
+    def display(data):
+        entry = LogEntry(event=event, action_type='eventyay.event.orders.bulk_refund.started', data=data)
+        with scope(event=event, organizer=event.organizer):
+            return eventyaycontrol_logentry_display(event, entry)
+
+    assert display('{"order_count": 1}') == 'A bulk refund batch was started for 1 order.'
+    assert display('{"order_count": 3}') == 'A bulk refund batch was started for 3 orders.'
+    assert display('{}') == 'A bulk refund batch was started.'
+
+
+@pytest.mark.parametrize(
+    'action,initial_state',
+    [('cancel', OrderRefund.REFUND_STATE_DONE), ('done', OrderRefund.REFUND_STATE_CANCELED)],
+)
+def test_refund_views_recheck_the_state_before_changing_it(organizer_client, event, action, initial_state):
+    order = create_paid_order(event, code='VIEW01', amount='20.00')
+    with scope(event=event, organizer=event.organizer):
+        refund = order.refunds.create(
+            provider='manual', amount=Decimal('20.00'), state=initial_state, source=OrderRefund.REFUND_SOURCE_ADMIN
+        )
+
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/orders/{order.code}/refunds/{refund.pk}/{action}'
+    response = organizer_client.post(url, follow=True)
+
+    assert response.status_code == 200
+    assert 'alert-danger' in response.content.decode()
+    refund.refresh_from_db()
+    assert refund.state == initial_state

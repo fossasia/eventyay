@@ -5,6 +5,7 @@ import json
 import logging
 import secrets
 import string
+import uuid
 from collections import Counter
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -2296,6 +2297,140 @@ class OrderRefund(models.Model):
         if not self.local_id:
             self.local_id = (self.order.refunds.aggregate(m=Max('local_id'))['m'] or 0) + 1
         super().save(*args, **kwargs)
+
+
+class OrderRefundBatch(models.Model):
+    """
+    Tracks an asynchronous bulk refund operation across multiple orders of an event.
+    """
+
+    STATUS_PENDING = 'pending'
+    STATUS_RUNNING = 'running'
+    STATUS_COMPLETED = 'completed'
+    STATUS_FAILED = 'failed'
+
+    STATUS_CHOICES = (
+        (STATUS_PENDING, _('Pending')),
+        (STATUS_RUNNING, _('Running')),
+        (STATUS_COMPLETED, _('Completed')),
+        (STATUS_FAILED, _('Failed')),
+    )
+
+    MODE_FULL = 'full'
+    MODE_PARTIAL = 'partial'
+    MODE_PERCENTAGE = 'percentage'
+
+    MODE_CHOICES = (
+        (MODE_FULL, _('Full refundable balance')),
+        (MODE_PERCENTAGE, _('Percentage of refundable balance')),
+        (MODE_PARTIAL, _('Fixed amount per order')),
+    )
+
+    METHOD_AUTO = 'auto'
+    METHOD_GIFTCARD = 'giftcard'
+    METHOD_MANUAL = 'manual'
+
+    METHOD_CHOICES = (
+        (METHOD_AUTO, _('Original payment method (automatic where supported)')),
+        (METHOD_GIFTCARD, _('Create a new gift card')),
+        (METHOD_MANUAL, _('Manual refund')),
+    )
+
+    ACTION_DO_NOTHING = 'do_nothing'
+    ACTION_MARK_REFUNDED = 'mark_refunded'
+    ACTION_MARK_PENDING = 'mark_pending'
+
+    ACTION_CHOICES = (
+        (ACTION_DO_NOTHING, _('Do nothing and keep orders as they are')),
+        (ACTION_MARK_REFUNDED, _('Cancel refunded orders')),
+        (ACTION_MARK_PENDING, _('Mark refunded orders as pending')),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event = models.ForeignKey(Event, related_name='refund_batches', on_delete=models.CASCADE)
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    idempotency_key = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    mode = models.CharField(max_length=16, choices=MODE_CHOICES, default=MODE_FULL)
+    partial_amount = models.DecimalField(decimal_places=2, max_digits=10, null=True, blank=True)
+    percentage = models.DecimalField(decimal_places=2, max_digits=5, null=True, blank=True)
+    refund_method = models.CharField(max_length=32, choices=METHOD_CHOICES, default=METHOD_AUTO)
+    manual_fallback = models.BooleanField(default=False)
+    manual_state = models.CharField(max_length=16, default='created')
+    order_action = models.CharField(max_length=16, choices=ACTION_CHOICES, default=ACTION_DO_NOTHING)
+    comment = models.TextField(blank=True)
+    internal_note = models.TextField(blank=True)
+    notify_attendee = models.BooleanField(default=False)
+    total_orders = models.PositiveIntegerField(default=0)
+    processed_orders = models.PositiveIntegerField(default=0)
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    finished = models.DateTimeField(null=True, blank=True)
+
+    objects = ScopedManager(organizer='event__organizer')
+
+    class Meta:
+        ordering = ('-created',)
+        constraints = [
+            models.UniqueConstraint(
+                fields=['event', 'idempotency_key'],
+                name='unique_event_refund_batch_idempotency_key',
+            ),
+        ]
+
+    @property
+    def progress_percent(self) -> int:
+        if self.status == self.STATUS_COMPLETED:
+            return 100
+        if not self.total_orders:
+            return 0
+        if self.processed_orders >= self.total_orders:
+            return 100
+        # Round down so an unfinished batch never shows 100%.
+        return min(99, self.processed_orders * 100 // self.total_orders)
+
+
+class OrderRefundBatchItem(models.Model):
+    """
+    Tracks the per-order outcome within an ``OrderRefundBatch``.
+    """
+
+    STATUS_QUEUED = 'queued'
+    STATUS_PROCESSING = 'processing'
+    STATUS_SUCCEEDED = 'succeeded'
+    STATUS_PENDING = 'pending'
+    STATUS_FAILED = 'failed'
+    STATUS_SKIPPED = 'skipped'
+
+    STATUS_CHOICES = (
+        (STATUS_QUEUED, _('Queued')),
+        (STATUS_PROCESSING, _('Processing')),
+        (STATUS_SUCCEEDED, _('Succeeded')),
+        (STATUS_PENDING, _('Pending')),
+        (STATUS_FAILED, _('Failed')),
+        (STATUS_SKIPPED, _('Skipped')),
+    )
+
+    batch = models.ForeignKey(OrderRefundBatch, related_name='items', on_delete=models.CASCADE)
+    order = models.ForeignKey(Order, related_name='bulk_refund_items', on_delete=models.CASCADE)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    requested_amount = models.DecimalField(decimal_places=2, max_digits=10, default=Decimal('0.00'))
+    refunded_amount = models.DecimalField(decimal_places=2, max_digits=10, default=Decimal('0.00'))
+    refund_ids = JSONField(default=list, blank=True)
+    order_revision = models.CharField(max_length=32, blank=True)
+    message = models.TextField(blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    objects = ScopedManager(organizer='batch__event__organizer')
+
+    class Meta:
+        ordering = ('pk',)
+        constraints = [
+            models.UniqueConstraint(
+                fields=['batch', 'order'],
+                name='unique_refund_batch_order',
+            ),
+        ]
 
 
 class ActivePositionManager(ScopedManager(organizer='order__event__organizer').__class__):
