@@ -50,7 +50,8 @@ def test_tickets_peek_has_video_shadow_and_no_width_hold(video):
 def test_talks_toggle_animates_rail_and_content_together(video):
     css = TALKS_CSS.read_text()
     assert f'width {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion')
-    assert f'margin-left {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion ~ #page-content')
+    # margin covers RTL, where the content offset is margin-right.
+    assert f'margin {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion ~ #page-content')
 
 
 def test_talks_peek_has_video_shadow_and_no_width_hold(video):
@@ -66,14 +67,15 @@ def test_talks_phone_drawer_slides_instead_of_toggling_display(video):
     assert 'transform: translateX(0);' in rule_body(css, 'aside.sidebar-uncollapsed')
 
 
-@pytest.mark.parametrize(
-    ('script', 'needle'),
-    [
-        (TICKETS_JS, "addClass('sidebar-motion')"),
-        (TALKS_JS, 'classList.add("sidebar-motion")'),
-    ],
-)
-def test_motion_is_enabled_only_after_load(script, needle):
+@pytest.mark.parametrize('script', [TICKETS_JS, TALKS_JS])
+def test_motion_is_enabled_only_after_load(script):
     source = script.read_text()
-    assert needle in source
-    assert 'requestAnimationFrame' in source[: source.index(needle)]
+    deferred = r'requestAnimationFrame\([^;]*requestAnimationFrame\([^;]*classList\.add\(.sidebar-motion.\)'
+    assert re.search(deferred, source)
+
+
+@pytest.mark.parametrize('base', ['pretixcontrol/base.html', 'eventyay_common/base.html'])
+def test_tickets_sidebar_pages_load_the_motion_styles(base):
+    # eventyay_common/base.html renders the Tickets event home.
+    template = next(ROOT.glob(f'*/templates/{base}')).read_text()
+    assert 'pretixcontrol/css/sidebar-hover.css' in template

@@ -37,6 +37,8 @@ onReady(() => {
     }
     if (sidebar && element) {
         element.addEventListener("click", () => {
+            // A toggle before the deferred class above still animates.
+            sidebar.classList.add("sidebar-motion")
             sidebar.classList.toggle(cls)
             localStorage["sidebarVisible"] = sidebar.classList.contains(cls)
                 ? "1"

@@ -235,8 +235,9 @@ details.card {
   aside.sidebar.sidebar-motion {
     transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
+  /* margin, not margin-left: RTL offsets the content with margin-right. */
   aside.sidebar.sidebar-motion ~ #page-content {
-    transition: margin-left 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: margin 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
@@ -246,12 +247,18 @@ details.card {
     box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
     z-index: 160;
   }
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):focus-within {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
+  }
 }
 
 @media (min-width: 769px) and (hover: hover) {
   aside.sidebar:not(.sidebar-uncollapsed):hover {
     box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
     z-index: 160;
+  }
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 }
 
@@ -2960,6 +2967,35 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   aside.sidebar-uncollapsed {
     transform: translateX(0);
     visibility: visible;
+  }
+
+  /* In RTL the drawer sits on the right, so it leaves to the right. */
+  html.rtl aside.sidebar {
+    transform: translateX(100%);
+  }
+
+  html.rtl aside.sidebar.sidebar-uncollapsed {
+    transform: translateX(0);
+  }
+
+  /* Draw the closed drawer like the open one, so its labels stay
+     visible while it slides out. */
+  aside.sidebar a.nav-link i + span {
+    display: inline-block;
+  }
+
+  aside.sidebar .nav-fold div > a {
+    display: block;
+  }
+
+  aside.sidebar #nav-search #search-context-icon .fa-stack-1x,
+  aside.sidebar #nav-search #search-context-icon .fa-stack-2x {
+    margin-left: 0;
+  }
+
+  aside.sidebar #nav-search #search-context-text,
+  aside.sidebar #nav-search .arrow {
+    display: flex;
   }
 }
 

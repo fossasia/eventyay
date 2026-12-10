@@ -16,6 +16,30 @@
   }
 }
 
+/* On phones, draw the closed drawer like the open one, so it slides out
+   whole instead of first shrinking to the desktop icon rail. */
+@media (max-width: 767px) {
+  body.sidebar-minimized .sidebar {
+    width: 250px;
+  }
+  body.sidebar-minimized .sidebar .nav > li > a .sidebar-text {
+    display: inline-block;
+  }
+  body.sidebar-minimized .sidebar .nav > li > a.arrow {
+    display: block;
+  }
+  body.sidebar-minimized .sidebar .sidebar-nav .nav-second-level.in {
+    display: block;
+  }
+  body.sidebar-minimized .sidebar .context-selector .dropdown-toggle .context-indicator {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    overflow: hidden;
+    margin-left: 2px;
+  }
+}
+
 /* Keep labels on one line while the rail width changes. */
 .sidebar .nav a {
   white-space: nowrap;
@@ -27,12 +51,18 @@
     box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
     z-index: 1020;
   }
+  html.rtl body.sidebar-minimized .sidebar:focus-within {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
+  }
 }
 
 @media (min-width: 768px) and (hover: hover) {
   body.sidebar-minimized .sidebar:hover {
     box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
     z-index: 1020;
+  }
+  html.rtl body.sidebar-minimized .sidebar:hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 }
 
