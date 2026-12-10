@@ -19,11 +19,11 @@ rsync -rltvz --delete /home/app/web/eventyay/static.dist.backup/ /home/app/web/e
 #python manage.py compilejsi18n
 #echo "============== running collectstatic ================"
 #python manage.py collectstatic --noinput
-echo "============== running compress ====================="
-python manage.py compress
+# compress now runs at image build time (Dockerfile.prod)
 echo "============== running migrate ======================"
 python manage.py migrate
-echo "============== updating widget scripts ============="
-python manage.py updatestyles
+# updatestyles only queues CSS jobs and refreshes widget JS, so it need not block startup.
+echo "============== updating widget scripts (background) ="
+python manage.py updatestyles &
 echo "============== starting application ================="
 exec "$@"
