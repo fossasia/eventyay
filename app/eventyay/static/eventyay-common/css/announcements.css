@@ -78,16 +78,17 @@ a.announcements-row.selected {
     text-transform: uppercase;
 }
 
+/* Fixed shades so the white label keeps at least 4.5:1 contrast (WCAG AA) */
 .announcement-badge.draft {
-    background-color: var(--color-info, #2185d0);
+    background-color: #1a6cb0;
 }
 
 .announcement-badge.active {
-    background-color: #4caf50;
+    background-color: #2e7d32;
 }
 
 .announcement-badge.expired {
-    background-color: var(--color-warning, #f9a557);
+    background-color: #a35200;
 }
 
 .announcement-badge.archived {

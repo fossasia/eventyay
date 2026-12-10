@@ -1,13 +1,15 @@
 # Generated manually for data migration
 
 from django.core.cache import cache
-from django.db import migrations
+from django.db import migrations, transaction
 
 
 def clear_settings_cache(event_pk):
     # Rows are written directly, so drop hierarkey's cached settings for the event
     # (see HierarkeyProxy._cache_key) or the old values stay visible for up to 30 minutes.
-    cache.delete(f'hierarkey_event_{event_pk}')
+    # Do it after commit, like hierarkey does for normal writes: a request that reads the
+    # event before the migration commits would otherwise cache the old settings again.
+    transaction.on_commit(lambda: cache.delete(f'hierarkey_event_{event_pk}'))
 
 
 def move_flag_to_settings(apps, schema_editor):

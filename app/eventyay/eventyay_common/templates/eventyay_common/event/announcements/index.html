@@ -66,6 +66,7 @@
           {% for error in form.text.errors %}<p class="text-danger">{{ error }}</p>{% endfor %}
           <label for="{{ form.show_until.id_for_label }}">{{ form.show_until.label }}</label>
           {{ form.show_until }}
+          <input type="hidden" name="show_until_offset" value="{{ form.show_until_offset_value }}" data-show-until-offset>
           {% for error in form.show_until.errors %}<p class="text-danger">{{ error }}</p>{% endfor %}
           {% with disabled=form.show_until.field.disabled %}
             <div class="announcement-button-group">

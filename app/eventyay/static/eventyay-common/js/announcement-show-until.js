@@ -52,9 +52,13 @@ function setup(form) {
     if (!input) return
     const clearButton = form.querySelector('[data-show-until-clear]')
     const operators = form.querySelectorAll('[data-show-until-operator]')
+    // The UTC offset of the instant a button computed. The server needs it for wall times in
+    // the hour that repeats when clocks go back; it is cleared when the field is edited by hand.
+    const offsetInput = form.querySelector('[data-show-until-offset]')
     const timeZone = form.dataset.timezone || 'UTC'
     let subtract = false
 
+    const setOffset = (minutes) => { if (offsetInput) offsetInput.value = minutes === null ? '' : String(minutes) }
     const refreshSelected = () => clearButton?.classList.toggle('selected', !input.value)
     const setSubtract = (value) => {
         subtract = value
@@ -63,18 +67,31 @@ function setup(form) {
 
     clearButton?.addEventListener('click', () => {
         input.value = ''
+        setOffset(null)
         refreshSelected()
     })
     form.querySelectorAll('[data-show-until-minutes]').forEach((button) => {
         button.addEventListener('click', () => {
             const minutes = Number(button.dataset.showUntilMinutes) * (subtract ? -1 : 1)
             const wall = parseWall(input.value)
-            const start = wall === null ? Math.floor(Date.now() / MINUTE) * MINUTE : wallToInstant(timeZone, wall)
-            input.value = formatWall(instantToWall(timeZone, start + minutes * MINUTE))
+            let start = Math.floor(Date.now() / MINUTE) * MINUTE
+            if (wall !== null) {
+                // Keep the instant from the last click if the field still shows it.
+                const kept = Number(offsetInput?.value)
+                start = offsetInput?.value !== '' && Number.isFinite(kept)
+                    ? wall - kept * MINUTE
+                    : wallToInstant(timeZone, wall)
+            }
+            const end = start + minutes * MINUTE
+            input.value = formatWall(instantToWall(timeZone, end))
+            setOffset(offsetAt(timeZone, end) / MINUTE)
             refreshSelected()
         })
     })
-    input.addEventListener('input', refreshSelected)
+    input.addEventListener('input', () => {
+        setOffset(null)
+        refreshSelected()
+    })
     document.addEventListener('keydown', (event) => { if (event.key === 'Shift') setSubtract(true) })
     document.addEventListener('keyup', (event) => { if (event.key === 'Shift') setSubtract(false) })
     window.addEventListener('blur', () => setSubtract(false))

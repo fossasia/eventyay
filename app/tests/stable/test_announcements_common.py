@@ -405,19 +405,30 @@ def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, 
 
 
 @pytest.mark.django_db
-def test_migration_clears_cached_settings_and_handles_null_live_features(event):
+def test_migration_clears_cached_settings_after_commit_and_handles_null_live_features(
+    event, django_capture_on_commit_callbacks
+):
     migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
-    assert Event.objects.get(pk=event.pk).settings.announcements_enabled is False  # cached now
     event.config = {'live_features': {'announcements': True}}
     event.save()
 
-    migration.move_flag_to_settings(apps, None)
-    assert Event.objects.get(pk=event.pk).settings.announcements_enabled is True
+    with patch.object(migration, 'cache') as cache:
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            migration.move_flag_to_settings(apps, None)
+        # Not before the migration commits, or a request in between could cache the old settings again.
+        cache.delete.assert_not_called()
+        for callback in callbacks:
+            callback()
+        cache.delete.assert_called_once_with(f'hierarkey_event_{event.pk}')
 
-    event.refresh_from_db()
-    event.config = {'live_features': None}
-    event.save()
-    migration.move_flag_back_to_config(apps, None)
+        event.refresh_from_db()
+        event.config = {'live_features': None}
+        event.save()
+        cache.delete.reset_mock()
+        with django_capture_on_commit_callbacks(execute=True):
+            migration.move_flag_back_to_config(apps, None)
+        cache.delete.assert_called_once_with(f'hierarkey_event_{event.pk}')
+
     event.refresh_from_db()
     assert event.config == {'live_features': {'announcements': True}}
 
@@ -463,3 +474,44 @@ async def test_websocket_archive_of_a_visible_announcement_is_broadcast():
     ):
         await module.update_announcement({'id': '1', 'state': 'archived'})
     consumer.channel_layer.group_send.assert_awaited_once()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'offset, expected_utc',
+    [
+        ('120', dt.datetime(2027, 10, 31, 0, 20, tzinfo=dt.UTC)),  # first 02:20, still summer time
+        ('60', dt.datetime(2027, 10, 31, 1, 20, tzinfo=dt.UTC)),  # second 02:20, winter time
+    ],
+)
+def test_quick_button_offset_saves_a_time_in_the_repeated_hour(organizer_client, enabled_event, offset, expected_utc):
+    enabled_event.settings.timezone = 'Europe/Berlin'
+    organizer_client.post(
+        url(enabled_event, 'event.announcements.add'),
+        {'text': 'Clocks go back', 'show_until': '2027-10-31T02:20', 'show_until_offset': offset},
+    )
+    assert enabled_event.announcements.get().show_until == expected_utc
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('offset', ['', '0', 'abc'])
+def test_repeated_hour_without_a_matching_offset_is_rejected(organizer_client, enabled_event, offset):
+    enabled_event.settings.timezone = 'Europe/Berlin'
+    response = organizer_client.post(
+        url(enabled_event, 'event.announcements.add'),
+        {'text': 'Clocks go back', 'show_until': '2027-10-31T02:20', 'show_until_offset': offset},
+    )
+    assert response.status_code == 200
+    assert response.context['form'].errors['show_until']
+    assert not enabled_event.announcements.exists()
+
+
+@pytest.mark.django_db
+def test_edit_page_keeps_the_offset_of_a_saved_time(organizer_client, enabled_event, draft):
+    enabled_event.settings.timezone = 'Europe/Berlin'
+    draft.show_until = dt.datetime(2027, 10, 31, 1, 20, tzinfo=dt.UTC)  # second 02:20 in Berlin
+    draft.save()
+    edit_url = url(enabled_event, 'event.announcements.edit', announcement=draft.pk)
+    content = organizer_client.get(edit_url).content.decode()
+    assert 'value="2027-10-31T02:20"' in content
+    assert 'name="show_until_offset" value="60"' in content
