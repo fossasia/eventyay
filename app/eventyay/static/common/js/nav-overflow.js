@@ -57,7 +57,14 @@ const initNavOverflow = () => {
     return parseFloat(style.marginLeft) + parseFloat(style.marginRight);
   };
 
+  const closeNestedHub = () => {
+    if (hub?.parentNode === overflowItems) {
+      hub.open = false;
+    }
+  };
+
   const restoreTabs = () => {
+    closeNestedHub();
     allTabs.forEach((tab) => {
       if (tab.parentNode !== scrollContainer) {
         scrollContainer.insertBefore(tab, overflowMenu);
@@ -187,6 +194,7 @@ const initNavOverflow = () => {
 
     scrollContainer.classList.add(MEASURING_CLASS);
 
+    const hubHadFocus = hub?.parentNode === scrollContainer && hub.contains(document.activeElement);
     const measured = measureWidths();
     lastWidth = measured.containerWidth;
 
@@ -210,6 +218,9 @@ const initNavOverflow = () => {
     applyCutoff(cutoffIndex);
     scrollContainer.classList.remove(MEASURING_CLASS);
     scrollContainer.classList.add(READY_CLASS);
+    if (hubHadFocus && hub.parentNode === overflowItems) {
+      overflowTrigger.focus();
+    }
     needsReflowAfterClose = false;
   };
 
@@ -236,9 +247,12 @@ const initNavOverflow = () => {
         positionDropdown();
         requestAnimationFrame(positionDropdown);
       });
-    } else if (needsReflowAfterClose) {
-      lastWidth = null;
-      scheduleReflow();
+    } else {
+      closeNestedHub();
+      if (needsReflowAfterClose) {
+        lastWidth = null;
+        scheduleReflow();
+      }
     }
   });
 
