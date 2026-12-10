@@ -12,6 +12,7 @@ from eventyay.common.utils.language import (
     get_event_enforce_ui_language_cookie_name,
     get_event_language_cookie_name,
 )
+from eventyay.orga.forms.cfp import CfPStepIntroSettingsForm
 
 
 @pytest.fixture(autouse=True)
@@ -399,3 +400,111 @@ def test_blank_heading_translation_preserves_setting_and_uses_public_fallback(or
     event.__dict__.pop('cfp_flow', None)
     assert event.cfp.settings['flow']['steps']['info']['title']['de'] == ''
     assert get_flow_step_texts(event, 'info', 'de') == ('Custom heading', '')
+
+
+def test_missing_non_english_locale_without_english_source_uses_fallback(organizer_client, event):
+    """Verify missing locale without English source uses stored locale fallback, not synthetic blank."""
+    event.locale = 'de'
+    event.locale_array = 'de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    de_idx = lang_codes.index('de')
+    fr_idx = lang_codes.index('fr')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{de_idx}': 'Eigene Überschrift',
+            f'text_{de_idx}': 'Eigene Einleitung',
+        },
+    )
+
+    event.locale_array = 'de,fr'
+    event.save()
+    event.__dict__.pop('locales', None)
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    assert get_flow_step_texts(event, 'info', 'fr') == ('Eigene Überschrift', 'Eigene Einleitung')
+    step = InfoStep(event)
+    assert 'fr' not in step.text.data
+    assert step.text.localize('fr') == 'Eigene Einleitung'
+
+    form = CfPStepIntroSettingsForm(event=event, step_id='info')
+    assert form.initial['title'].data['fr'] == 'Eigene Überschrift'
+    assert form.initial['text'].data['fr'] == 'Eigene Einleitung'
+
+    # Explicit blank fr: '' still stays blank
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{de_idx}': 'Eigene Überschrift',
+            f'title_{fr_idx}': '',
+            f'text_{de_idx}': 'Eigene Einleitung',
+            f'text_{fr_idx}': '',
+        },
+    )
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    assert get_flow_step_texts(event, 'info', 'fr') == ('Eigene Überschrift', '')
+
+
+def test_reopening_intro_settings_after_enabling_locale_uses_public_fallback(organizer_client, client, event, user):
+    """Verify newly enabled locale in intro settings initializes with public fallback instead of built-in defaults."""
+    event.talks_published = True
+    event.locale = 'en'
+    event.locale_array = 'en'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': 'Custom English heading',
+            f'text_{en_idx}': 'Custom English intro',
+        },
+    )
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    form = CfPStepIntroSettingsForm(event=event, step_id='info')
+    assert form.initial['title'].data['de'] == 'Custom English heading'
+    assert form.initial['text'].data['de'] == 'Custom English intro'
+
+    # Saving unchanged form values must not overwrite the public German fallback with built-in defaults
+    organizer_client.post(
+        info_url,
+        {
+            f'title_{en_idx}': form.initial['title'].data['en'],
+            f'title_{de_idx}': form.initial['title'].data['de'],
+            f'text_{en_idx}': form.initial['text'].data['en'],
+            f'text_{de_idx}': form.initial['text'].data['de'],
+        },
+    )
+    client.force_login(user)
+    start_url = reverse(
+        'cfp:event.submit',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info', 'tmpid': 'abc789'},
+    )
+    de_html = client.get(f'{start_url}?lang=de').content.decode()
+    assert 'Custom English heading' in de_html
+    assert 'Custom English intro' in de_html
+    assert get_step_default('info', 'text', 'de') not in de_html

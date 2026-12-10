@@ -14,6 +14,7 @@ from eventyay.cfp.flow import (
     get_field_default,
     get_flow_field_entry,
     get_flow_step_entry,
+    get_flow_step_texts,
     get_step_default,
 )
 from eventyay.common.forms.fields import I18nRichTextFormField
@@ -1212,12 +1213,16 @@ class CfPStepIntroSettingsForm(I18nFormMixin, forms.Form):
 
         _, step_data = get_flow_step_entry(event, step_id)
         primary_locale = getattr(event, 'primary_locale', None) or (locales[0] if locales else 'en')
-        default_fn = lambda attr, loc: get_step_default(step_id, attr, loc)
+        resolved_texts = {loc: get_flow_step_texts(event, step_id, loc) for loc in locales}
+
+        def intro_fallback_fn(attr, loc):
+            return resolved_texts[loc][0 if attr == 'title' else 1]
+
         self.initial['title'] = _init_i18n_field_initial(
-            step_data.get('title'), locales, primary_locale, default_fn, 'title', allow_empty=False
+            step_data.get('title'), locales, primary_locale, intro_fallback_fn, 'title', allow_empty=False
         )
         self.initial['text'] = _init_i18n_field_initial(
-            step_data.get('text'), locales, primary_locale, default_fn, 'text', allow_empty=True
+            step_data.get('text'), locales, primary_locale, intro_fallback_fn, 'text', allow_empty=True
         )
 
     def save(self):
