@@ -60,13 +60,20 @@ class BadgeOutputProvider(BaseTicketOutput):
                 )
             )
 
-            # Filter positions that should generate tickets
-            valid_positions = [op for op in positions if op.generate_ticket]
+            # Filter positions that should generate tickets and have a printable badge layout
+            valid_positions = [
+                op for op in positions if op.generate_ticket and position_has_printable_badge(order.event, op)
+            ]
 
             if not valid_positions:
                 raise Exception('No badges to generate')
 
-            pdf_buffer = render_pdf(order.event, valid_positions, OPTIONS['one'])
+            pdf_buffer = render_pdf(
+                order.event,
+                valid_positions,
+                OPTIONS['one'],
+                raise_on_ambiguous_default=False,
+            )
             if pdf_buffer is None:
                 raise Exception('Failed to generate PDF')
 

@@ -19,6 +19,7 @@ from eventyay.base.models import (
     Quota,
 )
 from eventyay.base.models.devices import generate_api_token
+from eventyay.base.pdf import Renderer
 from eventyay.base.services.export import ExportError
 from eventyay.base.services.tickets import get_tickets_for_order
 from eventyay.plugins.badges.exporters import OPTIONS, render_badges, render_pdf
@@ -546,7 +547,37 @@ def test_bulk_export_reports_ambiguous_default_without_breaking_assigned_layouts
     vip_pos, general_pos = positions
 
     with scope(organizer=event.organizer):
+        Renderer._register_fonts()
         pdf_writer, page_count = render_badges(event, [vip_pos], OPTIONS['one'])
         assert page_count == 1
         with pytest.raises(ExportError, match='Multiple default badge layouts'):
             render_badges(event, [vip_pos, general_pos], OPTIONS['one'])
+
+
+@pytest.mark.django_db
+def test_mixed_order_with_ambiguous_default_delivers_assigned_badge(badge_event):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    event.badge_layouts.create(name='Duplicate Default', default=True)
+    order, positions = _create_order(
+        event,
+        [
+            (badge_event['vip_product'], Decimal('50.00'), 'Assigned VIP Guest'),
+            (badge_event['general_product'], Decimal('20.00'), 'Default Dependent Guest'),
+        ],
+    )
+
+    with scope(organizer=event.organizer):
+        provider = BadgeOutputProvider(event)
+        assert provider.is_available_for_order(order) is True
+        tickets = get_tickets_for_order(order)
+        badge_files = [(name, content) for name, content in tickets if name.endswith('-badge.pdf')]
+        assert len(badge_files) == 1
+        with badge_files[0][1].file.open('rb') as badge_fh:
+            assert len(PdfReader(badge_fh).pages) == 1
+
+        # Also verify direct combined generation renders only the printable VIP badge (1 page)
+        fname, ftype, raw_pdf = provider.generate_order(order)
+        assert fname == f'badges_{order.code}.pdf'
+        assert ftype == 'application/pdf'
+        assert len(PdfReader(BytesIO(raw_pdf)).pages) == 1
