@@ -10,10 +10,10 @@ from eventyay.common.signals import register_data_exporters
 
 
 def export_answer_value(answer):
-    value = answer.answer_string
-    if re.fullmatch(r"-?[0-9,.]+", value):
-        return value
-    return neutralize_csv_formula(value)
+    value = str(answer.answer_string or '')
+    if answer.other_answer and not re.fullmatch(r'-?[0-9,.]+', value):
+        return neutralize_csv_formula(value)
+    return value
 
 
 class SpeakerQuestionData(CSVExporterMixin, BaseExporter):

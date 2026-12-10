@@ -4,6 +4,20 @@ form:has(#id_variant):not(:has(#id_variant option:checked:is([value="choices"], 
     display: none;
 }
 
+.other-choice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+}
+
 .other-choice-text {
-    margin-block-start: 0.5rem;
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.other-choice-text .form-control {
+    background-color: transparent;
+    border-width: 0 0 1px;
+    border-radius: 0;
 }

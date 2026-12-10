@@ -477,6 +477,8 @@ class InfoForm(
         return name not in {'submission_type', 'content_locale'}
 
     def _counts_as_draft_content(self, key, value):
+        if isinstance(value, OtherChoice):
+            return bool(value.text)
         if key.startswith('question_'):
             field = self.fields.get(key)
             if (

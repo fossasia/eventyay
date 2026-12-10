@@ -1,8 +1,6 @@
-{% load i18n %}
 <div class="other-choice">
   {% include widget.choice_template %}
   <div class="other-choice-text">
-    <label{% if widget.other_input.attrs.id %} for="{{ widget.other_input.attrs.id }}"{% endif %}>{% translate "Please specify" %}</label>
     {% include widget.other_input.template_name with widget=widget.other_input %}
   </div>
 </div>

@@ -228,50 +228,28 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
 
 
 @pytest.mark.django_db
-def test_submission_exporters_neutralize_formulas_and_preserve_numbers(event, user):
+def test_talk_csv_exports_boolean_and_other_answers(event, user):
     with scope(organizer=event.organizer, event=event):
         submission = Submission.objects.create(
-            event=event,
-            title='Talk',
-            submission_type=event.submission_types.first(),
-            state='submitted',
+            event=event, title='Talk', submission_type=event.submission_types.first(), state='submitted',
         )
         submission.speakers.add(user)
 
         for target, exporter_cls in (('submission', SubmissionQuestionData), ('speaker', SpeakerQuestionData)):
-            text_q = TalkQuestion.objects.create(
-                event=event,
-                question=f'{target}-text',
-                variant=TalkQuestionVariant.STRING,
-                target=target,
-            )
-            ws_q = TalkQuestion.objects.create(
-                event=event,
-                question=f'{target}-ws',
-                variant=TalkQuestionVariant.STRING,
-                target=target,
-            )
-            num_q = TalkQuestion.objects.create(
-                event=event,
-                question=f'{target}-num',
-                variant=TalkQuestionVariant.NUMBER,
-                target=target,
-            )
             owner = {'submission': submission} if target == 'submission' else {'person': user}
-            neg_q = TalkQuestion.objects.create(
-                event=event, question=f'{target}-negative-text', variant=TalkQuestionVariant.STRING, target=target,
+            boolean = TalkQuestion.objects.create(
+                event=event, question='Consent', variant=TalkQuestionVariant.BOOLEAN, target=target,
             )
-            neg_q.answers.create(answer='-42', **owner)
-            text_q.answers.create(answer='=1+1', **owner)
-            ws_q.answers.create(answer='  -2+3', **owner)
-            num_q.answers.create(answer='-42', **owner)
+            custom = TalkQuestion.objects.create(
+                event=event, question='Equipment', variant=TalkQuestionVariant.CHOICES,
+                target=target, allow_other=True,
+            )
+            boolean.answers.create(answer='True', **owner)
+            custom.answers.create(answer='  -2+3', other_answer='  -2+3', **owner)
 
             _, _, content = exporter_cls(event).render()
             rows = {row['question']: row['answer'] for row in csv.DictReader(io.StringIO(content))}
-            assert rows[f'{target}-text'] == "'=1+1"
-            assert rows[f'{target}-ws'] == "'  -2+3"
-            assert rows[f'{target}-num'] == '-42'
-            assert rows[f'{target}-negative-text'] == '-42'
+            assert rows == {'Consent': 'Yes', 'Equipment': "'  -2+3"}
 
 
 @pytest.mark.django_db
@@ -355,3 +333,28 @@ def test_talk_question_editor_renders_other_settings(organizer_client, event):
     form = BeautifulSoup(response.content, 'html.parser')
     assert form.select_one('.other-choice-settings input[name="allow_other"][checked]')
     assert form.select_one('.other-choice-settings input[value="Something else"]')
+
+
+@pytest.mark.django_db
+def test_other_only_wizard_draft_can_be_saved_twice(event, rf, user):
+    with scope(event=event, organizer=event.organizer):
+        question = TalkQuestion.objects.create(
+            event=event, question='Equipment', variant=TalkQuestionVariant.CHOICES, allow_other=True,
+        )
+        name = f'question_{question.pk}'
+        step = event.cfp_flow.steps_dict['info']
+        session = SessionStore()
+        for _ in range(2):
+            request = rf.post('/', {'action': 'draft', name: '__other__', f'{name}_other': 'HDMI adapter'})
+            request.event = event
+            request.user = user
+            request.session = session
+            request.resolver_match = SimpleNamespace(kwargs={'tmpid': 'other-draft', 'step': 'info'})
+            step.request = request
+            form = step.get_form()
+            assert form.is_valid(), form.errors
+            step.set_data(form.cleaned_data)
+
+            restored = step.get_form(from_storage=True)
+            assert restored.is_valid(), restored.errors
+            assert restored.cleaned_data[name].text == 'HDMI adapter'

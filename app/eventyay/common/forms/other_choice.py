@@ -27,7 +27,11 @@ class OtherChoiceWidget(forms.MultiWidget):
     def __init__(self, choice_widget, marker):
         super().__init__({
             '': choice_widget,
-            'other': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 1000}),
+            'other': forms.TextInput(attrs={
+                'class': 'form-control',
+                'maxlength': 1000,
+                'aria-label': _('Please specify'),
+            }),
         })
         self.marker = marker
         self.template_name = choice_widget.template_name
@@ -55,7 +59,7 @@ class OtherChoiceWidget(forms.MultiWidget):
         choice, text = context['widget']['subwidgets']
         text['attrs'] = {
             key: val for key, val in text['attrs'].items()
-            if key in ('id', 'class', 'maxlength', 'disabled', 'aria-describedby', 'aria-invalid')
+            if key in ('id', 'class', 'maxlength', 'disabled', 'aria-label', 'aria-describedby', 'aria-invalid')
         }
         for _group_name, options, _group_index in choice['optgroups']:
             for option in options:

@@ -11,7 +11,6 @@ from django.utils.translation import gettext_lazy as _
 from i18nfield.utils import I18nJSONEncoder
 
 from eventyay.base.models import Event
-from eventyay.common.exporter import neutralize_csv_formula
 from eventyay.common.text.phrases import phrases
 
 
@@ -113,6 +112,11 @@ class ExportForm(forms.Form):
             return method(obj)
         return getattr(obj, attribute, None)
 
+    def _neutralize_formula(self, value):
+        if value and isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@', '|')):
+            return f"'{value}"
+        return value
+
     def get_data(self, queryset, fields, questions):
         data = []
 
@@ -163,7 +167,7 @@ class ExportForm(forms.Form):
             for key, value in row.items():
                 if isinstance(value, list):
                     value = delimiter.join(str(item) for item in value if item is not None)
-                row[key] = neutralize_csv_formula(value)
+                row[key] = self._neutralize_formula(value)
 
         output = StringIO()
         writer = csv.DictWriter(output, fieldnames=data[0].keys())
