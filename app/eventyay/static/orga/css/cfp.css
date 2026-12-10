@@ -412,12 +412,3 @@
     gap: 0.75rem;
 }
 
-.cfp-forms-page .cfp-option-table tbody tr.cfp-intro-text-row {
-    background-color: var(--color-grey-lightest, #f8f9fa);
-}
-
-.cfp-forms-page .cfp-option-table tbody tr.cfp-intro-text-row th {
-    border-left: 3px solid var(--color-primary, #2185d0);
-    padding-left: 0.65rem;
-}
-

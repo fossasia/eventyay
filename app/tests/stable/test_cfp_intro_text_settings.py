@@ -117,7 +117,6 @@ def test_step_intro_settings_edit_multilingual_sync_and_reset(organizer_client, 
     )
     forms_html = organizer_client.get(forms_url).content.decode()
     assert 'Welcome Speakers' in forms_html
-    assert 'Submit your talk below.' in forms_html
 
     # Reflected in public proposal submission flow
     client.force_login(user)
@@ -169,7 +168,6 @@ def test_editor_changes_reflect_on_forms_and_settings(organizer_client, event):
     )
     forms_html = organizer_client.get(forms_url).content.decode()
     assert 'Speaker Bio Heading' in forms_html
-    assert 'Tell attendees about your background.' in forms_html
 
     profile_settings_url = reverse(
         'orga:cfp.step.settings',
@@ -243,7 +241,6 @@ def test_forms_preview_uses_event_locale_when_ui_locale_not_enabled(organizer_cl
     )
     forms_html = organizer_client.get(forms_url).content.decode()
     assert 'Deutscher Titel' in forms_html
-    assert 'Deutsche Einleitung.' in forms_html
 
 
 def test_mixed_empty_translation_preserves_blank_locale(organizer_client, client, event, user):

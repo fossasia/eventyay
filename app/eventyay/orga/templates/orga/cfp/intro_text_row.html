@@ -1,14 +1,8 @@
 {% load i18n %}
 <tr class="cfp-intro-text-row">
   <th>
-    <div class="d-flex align-items-center">
-      <span class="font-weight-bold">{% translate 'Introductory text' %}</span>
-      <span class="badge badge-secondary ml-2">{% translate 'Text block' %}</span>
-    </div>
+    <div class="font-weight-bold">{% translate 'Introductory text' %}</div>
     <div class="small text-muted font-weight-normal mt-1">{{ intro.title }}</div>
-    {% if intro.text %}
-      <div class="small text-muted font-weight-normal">{{ intro.text|striptags|truncatechars:120 }}</div>
-    {% endif %}
   </th>
   <td></td>
   <td></td>
