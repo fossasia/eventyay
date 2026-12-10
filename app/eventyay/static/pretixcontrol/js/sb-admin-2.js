@@ -96,6 +96,14 @@ $(function () {
     updateCSSVariables();
     initializeSidebar();
 
+    // Turn on sidebar motion only after the stored state has been painted,
+    // so a page load does not animate the sidebar open or closed.
+    window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+            $body.addClass('sidebar-motion');
+        });
+    });
+
     $sidebarToggleButton.on('click', function (e) {
         e.preventDefault();
         e.stopPropagation();

@@ -1,0 +1,79 @@
+"""The Tickets and Talks organiser sidebars move like the Video one.
+
+The Video organiser sidebar is the reference, so its timing and peek
+shadow are read from its component and must appear in the other two.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2] / 'eventyay'
+VIDEO_SIDEBAR = ROOT / 'webapp/video/src/components/OrganiserSidebar.vue'
+TICKETS_SCSS = ROOT / 'static/pretixcontrol/scss/_sidebar.scss'
+TICKETS_HOVER = ROOT / 'static/pretixcontrol/css/sidebar-hover.css'
+TICKETS_JS = ROOT / 'static/pretixcontrol/js/sb-admin-2.js'
+TALKS_CSS = ROOT / 'static/orga/css/_layout.css'
+TALKS_JS = ROOT / 'static/orga/js/sidebar.js'
+
+
+def rule_body(css, selector):
+    match = re.search(re.escape(selector) + r'\s*\{([^}]*)\}', css)
+    assert match, f'no rule for {selector!r}'
+    return match.group(1)
+
+
+@pytest.fixture(scope='module')
+def video():
+    source = VIDEO_SIDEBAR.read_text()
+    easing = re.search(r'transition: width (0\.2s cubic-bezier\([^)]*\))', source).group(1)
+    shadow = re.search(r'sidebar-collapsed:hover\s+width: 250px\s+box-shadow: ([^\n]+)', source).group(1).strip()
+    return {'easing': easing, 'shadow': shadow}
+
+
+def test_tickets_toggle_animates_rail_and_content_together(video):
+    css = TICKETS_HOVER.read_text()
+    assert f'width {video["easing"]}' in rule_body(css, 'body.sidebar-motion .sidebar')
+    assert f'margin {video["easing"]}' in rule_body(css, 'body.sidebar-motion #page-wrapper')
+    assert 'transition: none' not in TICKETS_SCSS.read_text()
+
+
+def test_tickets_peek_has_video_shadow_and_no_width_hold(video):
+    css = TICKETS_HOVER.read_text()
+    assert f'box-shadow: {video["shadow"]};' in rule_body(css, 'body.sidebar-minimized .sidebar:hover')
+    assert f'box-shadow: {video["shadow"]};' in rule_body(css, 'body.sidebar-minimized .sidebar:focus-within')
+    assert 'sidebar-hold-width' not in css
+
+
+def test_talks_toggle_animates_rail_and_content_together(video):
+    css = TALKS_CSS.read_text()
+    assert f'width {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion')
+    assert f'margin-left {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion ~ #page-content')
+
+
+def test_talks_peek_has_video_shadow_and_no_width_hold(video):
+    css = TALKS_CSS.read_text()
+    assert f'box-shadow: {video["shadow"]};' in rule_body(css, 'aside.sidebar:not(.sidebar-uncollapsed):hover')
+    assert f'box-shadow: {video["shadow"]};' in rule_body(css, 'aside.sidebar:not(.sidebar-uncollapsed):focus-within')
+    assert 'sidebar-hold-width' not in css
+
+
+def test_talks_phone_drawer_slides_instead_of_toggling_display(video):
+    css = TALKS_CSS.read_text()
+    assert f'transform {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion.sidebar-uncollapsed')
+    assert 'transform: translateX(0);' in rule_body(css, 'aside.sidebar-uncollapsed')
+
+
+@pytest.mark.parametrize(
+    ('script', 'needle'),
+    [
+        (TICKETS_JS, "addClass('sidebar-motion')"),
+        (TALKS_JS, 'classList.add("sidebar-motion")'),
+    ],
+)
+def test_motion_is_enabled_only_after_load(script, needle):
+    source = script.read_text()
+    assert needle in source
+    assert 'requestAnimationFrame' in source[: source.index(needle)]
