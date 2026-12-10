@@ -340,3 +340,18 @@ def test_choice_statistics_keep_the_table_at_fifty_groups(organizer_client, team
     rows = page.select('#question-stats tbody tr')
     assert len(rows) == 50
     assert any(row.td.get_text(strip=True) == 'Custom 48' and row.find('a') is None for row in rows)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_talk_question_editor_renders_other_settings(organizer_client, event):
+    with scope(event=event, organizer=event.organizer):
+        question = TalkQuestion.objects.create(
+            event=event, question='Session format', variant=TalkQuestionVariant.CHOICES,
+            allow_other=True, other_label={'en': 'Something else'},
+        )
+    response = organizer_client.get(question.urls.edit)
+    assert response.status_code == 200
+    form = BeautifulSoup(response.content, 'html.parser')
+    assert form.select_one('.other-choice-settings input[name="allow_other"][checked]')
+    assert form.select_one('.other-choice-settings input[value="Something else"]')
