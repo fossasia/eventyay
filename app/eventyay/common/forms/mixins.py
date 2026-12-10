@@ -80,8 +80,9 @@ class _VisibleTextParser(HTMLParser):
                     self.needs_break = False
                 self.parts.append('\n')
             elif tag in BLOCK_BREAK_TAGS:
-                # HTML5 implicitly closes an open <p> when a block-level tag starts.
-                if self.open_blocks and self.open_blocks[-1][0] == 'p':
+                # HTML5 implicitly closes an open <p> when a flow block tag starts,
+                # but <title> is metadata content and leaves <p> open.
+                if tag != 'title' and self.open_blocks and self.open_blocks[-1][0] == 'p':
                     self.handle_endtag('p')
                 if self.open_blocks:
                     self.open_blocks[-1][1] = True

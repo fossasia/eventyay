@@ -132,6 +132,7 @@ CHAR_CASES = [
     ('<p>a<div>b</div></p>', True, 4),
     ('<p>a<p>b</p></p>', True, 4),
     ('<p>a<ul><li>b</li></ul></p>', True, 4),
+    ('<p>a<title>b</title>c</p>', True, 5),
     ('<div><p>a<hr>b</p></div>', True, 5),
     ('<p><hr></p>', True, 0),
     ('a</p>b', True, 4),
