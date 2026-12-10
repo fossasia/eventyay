@@ -23,9 +23,7 @@ def test_dashboard_headings_display_title_and_event_subtitle(
     with scope(event=event):
         expected_date = event.get_date_range_display()
 
-    response = organizer_client.get(
-        reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug})
-    )
+    response = organizer_client.get(reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug}))
 
     assert response.status_code == 200
     soup = BeautifulSoup(response.content, 'html.parser')
@@ -55,9 +53,7 @@ def test_event_series_dashboards_display_series_subtitle(
     event.has_subevents = True
     event.save(update_fields=['has_subevents'])
 
-    response = organizer_client.get(
-        reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug})
-    )
+    response = organizer_client.get(reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug}))
 
     assert response.status_code == 200
     soup = BeautifulSoup(response.content, 'html.parser')
@@ -67,3 +63,31 @@ def test_event_series_dashboards_display_series_subtitle(
     assert heading.get_text(strip=True) == expected_heading
     assert subtitle is not None
     assert subtitle.get_text(strip=True) == f'{event.name} · Event series'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize(
+    ('url_name', 'expected_heading'),
+    [
+        ('control:event.index', 'Tickets dashboard'),
+        ('orga:event.dashboard', 'Talks dashboard'),
+    ],
+)
+def test_meetup_dashboards_display_meetup_subtitle(
+    organizer_client, organizer, event, team, url_name, expected_heading
+):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    event.settings.set('event_type', 'meetup')
+
+    response = organizer_client.get(reverse(url_name, kwargs={'organizer': organizer.slug, 'event': event.slug}))
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    heading = soup.select_one('#event-nav .navigation-title h2.dashboard-header-title')
+    subtitle = soup.select_one('#event-nav .navigation-title .dashboard-header-extra')
+    assert heading is not None
+    assert heading.get_text(strip=True) == expected_heading
+    assert subtitle is not None
+    assert subtitle.get_text(strip=True) == f'{event.name} · Meetup'
