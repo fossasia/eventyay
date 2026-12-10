@@ -413,7 +413,12 @@ def render_badges(event, positions, opt, apply_output_pagesize=False, layout_ove
 
     op_renderers = []
     for op in positions:
-        layout = layout_override or get_badge_layout_for_position(event, op)
+        try:
+            layout = layout_override or get_badge_layout_for_position(
+                event, op, raise_on_ambiguous_default=True
+            )
+        except BadgeLayout.MultipleObjectsReturned as exc:
+            raise ExportError(_('Multiple default badge layouts exist for this event.')) from exc
         if layout is None:
             continue
         if layout.pk not in refreshed_layouts:

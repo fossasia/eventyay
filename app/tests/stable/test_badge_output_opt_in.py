@@ -19,8 +19,9 @@ from eventyay.base.models import (
     Quota,
 )
 from eventyay.base.models.devices import generate_api_token
+from eventyay.base.services.export import ExportError
 from eventyay.base.services.tickets import get_tickets_for_order
-from eventyay.plugins.badges.exporters import OPTIONS, render_pdf
+from eventyay.plugins.badges.exporters import OPTIONS, render_badges, render_pdf
 from eventyay.plugins.badges.models import BadgeProduct
 from eventyay.plugins.badges.providers import BadgeOutputProvider
 
@@ -529,3 +530,23 @@ def test_multiple_default_badge_layouts_do_not_break_public_order_page(badge_eve
     html = resp.content.decode()
     assert f'download/{positions[0].pk}/pdf' in html
     assert f'download/{positions[0].pk}/badge' not in html
+
+
+@pytest.mark.django_db
+def test_bulk_export_reports_ambiguous_default_without_breaking_assigned_layouts(badge_event):
+    event = badge_event['event']
+    event.badge_layouts.create(name='Duplicate Default', default=True)
+    order, positions = _create_order(
+        event,
+        [
+            (badge_event['vip_product'], Decimal('50.00'), 'Assigned VIP'),
+            (badge_event['general_product'], Decimal('20.00'), 'Default Dependent'),
+        ],
+    )
+    vip_pos, general_pos = positions
+
+    with scope(organizer=event.organizer):
+        pdf_writer, page_count = render_badges(event, [vip_pos], OPTIONS['one'])
+        assert page_count == 1
+        with pytest.raises(ExportError, match='Multiple default badge layouts'):
+            render_badges(event, [vip_pos, general_pos], OPTIONS['one'])
