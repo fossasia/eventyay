@@ -5,7 +5,7 @@ from urllib.parse import urljoin
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.http import Http404
+from django.http import Http404, HttpRequest
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
 from django.urls import resolve
@@ -26,6 +26,30 @@ from eventyay.presale.signals import (
 )
 SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
 logger = logging.getLogger(__name__)
+
+
+def can_access_ticket_shop(request: HttpRequest) -> bool:
+    if request.event.live:
+        return True
+
+    can_access = (
+        request.user.is_authenticated
+        and request.user.has_event_permission(request.organizer, request.event, request=request)
+    )
+    if not can_access and 'eventyay_event_access_{}'.format(request.event.pk) in request.session:
+        parent_session_key = request.session.get('eventyay_event_access_{}'.format(request.event.pk))
+        sparent = SessionStore(parent_session_key)
+        try:
+            parentdata = sparent.load()
+        except Exception as exc:
+            logger.debug(
+                'Failed to load parent session for event access check',
+                extra={'event': request.event.pk, 'parent_session_key': parent_session_key},
+                exc_info=exc,
+            )
+        else:
+            can_access = 'event_access' in parentdata
+    return can_access
 
 
 @scope(organizer=None)
@@ -103,27 +127,8 @@ def _detect_event(request, require_live=True, require_plugin=None):
         if hasattr(request, 'event'):
             LocaleMiddleware(NotImplementedError).process_request(request)
 
-            if require_live and not request.event.live:
-                can_access = url.url_name == 'event.auth' or (
-                    request.user.is_authenticated
-                    and request.user.has_event_permission(request.organizer, request.event, request=request)
-                )
-                if not can_access and 'eventyay_event_access_{}'.format(request.event.pk) in request.session:
-                    parent_session_key = request.session.get('eventyay_event_access_{}'.format(request.event.pk))
-                    sparent = SessionStore(parent_session_key)
-                    try:
-                        parentdata = sparent.load()
-                    except Exception as exc:
-                        logger.debug(
-                            'Failed to load parent session for event access check',
-                            extra={'event': request.event.pk, 'parent_session_key': parent_session_key},
-                            exc_info=exc,
-                        )
-                    else:
-                        can_access = 'event_access' in parentdata
-
-                if not can_access:
-                    raise Http404(_('The selected ticket shop is currently not available.'))
+            if require_live and url.url_name != 'event.auth' and not can_access_ticket_shop(request):
+                raise Http404(_('The selected ticket shop is currently not available.'))
 
             if not request.event.user_can_view_tickets(
                 request.user,

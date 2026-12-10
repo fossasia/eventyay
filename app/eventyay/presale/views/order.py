@@ -12,12 +12,13 @@ from urllib.parse import urlparse, urlunparse
 
 import jwt
 from django import forms
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
 from django.http import (
     FileResponse,
@@ -32,8 +33,9 @@ from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_exempt
-from django.views.generic import TemplateView, View
+from django.views.generic import ListView, TemplateView, View
 
 from eventyay.base.models import (
     CachedTicket,
@@ -86,6 +88,7 @@ from eventyay.base.views.tasks import AsyncAction
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
+from eventyay.presale.event_orders import buyer_order_preview, buyer_orders, event_orders_url
 from eventyay.presale.forms.checkout import InvoiceAddressForm, QuestionsForm
 from eventyay.presale.forms.order import OrderPositionChangeForm
 from eventyay.presale.signals import question_form_fields_overrides
@@ -158,6 +161,29 @@ class OrderDetailMixin(NoSearchIndexViewMixin):
             'presale:event.order',
             kwargs={'order': self.order.code, 'secret': self.order.secret},
         )
+
+
+@method_decorator(never_cache, name='dispatch')
+class EventOrdersView(NoSearchIndexViewMixin, LoginRequiredMixin, EventViewMixin, ListView):
+    template_name = 'pretixpresale/event/orders.html'
+    context_object_name = 'orders'
+    paginate_by = 25
+
+    def get_login_url(self):
+        return build_login_url_with_next(self.request.get_full_path())
+
+    def get_queryset(self):
+        return buyer_orders(self.request, self.request.event).annotate(
+            pcnt=Count('all_positions', filter=Q(all_positions__canceled=False)),
+        )
+
+    def get(self, request, *args, **kwargs):
+        orders = buyer_order_preview(request, request.event)
+        if not orders:
+            raise Http404()
+        if len(orders) == 1:
+            return redirect(event_orders_url(request.event, orders[0]))
+        return super().get(request, *args, **kwargs)
 
 
 class OrderPositionDetailMixin(NoSearchIndexViewMixin):
@@ -414,6 +440,8 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if self.request.user.is_authenticated and len(buyer_order_preview(self.request, self.request.event)) > 1:
+            ctx['event_orders_url'] = event_orders_url(self.request.event)
         ctx['cart'] = self.get_cart(
             answers=True,
             downloads=ctx['can_download'],

@@ -1,0 +1,33 @@
+{% extends 'pretixpresale/event/base.html' %}
+{% load i18n money nav_tags %}
+
+{% block pagetitle %}{% translate "Event orders" %}{% endblock %}
+
+{% block page_content %}
+  <h1>{% translate "Event orders" %}</h1>
+  <div class="table-responsive">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">{% translate "Order code" %}</th>
+          <th scope="col">{% translate "Order Date" %}</th>
+          <th scope="col">{% translate "Order total" %}</th>
+          <th scope="col">{% translate "Status" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for order in orders %}
+          <tr>
+            <td><a href="{% event_orders_url event order %}">{{ order.code }}</a></td>
+            <td>{{ order.datetime|date:'SHORT_DATETIME_FORMAT' }}</td>
+            <td>{{ order.total|money:event.currency }}</td>
+            <td>{% include 'eventyay_common/orders/fragment_order_status.html' %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if is_paginated %}
+    {% include 'pretixcontrol/pagination.html' %}
+  {% endif %}
+{% endblock %}

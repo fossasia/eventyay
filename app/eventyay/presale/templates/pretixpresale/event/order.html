@@ -28,6 +28,9 @@
 {% endblock %}
 {% block content %}
 <main>
+    {% if event_orders_url %}
+        <p><a href="{{ event_orders_url }}">{% translate "Back to event orders" %}</a></p>
+    {% endif %}
     {% if "thanks" in request.GET or "paid" in request.GET %}
         {% if order.require_approval %}
             <div class="thank-you thank-you-pending">

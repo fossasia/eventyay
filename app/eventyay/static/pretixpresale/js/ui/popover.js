@@ -85,19 +85,6 @@ $(function () {
   } else {
     console.warn(`JSON element to define ${SHOW_ORGANIZER_AREA_ID} is missing!`)
   }
-  const hasCfpSubmissionsDefinition = document.getElementById('user_has_cfp_submissions');
-  const talksPublishedDefinition = document.getElementById('talks_published');
-
-  let hasCfpSubmissions = false;
-  if (hasCfpSubmissionsDefinition) {
-    hasCfpSubmissions = JSON.parse(hasCfpSubmissionsDefinition.textContent);
-  }
-
-  let talksPublished = false;
-  if (talksPublishedDefinition) {
-    talksPublished = JSON.parse(talksPublishedDefinition.textContent);
-  }
-
   const currentPath = window.location.pathname;
   const queryString = window.location.search;
 
@@ -130,27 +117,6 @@ $(function () {
           </a>
       </div>`
   ];
-
-  if (talksPublished && hasCfpSubmissions) {
-    blocks.push(
-      `<hr>
-      <div class="profile-menu">
-          <a href="${basePath}/${organizerName}/${eventSlug}/me/submissions/" target="_self" class="btn btn-outline-success">
-              <i class="fa fa-sticky-note-o"></i> ${window.gettext('My proposals')}
-          </a>
-      </div>
-      <div class="profile-menu">
-          <a href="${basePath}/${organizerName}/${eventSlug}/me" target="_self" class="btn btn-outline-success">
-              <i class="fa fa-address-card-o"></i> ${window.gettext('Speaker profile')}
-          </a>
-      </div>
-      <div class="profile-menu">
-          <a href="${basePath}/${organizerName}/${eventSlug}/me/mails/" target="_self" class="btn btn-outline-success">
-              <i class="fa fa-envelope"></i> ${window.gettext('Speaker emails')}
-          </a>
-      </div>`
-    );
-  }
 
   blocks.push(
     `<hr>

@@ -105,8 +105,6 @@
         {{ request.event.slug|json_script:"event_slug" }}
     {% endif %}
     {{ show_organizer_area|json_script:"show_organizer_area" }}
-    {{ user_has_cfp_submissions|json_script:"user_has_cfp_submissions" }}
-    {{ talks_published|json_script:"talks_published" }}
     {{ html_page_header|safe }}
 {% endblock %}
 

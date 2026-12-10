@@ -68,12 +68,35 @@
         </a>
     {% endfor %}
 
+    {% event_hub_items current_event as hub_items %}
+    {% if hub_items %}
+        {% with current_item=hub_items|dictsortreversed:'active'|first %}
+        <details class="dropdown event-hub{% if current_item.active %} active{% endif %}">
+            <summary class="header-tab nav-overflow-trigger">
+                <i class="fa fa-user-circle-o" aria-hidden="true"></i>
+                {% translate "My event hub" %}
+                <i class="fa fa-caret-down" aria-hidden="true"></i>
+            </summary>
+            <ul class="dropdown-content event-hub-items">
+                {% for item in hub_items %}
+                    <li>
+                        <a href="{{ item.url }}" class="dropdown-item{% if item.active %} active{% endif %}"
+                           {% if item.active %}aria-current="true"{% endif %}>
+                            <i class="fa {{ item.icon }}" aria-hidden="true"></i> {{ item.label }}
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endwith %}
+    {% endif %}
+
     <details class="dropdown nav-overflow-menu" hidden>
-        <summary class="header-tab nav-overflow-trigger" aria-haspopup="menu">
+        <summary class="header-tab nav-overflow-trigger">
             <span>{% translate "More" %}</span>
             <i class="fa fa-caret-down" aria-hidden="true"></i>
         </summary>
-        <div class="nav-overflow-items" role="menu">
+        <div class="nav-overflow-items">
         </div>
     </details>
 {% endwith %}

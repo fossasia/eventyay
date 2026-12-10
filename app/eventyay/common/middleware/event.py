@@ -12,6 +12,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import resolve
 from django.utils import timezone, translation
+from django.utils.cache import add_never_cache_headers
 from django.utils.translation.trans_real import language_code_re, parse_accept_lang_header
 from django_scopes import scope, scopes_disabled
 
@@ -196,6 +197,9 @@ class EventPermissionMiddleware:
                 response = self.get_response(request)
         else:
             response = self.get_response(request)
+
+        if getattr(request, 'event_hub_rendered', False):
+            add_never_cache_headers(response)
 
         if is_exempt and 'Access-Control-Allow-Origin' not in response:
             response['Access-Control-Allow-Origin'] = '*'
