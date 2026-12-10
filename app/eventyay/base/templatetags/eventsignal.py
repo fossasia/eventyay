@@ -110,29 +110,26 @@ def sorted_signal(signame: str, request, **kwargs):
 
 
 class _DropdownAnchorParser(HTMLParser):
-    """Reads the first anchor in a profile-dropdown plugin fragment."""
+    """Reads every anchor in a profile-dropdown plugin fragment."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.href = ''
-        self.icon = ''
+        self.anchors = []
+        self._anchor = None
         self.hidden_stack = []
-        self.parts = []
-        self.in_anchor = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == 'a' and not self.in_anchor:
-            self.in_anchor = True
-            self.href = (attrs.get('href') or '').strip()
-        if tag == 'i' and not self.icon:
+        if tag == 'a' and self._anchor is None:
+            self._anchor = {'href': (attrs.get('href') or '').strip(), 'icon': '', 'parts': []}
+        if tag == 'i' and self._anchor is not None and not self._anchor['icon']:
             for cls in (attrs.get('class') or '').split():
                 if cls.startswith('fa-'):
-                    self.icon = cls
+                    self._anchor['icon'] = cls
                     break
         if tag in _VisibleTextParser.VOID_TAGS:
-            if tag == 'br' and not any(self.hidden_stack):
-                self.parts.append(' ')
+            if tag == 'br' and self._anchor is not None and not any(self.hidden_stack):
+                self._anchor['parts'].append(' ')
             return
         classes = set((attrs.get('class') or '').split())
         self.hidden_stack.append(
@@ -142,12 +139,15 @@ class _DropdownAnchorParser(HTMLParser):
         )
 
     def handle_endtag(self, tag):
+        if tag == 'a' and self._anchor is not None:
+            self.anchors.append(self._anchor)
+            self._anchor = None
         if tag not in _VisibleTextParser.VOID_TAGS and self.hidden_stack:
             self.hidden_stack.pop()
 
     def handle_data(self, data):
-        if self.in_anchor and not any(self.hidden_stack):
-            self.parts.append(data)
+        if self._anchor is not None and not any(self.hidden_stack):
+            self._anchor['parts'].append(data)
 
 
 def safe_profile_menu_href(href):
@@ -174,9 +174,10 @@ def profile_dropdown_plugin_links(request):
         parser = _DropdownAnchorParser()
         parser.feed(str(response))
         parser.close()
-        href = safe_profile_menu_href(parser.href)
-        label = ' '.join(''.join(parser.parts).split())
-        if not href or not label:
-            continue
-        links.append({'href': href, 'label': label, 'icon': parser.icon or 'fa-link'})
+        for anchor in parser.anchors:
+            href = safe_profile_menu_href(anchor['href'])
+            label = ' '.join(''.join(anchor['parts']).split())
+            if not href or not label:
+                continue
+            links.append({'href': href, 'label': label, 'icon': anchor['icon'] or 'fa-link'})
     return links

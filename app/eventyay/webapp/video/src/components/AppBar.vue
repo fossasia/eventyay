@@ -232,10 +232,20 @@ const dashboardUrl = computed(() => {
 
 const navAccountLabel = computed(() => {
 	if (isAnonymous.value) return ''
-	const accountName = (user.value?.account_name || window.eventyay?.accountName || '').trim()
-	if (accountName) return shortUserLabel(accountName)
-	const injected = (window.eventyay?.accountLabel || '').trim()
-	if (injected) return injected
+	const fromPersona = (user.value?.account_name || '').trim()
+	if (fromPersona) return shortUserLabel(fromPersona)
+	const rawUid = tokenPayload.value?.uid
+	const personaUid = typeof rawUid === 'string' && rawUid.endsWith(':orga') ? rawUid.slice(0, -5) : (rawUid || '')
+	const sessionToken = (window.eventyay?.accountToken || '').trim()
+	const sessionMatchesPersona = !personaUid || (
+		sessionToken && personaUid.toUpperCase() === sessionToken.toUpperCase()
+	)
+	if (sessionMatchesPersona) {
+		const injected = (window.eventyay?.accountName || '').trim()
+		if (injected) return shortUserLabel(injected)
+		const label = (window.eventyay?.accountLabel || '').trim()
+		if (label) return label
+	}
 	return shortUserLabel(user.value?.profile?.display_name || '')
 })
 
@@ -698,47 +708,44 @@ onBeforeUnmount(() => {
 		min-height: 0
 		.admin-mode-btn
 			appearance: none
-			background: none
+			background: transparent
 			border: none
-			padding: 0 12px
+			padding: 15px
 			margin: 0
+			margin-inline-start: 2px
 			min-height: 50px
-			height: 100%
+			height: 50px
 			box-sizing: border-box
 			display: inline-flex
 			align-items: center
 			justify-content: center
-			gap: 8px
+			gap: 0.25em
 			font: inherit
-			font-weight: 400
+			font-weight: normal
 			font-size: 14px
-			color: var(--app-bar-text)
+			line-height: 20px
+			color: #f8f9fa
 			cursor: pointer
 			white-space: nowrap
 			border-radius: 0
-			transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out
+			text-decoration: none
 			i.fa
-				font-size: 15px
-				opacity: 0.92
+				color: #f8f9fa
 				line-height: 1
-			&:hover
-				background-color: rgba(0, 0, 0, 0.08)
-				color: var(--app-bar-text)
-			&:focus-visible
-				outline: 2px solid var(--clr-primary)
-				outline-offset: -2px
+			&:hover, &:focus, &:active
+				background: transparent
+				color: #fff
+				text-decoration: none
+				i.fa
+					color: #fff
 			&.admin-mode-btn--end
-				background-color: var(--clr-danger, #d32f2f)
+				background: #db2828
 				color: #fff
 				i.fa
 					color: #fff
-					opacity: 1
-				&:hover
-					background-color: #b71c1c
+				&:hover, &:focus, &:active
+					background: #db2828
 					color: #fff
-				&:focus-visible
-					outline: 2px solid #fff
-					outline-offset: -2px
 	.left
 		display: flex
 		align-items: center
@@ -1033,6 +1040,7 @@ onBeforeUnmount(() => {
 				display: none
 		.admin-session-actions .admin-mode-btn
 			padding: 0 8px
+			font-size: 13px
 			span
 				display: none
 		.user-profile .display-name

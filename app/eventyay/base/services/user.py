@@ -739,18 +739,27 @@ def _video_token_base(token_id):
 
 
 def platform_user_for_video_user(video_user):
-    """Platform account linked to an event video persona, if one exists."""
+    """Platform account for this persona when its token is that account's email hash.
+
+    A stored order contact email can confirm the hash. It does not attach the
+    persona to a different account, and a token that is not an email hash is
+    not an account.
+    """
     if video_user is None or not video_user.event_id or video_user.type != User.UserType.PERSON:
         return None
-    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
-    email = video_contact_email_from_profile(profile)
-    if not email:
-        base = _video_token_base(video_user.token_id)
-        if _is_email_hash_uid_token(base):
-            account = _ticket_lookup(resolve_account_fields_by_token_ids([base]), base)
-            email = (account.get("email") or "").strip()
-    if not email:
+    base = _video_token_base(video_user.token_id)
+    if not _is_email_hash_uid_token(base):
         return None
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    contact = video_contact_email_from_profile(profile)
+    account = _ticket_lookup(resolve_account_fields_by_token_ids([base]), base)
+    email = (account.get("email") or "").strip()
+    if contact and email and contact.lower() != email.lower():
+        return None
+    if not email:
+        if not contact or encode_email(contact).upper() != base.upper():
+            return None
+        email = contact
     with scopes_disabled():
         return User.objects.filter(event__isnull=True, email__iexact=email).first()
 
@@ -783,15 +792,18 @@ def account_video_users(platform_user):
             event__isnull=False,
             deleted=False,
             type=User.UserType.PERSON,
-        ).filter(
-            Q(token_id=token)
-            | Q(token_id=f"{token}:orga")
-            | Q(profile__contact_email__iexact=email)
-        )
+        ).filter(Q(token_id=token) | Q(token_id=f"{token}:orga"))
         seen = set()
         users = []
+        account_email = email.lower()
         for user in rows:
             if user.id in seen:
+                continue
+            contact = video_contact_email_from_profile(
+                user.profile if isinstance(user.profile, dict) else {}
+            ).lower()
+            # A 7-character hash can collide. An explicit other contact email wins.
+            if contact and contact != account_email:
                 continue
             seen.add(user.id)
             users.append(user)
@@ -1233,7 +1245,9 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
-        if "profile" in save_fields:
+        # Event moderators may edit this persona only. Account-wide publication
+        # is the person's own profile save.
+        if "profile" in save_fields and not is_admin:
             user = publish_video_public_profile(user)
 
     return (

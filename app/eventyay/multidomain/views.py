@@ -38,7 +38,7 @@ from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, V
 from eventyay.consts import SizeKey
 from eventyay.base.meetup import is_meetup_event
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
-from eventyay.eventyay_common.utils import EventCreatedFor
+from eventyay.eventyay_common.utils import EventCreatedFor, encode_email
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
 logger = logging.getLogger(__name__)
@@ -261,6 +261,7 @@ class VideoSPAView(View):
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
                 'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',
+                'accountToken': encode_email(request.user.email) if request.user.is_authenticated and request.user.email else '',
                 'profileMenuLinks': profile_dropdown_plugin_links(request),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),

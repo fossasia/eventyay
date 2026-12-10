@@ -1,6 +1,8 @@
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth.models import AnonymousUser
+from django.test import RequestFactory
 from django.utils import timezone
 from django.utils.html import format_html
 from django_scopes import scopes_disabled
@@ -181,10 +183,81 @@ def test_moderators_see_the_account_name(event):
 
 
 @pytest.mark.django_db
-def test_profile_menu_plugin_links_follow_dropdown_order():
-    from django.contrib.auth.models import AnonymousUser
-    from django.test import RequestFactory
+def test_moderator_profile_edit_stays_on_this_event(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owned@example.com',
+            password='x',
+            fullname='Owned Name',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Other Event',
+            slug='mod-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='other@example.com',
+        )
+        here = _video_user(event, token, 'Public Nick', account.email)
+        there = _video_user(other, token, 'Public Nick', account.email)
+        sync_video_user_with_account_profile(here, account)
 
+        update_user(
+            event.id,
+            here.id,
+            data={'profile': {'display_name': 'Moderator Edit'}},
+            is_admin=True,
+            serialize=False,
+        )
+        here.refresh_from_db()
+        there.refresh_from_db()
+        account.refresh_from_db()
+        assert here.profile['display_name'] == 'Moderator Edit'
+        assert there.profile['display_name'] == 'Public Nick'
+        assert account.profile.get('display_name') == 'Public Nick'
+
+
+@pytest.mark.django_db
+def test_different_contact_email_is_not_the_same_account(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        other = User.objects.create_user(
+            email='other-owner@example.com',
+            password='x',
+            fullname='Other Owner',
+        )
+        owned = _video_user(event, encode_email(account.email), 'Owner Nick', account.email)
+        stranger = _video_user(
+            event,
+            encode_email(account.email) + '-x',
+            'Stranger Nick',
+            other.email,
+        )
+        stranger.token_id = encode_email(account.email)
+        stranger.save(update_fields=['token_id'])
+        guest = _video_user(event, 'pseudonym-token', 'Guest Nick', account.email)
+
+        sync_video_user_with_account_profile(owned, account)
+        stranger.refresh_from_db()
+        guest.refresh_from_db()
+        account.refresh_from_db()
+        assert stranger.profile['display_name'] == 'Stranger Nick'
+        assert guest.profile['display_name'] == 'Guest Nick'
+        assert account.profile['display_name'] == 'Owner Nick'
+
+
+@pytest.mark.django_db
+def test_profile_menu_plugin_links_follow_dropdown_order():
     def link(label, icon, href):
         def receiver(sender, **kwargs):
             return format_html(
@@ -196,10 +269,17 @@ def test_profile_menu_plugin_links_follow_dropdown_order():
 
         return receiver
 
+    def pair(sender, **kwargs):
+        return (
+            '<a class="dropdown-item" href="/common/alpha/"><i class="fa fa-link"></i> Alpha desk</a>'
+            '<a class="dropdown-item" href="/common/beta/"><i class="fa fa-link"></i> Beta desk</a>'
+        )
+
     receivers = (
         link('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
         link('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
         link('Skip me', 'fa-link', 'javascript:alert(1)'),
+        pair,
     )
     for index, receiver in enumerate(receivers):
         user_dashboard_links.connect(receiver, dispatch_uid=f'test_video_menu_link_{index}')
@@ -212,6 +292,8 @@ def test_profile_menu_plugin_links_follow_dropdown_order():
             user_dashboard_links.disconnect(dispatch_uid=f'test_video_menu_link_{index}')
 
     assert [(item['label'], item['icon'], item['href']) for item in links] == [
+        ('Alpha desk', 'fa-link', '/common/alpha/'),
+        ('Beta desk', 'fa-link', '/common/beta/'),
         ('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
         ('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
     ]
