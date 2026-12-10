@@ -219,7 +219,6 @@ class SpeakerProfileForm(
         cfp_defaults = default_fields()
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         count_length_in = (_cfp.settings.get('count_length_in', 'chars') if _cfp else 'chars')
-        count_chars = count_length_in == 'chars'
         for key in ('avatar_source', 'avatar_license', 'additional_speaker'):
             if key not in self.fields:
                 continue
@@ -236,8 +235,6 @@ class SpeakerProfileForm(
             min_value = config.get('min_length')
             max_value = config.get('max_length')
             if min_value or max_value:
-                if min_value and count_chars:
-                    field.widget.attrs['minlength'] = min_value
                 add_word_counter_attrs(field.widget, min_value, max_value, count_in=count_length_in)
                 field.validators.append(
                     partial(

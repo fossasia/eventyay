@@ -17,8 +17,14 @@ const BLOCK_BREAK_TAGS = new Set([
 ])
 const WORD_BREAK_TAGS = new Set([...BLOCK_BREAK_TAGS, 'br'])
 
-// The characters Python's str.split() splits on, which differ slightly from JS \s.
+// The characters Python's str.split() and str.strip() treat as whitespace,
+// which differ slightly from JS \s and String.prototype.trim() (e.g. U+0085, U+FEFF).
 const WHITESPACE_RE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/
+const EDGE_WHITESPACE_RE = new RegExp(`^${WHITESPACE_RE.source}|${WHITESPACE_RE.source}$`, 'g')
+
+function stripPythonWhitespace(text) {
+  return text.replace(EDGE_WHITESPACE_RE, '')
+}
 
 function visibleText(html, preserveBreaks = false) {
   // DOMParser builds an inert document: no scripts run and nothing is fetched.
@@ -75,9 +81,9 @@ function countChars(value, isHtml) {
   if (!value) return 0
   if (isHtml) {
     const text = visibleText(value, true)
-    return text.trim() ? Array.from(text).length : 0
+    return stripPythonWhitespace(text) ? Array.from(text).length : 0
   }
-  return Array.from(value.replace(/\r\n/g, '\n')).length
+  return Array.from(stripPythonWhitespace(value).replace(/\r\n/g, '\n')).length
 }
 
 function countWords(value, isHtml) {

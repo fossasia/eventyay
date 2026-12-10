@@ -109,8 +109,9 @@ def count_words(value, is_html=False):
 def count_chars(value, is_html=False):
     """Count the visible characters (Unicode code points) in ``value``.
 
-    Normalizes CRLF to LF and, for rich text HTML, extracts visible text
-    with meaningful block boundaries and ``<br>`` counted as one newline.
+    Normalizes CRLF to LF and strips surrounding whitespace on plain text to
+    match Django CharField validation; for rich text HTML, extracts visible
+    text with meaningful block boundaries and ``<br>`` counted as one newline.
     Mirrored in ``common/js/wordCounter.js``.
     """
     text = value or ''
@@ -122,7 +123,7 @@ def count_chars(value, is_html=False):
         if not text.strip():
             return 0
         return len(text)
-    return len(text.replace('\r\n', '\n'))
+    return len(text.strip().replace('\r\n', '\n'))
 
 
 COUNTER_TEXTS = {
@@ -205,7 +206,6 @@ class RequestRequire:
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         _cfp_settings = _cfp.settings if _cfp else {}
         _cfp_fields = _cfp.fields if _cfp else default_fields()
-        count_chars = _cfp_settings.get('count_length_in', 'chars') == 'chars'
         count_length_in = _cfp_settings.get('count_length_in', 'chars')
         for key in self.Meta.request_require:
             visibility = _cfp_fields.get(key, default_fields()[key])['visibility']
@@ -218,8 +218,6 @@ class RequestRequire:
                 if min_value or max_value:
                     # Tiptap mounts on this attribute and submits the field as HTML.
                     is_html = 'data-tiptap-profile' in field.widget.attrs
-                    if min_value and count_chars and not is_html:
-                        field.widget.attrs['minlength'] = min_value
                     add_word_counter_attrs(field.widget, min_value, max_value, count_in=count_length_in)
                     field.validators.append(
                         partial(
@@ -411,7 +409,6 @@ class QuestionFieldsMixin:
         if question.is_public and self.event.get_feature_flag('show_schedule'):
             help_text += ' ' + str(phrases.base.public_content)
         count_length_in = getattr(getattr(self.event, 'cfp', None), 'settings', {}).get('count_length_in', 'chars')
-        count_chars_mode = count_length_in == 'chars'
         if question.variant == TalkQuestionVariant.BOOLEAN:
             # For some reason, django-bootstrap4 does not set the required attribute
             # itself.
@@ -459,8 +456,6 @@ class QuestionFieldsMixin:
             )
             field.original_help_text = original_help_text
             field.widget.attrs['placeholder'] = ''  # XSS
-            if question.min_length and count_chars_mode:
-                field.widget.attrs['minlength'] = question.min_length
             add_word_counter_attrs(
                 field.widget, question.min_length, question.max_length, count_in=count_length_in
             )
@@ -565,8 +560,6 @@ class QuestionFieldsMixin:
             )
             field.original_help_text = original_help_text
             field.widget.attrs['placeholder'] = ''  # XSS
-            if question.min_length and count_chars_mode:
-                field.widget.attrs['minlength'] = question.min_length
             add_word_counter_attrs(
                 field.widget, question.min_length, question.max_length, count_in=count_length_in
             )

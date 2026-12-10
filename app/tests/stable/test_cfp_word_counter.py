@@ -82,9 +82,16 @@ CHAR_CASES = [
     ('', False, 0),
     (None, True, 0),
     ('hello', False, 5),
+    ('  hello  ', False, 5),
+    ('  hello   world  ', False, 13),
+    ('   ', False, 0),
+    ('\u0085hello\u0085', False, 5),
+    ('\ufeffhello\ufeff', False, 7),
     ('a\r\nb', False, 3),
+    ('\r\n  a\r\nb  \r\n', False, 3),
     ('😀', False, 1),
     ('A😀B', False, 3),
+    ('  😀  ', False, 1),
     ('नमस्ते', False, 6),
     ('日本語', False, 3),
     ('<p>A<strong>😀</strong></p>', True, 2),
@@ -97,6 +104,8 @@ CHAR_CASES = [
     ('<p></p>', True, 0),
     ('<p><br></p>', True, 0),
     ('<p>   </p>', True, 0),
+    ('<p>\u0085</p>', True, 0),
+    ('<p>\ufeff</p>', True, 1),
     ('<p>Hello</p><p>World</p>', True, 11),
     ('<ul><li><p>one</p></li><li><p>two</p></li></ul>', True, 7),
     ('<p>line<br>break</p>', True, 10),
@@ -136,30 +145,82 @@ def test_js_plain_text_count_chars_matches_python():
         assert js_count == expected == count_chars(val, is_html=False)
 
 
+def _launch_chromium(playwright_sync):
+    p = playwright_sync.sync_playwright().start()
+    try:
+        browser = p.chromium.launch()
+    except playwright_sync.Error as exc:
+        p.stop()
+        if "Executable doesn't exist" in str(exc):
+            pytest.skip(f'Playwright Chromium unavailable: {exc}')
+        raise
+    return p, browser
+
+
 def test_browser_js_count_chars_matches_python_with_real_dom_parser():
     playwright_sync = pytest.importorskip('playwright.sync_api')
     js_source = WORD_COUNTER_JS.read_text(encoding='utf-8')
     cases = [[v or '', is_html, exp] for v, is_html, exp in CHAR_CASES]
+    p, browser = _launch_chromium(playwright_sync)
     try:
-        with playwright_sync.sync_playwright() as p:
-            browser = p.chromium.launch()
-            try:
-                page = browser.new_page()
-                page.add_script_tag(content=js_source)
-                results = page.evaluate(
-                    '(cases) => cases.map(([val, isHtml]) => countChars(val, isHtml))',
-                    cases,
-                )
-            finally:
-                browser.close()
-    except Exception as exc:
-        if 'Executable doesn\'t exist' in str(exc) or 'browserType.launch' in str(exc):
-            pytest.skip(f'Playwright Chromium unavailable: {exc}')
-        raise
+        page = browser.new_page()
+        page.add_script_tag(content=js_source)
+        results = page.evaluate(
+            '(cases) => cases.map(([val, isHtml]) => countChars(val, isHtml))',
+            cases,
+        )
+    finally:
+        browser.close()
+        p.stop()
     for (val, is_html, expected), js_count in zip(cases, results, strict=True):
         assert js_count == expected == count_chars(val, is_html=is_html), (
             f'Mismatch for {val!r} (is_html={is_html}): js={js_count}, py={expected}'
         )
+
+
+def test_browser_renders_char_counter_for_char_configured_field():
+    playwright_sync = pytest.importorskip('playwright.sync_api')
+    js_source = WORD_COUNTER_JS.read_text(encoding='utf-8')
+    p, browser = _launch_chromium(playwright_sync)
+    try:
+        page = browser.new_page()
+        page.set_content(
+            '<textarea id="id_abstract"'
+            ' data-word-counter-unit="chars"'
+            ' data-word-counter-max="10"'
+            ' data-word-counter-min="2"'
+            ' data-word-counter-text="{count} / 10 characters (minimum 2)">hello world</textarea>'
+        )
+        page.add_script_tag(content=js_source)
+        counter = page.locator('#id_abstract_wordcounter')
+        assert counter.text_content() == '11 / 10 characters (minimum 2)'
+        assert 'word-counter--over' in (counter.get_attribute('class') or '')
+
+        page.evaluate(
+            """(val) => {
+                const el = document.getElementById('id_abstract');
+                el.value = val;
+                el.dispatchEvent(new Event('input'));
+            }""",
+            '  hi  ',
+        )
+        assert counter.text_content() == '2 / 10 characters (minimum 2)'
+        assert 'word-counter--over' not in (counter.get_attribute('class') or '')
+        assert 'word-counter--under' not in (counter.get_attribute('class') or '')
+
+        page.evaluate(
+            """(val) => {
+                const el = document.getElementById('id_abstract');
+                el.value = val;
+                el.dispatchEvent(new Event('input'));
+            }""",
+            '😀',
+        )
+        assert counter.text_content() == '1 / 10 characters (minimum 2)'
+        assert 'word-counter--under' in (counter.get_attribute('class') or '')
+    finally:
+        browser.close()
+        p.stop()
 
 
 def test_validate_field_length_counts_visible_words_of_rich_text():
@@ -260,14 +321,22 @@ def test_photo_credit_fields_expose_word_limit(event, user, field_name):
 
 @pytest.mark.django_db
 def test_photo_credit_fields_expose_char_limit(event, user):
-    set_field_limit(event, 'avatar_source', 60, count_in='chars')
+    set_field_limit(event, 'avatar_source', 60, min_length=3, count_in='chars')
     with scope(event=event):
         form = SpeakerProfileForm(event=event, user=user)
-    attrs = form.fields['avatar_source'].widget.attrs
+    field = form.fields['avatar_source']
+    attrs = field.widget.attrs
     assert attrs['data-word-counter-unit'] == 'chars'
     assert attrs['data-word-counter-max'] == 60
-    assert attrs['data-word-counter-text'] == '{count} / 60 characters'
+    assert attrs['data-word-counter-min'] == 3
+    assert attrs['data-word-counter-text'] == '{count} / 60 characters (minimum 3)'
     assert 'maxlength' not in attrs
+    assert 'minlength' not in attrs
+    with pytest.raises(forms.ValidationError, match='You wrote 2 characters'):
+        field.clean('  ab  ')
+    with pytest.raises(forms.ValidationError, match='You wrote 2 characters'):
+        field.clean('😀😀')
+    assert field.clean('  abc  ') == 'abc'
 
 
 @pytest.mark.django_db
@@ -338,12 +407,24 @@ def test_builtin_fields_and_orga_submission_form_expose_char_limit(event, user):
             assert attrs['data-word-counter-max'] == 10
             assert attrs['data-word-counter-min'] == 2
             assert attrs.get('maxlength') != 10
+            assert 'minlength' not in attrs
             if name in ('abstract', 'description', 'biography'):
                 assert 'maxlength' not in attrs
 
     info_form.fields['abstract'].run_validators('<p>A<strong>😀</strong></p>')
     orga_form.fields['description'].run_validators('<p>A<strong>😀</strong></p>')
     profile_form.fields['biography'].run_validators('<p>A<strong>😀</strong></p>')
+
+    over_limit_html = '<p>12345<strong>67890😀</strong></p>'
+    for field in (
+        info_form.fields['abstract'],
+        orga_form.fields['description'],
+        profile_form.fields['biography'],
+    ):
+        with pytest.raises(forms.ValidationError, match='You wrote 11 characters'):
+            field.run_validators(over_limit_html)
+    with pytest.raises(forms.ValidationError, match='You wrote 1 character'):
+        info_form.fields['abstract'].run_validators('<p><strong>😀</strong></p>')
 
 
 @pytest.mark.django_db
@@ -368,8 +449,14 @@ def test_custom_question_exposes_char_limit_and_normalizes_crlf(event, variant):
     assert attrs['data-word-counter-min'] == 2
     assert attrs['data-word-counter-text'] == '{count} / 5 characters (minimum 2)'
     assert 'maxlength' not in attrs
+    assert 'minlength' not in attrs
     # 5 characters after CRLF -> LF normalization (would be 6 if CRLF counted as 2)
     field.run_validators('ab\r\ncd')
+    # Surrounding whitespace is stripped like Django CharField; internal whitespace preserved
+    assert field.clean('  a b  ') == 'a b'
+    assert field.clean('\u0085ab\u0085') == 'ab'
+    with pytest.raises(forms.ValidationError, match='You wrote 1 character'):
+        field.clean('  a  ')
     # 5 emoji code points (10 UTF-16 code units in JS, 5 in Python)
     field.run_validators('😀😀😀😀😀')
     with pytest.raises(forms.ValidationError, match='You wrote 6 characters'):
