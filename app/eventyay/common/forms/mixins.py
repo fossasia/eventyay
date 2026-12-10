@@ -62,28 +62,44 @@ class _VisibleTextParser(HTMLParser):
         self.preserve_breaks = preserve_breaks
         self.parts = []
         self.needs_break = False
+        self.block_has_content = []
 
     def handle_starttag(self, tag, attrs):
         if self.preserve_breaks:
             if tag == 'br':
+                if self.block_has_content:
+                    self.block_has_content[-1] = True
                 if self.needs_break and self.parts:
                     self.parts.append('\n')
                     self.needs_break = False
                 self.parts.append('\n')
-            elif tag in BLOCK_BREAK_TAGS and self.parts and not self.parts[-1].endswith('\n'):
-                self.needs_break = True
+            elif tag in BLOCK_BREAK_TAGS:
+                if self.block_has_content:
+                    self.block_has_content[-1] = True
+                self.block_has_content.append(False)
+                if self.parts and not self.parts[-1].endswith('\n'):
+                    self.needs_break = True
         elif tag in WORD_BREAK_TAGS:
             self.parts.append(' ')
 
     def handle_endtag(self, tag):
         if self.preserve_breaks:
-            if tag in BLOCK_BREAK_TAGS and self.parts and not self.parts[-1].endswith('\n'):
-                self.needs_break = True
+            if tag in BLOCK_BREAK_TAGS:
+                has_content = self.block_has_content.pop() if self.block_has_content else True
+                if not has_content:
+                    if self.parts:
+                        if self.needs_break:
+                            self.parts.append('\n')
+                        self.needs_break = True
+                elif self.parts and not self.parts[-1].endswith('\n'):
+                    self.needs_break = True
         elif tag in WORD_BREAK_TAGS:
             self.parts.append(' ')
 
     def handle_data(self, data):
         if self.preserve_breaks:
+            if data and self.block_has_content:
+                self.block_has_content[-1] = True
             if self.needs_break and self.parts:
                 self.parts.append('\n')
                 self.needs_break = False
@@ -109,12 +125,12 @@ def count_words(value, is_html=False):
 def count_chars(value, is_html=False):
     """Count the visible characters (Unicode code points) in ``value``.
 
-    Normalizes CRLF to LF and strips surrounding whitespace on plain text to
-    match Django CharField validation; for rich text HTML, extracts visible
-    text with meaningful block boundaries and ``<br>`` counted as one newline.
+    Normalizes CRLF to LF and strips surrounding whitespace to match Django
+    CharField validation; for rich text HTML, extracts visible text with
+    meaningful block boundaries and ``<br>`` counted as one newline.
     Mirrored in ``common/js/wordCounter.js``.
     """
-    text = value or ''
+    text = (value or '').strip()
     if is_html:
         parser = _VisibleTextParser(preserve_breaks=True)
         parser.feed(text)
@@ -123,7 +139,7 @@ def count_chars(value, is_html=False):
         if not text.strip():
             return 0
         return len(text)
-    return len(text.strip().replace('\r\n', '\n'))
+    return len(text.replace('\r\n', '\n'))
 
 
 COUNTER_TEXTS = {

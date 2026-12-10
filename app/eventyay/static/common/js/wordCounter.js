@@ -20,10 +20,14 @@ const WORD_BREAK_TAGS = new Set([...BLOCK_BREAK_TAGS, 'br'])
 // The characters Python's str.split() and str.strip() treat as whitespace,
 // which differ slightly from JS \s and String.prototype.trim() (e.g. U+0085, U+FEFF).
 const WHITESPACE_RE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/
-const EDGE_WHITESPACE_RE = new RegExp(`^${WHITESPACE_RE.source}|${WHITESPACE_RE.source}$`, 'g')
+const WHITESPACE_CHAR_RE = new RegExp(`^${WHITESPACE_RE.source.slice(0, -1)}$`)
 
 function stripPythonWhitespace(text) {
-  return text.replace(EDGE_WHITESPACE_RE, '')
+  let start = 0
+  let end = text.length
+  while (start < end && WHITESPACE_CHAR_RE.test(text[start])) start += 1
+  while (end > start && WHITESPACE_CHAR_RE.test(text[end - 1])) end -= 1
+  return text.slice(start, end)
 }
 
 function visibleText(html, preserveBreaks = false) {
@@ -31,6 +35,7 @@ function visibleText(html, preserveBreaks = false) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const parts = []
   let needsBreak = false
+  const blockHasContent = []
   const flushBreak = () => {
     if (needsBreak && parts.length > 0) {
       parts.push('\n')
@@ -46,6 +51,9 @@ function visibleText(html, preserveBreaks = false) {
     for (const child of node.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         if (preserveBreaks) {
+          if (child.data && blockHasContent.length > 0) {
+            blockHasContent[blockHasContent.length - 1] = true
+          }
           flushBreak()
           parts.push(child.data.replace(/\r\n/g, '\n'))
         } else {
@@ -55,12 +63,32 @@ function visibleText(html, preserveBreaks = false) {
         const tag = child.localName
         if (preserveBreaks) {
           if (tag === 'br') {
+            if (blockHasContent.length > 0) {
+              blockHasContent[blockHasContent.length - 1] = true
+            }
             flushBreak()
             parts.push('\n')
           } else {
-            if (BLOCK_BREAK_TAGS.has(tag)) markBreak()
+            const isBlock = BLOCK_BREAK_TAGS.has(tag)
+            if (isBlock) {
+              if (blockHasContent.length > 0) {
+                blockHasContent[blockHasContent.length - 1] = true
+              }
+              blockHasContent.push(false)
+              markBreak()
+            }
             walk(child)
-            if (BLOCK_BREAK_TAGS.has(tag)) markBreak()
+            if (isBlock) {
+              const hasContent = blockHasContent.pop()
+              if (!hasContent) {
+                if (parts.length > 0) {
+                  if (needsBreak) parts.push('\n')
+                  needsBreak = true
+                }
+              } else {
+                markBreak()
+              }
+            }
           }
         } else {
           const breaksWords = WORD_BREAK_TAGS.has(tag)
@@ -79,11 +107,12 @@ function visibleText(html, preserveBreaks = false) {
 
 function countChars(value, isHtml) {
   if (!value) return 0
+  const normalized = stripPythonWhitespace(value)
   if (isHtml) {
-    const text = visibleText(value, true)
+    const text = visibleText(normalized, true)
     return stripPythonWhitespace(text) ? Array.from(text).length : 0
   }
-  return Array.from(stripPythonWhitespace(value).replace(/\r\n/g, '\n')).length
+  return Array.from(normalized.replace(/\r\n/g, '\n')).length
 }
 
 function countWords(value, isHtml) {

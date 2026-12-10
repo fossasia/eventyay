@@ -110,7 +110,16 @@ CHAR_CASES = [
     ('<ul><li><p>one</p></li><li><p>two</p></li></ul>', True, 7),
     ('<p>line<br>break</p>', True, 10),
     ('<p>a</p><p><br></p><p>b</p>', True, 4),
+    ('<p>a</p><p></p><p>b</p>', True, 4),
+    ('<p>a</p><p></p><p></p><p>b</p>', True, 5),
+    ('<div><p>a</p></div><div><p>b</p></div>', True, 3),
+    ('<div><p>a</p><p></p><p>b</p></div>', True, 4),
     ('<p>a<br></p><p>b</p>', True, 3),
+    ('<p>a</p>  ', True, 1),
+    ('<p>abc</p>  ', True, 3),
+    ('  <p>abc</p>  ', True, 3),
+    ('\u0085<p>a</p>\u0085', True, 1),
+    ('<p>  a  </p>', True, 5),
     ('a < b > c', True, 9),
 ]
 
@@ -143,6 +152,38 @@ def test_js_plain_text_count_chars_matches_python():
     results = json.loads(proc.stdout)
     for (val, expected), js_count in zip(plain_cases, results, strict=True):
         assert js_count == expected == count_chars(val, is_html=False)
+
+
+def test_js_strip_python_whitespace_handles_unicode_and_large_input():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    js_source = WORD_COUNTER_JS.read_text(encoding='utf-8')
+    large = 'a' + ' ' * 50000 + 'b'
+    cases = [
+        ['  hello   world  ', 'hello   world'],
+        ['\u0085hello\u0085', 'hello'],
+        ['\ufeffhello\ufeff', '\ufeffhello\ufeff'],
+        ['\u0085\t \n', ''],
+        [large, large],
+    ]
+    runner = (
+        'const document = { readyState: "complete", addEventListener() {}, querySelectorAll() { return []; } };\n'
+        + js_source
+        + '\nconst cases = JSON.parse(process.argv[1]);\n'
+        + 'const results = cases.map(([val]) => [stripPythonWhitespace(val), countChars(val, false)]);\n'
+        + 'console.log(JSON.stringify(results));\n'
+    )
+    proc = subprocess.run(
+        [node, '-e', runner, json.dumps(cases)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    results = json.loads(proc.stdout)
+    for (val, expected_stripped), (js_stripped, js_count) in zip(cases, results, strict=True):
+        assert js_stripped == expected_stripped
+        assert js_count == count_chars(val, is_html=False)
 
 
 def _launch_chromium(playwright_sync):
@@ -414,6 +455,8 @@ def test_builtin_fields_and_orga_submission_form_expose_char_limit(event, user):
     info_form.fields['abstract'].run_validators('<p>A<strong>😀</strong></p>')
     orga_form.fields['description'].run_validators('<p>A<strong>😀</strong></p>')
     profile_form.fields['biography'].run_validators('<p>A<strong>😀</strong></p>')
+    assert info_form.fields['abstract'].clean('<p>abc</p>  ') == '<p>abc</p>'
+    assert info_form.fields['abstract'].clean('  <p>  a  </p>  ') == '<p>  a  </p>'
 
     over_limit_html = '<p>12345<strong>67890😀</strong></p>'
     for field in (
