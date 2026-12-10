@@ -29,7 +29,7 @@ class CSVSpeakerExporter(CSVExporterMixin, BaseExporter):
                 continue
             data.append(
                 {
-                    'name': speaker.get_display_name(),
+                    'name': speaker.event_profile(self.event).get_display_name(),
                     'email': speaker.email,
                     'confirmed': str(bool(confirmed_talks)),
                 }

@@ -112,6 +112,121 @@
 .alert {
   text-align: left;
 }
+
+.alert.alert-dismissible:has(> .flash-message-text) {
+  display: flex;
+  align-items: center;
+  margin: 16px;
+  padding: 16px;
+  border: 2px solid var(--highlight-color);
+  color: var(--highlight-color-text);
+  background: var(--color-bg, #fff);
+  border-radius: var(--size-border-radius, 0.25rem);
+  box-shadow: var(--shadow-light, none);
+
+  &.alert-success {
+    --highlight-color: var(--color-pretalx, #2185d0);
+    --highlight-color-text: #{'color-mix(in srgb, var(--color-pretalx, #2185d0), black 40%)'};
+  }
+
+  &.alert-info {
+    --highlight-color: var(--color-info, #2185d0);
+    --highlight-color-text: var(--color-info-text-dark, #{$state-info-text});
+  }
+
+  &.alert-warning {
+    --highlight-color: var(--color-warning, #{$brand-warning});
+    --highlight-color-text: var(--color-warning-text-dark, #{$state-warning-text});
+  }
+
+  &.alert-danger {
+    --highlight-color: #b23e65;
+    --highlight-color-text: #{'color-mix(in srgb, #b23e65, black 40%)'};
+  }
+
+  &::before {
+    position: static;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    width: auto;
+    min-width: 64px;
+    height: auto;
+    padding: 0;
+    margin: -16px 16px -16px -16px;
+    left: auto;
+    top: auto;
+    background-color: var(--highlight-color);
+    color: #fff;
+    font-family: "FontAwesome";
+    font-size: 20px;
+    line-height: 1.42857143;
+  }
+
+  &.alert-success::before {
+    content: "\f00c";
+  }
+
+  &.alert-info::before {
+    content: "\f05a";
+  }
+
+  &.alert-warning::before,
+  &.alert-danger::before {
+    content: "\f071";
+  }
+
+  > .flash-message-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  > .close {
+    order: 1;
+    margin-inline-start: auto;
+    float: none;
+    position: static;
+    top: auto;
+    right: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    align-self: center;
+    width: auto;
+    min-width: 24px;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: none;
+    text-shadow: none;
+    opacity: 0.7;
+
+    &:hover,
+    &:focus {
+      background: transparent;
+      color: inherit;
+      opacity: 1;
+      box-shadow: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 2px;
+    }
+  }
+}
+
+html.rtl .alert.alert-dismissible:has(> .flash-message-text) {
+  padding: 16px;
+}
+
 .alert-legal {
   border-color: $state-info-border;
 }

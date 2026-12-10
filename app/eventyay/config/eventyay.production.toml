@@ -10,15 +10,11 @@ email_host = 'mail.your-server.de'
 
 allowed_hosts = [
     'eventyay.com',
-    'wikimania.eventyay.com',
-    'next.eventyay.com',
     'app.eventyay.com',
     'app-test.eventyay.com',
 ]
 
-site_url = 'https://next.eventyay.com'
-
-talk_hostname = 'https://next.eventyay.com/'
+site_url = 'https://eventyay.com'
 
 redis_url = 'redis://eventyay-next-redis/0'
 
@@ -27,4 +23,4 @@ celery_always_eager = false
 # To improve performance, we require offline compression of static files.
 compress_offline_required = true
 
-short_url = 'https://next.eventyay.com'
+short_url = 'https://eventyay.com'

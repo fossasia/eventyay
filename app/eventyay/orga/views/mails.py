@@ -368,6 +368,13 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
     write_permission_required = 'base.update_queuedmail'
     permission_required = 'base.view_queuedmail'
 
+    @context
+    @cached_property
+    def action(self):
+        if self.object and self.object.sent is not None:
+            return 'view'
+        return super().action
+
     def get_object(self, queryset=None) -> QueuedMail:
         return self.request.event.queued_mails.filter(pk=self.kwargs.get('pk')).first()
 
@@ -941,7 +948,7 @@ class MailTemplateView(OrgaCRUDView):
     def get_generic_title(self, instance=None):
         if instance:
             if not instance.role:
-                return _('Email template') + f': {instance.subject}'
+                return _('Email template') + f': {instance.internal_name or instance.subject}'
             else:
                 return _('Email template') + f': {instance.get_role_display()}'
         if self.action == 'create':

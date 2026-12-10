@@ -1,12 +1,34 @@
-{% extends "pretixcontrol/event/base.html" %}
+{% extends 'eventyay_common/event/base.html' %}
 {% load i18n %}
 {% load bootstrap3 %}
-{% load order_overview %}
 {% block title %}{% trans "Data shredder" %}{% endblock %}
 {% block content %}
-    <h1>
-        {% trans "Data shredder" %}
-    </h1>
+    {% trans "Data shredder" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+    <div class="row"><div class="col-xs-12">
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a>
+    </div>
+    {% if completed %}
+        <div class="panel panel-default">
+            <div class="panel-heading"><h2 class="panel-title">{% trans "Shredding status" %}</h2></div>
+            <div class="panel-body">
+                <p class="text-success">
+                    <span class="fa fa-check" aria-hidden="true"></span>
+                    {% trans "The selected personal data of this event was permanently deleted." %}
+                </p>
+                <ul>
+                    {% for shredder in completed %}<li>{{ shredder.verbose_name }}</li>{% endfor %}
+                </ul>
+                <p class="text-muted">
+                    {% trans "Orders, totals and other records were kept. The data might still exist in backups for a limited period of time." %}
+                </p>
+                <a href="{% url "control:event.shredder.start" event=request.event.slug organizer=request.organizer.slug %}" class="btn btn-default">
+                    {% trans "Shred more data" %}
+                </a>
+            </div>
+        </div>
+    {% else %}
     <p>
         {% blocktrans trimmed %}
             This feature allows you to remove personal data from this event. You will first select what kind of data
@@ -80,4 +102,6 @@
             </div>
         </form>
     {% endif %}
+    {% endif %}
+    </div></div>
 {% endblock %}

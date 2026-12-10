@@ -6,11 +6,11 @@
 {% load i18n %}
 {% load static %}
 
-{% block title %}{{ profile.user.get_display_name }} -{% endblock title %}
-{% block meta_title %}{{ profile.user.get_display_name }}{% endblock meta_title %}
-{% block social_title %}{{ profile.user.get_display_name }}{% endblock social_title %}
+{% block title %}{{ profile.get_display_name }} -{% endblock title %}
+{% block meta_title %}{{ profile.get_display_name }}{% endblock meta_title %}
+{% block social_title %}{{ profile.get_display_name }}{% endblock social_title %}
 {% block meta_image %}
-    {% if profile.user.avatar_url and request.event.cfp.request_avatar %}
+    {% if profile.avatar_url and request.event.cfp.request_avatar %}
         <meta property="thumbnail" content="{{ profile.urls.social_image.full }}">
         <meta property="og:image" content="{{ profile.urls.social_image.full }}">
     {% endif %}
@@ -34,7 +34,7 @@
     <pretalx-schedule event-url="{{ request.event.urls.base }}" locale="{{ request.LANGUAGE_CODE }}" view="speaker" speaker-code="{{ profile.user.code }}" enrich-data {% if schedule_version %}version="{{ schedule_version }}"{% endif %} style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"></pretalx-schedule>
     {% endwith %}
     <noscript>
-        <h1>{{ profile.user.get_display_name }}</h1>
+        <h1>{{ profile.get_display_name }}</h1>
         {% if profile.biography %}<p>{{ profile.biography }}</p>{% endif %}
     </noscript>
 </div>

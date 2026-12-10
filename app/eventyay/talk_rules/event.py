@@ -47,7 +47,9 @@ def check_team_permission(user, event, permission):
     # if we only ever wanted to know this. But realistically, there will be
     # more permission checks regarding the event permissions a user has,
     # and get_permissions_for_event is cached, so it is overall more efficient.
-    return user.is_administrator or permission in user.get_permissions_for_event(event)
+    if getattr(user, 'admin_mode_active', False):
+        return True
+    return permission in user.get_permissions_for_event(event)
 
 
 @rules.predicate
@@ -62,11 +64,11 @@ def can_change_event_settings(user, obj):
 def can_change_teams(user, obj):
     if not user or user.is_anonymous:
         return False
-    if user.is_administrator:
-        return True
     if event := getattr(obj, 'event', None):
         return check_team_permission(user, event, 'can_change_teams')
 
+    if user.is_administrator:
+        return True
     organizer = getattr(obj, 'organizer', obj)
     return user.teams.filter(organizer=organizer, can_change_teams=True).exists()
 
@@ -84,7 +86,7 @@ def has_any_permission(user, obj):
     if not user or user.is_anonymous:
         return False
     event = getattr(obj, 'event', None) or obj
-    if user.is_administrator:
+    if getattr(user, 'admin_mode_active', False):
         return True
     return bool(user.get_permissions_for_event(event))
 
@@ -94,7 +96,7 @@ def has_talk_permission(user, obj):
     if not user or user.is_anonymous:
         return False
     event = getattr(obj, 'event', None) or obj
-    if user.is_administrator:
+    if getattr(user, 'admin_mode_active', False):
         return True
     perms = user.get_permissions_for_event(event)
     return 'can_change_submissions' in perms or 'is_reviewer' in perms

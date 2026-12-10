@@ -56,7 +56,7 @@ def test_featured_filter_shows_only_featured_speakers_with_drag(orga_client, eve
 
     sorted_featured = orga_client.get(
         event.orga_urls.speakers,
-        {'readiness': 'featured', 'sort': 'user__fullname'},
+        {'readiness': 'featured', 'sort': 'speaker_name'},
     )
     sorted_body = sorted_featured.content.decode()
     assert _list_names(sorted_featured) == ['Ada', 'Cy']

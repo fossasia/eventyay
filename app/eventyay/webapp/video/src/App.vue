@@ -46,7 +46,7 @@
 		organiser-sidebar(v-if="isAdminRoute", :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 	.connecting(v-else-if="!currentFatalError", :class="{'is-organizer': isAdminRoute || isOrganizerArea}")
-		bunt-progress-circular(size="huge")
+		bunt-progress-circular(v-if="!isAdminRoute && !isOrganizerArea", size="huge")
 		.details(v-if="socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
 		.details(v-if="socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
@@ -572,6 +572,7 @@ export default {
 	.app-content
 		flex: 1 1 auto
 		min-height: 0
+		min-width: 0
 		height: calc(100vh - 50px)
 		display: flex
 		flex-direction: column
@@ -580,6 +581,8 @@ export default {
 		z-index: 1
 		transition: padding-left 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 		&.is-admin-view
+			container-type: inline-size
+			container-name: admin-content
 			background: #ffffff !important
 		+above('m')
 			padding-left: 250px !important

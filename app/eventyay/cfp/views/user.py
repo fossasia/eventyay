@@ -9,7 +9,6 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
-from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
@@ -35,8 +34,8 @@ from eventyay.base.models import (
 )
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
+from eventyay.cfp.views.wizard import proposal_limit_message
 from eventyay.common.forms.fields import SizeFileInput
-from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
@@ -50,7 +49,6 @@ from eventyay.talk_rules.person import can_view_information
 logger = logging.getLogger(__name__)
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     template_name = 'cfp/event/user_profile.html'
 
@@ -76,7 +74,6 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             event=self.request.event,
             read_only=False,
             with_email=False,
-            enforce_account_name_match=True,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
@@ -195,11 +192,38 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            if obj.state == SubmissionStates.ACCEPTED and hasattr(obj.event, 'send_orga_mail'):
-                with override(obj.event.locale):
-                    template = _(
-                        textwrap.dedent(
-                            """
+            # Lock, persist any orga notice with the withdraw, then deliver after
+            # commit so a broker failure cannot drop the notice or leave the
+            # proposal stuck in accepted.
+            pending_mails = []
+            with scope(event=request.event), transaction.atomic():
+                locked = (
+                    Submission.objects.select_for_update(of=('self',))
+                    .select_related('event')
+                    .filter(pk=obj.pk)
+                    .first()
+                )
+                if locked is None:
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if SubmissionStates.WITHDRAWN not in SubmissionStates.valid_next_states.get(
+                    locked.state, ()
+                ):
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if locked.state == SubmissionStates.ACCEPTED:
+                    with override(locked.event.locale):
+                        template = _(
+                            textwrap.dedent(
+                                """
                 Hi,
 
                 this is your content system at {event_dashboard}.
@@ -209,17 +233,21 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                 Best regards,
                 eventyay
                 """
+                            )
                         )
-                    )
-                    obj.event.send_orga_mail(
+                    pending_mails = locked.event.create_orga_mails(
                         template,
-                        title=obj.title,
-                        speakers=obj.display_speaker_names,
+                        title=locked.title,
+                        speakers=locked.display_speaker_names,
                         user=request.user.get_display_name(),
                         event_dashboard=request.event.orga_urls.base.full(),
-                        url=obj.orga_urls.edit.full(),
+                        url=locked.orga_urls.edit.full(),
                     )
-            obj.withdraw(person=request.user)
+                locked.withdraw(person=request.user)
+                obj = locked
+
+            if pending_mails:
+                obj.event.deliver_orga_mails(pending_mails)
             messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
@@ -426,6 +454,8 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
         """Save speaker edits and their derived schedule timings in one transaction."""
         if self.can_edit:
             with scope(event=self.request.event):
+                if self.request.POST.get('action') == 'dedraft':
+                    self.request.event.cfp.lock_speaker_for_limit(self.request.user)
                 if (
                     {'duration', 'submission_type', 'slot_count'}.intersection(form.changed_data)
                     or self.request.POST.get('action') == 'dedraft'
@@ -459,6 +489,12 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
                 and self.request.method == 'POST'
                 and self.request.POST.get('action', 'submit') == 'dedraft'
             ):
+                if self.request.event.cfp.proposal_limit_reached(self.request.user):
+                    messages.error(
+                        self.request,
+                        proposal_limit_message(self.request.event.cfp, self.request.user),
+                    )
+                    return redirect(self.object.urls.user_base)
                 form.instance.make_submitted(person=self.request.user)
                 form.instance.log_action('eventyay.submission.create', person=self.request.user)
                 messages.success(self.request, _('Your proposal has been submitted.'))

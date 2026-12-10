@@ -21,25 +21,22 @@
 {% endblock scripts %}
 
 {% block content %}
-    <div class="d-md-flex justify-content-between align-items-center mb-2">
-        <h2>
-            {{ page_obj.paginator.count }}
-            {% blocktranslate trimmed count count=page_obj.paginator.count %}
-                submitter
-            {% plural %}
-                submitters
-            {% endblocktranslate %}
-        </h2>
-        <div class="d-flex align-items-center">
-            {% has_event_perm "base.update_speakerprofile" request.user request request.event as can_create_speaker %}
-            {% if can_create_speaker %}
-                <a href="{{ request.event.orga_urls.new_speaker }}" class="btn btn-info mr-2">
-                    <i class="fa fa-plus"></i> {% translate "Add speaker" %}
-                </a>
-            {% endif %}
-            {% include "orga/event/component_link.html" %}
+    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_label %}
+        submitter
+    {% plural %}
+        submitters
+    {% endblocktranslate %}
+    {% with header_title=page_obj.paginator.count|stringformat:'d'|add:' '|add:header_label %}
+        {% include 'common/includes/header_nav.html' with header_title=header_title %}
+    {% endwith %}
+    {% has_event_perm 'base.update_speakerprofile' request.user request request.event as can_update_speaker %}
+    {% if can_update_speaker %}
+        <div class="talk-list-page-actions">
+            <a href="{{ request.event.orga_urls.new_speaker }}" class="btn btn-info">
+                <i class="fa fa-plus"></i> {% translate 'Add speaker' %}
+            </a>
         </div>
-    </div>
+    {% endif %}
 
     {% include "common/includes/search_form.html" %}
 
@@ -57,14 +54,16 @@
     {% endif %}
 
     {% has_event_perm "base.mark_arrived_speakerprofile" request.user request request.event as can_mark_speaker %}
-    {% has_event_perm "base.update_speakerprofile" request.user request request.event as can_update_speaker %}
     {% if speaker_vouchers_enabled and can_update_speaker %}
-        <div class="speaker-list-toolbar">
+        <div class="speaker-list-toolbar" id="speaker-list-toolbar" hidden>
+            <p class="speaker-selected-count mb-0" id="speakers-selected-count" role="status"></p>
             <button type="button" class="btn btn-info speaker-bulk-send-btn" id="speaker-bulk-send-btn">
                 <i class="fa fa-ticket" aria-hidden="true"></i>
                 <span>{% translate "Send voucher" %}</span>
             </button>
-            <p class="speaker-selected-count text-muted mb-0" id="speakers-selected-count" hidden></p>
+            <button type="button" class="btn btn-link" id="clear-speaker-selection">
+                {% translate 'Clear selection' %}
+            </button>
         </div>
         <form method="post" action="{{ request.event.orga_urls.speaker_vouchers_send }}" id="speaker-bulk-voucher-form" class="d-none">
             {% csrf_token %}
@@ -86,8 +85,8 @@
                     {% endif %}
                     <th class="speaker-list-name-cell">
                         {% translate "Name" %}
-                        <a href="{% querystring sort='user__fullname' page=None %}" class="sort-link{% if current_sort == 'user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='-user__fullname' page=None %}" class="sort-link{% if current_sort == '-user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        <a href="{% querystring sort='speaker_name' page=None %}" class="sort-link{% if current_sort == 'speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
+                        <a href="{% querystring sort='-speaker_name' page=None %}" class="sort-link{% if current_sort == '-speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
                     </th>
                     <th class="numeric">
                         {% translate "Accepted Proposals" %}
@@ -132,17 +131,17 @@
                                            id="select_speaker_{{ profile.pk }}"
                                            class="speaker-checkbox"
                                            data-profile-id="{{ profile.pk }}"
-                                           data-speaker-name="{{ profile.user.get_display_name }}"
+                                           data-speaker-name="{{ profile.get_display_name }}"
                                            data-voucher-state="{{ profile.voucher_row_state }}"
                                            data-voucher-needs-code="{% if profile.voucher_needs_new_code %}1{% else %}0{% endif %}"
-                                           aria-label="{% blocktranslate trimmed with name=profile.user.get_display_name %}Select {{ name }}{% endblocktranslate %}">
+                                           aria-label="{% blocktranslate trimmed with name=profile.get_display_name %}Select {{ name }}{% endblocktranslate %}">
                                     <label for="select_speaker_{{ profile.pk }}" aria-hidden="true"></label>
                                 </div>
                             </td>
                         {% endif %}
                         <td class="speaker-list-name-cell">
-                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.user.get_display_name }}">
-                                {% include "orga/includes/user_name.html" with user=profile.user %}
+                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.get_display_name }}">
+                                {% include "orga/includes/user_name.html" with speaker_profile=profile %}
                             </a>
                         </td>
                         <td class="numeric">{{ profile.accepted_submission_count }}</td>
@@ -277,7 +276,8 @@
         <dialog id="speaker-voucher-bulk-confirm"
                 class="orga-confirm-dialog speaker-voucher-bulk-dialog"
                 aria-labelledby="speaker-voucher-bulk-confirm-title"
-                data-vouchers-remaining="{{ voucher_batch_remaining }}">
+                data-vouchers-remaining="{{ voucher_batch_remaining }}"
+                data-batch-total="{{ voucher_batch_total }}">
             <h4 id="speaker-voucher-bulk-confirm-title">{% translate "Send speaker vouchers?" %}</h4>
             <dl class="speaker-voucher-confirm-summary" id="speaker-voucher-bulk-summary-list">
                 <dt>{% translate "Voucher batch" %}</dt>
@@ -288,6 +288,8 @@
                 <dd id="speaker-voucher-bulk-resend-count">0</dd>
                 <dt>{% translate "Vouchers used" %}</dt>
                 <dd id="speaker-voucher-bulk-used-count">0</dd>
+                <dt id="speaker-voucher-bulk-create-label" class="d-none">{% translate "New codes to create" %}</dt>
+                <dd id="speaker-voucher-bulk-create-count" class="d-none">0</dd>
                 <dt>{% translate "Vouchers remaining after send" %}</dt>
                 <dd id="speaker-voucher-bulk-remaining-count">0</dd>
             </dl>

@@ -1,0 +1,11 @@
+{% load i18n %}
+{% if messages %}
+  {% for message in messages %}
+    <div class="alert alert-dismissible {{ message.tags }}" role="{% if message.level_tag == 'error' or message.level_tag == 'alert-danger' %}alert{% else %}status{% endif %}">
+      <button type="button" class="close" data-dismiss="alert" aria-label="{% translate 'Close' %}">
+        <span aria-hidden="true">&times;</span>
+      </button>
+      <div class="flash-message-text">{% if flash_linebreaks %}{{ message|linebreaksbr }}{% else %}{{ message }}{% endif %}</div>
+    </div>
+  {% endfor %}
+{% endif %}

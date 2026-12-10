@@ -16,6 +16,9 @@
             <script defer src="{% static 'orga/js/submission_video.js' %}"></script>
         {% endcompress %}
     {% endif %}
+    {% if can_bulk_change %}
+        <script type="module" src="{% static 'orga/js/submission_bulk_select.js' %}"></script>
+    {% endif %}
 {% endblock scripts %}
 
 {% block stylesheets %}
@@ -37,53 +40,85 @@
     {% has_event_perm "base.state_change_submission" request.user request request.event as can_change_submission %}
     {% has_event_perm "base.orga_list_speakerprofile" request.user request request.event as can_view_speakers %}
     {% has_event_perm "base.send_queuedmail" request.user request request.event as can_send_mails %}
-    <div class="submission-list-header d-flex align-items-center mb-2">
-        <h2 class="mb-0" data-ajax-sync="submission-count">
-            <span>
-                {{ page_obj.paginator.count }}
-                {% blocktranslate trimmed count count=page_obj.paginator.count %}
-                    session
-                {% plural %}
-                    sessions
-                {% endblocktranslate %}
-            </span>
-        </h2>
-        <div class="submission-page-actions">
-            <div class="submission-page-actions__primary" data-ajax-sync="submission-actions">
-                {% if can_send_mails %}
-                    <a class="btn btn-outline-info" href="{{ request.event.orga_urls.compose_mails_sessions }}{% querystring page='' %}">
-                        <i class="fa fa-envelope"></i>
-                        {% translate "Send email" %}
-                    </a>
-                {% endif %}
-                {% if pending_changes and can_change_submission %}
-                    <a class="btn btn-info" href="{{ request.event.orga_urls.apply_pending }}{% querystring %}">
-                        {% translate "Apply pending changes" %} ({{ pending_changes }})
-                    </a>
-                {% endif %}
-                {% if can_create_submission %}
-                    <a href="{{ request.event.orga_urls.new_submission }}" class="btn btn-info">
-                        <i class="fa fa-plus"></i> {% translate "Add new session or proposal" %}
-                    </a>
-                    <a class="btn btn-link" href="{{ request.event.orga_urls.submission_feed }}" title="{% translate 'RSS Feed (for feed readers)' %}">
-                        <i class="fa fa-feed"></i>
-                    </a>
-                {% endif %}
-            </div>
-            <div class="submission-page-actions__nav">
-                {% include "orga/event/component_link.html" %}
-            </div>
-        </div>
+    {% blocktranslate trimmed count count=page_obj.paginator.count asvar header_label %}
+        session
+    {% plural %}
+        sessions
+    {% endblocktranslate %}
+    {% with header_title=page_obj.paginator.count|stringformat:'d'|add:' '|add:header_label %}
+        {% include 'common/includes/header_nav.html' with header_title=header_title header_title_sync='submission-count' %}
+    {% endwith %}
+    <div class="talk-list-page-actions" data-ajax-sync="submission-actions">
+        {% if can_send_mails %}
+            <a class="btn btn-outline-info" href="{{ request.event.orga_urls.compose_mails_sessions }}{% querystring page='' %}">
+                <i class="fa fa-envelope"></i>
+                {% translate "Send email" %}
+            </a>
+        {% endif %}
+        {% if pending_changes and can_change_submission %}
+            <a class="btn btn-info" href="{{ request.event.orga_urls.apply_pending }}{% querystring %}">
+                {% translate "Apply pending changes" %} ({{ pending_changes }})
+            </a>
+        {% endif %}
+        {% if can_create_submission %}
+            <a href="{{ request.event.orga_urls.new_submission }}" class="btn btn-info">
+                <i class="fa fa-plus"></i> {% translate "Add new session or proposal" %}
+            </a>
+            <a class="btn btn-link" href="{{ request.event.orga_urls.submission_feed }}" title="{% translate 'RSS Feed (for feed readers)' %}">
+                <i class="fa fa-feed"></i>
+            </a>
+        {% endif %}
     </div>
 
     {% include "orga/includes/submission_filter_form.html" %}
 
     <div data-ajax-results-region>
+    {% if can_bulk_change %}
+        <form
+            method="post"
+            class="submission-bulk-form"
+            action="{{ request.event.orga_urls.submission_bulk }}{% querystring %}"
+            data-submission-bulk
+            data-total="{{ page_obj.paginator.count }}"
+            data-pages="{{ page_obj.paginator.num_pages }}"
+        >
+            {% csrf_token %}
+            <input type="hidden" name="select_all" value="" data-bulk-select-all>
+            <div class="submission-bulk-bar" data-bulk-bar hidden>
+                <span data-bulk-count></span>
+                <button type="button" class="btn btn-link p-0 submission-bulk-bar__match" data-bulk-match hidden></button>
+                <label class="sr-only" for="submission-bulk-target">{% translate "Change status to: …" %}</label>
+                <select id="submission-bulk-target" name="target" data-bulk-target>
+                    <option value="">{% translate "Change status to: …" %}</option>
+                    {% for state, label in bulk_status_choices %}
+                        <option value="{{ state }}">{% blocktranslate with status=label %}Change status to: {{ status }}{% endblocktranslate %}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" name="action" value="change" class="btn btn-info" data-bulk-change disabled>
+                    {% translate "Change status" %}
+                </button>
+                <button type="submit" name="action" value="delete" class="btn btn-info">
+                    <i class="fa fa-trash" aria-hidden="true"></i>
+                    {{ phrases.base.delete_button }}
+                </button>
+                <button type="button" class="btn btn-link p-0 submission-bulk-bar__clear" data-bulk-clear>
+                    {% translate "Clear selection" %}
+                </button>
+            </div>
+    {% endif %}
     <div class="table-responsive-sm">
 
         <table class="table table-sm table-flip table-sticky">
             <thead>
                 <tr>
+                    {% if can_bulk_change %}
+                        <th class="checkbox-column">
+                            <div class="form-check d-inline-block">
+                                <input type="checkbox" id="submission-bulk-page" data-bulk-page aria-label="{% translate 'Select all' %}">
+                                <label for="submission-bulk-page" aria-hidden="true"></label>
+                            </div>
+                        </th>
+                    {% endif %}
                     <th>
                         {% translate "Title" %}
                         {% include 'orga/includes/sort_link.html' with key='title' icon='down' label=_('Sort by title (a-z)') %}
@@ -134,6 +169,21 @@
             <tbody>
                 {% for submission in submissions %}
                     <tr>
+                        {% if can_bulk_change %}
+                            <td class="checkbox-column">
+                                <div class="form-check d-inline-block">
+                                    <input
+                                        type="checkbox"
+                                        name="codes"
+                                        value="{{ submission.code }}"
+                                        class="submission-bulk-checkbox"
+                                        id="bulk_{{ submission.code }}"
+                                        aria-label="{% translate 'Select' %}"
+                                    >
+                                    <label for="bulk_{{ submission.code }}" aria-hidden="true"></label>
+                                </div>
+                            </td>
+                        {% endif %}
                         <td>
                             <a href="{{ submission.orga_urls.base }}">
                                 {% if can_view_speakers %}
@@ -238,6 +288,9 @@
     </div>
 
     {% include "orga/includes/pagination.html" %}
+    {% if can_bulk_change %}
+        </form>
+    {% endif %}
     </div>
 
     {% if can_change_submission and session_videos_enabled %}

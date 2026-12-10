@@ -15,6 +15,8 @@
 			v-if="showPublicVideoLink",
 			:href="publicVideoUrl",
 			:title="publicVideoLabel",
+			target="_blank",
+			rel="noopener noreferrer",
 			@click="onViewPublicVideo"
 		)
 			i.fa.fa-eye(aria-hidden="true")
@@ -681,9 +683,9 @@ onBeforeUnmount(() => {
 		position: relative
 		.navbar-toggle-sidebar
 			appearance: none
-			background: transparent !important
-			background-color: transparent !important
-			border: none !important
+			background: transparent
+			background-color: transparent
+			border: none
 			padding: 7px 9px
 			margin: 1px 0 0 0
 			color: #fff
@@ -693,18 +695,19 @@ onBeforeUnmount(() => {
 			justify-content: center
 			cursor: pointer
 			-webkit-tap-highlight-color: transparent
-			outline: none !important
-			box-shadow: none !important
+			outline: none
+			box-shadow: none
 			border-radius: 0
 			transition: color 0.15s ease
 			&:hover, &:focus, &:active
-				background: transparent !important
-				background-color: transparent !important
+				background: transparent
+				background-color: transparent
 				color: rgba(255, 255, 255, 0.8)
-				outline: none !important
-				box-shadow: none !important
+				outline: none
+				box-shadow: none
 			&:focus-visible
-				outline: none !important
+				outline: 2px solid #fff
+				outline-offset: 2px
 			.fa-bars
 				font-size: 18px
 				color: inherit

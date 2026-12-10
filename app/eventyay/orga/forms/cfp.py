@@ -75,10 +75,11 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         widget=forms.RadioSelect(),
         required=False,
     )
-    cfp_enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their speaker photo.'),
+    max_proposals_per_speaker = forms.IntegerField(
+        label=_('Maximum proposals per speaker'),
+        help_text=_('How many proposals one speaker can submit to this event. Leave empty for no limit.'),
         required=False,
+        min_value=1,
     )
 
     def __init__(self, *args, obj, **kwargs):
@@ -86,7 +87,7 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         self.instance = obj
         super().__init__(*args, **kwargs)
         self.initial['count_length_in'] = obj.cfp.settings.get('count_length_in', 'chars')
-        self.initial['cfp_enable_gravatar'] = obj.cfp.enable_gravatar
+        self.initial['max_proposals_per_speaker'] = obj.cfp.max_proposals_per_speaker
 
     def save(self, *args, **kwargs):
         persist_cfp = kwargs.pop('persist_cfp', True)
@@ -99,6 +100,9 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
             else:
                 new_count_length_in = current_count_length_in
             self.instance.cfp.settings['count_length_in'] = new_count_length_in
+
+        if 'max_proposals_per_speaker' in self.fields:
+            self.instance.cfp.settings['max_proposals_per_speaker'] = self.cleaned_data.get('max_proposals_per_speaker')
 
         if persist_cfp:
             self.instance.cfp.save(update_fields=['settings'])
@@ -129,7 +133,7 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
 
     def __init__(self, *args, obj, **kwargs):
         super().__init__(*args, obj=obj, **kwargs)
-        self.fields.pop('cfp_enable_gravatar', None)
+        self.fields.pop('max_proposals_per_speaker', None)
         self.length_fields = [
             'title',
             'abstract',
@@ -318,8 +322,6 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
         fields_config = self.instance.cfp.settings.get('fields_config')
 
         self.instance.cfp.settings['count_length_in'] = self.cleaned_data.get('count_length_in') or 'chars'
-        if 'cfp_enable_gravatar' in self.cleaned_data:
-            self.instance.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['cfp_enable_gravatar']
 
         # Restore fields_config after setting other values (also when it is an empty dict)
         if fields_config is not None:
@@ -825,13 +827,20 @@ class SubmitterAccessCodeForm(forms.ModelForm):
         initial = kwargs.get('initial', {})
         if not kwargs.get('instance'):
             initial['code'] = SubmitterAccessCode.generate_code()
+        # Accept legacy single-track deep links (?track=) as a multi-select initial
+        if 'track' in initial and 'tracks' not in initial:
+            initial['tracks'] = [initial.pop('track')]
         kwargs['initial'] = initial
         super().__init__(*args, **kwargs)
-        self.fields['submission_type'].queryset = SubmissionType.objects.filter(event=self.event)
+        if not self.instance.event_id:
+            self.instance.event = event
+        self.fields['submission_types'].queryset = SubmissionType.objects.filter(event=self.event)
+        self.fields['submission_types'].required = False
         if event.tracks.exists():
-            self.fields['track'].queryset = Track.objects.filter(event=self.event)
+            self.fields['tracks'].queryset = Track.objects.filter(event=self.event)
+            self.fields['tracks'].required = False
         else:
-            self.fields.pop('track')
+            self.fields.pop('tracks')
 
     class Meta:
         model = SubmitterAccessCode
@@ -839,17 +848,17 @@ class SubmitterAccessCodeForm(forms.ModelForm):
             'code',
             'valid_until',
             'maximum_uses',
-            'track',
-            'submission_type',
+            'tracks',
+            'submission_types',
         )
         field_classes = {
-            'track': SafeModelChoiceField,
-            'submission_type': SafeModelChoiceField,
+            'tracks': SafeModelMultipleChoiceField,
+            'submission_types': SafeModelMultipleChoiceField,
         }
         widgets = {
             'valid_until': HtmlDateTimeInput,
-            'track': EnhancedSelect,
-            'submission_type': EnhancedSelect,
+            'tracks': EnhancedSelectMultiple(color_field='color'),
+            'submission_types': EnhancedSelectMultiple,
         }
 
 
@@ -871,11 +880,12 @@ This is an access code for the {event} CfP."""
             )
             + ' '
         )
-        if instance.track:
+        track_names = [str(t.name) for t in instance.tracks.all()]
+        if track_names:
             text += (
                 str(
-                    _('It will allow you to submit a proposal to the “{track}” track.').format(
-                        track=instance.track.name
+                    _('It will allow you to submit a proposal to the following tracks: {tracks}.').format(
+                        tracks=', '.join(track_names)
                     )
                 )
                 + ' '
@@ -1014,12 +1024,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         widget_kwargs={'attrs': {'rows': '2'}},
         required=False,
     )
-    enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their profile picture.'),
-        required=False,
-    )
-
     def clean_help_text(self):
         val = self.cleaned_data.get('help_text')
         if not val:
@@ -1042,12 +1046,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         self.field_key = field_key
         locales = event.locales
         super().__init__(*args, locales=locales, **kwargs)
-
-        if field_key != 'avatar':
-            self.fields.pop('enable_gravatar', None)
-        else:
-            self.initial['enable_gravatar'] = event.cfp.enable_gravatar
-            self.fields['enable_gravatar'].initial = event.cfp.enable_gravatar
 
         _, field_data = get_flow_field_entry(event, field_key, create=False)
         field_data = field_data or {}
@@ -1149,8 +1147,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
             field_entry['help_text'] = existing_help_text
 
         with transaction.atomic():
-            if self.field_key == 'avatar' and 'enable_gravatar' in self.cleaned_data:
-                self.event.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['enable_gravatar']
             self.event.cfp.settings['flow'] = config
             self.event.cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)
