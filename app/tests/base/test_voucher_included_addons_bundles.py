@@ -147,6 +147,22 @@ def test_included_options_allowed_without_budget():
     Voucher.clean_value_and_budget({'budget': None, 'all_addons_included': True, 'all_bundles_included': True})
 
 
+@pytest.mark.parametrize('price_mode', ['set', 'subtract', 'percent'])
+def test_price_effect_requires_value(price_mode):
+    with pytest.raises(ValidationError) as exc:
+        Voucher.clean_value_and_budget({'value': None, 'price_mode': price_mode})
+    assert 'value' in exc.value.message_dict
+
+
+def test_no_price_effect_allows_empty_value():
+    Voucher.clean_value_and_budget({'value': None, 'price_mode': 'none'})
+
+
+def test_price_effect_with_value_is_accepted():
+    Voucher.clean_value_and_budget({'value': Decimal('10.00'), 'price_mode': 'set'})
+    Voucher.clean_value_and_budget({'value': Decimal('25.00'), 'price_mode': 'percent'})
+
+
 @pytest.mark.parametrize('option', ['all_addons_included', 'all_bundles_included'])
 def test_database_rejects_budget_with_included_options(setup, option):
     event = setup[0]
