@@ -326,6 +326,7 @@ def build_speaker_cards(profiles, event):
     """
     include_avatar, include_biography = speaker_public_field_flags(event)
     show_social_links = speaker_public_social_links_enabled(event)
+    include_avatar_source, include_avatar_license = speaker_public_photo_attribution_flags(event)
     show_content_locale = speaker_public_content_locale_enabled(event)
     include_featured = include_public_featured_speaker_metadata(AnonymousUser(), event)
     cards = []
@@ -375,6 +376,10 @@ def build_speaker_cards(profiles, event):
             'avatar_thumbnail_tiny': None,
             'sessions': _sort_speaker_sessions(speaker_sessions_map.get(user.id, [])),
         }
+        if profile.has_photo and include_avatar_source and profile.photo_source:
+            card['avatar_source'] = profile.photo_source
+        if profile.has_photo and include_avatar_license and profile.photo_license:
+            card['avatar_license'] = profile.photo_license
         if include_avatar:
             avatar = profile.list_photo_urls()
             card.update(avatar)
