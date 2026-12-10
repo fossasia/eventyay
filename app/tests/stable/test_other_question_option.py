@@ -20,6 +20,7 @@ from eventyay.api.serializers.product import QuestionSerializer as TicketQuestio
 from eventyay.api.serializers.question import (
     AnswerCreateSerializer as TalkAnswerCreateSerializer,
     AnswerSerializer as TalkAnswerSerializer,
+    QuestionOrgaSerializer as TalkQuestionOrgaSerializer,
     QuestionSerializer as TalkQuestionSerializer,
 )
 from eventyay.api.views.question import AnswerViewSet
@@ -185,6 +186,26 @@ def test_talk_api_replaces_choices_and_custom_text(event, user, rf):
         question_data = TalkQuestionSerializer(question, context=context).data
         assert question_data['allow_other'] is True
         assert 'other_label' in question_data
+
+        # Talk organizer API must reject allow_other on unsupported variants on create and update.
+        invalid_talk_create = TalkQuestionOrgaSerializer(
+            data={'question': 'Note', 'variant': TalkQuestionVariant.STRING, 'allow_other': True},
+            context=context,
+        )
+        assert not invalid_talk_create.is_valid()
+        assert 'allow_other' in invalid_talk_create.errors
+        invalid_talk_update = TalkQuestionOrgaSerializer(
+            question, data={'variant': TalkQuestionVariant.STRING}, partial=True, context=context,
+        )
+        assert not invalid_talk_update.is_valid()
+        assert 'allow_other' in invalid_talk_update.errors
+        valid_talk_update = TalkQuestionOrgaSerializer(
+            question,
+            data={'variant': TalkQuestionVariant.STRING, 'allow_other': False},
+            partial=True,
+            context=context,
+        )
+        assert valid_talk_update.is_valid(), valid_talk_update.errors
 
         # PATCHing only `answer` without `options`/`other_answer` must be rejected.
         answer_only = TalkAnswerSerializer(answer, data={'answer': 'Ignored'}, partial=True, context=context)
@@ -517,6 +538,31 @@ def test_other_dependencies_unwrapped_replacement_and_speaker_blank_check(event,
         )
         assert not enable_other.is_valid()
         assert 'allow_other' in enable_other.errors
+
+        # Ticket API must also reject allow_other on unsupported question types on create and update.
+        invalid_ticket_create = TicketQuestionSerializer(
+            data={
+                'question': 'Note',
+                'type': Question.TYPE_STRING,
+                'identifier': 'note-other',
+                'allow_other': True,
+            },
+            context={'event': event},
+        )
+        assert not invalid_ticket_create.is_valid()
+        assert 'allow_other' in invalid_ticket_create.errors
+        invalid_ticket_update = TicketQuestionSerializer(
+            parent, data={'type': Question.TYPE_STRING}, partial=True, context={'event': event},
+        )
+        assert not invalid_ticket_update.is_valid()
+        assert 'allow_other' in invalid_ticket_update.errors
+        valid_ticket_update = TicketQuestionSerializer(
+            parent,
+            data={'type': Question.TYPE_STRING, 'allow_other': False},
+            partial=True,
+            context={'event': event},
+        )
+        assert valid_ticket_update.is_valid(), valid_ticket_update.errors
 
         child_false = Question.objects.create(
             event=event, question='Why none', type=Question.TYPE_STRING,
