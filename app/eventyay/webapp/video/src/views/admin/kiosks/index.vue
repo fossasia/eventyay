@@ -55,7 +55,7 @@ export default {
 			try {
 				this.kiosks = (await api.call('user.list', {type: 'kiosk'})).results
 			} catch (error) {
-				console.error(error)
+				console.error('Failed to load kiosks', error)
 				if (this.connected) this.kiosks = []
 			}
 		},

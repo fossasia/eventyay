@@ -126,7 +126,7 @@ export default {
 				this.user = await api.call('user.fetch', { id: this.userId })
 				this.originalDisplayName = this.user?.profile?.display_name || null
 			} catch (error) {
-				console.error(error)
+				console.error('Failed to load user', error)
 			}
 		},
 		async openDM() {

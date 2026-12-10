@@ -71,7 +71,7 @@ export default {
 			try {
 				this.rawAnnouncements = await api.call('announcement.list')
 			} catch (error) {
-				console.error(error)
+				console.error('Failed to load announcements', error)
 				if (this.connected) this.rawAnnouncements = []
 			}
 		}
