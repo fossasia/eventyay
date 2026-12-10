@@ -224,7 +224,7 @@ details.event-hub .event-hub-items a.dropdown-item {
   border-inline-start: 3px solid var(--color-primary);
 }
 
-.event-hub > summary:focus-visible,
+#header-tabs .event-hub > summary.nav-overflow-trigger:focus-visible,
 .event-hub-items a:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;

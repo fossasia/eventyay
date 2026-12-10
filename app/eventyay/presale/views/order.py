@@ -18,7 +18,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, Max, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
 from django.http import (
     FileResponse,
@@ -172,10 +172,29 @@ class EventOrdersView(NoSearchIndexViewMixin, LoginRequiredMixin, EventViewMixin
     def get_login_url(self):
         return build_login_url_with_next(self.request.get_full_path())
 
+    @cached_property
+    def order_snapshot(self):
+        # Bound a visit to the orders already present when its first page was loaded.
+        through = self.request.GET.get('through')
+        if through is None:
+            return buyer_orders(self.request, self.request.event).aggregate(latest=Max('pk'))['latest']
+        try:
+            latest = int(through)
+        except ValueError:
+            raise Http404() from None
+        if not 0 <= latest < 2**63:
+            raise Http404()
+        return latest
+
     def get_queryset(self):
-        return buyer_orders(self.request, self.request.event).annotate(
+        return buyer_orders(self.request, self.request.event).filter(pk__lte=self.order_snapshot or 0).annotate(
             pcnt=Count('all_positions', filter=Q(all_positions__canceled=False)),
         )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['order_snapshot'] = self.order_snapshot
+        return context
 
     def get(self, request, *args, **kwargs):
         orders = buyer_order_preview(request, request.event)

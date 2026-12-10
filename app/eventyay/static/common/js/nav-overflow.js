@@ -166,7 +166,7 @@ const initNavOverflow = () => {
   const reflow = () => {
     rafId = null;
 
-    if (overflowMenu.open || hub?.open) {
+    if (overflowMenu.open || (hub?.open && hub.parentNode === scrollContainer)) {
       if (overflowMenu.open) {
         positionDropdown();
       } else {
