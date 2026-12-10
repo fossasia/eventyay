@@ -36,40 +36,6 @@ def test_drag_handle_custom_label_and_title():
     assert "title='Drag to reorder'" in html
 
 
-def test_drag_handle_dnd_mode():
-    html = render_to_string(
-        'common/includes/drag_handle.html',
-        {'mode': 'dnd', 'label': 'Move question'},
-    )
-
-    assert '<button' in html
-    assert "class='dragsort-handle dnd-sort-handle'" in html
-    assert "draggable='true'" not in html
-    assert "aria-label='Move question'" in html
-    assert MDI_DRAG_VERTICAL_PATH in html
-
-    decorative_html = render_to_string(
-        'common/includes/drag_handle.html',
-        {'mode': 'dnd', 'aria_hidden': True},
-    )
-    assert '<span' in decorative_html
-    assert "class='dragsort-handle dnd-sort-handle'" in decorative_html
-    assert "aria-hidden='true'" in decorative_html
-
-
-def test_drag_handle_sortable_mode():
-    html = render_to_string(
-        'common/includes/drag_handle.html',
-        {'mode': 'sortable', 'label': 'Reorder group'},
-    )
-
-    assert '<button' in html
-    assert "class='dragsort-handle'" in html
-    assert 'dragsort-button' not in html
-    assert "draggable='true'" not in html
-    assert "aria-label='Reorder group'" in html
-
-
 def test_drag_handle_disabled_state():
     html = render_to_string(
         'common/includes/drag_handle.html',

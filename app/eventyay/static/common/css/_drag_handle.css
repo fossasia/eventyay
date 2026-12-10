@@ -51,5 +51,6 @@
 @media (max-width: 768px) {
   .table-flip tbody td.dragsort-handle-column {
     justify-content: flex-start;
+    width: auto;
   }
 }

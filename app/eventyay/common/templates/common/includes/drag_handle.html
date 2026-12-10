@@ -5,11 +5,8 @@
   Accepts:
   - label: accessible name for the handle (defaults to "Move item")
   - title: tooltip text when enabled (defaults to "Move item")
-  - mode: "dragsort" (default, for orga/js/dragsort.js), "dnd" (for dragndroplist.js),
-    or "sortable" (for SortableJS)
   - disabled: render a muted, non-draggable handle when sorting is unavailable
   - disabled_label: tooltip/accessible text when disabled
-  - aria_hidden: hide decorative handle from assistive tech when row label owns context
 {% endcomment %}
 {% translate 'Move item' as default_label %}
 {% translate 'Reordering is only available in the default sort order.' as default_disabled_label %}
@@ -23,32 +20,6 @@
   >
     {% include 'common/includes/drag_handle_icon.html' %}
   </span>
-{% elif mode == 'dnd' and aria_hidden %}
-  <span
-    class='dragsort-handle dnd-sort-handle'
-    title='{{ title|default:default_label }}'
-    aria-hidden='true'
-  >
-    {% include 'common/includes/drag_handle_icon.html' %}
-  </span>
-{% elif mode == 'dnd' %}
-  <button
-    type='button'
-    class='dragsort-handle dnd-sort-handle'
-    title='{{ title|default:default_label }}'
-    aria-label='{{ label|default:default_label }}'
-  >
-    {% include 'common/includes/drag_handle_icon.html' %}
-  </button>
-{% elif mode == 'sortable' %}
-  <button
-    type='button'
-    class='dragsort-handle'
-    title='{{ title|default:default_label }}'
-    aria-label='{{ label|default:default_label }}'
-  >
-    {% include 'common/includes/drag_handle_icon.html' %}
-  </button>
 {% else %}
   <button
     type='button'
