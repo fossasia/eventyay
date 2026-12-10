@@ -170,12 +170,12 @@ urlpatterns = [
                     name='event.announcements.add',
                 ),
                 path(
-                    'announcements/<str:announcement>/',
+                    'announcements/<uuid:announcement>/',
                     announcements.AnnouncementUpdate.as_view(),
                     name='event.announcements.edit',
                 ),
                 path(
-                    'announcements/<str:announcement>/state',
+                    'announcements/<uuid:announcement>/state',
                     announcements.AnnouncementStateChange.as_view(),
                     name='event.announcements.state',
                 ),

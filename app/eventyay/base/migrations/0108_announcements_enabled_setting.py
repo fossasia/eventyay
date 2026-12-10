@@ -1,6 +1,13 @@
 # Generated manually for data migration
 
+from django.core.cache import cache
 from django.db import migrations
+
+
+def clear_settings_cache(event_pk):
+    # Rows are written directly, so drop hierarkey's cached settings for the event
+    # (see HierarkeyProxy._cache_key) or the old values stay visible for up to 30 minutes.
+    cache.delete(f'hierarkey_event_{event_pk}')
 
 
 def move_flag_to_settings(apps, schema_editor):
@@ -18,6 +25,7 @@ def move_flag_to_settings(apps, schema_editor):
                 defaults={'value': 'True'},
             )
         event.save(update_fields=['config'])
+        clear_settings_cache(event.pk)
 
 
 def move_flag_back_to_config(apps, schema_editor):
@@ -28,10 +36,13 @@ def move_flag_back_to_config(apps, schema_editor):
     for setting in stored:
         event = Event.objects.get(pk=setting.object_id)
         config = event.config or {}
+        live_features = config.get('live_features') or {}
         # Write False as well, so it still overrides a stale True left in the config.
-        config.setdefault('live_features', {})['announcements'] = setting.value == 'True'
+        live_features['announcements'] = setting.value == 'True'
+        config['live_features'] = live_features
         event.config = config
         event.save(update_fields=['config'])
+        clear_settings_cache(event.pk)
     stored.delete()
 
 

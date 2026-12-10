@@ -8,11 +8,14 @@ from django.apps import apps
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
+from freezegun import freeze_time
 
 from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import Announcement, Event, LogEntry, Team, User
 from eventyay.base.services.announcement import broadcast_announcement, is_announcements_enabled_fresh
 from eventyay.base.services.event import _config_serializer
+from eventyay.eventyay_common.views.announcements import sorted_announcements
+from eventyay.features.live.modules.announcement import AnnouncementModule
 
 
 BROADCAST = 'eventyay.eventyay_common.views.announcements.broadcast_announcement'
@@ -182,6 +185,8 @@ def test_edit_page_shows_list_and_panel_in_old_order(organizer_client, enabled_e
     content = response.content.decode()
     assert 'id="btn-progress-state"' in content
     assert 'data-show-until-minutes="10"' in content
+    for state in ('draft', 'active', 'expired', 'archived'):
+        assert f'<span class="announcement-badge {state}">{state}</span>' in content
 
 
 @pytest.mark.django_db
@@ -213,9 +218,12 @@ def test_announcement_of_another_event_is_404(organizer_client, enabled_event, o
         currency='USD',
     )
     foreign = Announcement.objects.create(event=other_event, text='Not yours')
-    for pk in (foreign.pk, 'not-a-uuid'):
-        response = organizer_client.get(url(enabled_event, 'event.announcements.edit', announcement=pk))
-        assert response.status_code == 404
+    foreign_url = url(enabled_event, 'event.announcements.edit', announcement=foreign.pk)
+    assert organizer_client.get(foreign_url).status_code == 404
+    base = url(enabled_event, 'event.announcements')
+    for path in ('not-a-uuid/', 'add/'):
+        assert organizer_client.get(base + path).status_code == 404
+    assert organizer_client.get(url(enabled_event, 'event.announcements.add') + '?clone=not-a-uuid').status_code == 404
 
 
 @pytest.mark.django_db
@@ -357,3 +365,65 @@ def test_meetup_navigation_has_the_announcements_item(organizer_client, enabled_
     assert response.status_code == 200
     assert 'Meetup settings' in response.content.decode()
     assert url(enabled_event, 'event.announcements') in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_video_moderators_can_manage_announcements(client, organizer, enabled_event):
+    moderator = User.objects.create_user(email='moderator@example.com', password='pw')
+    team = Team.objects.create(organizer=organizer, name='Moderators', all_events=True, can_video_moderate=True)
+    team.members.add(moderator)
+    client.force_login(moderator)
+
+    response = client.get(url(enabled_event, 'event.announcements'))
+    assert response.status_code == 200
+    assert url(enabled_event, 'event.announcements') in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_sorting_works_on_leap_day(enabled_event, draft):
+    with freeze_time('2028-02-29 12:00:00'):
+        later = Announcement.objects.create(
+            event=enabled_event, text='Until 1pm', show_until=now() + dt.timedelta(hours=1)
+        )
+        assert sorted_announcements(enabled_event) == [later, draft]
+
+
+@pytest.mark.django_db
+def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, enabled_event, draft):
+    draft.show_until = now() - dt.timedelta(hours=1)
+    draft.save()
+    with patch(BROADCAST) as broadcast:
+        state_url = url(enabled_event, 'event.announcements.state', announcement=draft.pk)
+        organizer_client.post(state_url, {'state': 'active'})
+    draft.refresh_from_db()
+    assert draft.state == Announcement.States.ACTIVE
+    broadcast.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_migration_clears_cached_settings_and_handles_null_live_features(event):
+    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    assert Event.objects.get(pk=event.pk).settings.announcements_enabled is False  # cached now
+    event.config = {'live_features': {'announcements': True}}
+    event.save()
+
+    migration.move_flag_to_settings(apps, None)
+    assert Event.objects.get(pk=event.pk).settings.announcements_enabled is True
+
+    event.refresh_from_db()
+    event.config = {'live_features': None}
+    event.save()
+    migration.move_flag_back_to_config(apps, None)
+    event.refresh_from_db()
+    assert event.config == {'live_features': {'announcements': True}}
+
+
+@pytest.mark.asyncio
+async def test_push_announce_does_not_query_per_client():
+    consumer = MagicMock()
+    consumer.send_json = AsyncMock()
+    module = AnnouncementModule(consumer)
+    with patch('eventyay.features.live.modules.announcement.announcements_enabled_async') as enabled:
+        await module.push_announce({'announcement': {'id': '1', 'text': 'Hi'}})
+    enabled.assert_not_called()
+    consumer.send_json.assert_awaited_once_with(['announcement.created_or_updated', {'id': '1', 'text': 'Hi'}])

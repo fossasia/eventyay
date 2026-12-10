@@ -94,8 +94,8 @@ class AnnouncementModule(BaseModule):
 
     @event("created_or_updated")
     async def push_announce(self, body):
-        if not await announcements_enabled_async(self.consumer.event):
-            return
+        # No setting check here: this runs once per connected client, and only events with
+        # announcements enabled send this message (the Home pages and the commands above check it).
         await self.consumer.send_json(
             [
                 "announcement.created_or_updated",

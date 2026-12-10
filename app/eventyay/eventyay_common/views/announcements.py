@@ -1,16 +1,21 @@
+import datetime as dt
+
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import reverse
-from django.utils.timezone import localtime, now
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import CreateView, TemplateView, UpdateView
 
 from eventyay.base.models.announcement import Announcement
-from eventyay.base.services.announcement import broadcast_announcement, is_announcements_enabled
+from eventyay.base.services.announcement import (
+    MANAGE_ANNOUNCEMENTS_PERMISSIONS,
+    broadcast_announcement,
+    is_announcements_enabled,
+)
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.eventyay_common.forms.announcement import AnnouncementForm
 
@@ -33,7 +38,8 @@ def announcement_log_data(announcement):
 def sorted_announcements(event):
     """Same order as the old video admin list: draft, active (expired last), archived, then newest show_until."""
     announcements = list(event.announcements.all())
-    far_past = now().replace(year=1)
+    # A fixed sentinel: now().replace(year=1) fails on 29 February.
+    far_past = dt.datetime.min.replace(tzinfo=dt.UTC)
     announcements.sort(key=lambda a: a.show_until or far_past, reverse=True)
     announcements.sort(
         key=lambda a: (STATE_ORDER[a.state], a.state == Announcement.States.ACTIVE and not a.is_visible)
@@ -42,7 +48,7 @@ def sorted_announcements(event):
 
 
 class AnnouncementViewMixin(EventPermissionRequiredMixin):
-    permission = 'can_change_event_settings'
+    permission = MANAGE_ANNOUNCEMENTS_PERMISSIONS
     template_name = 'eventyay_common/event/announcements/index.html'
 
     def dispatch(self, request, *args, **kwargs):
@@ -66,7 +72,6 @@ class AnnouncementViewMixin(EventPermissionRequiredMixin):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['announcements'] = sorted_announcements(self.request.event)
-        ctx['now_local'] = localtime(now()).strftime('%Y-%m-%dT%H:%M')
         return ctx
 
     def edit_url(self, announcement):
@@ -95,6 +100,7 @@ class AnnouncementCreate(AnnouncementViewMixin, CreateView):
             initial.update(text=source.text, show_until=source.show_until)
         return initial
 
+    @transaction.atomic
     def form_valid(self, form):
         form.instance.event = self.request.event
         response = super().form_valid(form)
@@ -171,9 +177,12 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
             return redirect(self.edit_url(announcement))
 
         action_type, message = self.transitions[new_state]
+        was_visible = announcement.is_visible
         announcement.state = new_state
         announcement.save(update_fields=['state'])
         request.event.log_action(action_type, user=request.user, data=announcement_log_data(announcement))
-        broadcast_announcement(announcement)
+        # Like the websocket update command: clients only care if it was or becomes visible.
+        if was_visible or announcement.is_visible:
+            broadcast_announcement(announcement)
         messages.success(request, message)
         return redirect(self.edit_url(announcement))

@@ -112,7 +112,7 @@ def test_video_announcements_live_feature_default():
     fake_event.timezone = 'UTC'
 
     # The event setting decides, a stale flag in the video config is ignored.
-    with patch('eventyay.base.services.event.is_announcements_enabled', return_value=False):
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False):
         data = _config_serializer(fake_event).data
     assert data['live_features']['announcements'] is False
     assert data['live_features']['chat_rooms'] is True
@@ -579,7 +579,7 @@ def test_live_features_existing_saved_settings_preserved():
     fake_event.trait_grants = {}
     fake_event.timezone = 'UTC'
 
-    with patch('eventyay.base.services.event.is_announcements_enabled', return_value=True):
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=True):
         data = _config_serializer(fake_event).data
     assert data['live_features']['chat_rooms'] is True
     assert data['live_features']['kiosks'] is True
@@ -596,7 +596,7 @@ def test_live_features_existing_saved_settings_preserved():
     fake_event_empty.trait_grants = {}
     fake_event_empty.timezone = 'UTC'
 
-    with patch('eventyay.base.services.event.is_announcements_enabled', return_value=False):
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False):
         data_empty = _config_serializer(fake_event_empty).data
     assert data_empty['live_features']['chat_rooms'] is False
     assert data_empty['live_features']['kiosks'] is False

@@ -6,12 +6,17 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import now
+from redis.exceptions import RedisError
 
 from eventyay.base.models import Event
 from eventyay.base.models.announcement import Announcement
 
 
 logger = logging.getLogger(__name__)
+
+# Team permissions that may manage announcements on Home. Video moderators could do it from the
+# video admin before, and event settings editors are the ones who turn the feature on.
+MANAGE_ANNOUNCEMENTS_PERMISSIONS = ('can_change_event_settings', 'can_video_moderate')
 
 
 def is_announcements_enabled(event) -> bool:
@@ -42,7 +47,8 @@ def send_to_event_after_commit(event_id, message):
     def send():
         try:
             async_to_sync(get_channel_layer().group_send)(f'event.{event_id}', message)
-        except Exception:
+        except (RedisError, OSError):
+            # Redis being down or unreachable; anything else is a bug and should surface.
             logger.exception('Could not send %s to connected clients of event %s', message['type'], event_id)
 
     transaction.on_commit(send)
@@ -86,8 +92,10 @@ def get_announcements(event, moderator=False, **kwargs):
 
 
 @database_sync_to_async
+@transaction.atomic
 def update_announcement(**kwargs):
-    announcement = Announcement.objects.get(
+    # Lock the row: the Home pages can change the state of the same announcement at the same time.
+    announcement = Announcement.objects.select_for_update().get(
         pk=kwargs.pop("id"), event=kwargs.pop("event")
     )
     permitted_fields = {
