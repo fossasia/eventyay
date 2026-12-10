@@ -64,7 +64,7 @@ from eventyay.base.settings import (
 )
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.consts import SizeKey
-from eventyay.common.forms.other_choice import OtherChoice, with_other_choice
+from eventyay.common.forms.other_choice import OtherChoice, clear_hidden_other_error, with_other_choice
 from eventyay.control.forms import ExtFileField, SplitDateTimeField
 from eventyay.helpers.countries import CachedCountries
 from eventyay.helpers.escapejson import escapejson_attr
@@ -830,7 +830,7 @@ class BaseQuestionsForm(forms.Form):
                 return False
             dval = d.get('question_%d' % parentid)
             if isinstance(dval, OtherChoice):
-                dval = dval.options
+                return 'True' in qvals or any(o.identifier in qvals for o in dval.options)
             return (
                 ('True' in qvals and dval)
                 or ('False' in qvals and not dval)
@@ -842,6 +842,10 @@ class BaseQuestionsForm(forms.Form):
             return q.required and (
                 not q.dependency_question_id or question_is_visible(q.dependency_question_id, q.dependency_values)
             )
+
+        for q in question_cache.values():
+            if q.dependency_question_id and not question_is_visible(q.dependency_question_id, q.dependency_values):
+                clear_hidden_other_error(self, 'question_%d' % q.pk, d)
 
         if not self.all_optional:
             for q in question_cache.values():

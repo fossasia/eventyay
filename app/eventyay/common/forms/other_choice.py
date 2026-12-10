@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import TypedDict
 
 from django import forms
 from django.db import transaction
@@ -7,12 +8,17 @@ from django.utils.translation import gettext_lazy as _
 from eventyay.common.utils.language import localize_event_text
 
 
+class SerializedOtherChoice(TypedDict):
+    options: list[int]
+    other_answer: str
+
+
 @dataclass(frozen=True)
 class OtherChoice:
     options: tuple
     text: str
 
-    def serialize(self):
+    def serialize(self) -> SerializedOtherChoice:
         return {'options': [option.pk for option in self.options], 'other_answer': self.text}
 
     @transaction.atomic
@@ -112,10 +118,12 @@ class OtherChoiceField(forms.Field):
             if self.required and not selected:
                 raise forms.ValidationError(self.error_messages['required'], code='required')
             return self.choice_field.clean(selected)
-        text = forms.CharField(
-            max_length=1000,
-            error_messages={'required': _('Please enter a response for the “Other” option.')},
-        ).clean(text)
+        text = forms.CharField(required=False, max_length=1000).clean(text)
+        if not text:
+            raise forms.ValidationError(
+                _('Please enter a response for the “Other” option.'),
+                code='other_required',
+            )
         predefined = [choice for choice in selected if choice != self.marker] if self.multiple else None
         options = self.choice_field.clean(predefined)
         return OtherChoice(tuple(options) if self.multiple else (), text)
@@ -145,3 +153,13 @@ def with_other_choice(field, question, answer):
         while marker in identifiers:
             marker += '_'
     return OtherChoiceField(field, label, text, marker)
+
+
+def clear_hidden_other_error(form: forms.BaseForm, field_name: str, cleaned_data: dict) -> None:
+    """Drop an Other-text-required error when its dependent question is hidden."""
+    error_list = form.errors.as_data().get(field_name)
+    if not error_list or any(err.code != 'other_required' for err in error_list):
+        return
+    del form.errors[field_name]
+    field = form.fields[field_name]
+    cleaned_data[field_name] = [] if isinstance(field, OtherChoiceField) and field.multiple else None

@@ -14,6 +14,7 @@ from eventyay.base.services.etherpad import validate_etherpad_url
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.forms.fields import ImageField
 from eventyay.common.forms.mixins import QuestionFieldsMixin, ReadOnlyFlag, RequestRequire
+from eventyay.common.forms.other_choice import OtherChoiceField
 from eventyay.common.forms.renderers import InlineFormLabelRenderer, InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -277,6 +278,8 @@ def is_unanswered_speaker_question_value(field: forms.Field, value: object) -> b
     """
     if value is None or value is False or value == '':
         return True
+    if isinstance(field, OtherChoiceField):
+        field = field.choice_field
     if isinstance(field, forms.ModelMultipleChoiceField):
         return not value
     return False

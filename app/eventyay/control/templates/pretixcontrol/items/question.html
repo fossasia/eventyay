@@ -82,7 +82,7 @@
                                 {% if stat.other_answer %}
                                     {{ stat.answer }}
                                 {% else %}
-                                    <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status={{ request.GET.status|default:"np" }}&product={{ request.GET.product }}&question={{ question.pk }}&answer={{ stat.alink|default:stat.answer|urlencode }}">
+                                    <a href="{% url 'control:event.orders' event=request.event.slug organizer=request.event.organizer.slug %}?status={{ request.GET.status|default:'np' }}&product={{ request.GET.product }}&question={{ question.pk }}&answer={{ stat.alink|default:stat.answer|urlencode }}">
                                         {{ stat.answer }}
                                     </a>
                                 {% endif %}

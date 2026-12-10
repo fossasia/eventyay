@@ -16,8 +16,12 @@ from openpyxl import load_workbook
 from rest_framework.request import Request
 
 from eventyay.api.serializers.order import AnswerSerializer as TicketAnswerSerializer
-from eventyay.api.serializers.question import AnswerCreateSerializer as TalkAnswerCreateSerializer
-from eventyay.api.serializers.question import AnswerSerializer as TalkAnswerSerializer
+from eventyay.api.serializers.product import QuestionSerializer as TicketQuestionSerializer
+from eventyay.api.serializers.question import (
+    AnswerCreateSerializer as TalkAnswerCreateSerializer,
+    AnswerSerializer as TalkAnswerSerializer,
+    QuestionSerializer as TalkQuestionSerializer,
+)
 from eventyay.api.views.question import AnswerViewSet
 from eventyay.base.exporters.orderlist import OrderListExporter
 from eventyay.base.forms.questions import BaseQuestionsForm
@@ -35,6 +39,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.views.mixins import BaseQuestionsViewMixin
 from eventyay.common.utils.language import get_current_event_language, set_current_event_language
+from eventyay.orga.forms.submission import is_unanswered_speaker_question_value
 from eventyay.submission.exporters import SubmissionQuestionData
 from eventyay.submission.forms.question import TalkQuestionsForm
 
@@ -177,6 +182,15 @@ def test_talk_api_replaces_choices_and_custom_text(event, user, rf):
         assert answer.answer_string == 'Hands-on workshop'
         assert not answer.options.exists()
 
+        question_data = TalkQuestionSerializer(question, context=context).data
+        assert question_data['allow_other'] is True
+        assert 'other_label' in question_data
+
+        # PATCHing only `answer` without `options`/`other_answer` must be rejected.
+        answer_only = TalkAnswerSerializer(answer, data={'answer': 'Ignored'}, partial=True, context=context)
+        assert not answer_only.is_valid()
+        assert 'options' in answer_only.errors
+
         question.variant = TalkQuestionVariant.MULTIPLE
         question.save()
         answer.question = question
@@ -226,15 +240,22 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
             assert row[headers.index('Materials – Other response')] == 'Large print'
 
         answer.options.clear()
-        answer.answer = answer.other_answer = '=1+1'
+        answer.answer = answer.other_answer = '\x01=1+1'
         answer.save(update_fields=['answer', 'other_answer'])
-        _, _, content = OrderListExporter(event).render(
+        _, _, xlsx_content = OrderListExporter(event).render(
             {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}
         )
-        rows = list(load_workbook(io.BytesIO(content), read_only=True)['Order positions'].rows)
+        rows = list(load_workbook(io.BytesIO(xlsx_content), read_only=True)['Order positions'].rows)
         header = 'Materials' if group_multiple_choice else 'Materials – Other response'
         column = [cell.value for cell in rows[0]].index(header)
         assert rows[1][column].data_type == 's'
+        assert rows[1][column].value == "'=1+1"
+
+        _, _, csv_content = OrderListExporter(event).render(
+            {'_format': 'positions:default', 'group_multiple_choice': group_multiple_choice}
+        )
+        csv_rows = list(csv.DictReader(io.StringIO(csv_content.decode('utf-8-sig'))))
+        assert csv_rows[0][header] == "'=1+1"
 
 
 @pytest.mark.django_db
@@ -465,5 +486,126 @@ const afterSelect = runPage('a');
 assert.strictEqual(afterSelect[0].checked, false);
 assert.strictEqual(afterSelect[1].checked, false);
 assert.strictEqual(afterSelect[2].checked, true);
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.django_db
+def test_other_dependencies_unwrapped_replacement_and_speaker_blank_check(event, user):
+    with scope(organizer=event.organizer, event=event):
+        # Ticket dependency: Other-only answer must not trigger 'False' dependency;
+        # a hidden dependent child with blank Other text must not fail validation.
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, admission=False)
+        parent = Question.objects.create(event=event, question='Diet', type=Question.TYPE_CHOICE, allow_other=True)
+        parent.products.add(product)
+        parent_opt = parent.options.create(identifier='std', answer='Standard')
+        ticket_data = TicketQuestionSerializer(parent, context={'event': event}).data
+        assert ticket_data['allow_other'] is True
+        assert 'other_label' in ticket_data
+
+        child_false = Question.objects.create(
+            event=event, question='Why none', type=Question.TYPE_STRING,
+            required=True, dependency_question=parent, dependency_values=['False'],
+        )
+        child_false.products.add(product)
+        child_other = Question.objects.create(
+            event=event, question='Follow-up', type=Question.TYPE_CHOICE, allow_other=True,
+            required=True, dependency_question=parent, dependency_values=[parent_opt.identifier],
+        )
+        child_other.products.add(product)
+        product.questions_to_ask = [parent, child_false, child_other]
+        cartpos = CartPosition.objects.create(
+            event=event, cart_id='dep-cart', product=product, price=10, expires=now() + timedelta(hours=1),
+        )
+        cartpos.answerlist = []
+        form = BaseQuestionsForm(
+            event=event,
+            cartpos=cartpos,
+            data={
+                f'question_{parent.pk}': '__other__',
+                f'question_{parent.pk}_other': 'Jain',
+                f'question_{child_other.pk}': '__other__',
+                f'question_{child_other.pk}_other': '',
+            },
+        )
+        assert form.is_valid(), form.errors
+
+        # Talk: changing a radio question to SELECT clears obsolete other_answer on save;
+        # wrapped speaker multiple-choice left empty counts as unanswered.
+        submission = Submission.objects.create(
+            event=event, title='Talk', submission_type=event.submission_types.first(), state='submitted',
+        )
+        talk_q = TalkQuestion.all_objects.create(
+            event=event, question='Meal', variant=TalkQuestionVariant.CHOICES, allow_other=True,
+        )
+        opt = talk_q.options.create(answer='Vegetarian')
+        ans = talk_q.answers.create(submission=submission, answer='Jain', other_answer='Jain')
+        talk_q.variant = TalkQuestionVariant.SELECT
+        talk_q.save(update_fields=['variant'])
+        talk_form = TalkQuestionsForm(
+            event=event, target='submission', submission=submission,
+            data={f'question_{talk_q.pk}': str(opt.pk)},
+        )
+        assert talk_form.is_valid(), talk_form.errors
+        talk_form.save()
+        ans.refresh_from_db()
+        assert ans.other_answer == ''
+        assert ans.answer_string == 'Vegetarian'
+
+        speaker_q = TalkQuestion.all_objects.create(
+            event=event, question='Tags', variant=TalkQuestionVariant.MULTIPLE,
+            target='speaker', allow_other=True,
+        )
+        speaker_q.options.create(answer='Keynote')
+        speaker_form = TalkQuestionsForm(event=event, target='speaker', speaker=user, data={})
+        assert speaker_form.is_valid(), speaker_form.errors
+        field_name = f'question_{speaker_q.pk}'
+        assert is_unanswered_speaker_question_value(
+            speaker_form.fields[field_name], speaker_form.cleaned_data[field_name]
+        )
+
+
+def test_question_stats_legend_escapes_html():
+    node = shutil.which('node')
+    assert node is not None, 'Node.js is required to test question_stats.js'
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'orga' / 'js' / 'question_stats.js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const source = fs.readFileSync(process.argv[1], 'utf8');
+let capturedOptions = null;
+
+class FakeApexCharts {
+    constructor(el, options) { capturedOptions = options; }
+    render() {}
+}
+
+const context = {
+    ApexCharts: FakeApexCharts,
+    onReady: (cb) => cb(),
+    document: {
+        getElementById: (id) => {
+            if (id === 'question-data') {
+                return {
+                    dataset: {
+                        states: JSON.stringify([{ answer: '<b>VIP</b>', count: 2, other_answer: true }]),
+                        url: '',
+                    },
+                };
+            }
+            return { style: {} };
+        },
+        querySelector: () => ({}),
+    },
+};
+
+vm.runInNewContext(source, context);
+const formatted = capturedOptions.legend.formatter('<b>VIP</b>', {
+    seriesIndex: 0,
+    w: { globals: { series: [2] } },
+});
+assert.strictEqual(formatted, '&lt;b&gt;VIP&lt;/b&gt; - 2');
 """
     subprocess.run([node, '-e', node_script, str(js_path)], check=True, capture_output=True, text=True)

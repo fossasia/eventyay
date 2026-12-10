@@ -255,7 +255,7 @@ class BaseQuestionsViewMixin:
             return
         if isinstance(field, OtherChoiceField):
             field = field.choice_field
-            answer.other_answer = ''
+        answer.other_answer = ''
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(o) for o in value])
             if not answer.pk:

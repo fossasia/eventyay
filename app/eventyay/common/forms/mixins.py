@@ -20,7 +20,12 @@ from hierarkey.forms import HierarkeyForm
 from i18nfield.forms import I18nFormField
 
 from eventyay.common.forms.fields import ExtensionFileField
-from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField, with_other_choice
+from eventyay.common.forms.other_choice import (
+    OtherChoice,
+    OtherChoiceField,
+    clear_hidden_other_error,
+    with_other_choice,
+)
 from eventyay.helpers.image_optimize import optimize_question_image
 from eventyay.common.forms.validators import (
     MaxDateTimeValidator,
@@ -724,7 +729,7 @@ class QuestionFieldsMixin:
             return
         if isinstance(field, OtherChoiceField):
             field = field.choice_field
-            answer.other_answer = ''
+        answer.other_answer = ''
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(option) for option in value])
             if not answer.pk:
@@ -798,9 +803,12 @@ class QuestionFieldsMixin:
             if not field_name.startswith('question_') or not hasattr(field, 'question'):
                 continue
             question = field.question
-            if not question.dependency_question_id or not question.required:
+            if not question.dependency_question_id:
                 continue
             if not question_is_visible(question.dependency_question_id, question.dependency_values):
+                clear_hidden_other_error(self, field_name, cleaned_data)
+                continue
+            if not question.required:
                 continue
             value = cleaned_data.get(field_name)
             if value is None or value == '' or (hasattr(value, '__len__') and len(value) == 0):

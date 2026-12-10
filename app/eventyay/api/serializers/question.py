@@ -92,6 +92,8 @@ class QuestionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             "min_datetime",
             "max_datetime",
             "is_public",
+            "allow_other",
+            "other_label",
         )
         expandable_fields = {
             "options": (
@@ -211,18 +213,18 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             # For partial PATCH requests that touch neither field (e.g. updating
             # only `person` or `submission`), fall back to the existing instance
             # options so no DB inconsistency is introduced.
+            if not replaces_options and "answer" in data and "other_answer" not in data:
+                raise exceptions.ValidationError(
+                    {
+                        "options": "This field is required for choice, select, or multiple-choice questions."
+                    }
+                )
             replaces_radio_with_other = bool(data.get("other_answer")) and question.variant == TalkQuestionVariant.CHOICES
             if replaces_options:
                 options = data["options"]
             elif replaces_radio_with_other:
                 options = []
             else:
-                if "answer" in data and "other_answer" not in data:
-                    raise exceptions.ValidationError(
-                        {
-                            "options": "This field is required for choice, select, or multiple-choice questions."
-                        }
-                    )
                 options = list(self.instance.options.all()) if self.instance else []
             if not options and not other_answer:
                 raise exceptions.ValidationError(

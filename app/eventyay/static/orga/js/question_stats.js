@@ -1,3 +1,12 @@
+const escapeHtml = (value) =>
+    String(value).replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[char]))
+
 /** Draws the donut chart of responses on a custom field's page. */
 const renderChart = () => {
     const serverData = document.getElementById("question-data")
@@ -38,7 +47,7 @@ const renderChart = () => {
       legend: {
         formatter: function(val, opts) {
           if (val.length > 15) val = val.slice(0, 15) + "…"
-          return val + " - " + opts.w.globals.series[opts.seriesIndex]
+          return escapeHtml(val) + " - " + opts.w.globals.series[opts.seriesIndex]
         },
         position: "bottom",
       },
