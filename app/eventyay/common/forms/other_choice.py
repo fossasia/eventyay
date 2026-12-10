@@ -161,5 +161,4 @@ def clear_hidden_other_error(form: forms.BaseForm, field_name: str, cleaned_data
     if not error_list or any(err.code != 'other_required' for err in error_list):
         return
     del form.errors[field_name]
-    field = form.fields[field_name]
-    cleaned_data[field_name] = [] if isinstance(field, OtherChoiceField) and field.multiple else None
+    cleaned_data[field_name] = None

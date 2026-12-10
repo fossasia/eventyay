@@ -503,13 +503,28 @@ def test_other_dependencies_unwrapped_replacement_and_speaker_blank_check(event,
         assert ticket_data['allow_other'] is True
         assert 'other_label' in ticket_data
 
+        # Ticket API must reject combining allow_other with ask_during_checkin in both update directions.
+        enable_checkin = TicketQuestionSerializer(
+            parent, data={'ask_during_checkin': True}, partial=True, context={'event': event},
+        )
+        assert not enable_checkin.is_valid()
+        assert 'allow_other' in enable_checkin.errors
+        checkin_q = Question.objects.create(
+            event=event, question='Check-in', type=Question.TYPE_CHOICE, ask_during_checkin=True,
+        )
+        enable_other = TicketQuestionSerializer(
+            checkin_q, data={'allow_other': True}, partial=True, context={'event': event},
+        )
+        assert not enable_other.is_valid()
+        assert 'allow_other' in enable_other.errors
+
         child_false = Question.objects.create(
             event=event, question='Why none', type=Question.TYPE_STRING,
             required=True, dependency_question=parent, dependency_values=['False'],
         )
         child_false.products.add(product)
         child_other = Question.objects.create(
-            event=event, question='Follow-up', type=Question.TYPE_CHOICE, allow_other=True,
+            event=event, question='Follow-up', type=Question.TYPE_CHOICE_MULTIPLE, allow_other=True,
             required=True, dependency_question=parent, dependency_values=[parent_opt.identifier],
         )
         child_other.products.add(product)
@@ -517,18 +532,27 @@ def test_other_dependencies_unwrapped_replacement_and_speaker_blank_check(event,
         cartpos = CartPosition.objects.create(
             event=event, cart_id='dep-cart', product=product, price=10, expires=now() + timedelta(hours=1),
         )
-        cartpos.answerlist = []
+        existing_child_answer = cartpos.answers.create(
+            question=child_other, answer='Old custom', other_answer='Old custom',
+        )
+        cartpos.answerlist = [existing_child_answer]
         form = BaseQuestionsForm(
             event=event,
             cartpos=cartpos,
             data={
                 f'question_{parent.pk}': '__other__',
                 f'question_{parent.pk}_other': 'Jain',
-                f'question_{child_other.pk}': '__other__',
+                f'question_{child_other.pk}': ['__other__'],
                 f'question_{child_other.pk}_other': '',
             },
         )
         assert form.is_valid(), form.errors
+        assert form.cleaned_data[f'question_{child_other.pk}'] is None
+        form.pos = cartpos
+        saver = BaseQuestionsViewMixin()
+        saver.forms = [form]
+        assert saver.save()
+        assert not cartpos.answers.filter(question=child_other).exists()
 
         # Talk: changing a radio question to SELECT clears obsolete other_answer on save;
         # wrapped speaker multiple-choice left empty counts as unanswered.

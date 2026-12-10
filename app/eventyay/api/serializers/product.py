@@ -521,6 +521,12 @@ class QuestionSerializer(I18nAwareModelSerializer):
         if full_data.get('ask_during_checkin') and full_data.get('type') in Question.ASK_DURING_CHECKIN_UNSUPPORTED:
             raise ValidationError(_('This type of question cannot be asked during check-in.'))
 
+        if full_data.get('allow_other'):
+            if full_data.get('type') not in Question.OTHER_OPTION_TYPES:
+                raise ValidationError({'allow_other': _('The “Other” option is only available for choice questions.')})
+            if full_data.get('ask_during_checkin'):
+                raise ValidationError({'allow_other': _('The “Other” option is only available on order forms.')})
+
         Question.clean_products(event, full_data.get('products') or [])
         return data
 

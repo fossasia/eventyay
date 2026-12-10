@@ -161,6 +161,16 @@ class QuestionOrgaSerializer(QuestionSerializer):
             self._handle_options(question, options_data)
         return question
 
+    def validate(self, data):
+        data = super().validate(data)
+        allow_other = data.get("allow_other", getattr(self.instance, "allow_other", False))
+        variant = data.get("variant", getattr(self.instance, "variant", None))
+        if allow_other and variant not in TalkQuestion.OTHER_OPTION_TYPES:
+            raise exceptions.ValidationError(
+                {"allow_other": _("The “Other” option is only available for choice questions.")}
+            )
+        return data
+
     def _handle_options(self, question, options_data):
         # Replace existing options
         with transaction.atomic():
