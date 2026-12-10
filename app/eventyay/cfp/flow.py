@@ -12,6 +12,7 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import transaction
 from django.db.models import F
 from django.forms import ValidationError
 from django.http import HttpResponseNotAllowed
@@ -1237,17 +1238,7 @@ class CfPFlow:
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
         data = self.get_config(data, json_compat=True)
-        existing_info_fields = self.config.get('steps', {}).get('info', {}).get('fields', [])
-        if isinstance(existing_info_fields, list):
-            existing_sv = next(
-                (f for f in existing_info_fields if isinstance(f, dict) and f.get('key') == 'session_videos'),
-                None,
-            )
-        elif isinstance(existing_info_fields, dict):
-            sv_cfg = existing_info_fields.get('session_videos')
-            existing_sv = {'key': 'session_videos', **sv_cfg} if isinstance(sv_cfg, dict) else None
-        else:
-            existing_sv = None
+        _, existing_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
         if existing_sv and data:
             info_step = data.setdefault('steps', {}).setdefault('info', {})
             info_fields = info_step.setdefault('fields', [])
@@ -1260,11 +1251,12 @@ class CfPFlow:
         self.config = data
 
     def reset(self):
-        self.save_config(None)
         # Local import avoids circular import with eventyay.submission.forms.question.
         from eventyay.common.session_video import sync_session_video_question_texts
 
-        sync_session_video_question_texts(self.event)
+        with transaction.atomic():
+            self.save_config(None)
+            sync_session_video_question_texts(self.event)
 
     def _get_step_config_from_data(self, data):
         step_config = {}

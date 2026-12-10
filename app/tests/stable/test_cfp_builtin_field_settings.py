@@ -1,13 +1,29 @@
+from datetime import timedelta
+
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import override
 from django_scopes import scopes_disabled
 
+from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot
 from eventyay.base.models.cfp import default_fields
-from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
+from eventyay.cfp.flow import (
+    FIELD_DEFAULTS,
+    FIELD_STEP_MAP,
+    CfPFlow,
+    ProfileStep,
+    get_field_default,
+    get_flow_field_entry,
+)
+from eventyay.common.session_video import (
+    ensure_session_video_question,
+    session_videos_enabled,
+    set_submission_video_urls,
+)
 from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm
 from eventyay.submission.forms.submission import InfoForm
 
@@ -805,16 +821,6 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
 
 def test_session_videos_field_settings_customize_sync_and_reset(organizer_client, event, team, room):
     """Verify Session videos has a settings link, syncs custom texts across orga/public views, stays organizer-only, and resets."""
-    from datetime import timedelta
-    from django.utils import timezone
-    from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot
-    from eventyay.cfp.flow import FIELD_DEFAULTS, get_field_default, get_flow_field_entry
-    from eventyay.common.session_video import (
-        ensure_session_video_question,
-        session_videos_enabled,
-        set_submission_video_urls,
-    )
-
     team.can_change_submissions = True
     team.save(update_fields=['can_change_submissions'])
 
@@ -919,14 +925,15 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     organizer_client.post(
         settings_url,
         {
-            f'label_{en_idx}': 'Custom Video Field',
+            f'label_{en_idx}': 'Resources',
+            f'label_{de_idx}': 'Resources',
             f'help_text_{en_idx}': '<p>Custom help with block tag.</p>',
         },
     )
     list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
     assert '<div class="text-muted small mb-2"><p>Custom help with block tag.</p></div>' in list_html
 
-    # Editor save omitting session_videos preserves customized session_videos flow config
+    # Editor save omitting session_videos preserves raw stored config (including identical translations)
     event.refresh_from_db()
     event.__dict__.pop('cfp_flow', None)
     editor_payload = event.cfp_flow.get_editor_config(json_compat=True)
@@ -934,7 +941,8 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     event.cfp.refresh_from_db()
     _, preserved_entry = get_flow_field_entry(event, 'session_videos', create=False)
     assert preserved_entry is not None
-    assert preserved_entry['label']['en'] == 'Custom Video Field'
+    assert preserved_entry['label']['en'] == 'Resources'
+    assert preserved_entry['label']['de'] == 'Resources'
 
     # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
     organizer_client.post(
