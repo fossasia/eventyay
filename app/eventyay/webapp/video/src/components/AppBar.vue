@@ -15,6 +15,8 @@
 			v-if="showPublicVideoLink",
 			:href="publicVideoUrl",
 			:title="publicVideoLabel",
+			target="_blank",
+			rel="noopener noreferrer",
 			@click="onViewPublicVideo"
 		)
 			i.fa.fa-eye(aria-hidden="true")
