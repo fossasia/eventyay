@@ -575,3 +575,71 @@ def test_sort_apply_and_remove_keep_filters_and_reset_to_page_one(
     assert removed.status_code == 200
     assert removed.context['page_obj'].number == 1
     assert _active_sort_links(removed) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('url_name', 'mail_kwargs'),
+    [
+        ('orga:mails.outbox.list', {'sent': None, 'is_draft': False}),
+        ('orga:mails.drafts', {'sent': None, 'is_draft': True}),
+        ('orga:mails.sent', {'sent': timezone.now(), 'is_draft': False}),
+    ],
+)
+def test_email_to_column_sorts_by_displayed_recipients(
+    orga_client: Client,
+    event,
+    url_name: str,
+    mail_kwargs: dict[str, object],
+) -> None:
+    with scope(event=event):
+        zoe = User.objects.create_user(email='a-zoe@example.org', password='x', fullname='Zoe Zimmer')
+        alice = User.objects.create_user(email='z-alice@example.org', password='x', fullname='Alice Adler')
+        cara = User.objects.create_user(email='cara@example.org', password='x', fullname='Cara Cole')
+        anna = User.objects.create_user(email='z-anna@example.org', password='x', fullname='Anna Bell')
+
+        mail_zoe = QueuedMail.objects.create(event=event, subject='Mail Zoe', to=None, text='Body', **mail_kwargs)
+        mail_zoe.to_users.add(zoe)
+
+        mail_alice = QueuedMail.objects.create(event=event, subject='Mail Alice', to=None, text='Body', **mail_kwargs)
+        mail_alice.to_users.add(alice)
+
+        mail_raw = QueuedMail.objects.create(
+            event=event, subject='Mail Raw', to='maya@example.org', text='Body', **mail_kwargs
+        )
+
+        mail_mixed = QueuedMail.objects.create(
+            event=event, subject='Mail Mixed', to='zz-extra@example.org', text='Body', **mail_kwargs
+        )
+        mail_mixed.to_users.add(cara)
+
+        mail_multi = QueuedMail.objects.create(event=event, subject='Mail Multi', to=None, text='Body', **mail_kwargs)
+        mail_multi.to_users.add(zoe, anna)
+
+        mail_empty = QueuedMail.objects.create(event=event, subject='Mail Empty', to=None, text='Body', **mail_kwargs)
+
+    url = _table_url(event, url_name)
+
+    asc_res = orga_client.get(url, {'sort': 'to'})
+    assert asc_res.status_code == 200
+    assert [m.pk for m in asc_res.context['mails']] == [
+        mail_alice.pk,
+        mail_multi.pk,
+        mail_mixed.pk,
+        mail_raw.pk,
+        mail_zoe.pk,
+        mail_empty.pk,
+    ]
+    multi_mail = next(m for m in asc_res.context['mails'] if m.pk == mail_multi.pk)
+    assert [u.fullname for u in multi_mail.to_users.all()] == ['Anna Bell', 'Zoe Zimmer']
+
+    desc_res = orga_client.get(url, {'sort': '-to'})
+    assert desc_res.status_code == 200
+    assert [m.pk for m in desc_res.context['mails']] == [
+        mail_zoe.pk,
+        mail_raw.pk,
+        mail_mixed.pk,
+        mail_multi.pk,
+        mail_alice.pk,
+        mail_empty.pk,
+    ]
