@@ -45,6 +45,21 @@
   white-space: nowrap;
 }
 
+/* Top entry: keep the event icon at its size and clip the name while
+   the rail width changes, like the Video sidebar context entry. */
+.sidebar .context-selector .dropdown-toggle {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sidebar .context-selector .dropdown-toggle > .fa-stack {
+  flex-shrink: 0;
+}
+
+.sidebar .context-selector .context-indicator {
+  min-width: 0;
+}
+
 /* The peek opens over the page, raised and with a shadow. */
 @media (min-width: 768px) {
   body.sidebar-minimized .sidebar:focus-within {

@@ -47,6 +47,12 @@ def test_tickets_peek_has_video_shadow_and_no_width_hold(video):
     assert 'sidebar-hold-width' not in css
 
 
+def test_tickets_top_entry_icon_keeps_its_size_while_the_rail_moves():
+    css = TICKETS_HOVER.read_text()
+    assert 'flex-shrink: 0;' in rule_body(css, '.sidebar .context-selector .dropdown-toggle > .fa-stack')
+    assert 'min-width: 0;' in rule_body(css, '.sidebar .context-selector .context-indicator')
+
+
 def test_talks_toggle_animates_rail_and_content_together(video):
     css = TALKS_CSS.read_text()
     assert f'width {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion')
