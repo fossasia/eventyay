@@ -70,7 +70,7 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue-macros/reactivity-transform": "^3.1.2",
-    "@vue/language-plugin-pug": "^3.4.0",
+    "@vue/language-plugin-pug": "^3.4.1",
     "eslint": "^10.16.0",
     "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vue-pug": "^1.0.0-alpha.6",
