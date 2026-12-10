@@ -131,6 +131,10 @@ ENV VIRTUAL_ENV="$APP_HOME/.venv"
 ENV PATH="$APP_HOME/.venv/bin:$PATH"
 ENV EVY_RUNNING_ENVIRONMENT=production
 
+# Django system checks run here, so a broken image fails the build; the entrypoint
+# skips them on every start (migrate --skip-checks). EVY_DOCS_BUILD=1: in-memory
+# caches, as importing the URLconf reads the cache and there is no Redis at build time.
+RUN EVY_DOCS_BUILD=1 python manage.py check
 
 RUN python manage.py compilemessages -i .venv
 RUN python manage.py compilejsi18n
