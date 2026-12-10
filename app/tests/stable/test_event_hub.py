@@ -136,13 +136,18 @@ def test_order_overview_and_detail_keep_event_navigation(authenticated_client, u
     assert page.select_one('#event-hub [aria-current]')['href'] == overview_url
 
 
-def test_order_overview_requires_owned_orders_and_login(client, user, event):
-    create_order(event, 'other@example.com')
+def test_order_overview_requires_login_and_shows_empty_state_for_nonbuyer(client, user, event):
+    other_order = create_order(event, 'other@example.com')
     url = eventreverse(event, 'presale:event.order.list')
     assert client.get(url).status_code == 302
 
     client.force_login(user)
-    assert client.get(url).status_code == 404
+    response = client.get(url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, 'html.parser')
+    assert 'You have no orders for this event yet.' in page.select_one('main').get_text()
+    assert page.select_one('#event-hub') is None
+    assert other_order.secret.encode() not in response.content
 
 
 def test_ticket_visibility_applies_to_event_orders(authenticated_client, user, event):

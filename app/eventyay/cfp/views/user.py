@@ -760,4 +760,4 @@ class MailListView(LoggedInEventPageMixin, TemplateView):
     def mails(self):
         event = self.request.event
         with scope(event=event):
-            return self.request.user.mails.filter(event=event, sent__isnull=False).order_by('-sent')
+            return list(self.request.user.mails.filter(event=event, sent__isnull=False).order_by('-sent'))

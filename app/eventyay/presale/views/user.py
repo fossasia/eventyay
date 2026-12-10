@@ -24,7 +24,6 @@ from eventyay.presale.views.robots import NoSearchIndexViewMixin
 class EventOrdersView(NoSearchIndexViewMixin, LoginRequiredMixin, EventViewMixin, ListView):
     template_name = 'pretixpresale/event/my_orders.html'
     paginate_by = 25
-    allow_empty = False
 
     def get_login_url(self) -> str:
         return build_login_url_with_next(self.request.get_full_path())
