@@ -19,6 +19,8 @@ class Announcement(models.Model):
     show_until = models.DateTimeField(null=True)
     state = models.CharField(default=States.DRAFT, choices=States.choices, max_length=8)
 
+    dismissed_by = models.ManyToManyField('User', blank=True, related_name='+')
+
     timestamp = models.DateTimeField(auto_now_add=True)
 
     @property

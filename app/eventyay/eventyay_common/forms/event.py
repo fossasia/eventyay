@@ -30,6 +30,7 @@ from eventyay.base.meetup import (
     set_meetup_privacy,
 )
 from eventyay.base.models import Event
+from eventyay.base.services.event_announcements import enabled as announcements_enabled, publish
 from eventyay.base.settings import validate_event_settings
 from eventyay.common.language import get_language_choices_native_with_ui_name
 from eventyay.common.urls import get_file_url_path, is_http_url
@@ -44,6 +45,15 @@ logger = logging.getLogger(__name__)
 
 
 class EventCommonSettingsForm(SettingsForm):
+    announcements_enabled = forms.BooleanField(
+        required=False,
+        label=_('Enable announcements'),
+        help_text=_(
+            'Allow organizers to publish announcements across public event pages and send browser notifications '
+            'to registered attendees who have enabled notifications.'
+        ),
+    )
+
     timezone = forms.ChoiceField(
         choices=((a, format_timezone_name(a)) for a in common_timezones),
         label=_('Region'),
@@ -184,7 +194,10 @@ class EventCommonSettingsForm(SettingsForm):
                 if self.cleaned_data.get('registration_fee', Decimal('0.00')) > Decimal('0.00') or self.cleaned_data.get('payment_stripe__enabled'):
                     self.cleaned_data['payment_stripe_secret_key'] = self.initial.get('payment_stripe_secret_key', '')
 
-        return super().save()
+        result = super().save()
+        if 'announcements_enabled' in self.changed_data:
+            publish(self.event.pk)
+        return result
 
     def _save_optimized(self, uploaded: UploadedFile, setting_key: str, crop_box: tuple[int, int, int, int] | None = None) -> str | UploadedFile:
         """
@@ -231,6 +244,7 @@ class EventCommonSettingsForm(SettingsForm):
     def __init__(self, *args, **kwargs):
         self.event = kwargs['obj']
         super().__init__(*args, **kwargs)
+        self.initial['announcements_enabled'] = announcements_enabled(self.event)
 
         # Meetup video stream & RSVP support
         if is_meetup_event(self.event):

@@ -273,7 +273,13 @@ class EventModule(BaseModule):
 
             for f in config_fields:
                 if f in body:
-                    self.consumer.event.config[f] = validated_data[f]
+                    if f == "live_features":
+                        value = {**(self.consumer.event.config.get(f) or {}), **{
+                            key: value for key, value in validated_data[f].items() if key != "announcements"
+                        }}
+                    else:
+                        value = validated_data[f]
+                    self.consumer.event.config[f] = value
                     update_fields.add("config")
 
             await database_sync_to_async(self.consumer.event.save)(

@@ -1,0 +1,40 @@
+[data-event-announcements]:empty {
+    display: none;
+}
+
+.event-announcement {
+    position: relative;
+    margin-block: .5rem;
+    padding: .75rem 3rem .75rem .9rem;
+    border-inline-start: .25rem solid var(--color-primary, var(--clr-primary, currentColor));
+    background: var(--theme-color-background, Canvas);
+    color: var(--theme-color-text, CanvasText);
+    border-radius: .25rem;
+    box-shadow: 0 1px 4px #0003;
+}
+
+.event-announcement p {
+    margin: .3rem 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.event-announcement-dismiss {
+    position: absolute;
+    inset-block-start: .25rem;
+    inset-inline-end: .5rem;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-size: 1.5rem;
+}
+
+.video-event-announcements {
+    position: fixed;
+    z-index: 1000;
+    inset-block-start: 4.5rem;
+    inset-inline-end: 1rem;
+    width: min(25rem, calc(100vw - 2rem));
+    max-height: 45vh;
+    overflow: auto;
+}

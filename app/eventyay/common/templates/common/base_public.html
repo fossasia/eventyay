@@ -279,6 +279,8 @@
                         {% endif %}
                     {% endif %}
                 {% endblock event_banner_top %}
+                {% load event_announcements %}
+                {% event_announcements current_event %}
                 {% block alerts %}
                     {% include 'common/includes/flash_messages.html' %}
                 {% endblock alerts %}

@@ -33,9 +33,6 @@
 							span.checkbox-label-content
 								span.label-text {{ $t('Enable Direct messaging') }}
 								span.experimental-badge {{ $t('Experimental') }}
-						bunt-checkbox.feature-checkbox(v-model="config.live_features.announcements", name="allow_announcements")
-							span.checkbox-label-content
-								span.label-text {{ $t('Allow Announcements') }}
 								span.experimental-badge {{ $t('Experimental') }}
 						h2 {{ $t('Tracking and statistics') }}
 						bunt-checkbox(v-model="config.track_room_views", :label="$t('Track room views')", name="track_room_views")
@@ -152,7 +149,6 @@ const config = ref({
 		chat_rooms: false,
 		kiosks: false,
 		direct_messaging: false,
-		announcements: false
 	},
 	bbb_defaults: {
 		record: false,
@@ -255,7 +251,6 @@ async function fetchConfig() {
 				chat_rooms: false,
 				kiosks: false,
 				direct_messaging: false,
-				announcements: false
 			}, data.live_features || {}),
 			interpretation: {
 				is_enabled: false,
@@ -323,7 +318,6 @@ async function save() {
 				chat_rooms: Boolean(config.value.live_features?.chat_rooms),
 				kiosks: Boolean(config.value.live_features?.kiosks),
 				direct_messaging: Boolean(config.value.live_features?.direct_messaging),
-				announcements: config.value.live_features?.announcements !== false
 			}
 			if (features?.enabled('conftool')) {
 				patch.conftool_url = config.value.conftool_url || ''

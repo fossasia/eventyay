@@ -8,6 +8,7 @@ from urllib.request import urlopen
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.serializers.json import DjangoJSONEncoder
+from django.template.loader import render_to_string
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -101,6 +102,9 @@ class VideoSPAView(View):
                 event = Event.objects.select_related('organizer').get(slug=event_slug, organizer__slug=organizer_slug)
             except Event.DoesNotExist:
                 return HttpResponse('Event not found', status=404)
+
+        if self.is_organizer and event and (kwargs.get('subpath') or '').startswith('event/announcements'):
+            return redirect('eventyay_common:event.announcements', organizer=organizer_slug, event=event_slug)
 
         if self.is_organizer and event:
             if not request.user.is_authenticated:
@@ -371,6 +375,11 @@ class VideoSPAView(View):
             # Ensure assets resolve correctly regardless of nested route
             html_content = html_content.replace('<head>', f'<head><base href="{base_href}">', 1)
 
+        if event and not self.is_organizer:
+            announcements = render_to_string(
+                'common/video_announcements.html', {'event': event}, request=request,
+            )
+            html_content = html_content.replace('</body>', f'{announcements}</body>', 1)
         resp = HttpResponse(html_content, content_type='text/html')
         resp._csp_ignore = True  # Disable CSP for SPA (relies on dynamic inline scripts)
         return gzip_if_accepted(request, resp)

@@ -26,12 +26,6 @@
 			.stat-content
 				.stat-value {{ totalViewersCount }}
 				.stat-label {{ $t('Active Viewers') }}
-		.stat-card(v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-			.stat-icon.announcements
-				i.mdi.mdi-bullhorn
-			.stat-content
-				.stat-value {{ announcementsList.length }}
-				.stat-label {{ $t('Announcements') }}
 
 	.section-block
 		.section-header
@@ -49,12 +43,6 @@
 				.card-details
 					.card-title {{ $t('Interpretation') }}
 					.card-desc {{ $t('A plugin for live interpretation of video streams') }}
-			router-link.action-card(:to="{name: 'admin:announcements'}", v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-				.card-icon
-					i.mdi.mdi-bullhorn
-				.card-details
-					.card-title {{ $t('Announcements') }}
-					.card-desc {{ $t('Broadcast announcements to all attendees') }}
 			router-link.action-card(:to="{name: 'admin:users'}", v-if="hasPermission('world:users.list') || isAdminMode")
 				.card-icon
 					i.mdi.mdi-account-multiple
@@ -116,20 +104,6 @@
 				p {{ $t('No rooms created yet.') }}
 				router-link.btn-primary(:to="{name: 'admin:rooms:index'}", v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode") {{ $t('Create First Room') }}
 
-	.section-block(v-if="announcementsList.length && (hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-		.section-header
-			h2 {{ $t('Recent Announcements') }}
-			router-link.section-link(:to="{name: 'admin:announcements'}", v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-				span {{ $t('Manage announcements') }}
-				i.mdi.mdi-chevron-right(aria-hidden="true")
-		.announcements-card
-			.announcement-item(v-for="item in announcementsList.slice(0, 4)", :key="item.id")
-				.announcement-icon
-					i.mdi.mdi-bullhorn-outline
-				.announcement-body
-					.announcement-text {{ item.text }}
-					.announcement-meta(v-if="item.show_until")
-						span {{ $t('Active until:') }} {{ formatTime(item.show_until) }}
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -169,7 +143,6 @@ export default {
 				chat_rooms: false,
 				kiosks: false,
 				direct_messaging: false,
-				announcements: false
 			}, this.world?.live_features || window.eventyay?.liveFeatures || {})
 		},
 		videoProvidersConfig() {
@@ -216,9 +189,6 @@ export default {
 				}
 			}
 			return count
-		},
-		announcementsList() {
-			return this.$store.getters['announcement/announcements'] || []
 		},
 		interpretationUrl() {
 			return window.eventyay?.interpretationUrl || '#'
@@ -276,10 +246,6 @@ export default {
 			if (typeof room.users === 'string') return room.users
 			return 0
 		},
-		formatTime(timestamp) {
-			if (!timestamp) return ''
-			return moment(timestamp).format('LLL')
-		}
 	}
 }
 </script>

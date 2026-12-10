@@ -5,6 +5,7 @@ from eventyay.control.views import gmail_oauth
 from eventyay.control.views import organizer as organizer_control
 from eventyay.control.views import organizer_views
 from eventyay.eventyay_common.views import (
+    announcements,
     account,
     auth,
     dashboards,
@@ -161,6 +162,8 @@ urlpatterns = [
                     name='event.gmail.disconnect',
                 ),
                 path('plugins/', event.EventPlugins.as_view(), name='event.plugins'),
+                path('announcements/', announcements.manage, name='event.announcements'),
+                path('announcements/<uuid:pk>/', announcements.manage, name='event.announcement'),
                 path('live/', event.EventLive.as_view(), name='event.live'),
                 path('api/', event_api.EventAPIView.as_view(), name='event.api'),
                 path('settings/clone/', event.EventCloneView.as_view(), name='event.clone'),

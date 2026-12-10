@@ -2,13 +2,12 @@
 import theme from 'theme'
 import { renderUrl as renderIdenticonUrl } from 'lib/identicons'
 
-const loadSettings = function() {
-	try {
-		return JSON.parse(localStorage.notificationSettings)
-	} catch (e) {}
-}
+import {
+	loadSettings,
+	notificationsSupported,
+	createDesktopNotification,
+} from '../../../../static/common/js/desktop-notifications.js'
 
-const notificationsSupported = typeof Notification !== 'undefined' // false on mobile safari
 const NOTIFICATION_POLL_INTERVAL = 30000
 const NOTIFICATION_POLL_JITTER_MAX = 15000
 
@@ -124,20 +123,12 @@ export default {
 					icon = canvas.toDataURL()
 				}
 			}
-			// TODO set tag to handle multiple tabs
-			const desktopNotification = new Notification(title ?? '', {body, icon, tag})
-			if (state.settings.playSounds) {
-				const audio = new Audio('/notify.wav')
-				audio.play()
-			}
+			const desktopNotification = createDesktopNotification({title, body, icon, tag, onClick})
+			if (!desktopNotification) return
 			desktopNotification.onclose = () => {
 				onClose?.(desktopNotification)
 				const index = state.desktopNotifications.indexOf(desktopNotification)
 				if (index) state.desktopNotifications.splice(index, 1)
-			}
-			desktopNotification.onclick = () => {
-				window.focus()
-				onClick?.(desktopNotification)
 			}
 			state.desktopNotifications.push(desktopNotification)
 			return desktopNotification

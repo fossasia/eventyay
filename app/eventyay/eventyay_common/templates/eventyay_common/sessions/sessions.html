@@ -74,6 +74,7 @@
                         <a href="{% url 'presale:event.index' event=submission.event.slug organizer=submission.event.organizer.slug %}">
                             {{ submission.event.name }}
                         </a>
+                        {% load event_announcements %}{% event_announcements submission.event %}
                     </td>
                     <td data-label="{% translate 'Status' %}">
                         {% if submission.state == "accepted" %}

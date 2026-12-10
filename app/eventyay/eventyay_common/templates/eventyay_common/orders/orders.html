@@ -80,6 +80,7 @@
                         </td>
                         <td data-label="{{ _('Event') }}">
                             <a href="{% eventurl order.event 'presale:event.index' %}">{{ order.event.name }}</a>
+                        {% load event_announcements %}{% event_announcements order.event %}
                         </td>
                         <td data-label="{{ _('Order Date') }}">{{ order.datetime|date:"SHORT_DATETIME_FORMAT" }}</td>
                         <td data-label="{{ _('Order total') }}">

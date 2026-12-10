@@ -80,6 +80,7 @@ export default defineConfig(({ mode }) => {
           path.resolve(dirname),
           path.resolve(dirname, '../locales'),
           path.resolve(dirname, '../i18n'),
+          path.resolve(dirname, '../../static'),
         ]
       },
       hmr: {

@@ -1,6 +1,11 @@
 import logging
 
 from eventyay.core.permissions import Permission
+from asgiref.sync import sync_to_async
+from channels.db import database_sync_to_async
+
+from eventyay.base.services.event_announcements import can_manage
+from eventyay.base.services.event_announcements import enabled as is_announcements_enabled
 from eventyay.base.services.announcement import (
     create_announcement,
     get_announcement,
@@ -14,10 +19,7 @@ from eventyay.features.live.modules.base import BaseModule
 logger = logging.getLogger(__name__)
 
 
-def is_announcements_enabled(event) -> bool:
-    """Return True if announcements feature is enabled for the event (default False)."""
-    live_features = (getattr(event, "config", None) or {}).get("live_features", {})
-    return bool(live_features.get("announcements", False))
+announcements_enabled_async = sync_to_async(is_announcements_enabled)
 
 
 class AnnouncementModule(BaseModule):
@@ -26,8 +28,12 @@ class AnnouncementModule(BaseModule):
     @command("create")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def create_announcement(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
+            return
+
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+            await self.consumer.send_error(code="auth.denied")
             return
 
         announcement = await create_announcement(
@@ -50,8 +56,12 @@ class AnnouncementModule(BaseModule):
     @command("update")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def update_announcement(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
+            return
+
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+            await self.consumer.send_error(code="auth.denied")
             return
 
         old_announcement = await get_announcement(
@@ -75,8 +85,12 @@ class AnnouncementModule(BaseModule):
     @command("list")
     @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def list_announcements(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
+            return
+
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+            await self.consumer.send_error(code="auth.denied")
             return
 
         announcements = []
@@ -92,7 +106,7 @@ class AnnouncementModule(BaseModule):
 
     @event("created_or_updated")
     async def push_announce(self, body):
-        if not is_announcements_enabled(self.consumer.event):
+        if not await announcements_enabled_async(self.consumer.event):
             return
         await self.consumer.send_json(
             [

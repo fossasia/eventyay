@@ -3,7 +3,6 @@ import { persistLanguage, changeLanguage } from 'i18n'
 import { jwtDecode } from 'jwt-decode'
 import api, { initApi } from 'lib/api'
 import { logOperational } from 'lib/operationalLog'
-import announcement from './announcement'
 import chat from './chat'
 import question from './question'
 import poll from './poll'
@@ -293,7 +292,6 @@ export default new Vuex.Store({
 				commit('chat/setJoinedChannels', serverState['chat.channels'])
 				commit('chat/setReadPointers', serverState['chat.read_pointers'])
 				commit('chat/setNotificationCounts', serverState['chat.notification_counts'])
-				commit('announcement/setAnnouncements', serverState.announcements)
 				commit('updateRooms', serverState['world.config'].rooms)
 				// TODO ?
 				// if (!state.user.profile.display_name) {
@@ -741,7 +739,6 @@ export default new Vuex.Store({
 		}
 	},
 	modules: {
-		announcement,
 		chat,
 		question,
 		poll,

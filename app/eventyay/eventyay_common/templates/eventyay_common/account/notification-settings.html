@@ -16,6 +16,12 @@
 {% endblock nav_top_header %}
 
 {% block content %}
+    {% load static %}
+    <p><label><input type="checkbox" data-desktop-notifications>
+        {% translate "Enable desktop notifications in this browser" %}
+    </label></p>
+    <script type="module" src="{% static 'common/js/desktop-notification-settings.js' %}"></script>
+
     <h1>{{ _('Notification settings') }}</h1>
     <form method='post'>
         {% csrf_token %}

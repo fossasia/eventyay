@@ -1,17 +1,15 @@
 <template lang="pug">
 .c-notifications(:class="{'has-background-media': hasBackgroundMedia}")
 	notification-permission-notification(v-if="showNotificationPermissionPrompt")
-	announcement(v-for="announcement of visibleAnnouncements", :announcement="announcement")
 </template>
 <script>
 // TODO
 // - scrolling
 import { mapGetters } from 'vuex'
-import Announcement from './Announcement'
 import NotificationPermissionNotification from './NotificationPermissionNotification'
 
 export default {
-	components: { Announcement, NotificationPermissionNotification },
+	components: { NotificationPermissionNotification },
 	props: {
 		hasBackgroundMedia: Boolean
 	},
@@ -21,7 +19,6 @@ export default {
 	},
 	computed: {
 		...mapGetters('notifications', ['showNotificationPermissionPrompt']),
-		...mapGetters('announcement', ['visibleAnnouncements'])
 	},
 	created() {},
 	mounted() {
