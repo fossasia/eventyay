@@ -340,7 +340,8 @@ body:has(.td-dashboard) #page-content {
   gap: 8px;
   height: 100%;
   min-height: var(--td-action-min-height);
-  min-width: 0
+  min-width: 0;
+  box-sizing: border-box
 }
 .td-upcoming-list,
 .td-upcoming-list ul {
@@ -453,9 +454,11 @@ body:has(.td-dashboard) #page-content {
 .td-kpi-label,
 .td-action-title,
 .od-kpi-label,
-.od-action-title {
+.od-action-title,
+.od-start-card h3 {
   max-width: 100%;
   overflow-wrap: anywhere;
+  -webkit-hyphens: auto;
   hyphens: auto
 }
 /* Outline the icon tile so it stays visible on the tinted card
@@ -463,7 +466,9 @@ body:has(.td-dashboard) #page-content {
 .td-kpi-icon,
 .td-action-icon,
 .od-kpi-icon,
-.od-action-icon {
+.od-action-icon,
+.od-start-icon,
+.od-tool-head .fa {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent)
 }
 .td-action-icon {
@@ -510,7 +515,9 @@ body:has(.td-dashboard) #page-content {
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
   color: var(--td-muted);
-  margin: 6px 0 0
+  margin: 6px 0 0;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-action-danger .td-action-count {
   color: var(--td-red)
@@ -752,6 +759,14 @@ body:has(.td-dashboard) #page-content {
   background: #f3f4f6;
   color: var(--td-muted)
 }
+.td-status-card-live .td-kpi-icon {
+  background: var(--td-green-soft);
+  color: var(--td-green)
+}
+.td-status-card-off .td-kpi-icon {
+  background: var(--td-red-soft);
+  color: var(--td-red)
+}
 .td-kpi-label {
   font-family: var(--td-font-display);
   font-size: 17px;
@@ -768,7 +783,9 @@ body:has(.td-dashboard) #page-content {
   letter-spacing: -.03em;
   line-height: 1;
   color: var(--td-muted);
-  font-variant-numeric: tabular-nums
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-kpi-hint {
   font-family: var(--td-font-body);
@@ -786,7 +803,9 @@ body:has(.td-dashboard) #page-content {
   font-size: 13.5px;
   color: var(--td-blue);
   font-weight: 700;
-  margin-top: auto
+  margin-top: auto;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-status-card-value {
   display: inline-flex;
@@ -798,7 +817,10 @@ body:has(.td-dashboard) #page-content {
   text-transform: capitalize;
   margin-top: 6px;
   line-height: 1;
-  min-height: 22px
+  min-height: 22px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word
 }
 .td-status-card-live .td-status-card-value {
   color: var(--td-green)
@@ -3006,11 +3028,12 @@ body:has(.od-dashboard) #page-content {
   border-color: var(--od-accent)
 }
 .od-start-card {
-  padding: 18px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 168px;
+  box-sizing: border-box;
   transition: transform .15s ease,box-shadow .15s ease,border-color .15s ease
 }
 .od-start-card:hover {
@@ -3156,7 +3179,9 @@ body:has(.od-dashboard) #page-content {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--od-text);
-  margin: 2px 0 0
+  margin: 2px 0 0;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .od-action-warning .od-action-count {
   color: var(--od-orange)
@@ -3306,7 +3331,9 @@ body:has(.od-dashboard) #page-content {
   font-size: 13.5px;
   color: var(--od-blue);
   font-weight: 700;
-  margin-top: auto
+  margin-top: auto;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .od-kpi-card.od-kpi-blue {
   background: linear-gradient(135deg,var(--od-blue-soft) 0,var(--od-surface) 100%);
@@ -3353,13 +3380,15 @@ body:has(.od-dashboard) #page-content {
   .td-kpi-grid,
   .td-action-grid,
   .od-kpi-grid,
-  .od-action-grid {
+  .od-action-grid,
+  .od-card-grid--4:has(> .od-start-card) {
     grid-auto-rows: auto auto auto 1fr
   }
   .td-kpi-grid > .td-kpi-card,
   .td-action-grid > .td-action-card,
   .od-kpi-grid > .od-kpi-card,
-  .od-action-grid > .od-action-card {
+  .od-action-grid > .od-action-card,
+  .od-card-grid--4 > .od-start-card {
     display: grid;
     grid-row: span 4;
     grid-template-rows: subgrid;
@@ -3371,7 +3400,8 @@ body:has(.od-dashboard) #page-content {
   .td-action-grid .td-action-btn,
   .td-action-grid .td-action-ok,
   .od-kpi-grid .od-kpi-link,
-  .od-action-grid .od-action-btn {
+  .od-action-grid .od-action-btn,
+  .od-card-grid--4 > .od-start-card > .od-card-link {
     align-self: end
   }
   .td-action-grid .td-action-btn,
@@ -3659,8 +3689,12 @@ h4.od-subchart {
   font-size: 16px;
   font-weight: 800;
   display: flex;
-  align-items: center;
-  gap: 8px
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  -webkit-hyphens: auto;
+  hyphens: auto
 }
 .od-tool-head .fa {
   width: 28px;
@@ -3669,6 +3703,7 @@ h4.od-subchart {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   font-size: 13px;
   background: var(--od-blue-soft);
   color: var(--od-blue)
