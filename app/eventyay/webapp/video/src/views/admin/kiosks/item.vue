@@ -4,6 +4,7 @@
 	template(v-else-if="kiosk")
 		.ui-page-header
 			h1 {{ kiosk.profile.display_name }}
+			organiser-module-nav
 			.actions
 				bunt-button.btn-delete-kiosk(@click="showDeletePrompt = true") delete
 		.scroll-wrapper(v-scrollbar.y="")
@@ -26,8 +27,8 @@
 				bunt-checkbox(name="show_next_session", :model-value="!!kiosk.profile.slides.next_session", @update:model-value="setSlide('next_session', $event)", :label="$t('Next session')")
 				bunt-checkbox(name="show_viewers", :model-value="!!kiosk.profile.slides.viewers", @update:model-value="setSlide('viewers', $event)", :label="$t('Active viewers')")
 		.ui-form-actions
+			.errors(v-if="saveError || validationErrors.length") {{ saveError || validationErrors.join(', ') }}
 			bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
-			.errors {{ validationErrors.join(', ') }}
 	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		prompt.delete-prompt(v-if="showDeletePrompt", @close="showDeletePrompt = false")
@@ -47,11 +48,12 @@ import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import CopyableText from 'components/CopyableText'
 import Prompt from 'components/Prompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
 
 export default {
 	name: 'AdminKiosk',
-	components: { CopyableText, Prompt },
+	components: { CopyableText, Prompt, OrganiserModuleNav },
 	mixins: [ValidationErrorsMixin],
 	props: {
 		kioskId: String
@@ -213,7 +215,7 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
 		h1
@@ -223,12 +225,14 @@ export default {
 			margin: 1px 16px 0 0
 			ellipsis()
 		.actions
-			display: flex
-			flex: none
+			+above('m')
+				display: flex
+				flex: none
 			.bunt-button:not(:last-child)
 				margin-right: 16px
 			.btn-delete-kiosk
 				button-style(color: $clr-danger)
+
 	.scroll-wrapper
 		flex: auto
 		display: flex

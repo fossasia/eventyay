@@ -12,6 +12,7 @@
 				bunt-button.btn-edit-settings(v-if="hasPermission('room:update')", @click="showRoomEditPrompt = true")
 					i.mdi.mdi-cog-outline
 					span {{ $t('Edit Settings') }}
+			organiser-module-nav
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
 	bunt-progress-circular(v-else, size="huge")
@@ -29,11 +30,12 @@ import { mapGetters } from 'vuex'
 import api from 'lib/api'
 import Chat from 'components/Chat'
 import RoomEditPrompt from 'components/RoomEditPrompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { inferType, inferRoomType, isChatManagedRoom, localizeRoomType } from 'lib/room-types'
 
 export default {
 	name: 'AdminChatItem',
-	components: { Chat, RoomEditPrompt },
+	components: { Chat, RoomEditPrompt, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},
@@ -138,12 +140,16 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		display: flex
 		align-items: center
-		padding: 0 16px
-		height: 56px
+		padding: 18px 44px 14px 44px
+		min-height: 56px
+		height: auto
 		flex: none
+		border-bottom: 1px solid #e7e7e7
+		+below('m')
+			padding: 14px 15px
 		.bunt-icon-button
 			margin-right: 8px
 		h1
@@ -164,10 +170,13 @@ export default {
 					&.needs-space
 						margin-right: 8px
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			flex: none
+			+above('m')
+				display: flex
+				align-items: center
+				gap: 8px
+				flex: none
+			+below('m')
+				display: contents
 			.btn-edit-settings
 				display: flex
 				align-items: center
@@ -176,6 +185,7 @@ export default {
 				font-weight: 500
 				.mdi
 					font-size: 16px
+
 	.main-chat
 		flex: auto
 		display: flex

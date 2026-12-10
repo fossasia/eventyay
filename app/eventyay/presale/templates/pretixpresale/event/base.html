@@ -58,13 +58,7 @@
     {% block testmode_alert %}
         {% include "pretixpresale/event/fragment_testmode_alert.html" %}
     {% endblock testmode_alert %}
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert {{ message.tags }}">
-                {{ message }}
-            </div>
-        {% endfor %}
-    {% endif %}
+    {% include 'common/includes/flash_messages.html' %}
 {% endblock %}
 
 {% block content %}
