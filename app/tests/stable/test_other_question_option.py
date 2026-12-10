@@ -1,6 +1,9 @@
 import csv
 import io
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -361,3 +364,89 @@ def test_other_only_wizard_draft_can_be_saved_twice(event, rf, user):
             restored = step.get_form(from_storage=True)
             assert restored.is_valid(), restored.errors
             assert restored.cleaned_data[name].text == 'HDMI adapter'
+
+
+def test_cfp_autosave_preserves_cleared_and_selected_radios():
+    node = shutil.which('node')
+    assert node is not None, 'Node.js is required to test formAutoSave.js'
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'cfp' / 'js' / 'formAutoSave.js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const store = new Map();
+
+function runPage(initialCheckedValue, afterLoad) {
+    const radios = [
+        { type: 'radio', name: 'question_1', value: 'a', checked: initialCheckedValue === 'a' },
+        { type: 'radio', name: 'question_1', value: 'b', checked: initialCheckedValue === 'b' },
+    ];
+    const listeners = {};
+    const form = {
+        elements: { question_1: radios },
+        querySelectorAll(selector) {
+            if (selector === 'input[type="radio"][name]') return radios;
+            return [];
+        },
+        addEventListener(type, cb) {
+            listeners[type] = cb;
+        },
+    };
+    const windowListeners = {};
+    class FakeFormData {
+        entries() {
+            const out = [];
+            for (const radio of radios) {
+                if (radio.checked) out.push([radio.name, radio.value]);
+            }
+            return out[Symbol.iterator]();
+        }
+    }
+    const context = {
+        FormData: FakeFormData,
+        console,
+        setTimeout,
+        clearTimeout,
+        sessionStorage: {
+            getItem: (k) => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => store.set(k, String(v)),
+            removeItem: (k) => store.delete(k),
+        },
+        window: {
+            location: { pathname: '/orga/event/submit/tmp1/questions/' },
+            addEventListener: (type, cb) => { windowListeners[type] = cb; },
+        },
+        document: {
+            readyState: 'complete',
+            getElementById: (id) => (id === 'cfp-submission-form' ? form : null),
+            querySelector: () => null,
+            addEventListener: () => {},
+        },
+    };
+    vm.runInNewContext(source, context);
+    if (afterLoad) afterLoad(radios, windowListeners);
+    return radios;
+}
+
+// 1. Clearing a server-selected radio saves "" and stays unchecked after reload.
+runPage('a', (radios, win) => {
+    radios[0].checked = false;
+    win.beforeunload();
+});
+const afterClear = runPage('a');
+assert.strictEqual(afterClear[0].checked, false);
+assert.strictEqual(afterClear[1].checked, false);
+
+// 2. Selecting another radio saves its value and restores it over server-selected 'a'.
+runPage('a', (radios, win) => {
+    radios[0].checked = false;
+    radios[1].checked = true;
+    win.beforeunload();
+});
+const afterSelect = runPage('a');
+assert.strictEqual(afterSelect[0].checked, false);
+assert.strictEqual(afterSelect[1].checked, true);
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True, capture_output=True, text=True)
