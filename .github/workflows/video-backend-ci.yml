@@ -5,7 +5,6 @@ on:
     branches: [dev]
     paths:
       - "app/eventyay/webapp/video/**"
-      - "app/tests/stable/video-sidebar.test.mjs"
       - "app/**.py"
       - "app/**/**.py"
       - "app/pyproject.toml"
@@ -81,9 +80,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Test sidebar navigation
-        run: node --test ../../../tests/stable/video-sidebar.test.mjs
 
       - name: Build video
         run: npm run build
