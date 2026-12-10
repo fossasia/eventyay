@@ -1,3 +1,6 @@
+import shutil
+import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -52,5 +55,47 @@ def test_setup_intent_resource_missing_returns_clear_message():
         response = setup_intent(request, organizer='org')
 
     assert response.status_code == 400
-    assert 'General tab' in response.data['error']
+    assert 'contact support' in response.data['error']
     assert 'Invalid request.' not in response.data['error']
+
+
+def test_billing_js_error_extraction():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test billing.js error handling.'
+
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'billing' / 'js' / 'billing.js'
+    node_script = r"""
+const assert = require('assert');
+const { extractBillingErrorMessage } = require(process.argv[1]);
+
+const fallback = 'Fallback error';
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: ['Array error'] })), fallback),
+    'Array error'
+);
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: 'Plain string error' })), fallback),
+    'Plain string error'
+);
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: "['List style error']" })), fallback),
+    'List style error'
+);
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: '["Couldn\'t find customer"]' })), fallback),
+    "Couldn't find customer"
+);
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: "['Couldn\\'t find customer']" })), fallback),
+    "Couldn't find customer"
+);
+assert.strictEqual(
+    extractBillingErrorMessage(new Error(JSON.stringify({ error: '' })), fallback),
+    fallback
+);
+assert.strictEqual(
+    extractBillingErrorMessage({}, fallback),
+    fallback
+);
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True)

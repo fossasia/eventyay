@@ -114,7 +114,7 @@ def handle_stripe_errors(operation_name: str):
                 if getattr(e, 'code', None) == 'resource_missing':
                     raise ValidationError(
                         'Your saved billing profile or payment method could not be found in Stripe. '
-                        'Please re-save your billing details in the General tab and try again.'
+                        'Please contact support to reset your billing profile.'
                     )
                 raise ValidationError(
                     'The payment provider could not process this request. '
