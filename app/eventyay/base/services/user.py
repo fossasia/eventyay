@@ -86,9 +86,15 @@ def _account_email_token_ids(email, *, scan_orders=True):
     tokens = {key.upper() for key in _order_email_hash_keys(email)}
     if not scan_orders:
         return tokens
+    # ILIKE can use the existing gin_trgm index. iexact becomes UPPER(email), which cannot.
+    escaped = email.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    email_column = f'"{Order._meta.db_table}"."email"'
     with scopes_disabled():
         stored_emails = (
-            Order.objects.filter(email__iexact=email)
+            Order.objects.extra(
+                where=[f"{email_column} ILIKE %s ESCAPE '\\'"],
+                params=[escaped],
+            )
             .exclude(email__isnull=True)
             .exclude(email__exact="")
             .values_list("email", flat=True)
@@ -97,6 +103,15 @@ def _account_email_token_ids(email, *, scan_orders=True):
         for stored in stored_emails.iterator():
             tokens.update(key.upper() for key in _order_email_hash_keys(stored))
     return tokens
+
+
+def _persona_contact_conflicts(video_user, account_email):
+    """True when this persona already names a different account."""
+    contact = video_contact_email_from_profile(
+        video_user.profile if isinstance(video_user.profile, dict) else {}
+    )
+    account = (account_email or "").strip().lower()
+    return bool(contact and account and contact.lower() != account)
 
 
 def _make_ticket_row(order_code, ticket_code, contact_email):
@@ -404,7 +419,11 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
     if not contact_email:
         return
     profile = dict(user.profile or {})
-    if profile.get("contact_email") == contact_email:
+    stored = (profile.get("contact_email") or "").strip()
+    if stored.lower() == contact_email.lower():
+        return
+    # A hash can collide. An explicit other contact email stays on this persona.
+    if stored:
         return
     profile["contact_email"] = contact_email
     user.profile = profile
@@ -936,7 +955,11 @@ def _fanout_public_identity(platform_user, identity, current=None):
             continue
         seen.add(user.id)
         ordered.append(current if current is not None and user.id == current.id else user)
-    if current is not None and current.id not in seen:
+    if (
+        current is not None
+        and current.id not in seen
+        and not _persona_contact_conflicts(current, platform_user.email)
+    ):
         ordered.append(current)
     for user in ordered:
         _apply_public_identity(user, identity)
@@ -956,7 +979,7 @@ def sync_video_user_with_account_profile(video_user, platform_user=None):
         return video_user
     if platform_user is None:
         platform_user = platform_user_for_video_user(video_user)
-    if platform_user is None or platform_user.event_id:
+    if platform_user is None or platform_user.event_id or _persona_contact_conflicts(video_user, platform_user.email):
         video_user._account_fullname = ""
         return video_user
     video_user._account_fullname = (platform_user.fullname or "").strip()

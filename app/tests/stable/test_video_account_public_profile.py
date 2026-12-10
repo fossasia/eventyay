@@ -173,6 +173,29 @@ def test_ticket_persona_without_account_keeps_its_own_profile(event):
 
 
 @pytest.mark.django_db
+def test_login_does_not_overwrite_a_persona_with_another_contact(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Other Nick',
+            'other-owner@example.com',
+        )
+        logged_in = get_user(event, with_platform_user=account, is_organizer=False)
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        assert logged_in.id == persona.id
+        assert persona.profile['display_name'] == 'Other Nick'
+        assert persona.profile['contact_email'] == 'other-owner@example.com'
+        assert account.profile.get('display_name') != 'Other Nick'
+
+
+@pytest.mark.django_db
 def test_login_reuses_one_video_user_and_keeps_the_account_name(event):
     with scopes_disabled():
         account = User.objects.create_user(
