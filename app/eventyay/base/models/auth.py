@@ -370,6 +370,26 @@ class User(
     )
     profile_picture_thumbnail = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
     profile_picture_thumbnail_tiny = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
+    default_biography = models.TextField(
+        null=True,
+        blank=True,
+        verbose_name=_('Default biography'),
+        help_text=_('Used as your starting biography when submitting to a new event.'),
+    )
+    default_job_title = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default job title/role'),
+        help_text=_('Used as your starting job title when submitting to a new event.'),
+    )
+    default_organization = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default organization'),
+        help_text=_('Used as your starting organization when submitting to a new event.'),
+    )
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -1182,6 +1202,24 @@ the eventyay team"""
     @cached_property
     def profile_picture_url(self) -> str:
         return self.get_profile_picture_url()
+
+    @property
+    def default_speaker_photo(self):
+        """Account photo copied onto new speaker profiles.
+
+        Uses ``profile_picture`` first, falling back to legacy ``avatar``.
+        """
+        if self.has_profile_picture:
+            return self.profile_picture
+        if self.avatar and self.avatar.name and self.avatar.name != 'False':
+            return self.avatar
+        return None
+
+    @property
+    def default_speaker_photo_url(self) -> str:
+        if self.has_profile_picture:
+            return self.get_profile_picture_url()
+        return self.avatar_url
 
     def regenerate_token(self) -> Token:
         """Generates a new API access token, deleting the old one."""

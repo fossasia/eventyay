@@ -148,33 +148,52 @@ class SpeakerProfile(PretalxModel):
             # Copy the file only once the new row is committed. A rolled-back
             # creation then leaves no unreferenced file behind. The source is
             # fixed now, so a later account photo change does not reach it.
-            source = self.user.avatar
-            source_name = source.name if source and source.name and source.name != 'False' else None
+            source_field_name, source_name = self.default_photo_source()
             if source_name:
-                transaction.on_commit(partial(self.copy_photo_from_user, source_name), robust=True)
+                transaction.on_commit(
+                    partial(self.copy_photo_from_user, source_name, source_field_name),
+                    robust=True,
+                )
+
+    def default_photo_source(self) -> tuple[str | None, str | None]:
+        """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
+        for field_name in ('profile_picture', 'avatar'):
+            source = getattr(self.user, field_name)
+            if source and source.name and source.name != 'False':
+                return field_name, source.name
+        return None, None
 
     def copy_from_user(self):
-        """Copy the account name onto this profile once, on creation.
+        """Copy the account defaults onto this profile once, on creation.
 
         The photo follows in copy_photo_from_user() after the row commits.
         Later changes to the account never reach an existing profile.
         """
+        if self.removed_at:
+            return
         user = self.user
         if not self.display_name:
             self.display_name = user.fullname
+        if self.biography is None and user.default_biography:
+            self.biography = user.default_biography
+        if self.job_title is None and user.default_job_title:
+            self.job_title = user.default_job_title
+        if self.organization is None and user.default_organization:
+            self.organization = user.default_organization
         if not self.photo_source:
             self.photo_source = user.avatar_source
         if not self.photo_license:
             self.photo_license = user.avatar_license
 
-    def copy_photo_from_user(self, source_name):
+    def copy_photo_from_user(self, source_name, source_field_name='avatar'):
         """Give this profile its own copy of the account photo file ``source_name``.
 
-        Does nothing when the profile already has a photo.
+        Does nothing when the profile already has a photo or was removed.
         """
-        if self.photo or not source_name:
+        if self.removed_at or getattr(self, '_skip_photo_copy', False) or self.photo or not source_name:
             return
-        source = self.user.avatar.field.attr_class(self.user, self.user.avatar.field, source_name)
+        source_field = User._meta.get_field(source_field_name)
+        source = source_field.attr_class(self.user, source_field, source_name)
         if not copy_image_file(source, self.photo):
             return
         try:

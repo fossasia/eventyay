@@ -10,6 +10,7 @@ from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
+from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
 from django.db.models.functions import Trim
 from django.utils.crypto import get_random_string
@@ -22,7 +23,11 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.models import Event, SpeakerProfile, TalkQuestion, TalkQuestionTarget, User
 from eventyay.base.models.cfp import default_fields
 from eventyay.base.models.information import SpeakerInformation
-from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS, give_account_first_name
+from eventyay.base.models.profile import (
+    SPEAKER_PHOTO_FIELDS,
+    copy_image_file,
+    give_account_first_name,
+)
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.templatetags.filesize import filesize
@@ -139,6 +144,7 @@ class SpeakerProfileForm(
         self.event = kwargs.pop('event', None)
         self.with_email = kwargs.pop('with_email', True)
         self.essential_only = kwargs.pop('essential_only', False)
+        self.allow_save_as_default = kwargs.pop('allow_save_as_default', False)
         # Orga Speakers → Add speaker only. Never enable on public/CFP forms.
         self.allow_no_email = kwargs.pop('allow_no_email', False)
         if self.allow_no_email and self.user and self.user.email:
@@ -292,6 +298,17 @@ class SpeakerProfileForm(
         # Reorder fields based on configuration
         self.order_fields_by_config('speaker')
 
+        if self.allow_save_as_default and not read_only:
+            self.fields['save_as_default'] = forms.BooleanField(
+                label=_('Save these as my default profile'),
+                help_text=_(
+                    'Updates your account defaults for future events. '
+                    'Existing event profiles are not changed.'
+                ),
+                required=False,
+                initial=False,
+            )
+
         # Orga Speakers create only: keep this off public/CFP forms that iterate `{% for field in form %}`.
         if self.allow_no_email and 'email' in self.fields:
             self.fields['no_email'] = forms.BooleanField(
@@ -315,12 +332,16 @@ class SpeakerProfileForm(
         """Current value of a form field, read from this event's profile when it has one."""
         profile_field = self.PROFILE_FIELDS.get(field)
         if profile_field and self.instance.pk:
+            if self.instance.removed_at:
+                return None if field == 'avatar' else ''
             value = getattr(self.instance, profile_field)
             if field == 'avatar':
                 return value if self.instance.has_own_photo else None
             if field == 'fullname' and not value:
                 return self.user.fullname
             return value
+        if field == 'avatar':
+            return self.user.default_speaker_photo
         return getattr(self.user, field)
 
     @property
@@ -330,7 +351,7 @@ class SpeakerProfileForm(
             return ''
         if self.instance.pk:
             return self.instance.get_photo_url()
-        return self.user.avatar_url
+        return self.user.default_speaker_photo_url
 
     @cached_property
     def user_fields(self):
@@ -476,10 +497,67 @@ class SpeakerProfileForm(
 
         if commit and photo_changed and self.instance.has_own_photo:
             self.instance.queue_photo_processing()
+        if commit and self.allow_save_as_default and self.cleaned_data.get('save_as_default'):
+            self.save_default_profile()
         for key, value in self.cleaned_data.items():
             if key.startswith('question_'):
                 self.save_questions(key, value)
         return result
+
+    def save_default_profile(self):
+        """Write this form's values to the account defaults, copying any photo file."""
+        update_fields = []
+        if 'fullname' in self.fields and 'fullname' in self.user_fields:
+            fullname = self.cleaned_data.get('fullname')
+            if fullname:
+                self.user.fullname = fullname
+                update_fields.append('fullname')
+        default_field_map = (
+            ('biography', 'default_biography'),
+            ('job_title', 'default_job_title'),
+            ('organization', 'default_organization'),
+            ('avatar_source', 'avatar_source'),
+            ('avatar_license', 'avatar_license'),
+        )
+        for form_field, user_field in default_field_map:
+            if form_field in self.fields:
+                setattr(self.user, user_field, self.cleaned_data.get(form_field) or '')
+                update_fields.append(user_field)
+
+        copied_photo_name = None
+        previous_picture_name = self.user.profile_picture.name if self.user.profile_picture else None
+        if 'avatar' in self.fields:
+            if self.instance.has_own_photo:
+                if copy_image_file(self.instance.photo, self.user.profile_picture):
+                    copied_photo_name = self.user.profile_picture.name
+                    self.user.profile_picture_thumbnail = None
+                    self.user.profile_picture_thumbnail_tiny = None
+                    update_fields.extend(
+                        ['profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny']
+                    )
+            elif self.cleaned_data.get('avatar') is False:
+                self.user.profile_picture = None
+                self.user.profile_picture_thumbnail = None
+                self.user.profile_picture_thumbnail_tiny = None
+                update_fields.extend(
+                    ['profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny']
+                )
+
+        if not update_fields:
+            return
+        try:
+            self.user.save(update_fields=update_fields)
+        except DatabaseError:
+            if copied_photo_name:
+                self.user.profile_picture.storage.delete(copied_photo_name)
+                self.user.profile_picture = previous_picture_name
+            raise
+        if copied_photo_name:
+            user = self.user
+            transaction.on_commit(
+                lambda: user.process_image('profile_picture', generate_thumbnail=True),
+                robust=True,
+            )
 
     def get_update_fields(self, *, photo_changed):
         """The profile columns this form edits, for saving an existing profile."""
@@ -521,6 +599,7 @@ class SpeakerProfileForm(
         value = self.cleaned_data.get('avatar')
         if value is False:
             profile.photo = None
+            profile._skip_photo_copy = True
         elif value:
             profile.photo = value
         else:

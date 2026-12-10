@@ -74,6 +74,7 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             event=self.request.event,
             read_only=False,
             with_email=False,
+            allow_save_as_default=True,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,

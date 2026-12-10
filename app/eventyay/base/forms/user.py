@@ -13,7 +13,9 @@ from django.utils.translation import gettext_lazy as _
 from eventyay.timezones import common_timezones
 
 from eventyay.base.models import User
+from eventyay.common.forms.widgets import RichTextWidget
 from eventyay.common.image import validate_image
+from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.control.forms import SingleLanguageWidget
 from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.helpers.timezone import format_timezone_name
@@ -32,7 +34,10 @@ class UserSettingsForm(forms.ModelForm):
         label=_('Profile picture'),
         validators=[validate_image],
         widget=forms.FileInput(attrs={'data-eventyay-file-wrapper': 'disabled'}),
-        help_text=_('We recommend uploading a square image at least 400px wide.'),
+        help_text=_(
+            'We recommend uploading a square image at least 400px wide. '
+            'Also used as your default speaker photo for new events.'
+        ),
     )
     clear_profile_picture = forms.BooleanField(
         required=False,
@@ -67,8 +72,21 @@ class UserSettingsForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ['fullname', 'wikimedia_username', 'profile_picture', 'locale', 'timezone', 'email']
-        widgets = {'locale': SingleLanguageWidget}
+        fields = [
+            'fullname',
+            'wikimedia_username',
+            'profile_picture',
+            'default_job_title',
+            'default_organization',
+            'default_biography',
+            'locale',
+            'timezone',
+            'email',
+        ]
+        widgets = {
+            'locale': SingleLanguageWidget,
+            'default_biography': RichTextWidget,
+        }
 
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop('user')
@@ -125,6 +143,12 @@ class UserSettingsForm(forms.ModelForm):
 
     def clean_email(self):
         return self.instance.email
+
+    def clean_default_biography(self):
+        value = self.cleaned_data.get('default_biography')
+        if is_empty_rich_text(value):
+            return ''
+        return value
 
     def clean_new_pw(self):
         password1 = self.cleaned_data.get('new_pw', '')

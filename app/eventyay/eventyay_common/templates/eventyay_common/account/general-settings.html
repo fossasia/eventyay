@@ -45,6 +45,9 @@
         {% if request.user.profile_picture %}
             {% bootstrap_field form.clear_profile_picture layout='horizontal' %}
         {% endif %}
+        {% bootstrap_field form.default_job_title layout='horizontal' %}
+        {% bootstrap_field form.default_organization layout='horizontal' %}
+        {% bootstrap_field form.default_biography layout='horizontal' %}
         {% bootstrap_field form.locale layout='horizontal' %}
         {% bootstrap_field form.timezone layout='horizontal' %}
         <div class='form-group'>
