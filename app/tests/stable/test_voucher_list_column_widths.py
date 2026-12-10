@@ -111,7 +111,7 @@ def _run_chrome_measure(
     return json.loads(match.group(1))
 
 
-def _build_voucher_page(*, has_subevents: bool, wrapper_style: str) -> str:
+def _build_voucher_page(*, has_subevents: bool) -> str:
     table_class = 'table table-hover table-flip tickets-table vouchers-table'
     if has_subevents:
         table_class += ' vouchers-table-subevents'
@@ -126,71 +126,117 @@ def _build_voucher_page(*, has_subevents: bool, wrapper_style: str) -> str:
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
       * {{ box-sizing: border-box; }}
-      body {{ margin: 0; font-size: 14px; }}
-      {wrapper_style}
+      body {{
+        margin: 0;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        font-size: 14px;
+        line-height: 1.42857143;
+      }}
+      #wrapper {{ width: 100%; }}
+      #page-wrapper {{ padding: 0 15px; }}
+      .container-fluid {{ padding-left: 15px; padding-right: 15px; margin-left: auto; margin-right: auto; }}
+      @media (min-width: 768px) {{
+        #page-wrapper {{
+          margin-left: 250px;
+          padding: 0 30px;
+          border-left: 1px solid #e7e7e7;
+        }}
+        body.sidebar-minimized #page-wrapper {{ margin-left: 45px; }}
+      }}
+      @media (max-width: 991px) {{
+        #page-wrapper {{ padding: 0 10px; }}
+        #page-wrapper > .container-fluid {{ padding-left: 4px; padding-right: 4px; }}
+      }}
+      @media (max-width: 767px) {{
+        #page-wrapper {{ margin-left: 0 !important; }}
+      }}
       .hidden {{ display: none !important; }}
       .table {{ width: 100%; border-collapse: collapse; }}
-      .table th, .table td {{ padding: 8px; border-top: 1px solid #ddd; text-align: left; }}
-      .btn {{ display: inline-block; padding: 5px 10px; font-size: 12px; }}
+      .table th, .table td {{ padding: 8px; border-top: 1px solid #ddd; text-align: left; vertical-align: top; }}
+      .btn {{ display: inline-block; padding: 5px 10px; font-size: 12px; border: 1px solid #ccc; }}
+      .category-pill {{
+        display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12.25px; font-weight: 600;
+      }}
     </style>
     <link rel="stylesheet" href="{TICKETS_MOBILE_CSS.as_uri()}">
-    <div id="page-wrapper">
-      <div class="table-responsive">
-        <table class="{table_class}">
-          <thead>
-            <tr>
-              <th class="vouchers-col-select"><input type="checkbox" /></th>
-              <th class="vouchers-col-code">Voucher code <a href="#">v</a> <a href="#">^</a></th>
-              <th class="vouchers-col-redemptions">Redemptions <a href="#">v</a> <a href="#">^</a></th>
-              <th class="vouchers-col-expiry">Expiry <a href="#">v</a> <a href="#">^</a></th>
-              <th class="vouchers-col-tag">Tag <a href="#">v</a> <a href="#">^</a></th>
-              <th class="vouchers-col-product">Product <a href="#">v</a> <a href="#">^</a></th>
-              {date_header}
-              <th class="vouchers-col-actions"></th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr data-voucher-group="1">
-              <td class="list-select"><input type="checkbox" /></td>
-              <td class="list-name-cell"><strong>speaker-demo-7251</strong></td>
-              <td class="list-meta"><span class="category-pill">1 / 6</span></td>
-              <td></td>
-              <td></td>
-              <td></td>
-              {empty_date_cell}
-              <td class="list-actions text-right flip">
-                <a class="btn btn-sm" href="#">e</a>
-                <a class="btn btn-sm" href="#">d</a>
-              </td>
-            </tr>
-            <tr class="voucher-group-member voucher-group-member-row hidden" data-voucher-group-member="1">
-              <td class="list-select"><input type="checkbox" /></td>
-              <td class="list-name-cell"><strong>SPEAKER-DEMO-7251-LONG-UNBROKEN-VOUCHER-CODE</strong></td>
-              <td class="list-meta">
-                <span class="category-pill">0 / 1</span>
-                <small class="text-muted">$0.00 / $50.00</small>
-              </td>
-              <td>Dec 31, 2026</td>
-              <td class="list-meta"><span class="category-pill">speaker-demo-7251-long-tag</span></td>
-              <td>
-                Any product in quota "Very Long Quota Name For Speakers"
-                <small class="text-muted">Row A Seat 12</small>
-              </td>
-              {member_date_cell}
-              <td class="list-actions text-right flip">
-                <a class="btn btn-sm" href="#">c</a>
-                <a class="btn btn-sm" href="#">d</a>
-              </td>
-            </tr>
-            <tr class="voucher-group-load-more hidden" data-voucher-group-load-more="1">
-              <td colspan="{colspan}" class="text-center">
-                <button type="button" class="btn btn-sm">Load more vouchers</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+    <body class="nojs sidebar-minimized">
+      <div id="wrapper">
+        <div id="page-wrapper">
+          <div class="container-fluid">
+            <div class="table-responsive">
+              <table class="{table_class}">
+                <thead>
+                  <tr>
+                    <th class="vouchers-col-select"><input type="checkbox" /></th>
+                    <th class="vouchers-col-code">Voucher code <a href="#">v</a> <a href="#">^</a></th>
+                    <th class="vouchers-col-redemptions">Redemptions <a href="#">v</a> <a href="#">^</a></th>
+                    <th class="vouchers-col-expiry">Expiry <a href="#">v</a> <a href="#">^</a></th>
+                    <th class="vouchers-col-tag">Tag <a href="#">v</a> <a href="#">^</a></th>
+                    <th class="vouchers-col-product">Product <a href="#">v</a> <a href="#">^</a></th>
+                    {date_header}
+                    <th class="vouchers-col-actions"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-voucher-group="1">
+                    <td class="list-select"><input type="checkbox" /></td>
+                    <td class="list-name-cell"><strong>speaker-demo-7251</strong></td>
+                    <td class="list-meta"><span class="category-pill">1 / 6</span></td>
+                    <td></td>
+                    <td></td>
+                    <td></td>
+                    {empty_date_cell}
+                    <td class="list-actions text-right flip">
+                      <a class="btn btn-sm" href="#">e</a>
+                      <a class="btn btn-sm" href="#">d</a>
+                    </td>
+                  </tr>
+                  <tr class="voucher-group-member voucher-group-member-row hidden" data-voucher-group-member="1">
+                    <td class="list-select"><input type="checkbox" /></td>
+                    <td class="list-name-cell">
+                      <strong><a class="prefixed-code" href="#">speakers-2026KCPU5KHVLNQXB4QH</a></strong>
+                    </td>
+                    <td class="list-meta">
+                      <span class="category-pill">0 / 1</span>
+                      <small class="text-muted">$0.00 / $50.00</small>
+                    </td>
+                    <td>Dec 31, 2026</td>
+                    <td class="list-meta"><span class="category-pill">speaker-demo-7251</span></td>
+                    <td>
+                      Any product in quota "Speakers"
+                      <small class="text-muted">Row A Seat 12</small>
+                    </td>
+                    {member_date_cell}
+                    <td class="list-actions text-right flip">
+                      <a class="btn btn-sm" href="#">c</a>
+                      <a class="btn btn-sm" href="#">d</a>
+                    </td>
+                  </tr>
+                  <tr class="voucher-group-member voucher-group-member-row hidden" data-voucher-group-member="1">
+                    <td class="list-select"><input type="checkbox" /></td>
+                    <td class="list-name-cell"><strong>SPEAKER-DEMO-7251-LONG-UNBROKEN-VOUCHER-CODE</strong></td>
+                    <td class="list-meta"><span class="category-pill">0 / 1</span></td>
+                    <td>Dec 31, 2026</td>
+                    <td class="list-meta"><span class="category-pill">speaker-demo-7251-long-tag</span></td>
+                    <td>Any product in quota "Very Long Quota Name For Speakers"</td>
+                    {member_date_cell}
+                    <td class="list-actions text-right flip">
+                      <a class="btn btn-sm" href="#">c</a>
+                      <a class="btn btn-sm" href="#">d</a>
+                    </td>
+                  </tr>
+                  <tr class="voucher-group-load-more hidden" data-voucher-group-load-more="1">
+                    <td colspan="{colspan}" class="text-center">
+                      <button type="button" class="btn btn-sm">Load more vouchers</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </body>
     """
 
 
@@ -269,13 +315,22 @@ def test_voucher_list_declares_fixed_desktop_column_widths():
         assert f'.{column_class}' in desktop_css
 
 
+@pytest.mark.parametrize(
+    ('viewport_width', 'expected_wrapper_width'),
+    [
+        (1280, 1144),
+        (1024, 888),
+    ],
+)
 @pytest.mark.parametrize('has_subevents', [False, True])
-def test_voucher_group_expansion_preserves_header_column_geometry(tmp_path, has_subevents):
-    """Expanding or collapsing a voucher group in Chrome must not shift or resize any column."""
-    page_html = _build_voucher_page(
-        has_subevents=has_subevents,
-        wrapper_style='#page-wrapper { width: 970px; padding: 0; }',
-    )
+def test_voucher_group_expansion_preserves_header_column_geometry(
+    tmp_path,
+    viewport_width,
+    expected_wrapper_width,
+    has_subevents,
+):
+    """Desktop layouts at 1280px and 1024px fit inside the real control wrapper without shifting or clipping."""
+    page_html = _build_voucher_page(has_subevents=has_subevents)
     measure_js = """
     window.addEventListener('load', () => {
         const doc = document.querySelector('iframe').contentDocument;
@@ -298,14 +353,27 @@ def test_voucher_group_expansion_preserves_header_column_geometry(tmp_path, has_
         const overflowingCells = [...doc.querySelectorAll('.vouchers-table tbody tr:not(.hidden) td')]
             .filter((td) => td.scrollWidth > td.clientWidth + 1).length;
         const wrapper = doc.querySelector('.table-responsive');
+        const wrapperRect = wrapper.getBoundingClientRect();
+        const actionButtons = [...doc.querySelectorAll('.vouchers-table tbody tr:not(.hidden) .list-actions .btn')];
+        const clippedActionButtons = actionButtons
+            .filter((btn) => {
+                const rect = btn.getBoundingClientRect();
+                return rect.left < wrapperRect.left - 1 || rect.right > wrapperRect.right + 1;
+            }).length;
         const horizontalOverflow = wrapper.scrollWidth > wrapper.clientWidth + 1;
+        const pageOverflows = doc.documentElement.scrollWidth > doc.documentElement.clientWidth + 1;
+        const prefixedCodeLines = doc.querySelector('.prefixed-code').getClientRects().length;
         rows.forEach((row) => row.classList.add('hidden'));
         const collapsed = snapshot();
         const maxDelta = Math.max(maxDiff(before, expanded), maxDiff(before, collapsed));
         document.body.textContent = JSON.stringify({
             maxDelta,
             overflowingCells,
+            clippedActionButtons,
             horizontalOverflow,
+            pageOverflows,
+            wrapperClientWidth: wrapper.clientWidth,
+            prefixedCodeLines,
         });
     });
     """
@@ -313,19 +381,24 @@ def test_voucher_group_expansion_preserves_header_column_geometry(tmp_path, has_
         tmp_path,
         page_html=page_html,
         measure_js=measure_js,
-        width=1280,
+        width=viewport_width,
         height=900,
     )
-    assert payload == {'maxDelta': 0, 'overflowingCells': 0, 'horizontalOverflow': False}, payload
+    assert payload['maxDelta'] == 0, payload
+    assert payload['overflowingCells'] == 0, payload
+    assert payload['clippedActionButtons'] == 0, payload
+    assert payload['horizontalOverflow'] is False, payload
+    assert payload['pageOverflows'] is False, payload
+    assert payload['wrapperClientWidth'] == expected_wrapper_width, payload
+    if viewport_width == 1280:
+        assert payload['prefixedCodeLines'] == 1, payload
 
 
+@pytest.mark.parametrize('viewport_width', [800, 768])
 @pytest.mark.parametrize('has_subevents', [False, True])
-def test_voucher_list_narrow_desktop_scrolls_inside_table_responsive(tmp_path, has_subevents):
-    """At 768px desktop widths narrower than min-width, .table-responsive scrolls without overflowing the page."""
-    page_html = _build_voucher_page(
-        has_subevents=has_subevents,
-        wrapper_style='#page-wrapper { margin-left: 250px; padding: 0 30px; }',
-    )
+def test_voucher_list_narrow_desktop_scrolls_inside_table_responsive(tmp_path, viewport_width, has_subevents):
+    """At narrow desktop widths below min-width, .table-responsive scrolls without overflowing the page."""
+    page_html = _build_voucher_page(has_subevents=has_subevents)
     measure_js = """
     window.addEventListener('load', () => {
         const doc = document.querySelector('iframe').contentDocument;
@@ -344,7 +417,7 @@ def test_voucher_list_narrow_desktop_scrolls_inside_table_responsive(tmp_path, h
         tmp_path,
         page_html=page_html,
         measure_js=measure_js,
-        width=768,
+        width=viewport_width,
         height=1024,
     )
     assert payload == {'overflowX': 'auto', 'wrapperScrolls': True, 'pageOverflows': False}, payload
@@ -352,10 +425,7 @@ def test_voucher_list_narrow_desktop_scrolls_inside_table_responsive(tmp_path, h
 
 def test_voucher_list_mobile_cards_do_not_overflow(tmp_path):
     """Desktop fixed-width rules must not break the mobile card layout below 768px."""
-    page_html = _build_voucher_page(
-        has_subevents=False,
-        wrapper_style='#page-wrapper { padding: 0 15px; }',
-    ).replace(
+    page_html = _build_voucher_page(has_subevents=False).replace(
         'class="voucher-group-member voucher-group-member-row hidden"',
         'class="voucher-group-member voucher-group-member-row"',
     )

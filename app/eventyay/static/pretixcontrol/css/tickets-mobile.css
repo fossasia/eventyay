@@ -685,11 +685,11 @@
   #page-wrapper .vouchers-table {
     table-layout: fixed;
     width: 100%;
-    min-width: 900px;
+    min-width: 860px;
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents {
-    min-width: 960px;
+    min-width: 880px;
   }
 
   #page-wrapper .vouchers-table th {
@@ -705,7 +705,7 @@
   }
 
   #page-wrapper .vouchers-table .vouchers-col-code {
-    width: 24%;
+    width: 28%;
   }
 
   #page-wrapper .vouchers-table .vouchers-col-redemptions {
@@ -717,7 +717,7 @@
   }
 
   #page-wrapper .vouchers-table .vouchers-col-tag {
-    width: 15%;
+    width: 12%;
   }
 
   #page-wrapper .vouchers-table .vouchers-col-product {
@@ -729,11 +729,11 @@
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-code {
-    width: 21%;
+    width: 27%;
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-redemptions {
-    width: 13%;
+    width: 12%;
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-expiry {
@@ -741,11 +741,11 @@
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-tag {
-    width: 12%;
+    width: 10%;
   }
 
   #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-date {
-    width: 15%;
+    width: 14%;
   }
 
   #page-wrapper .vouchers-table .vouchers-select-all-text {
