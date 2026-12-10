@@ -237,6 +237,7 @@ def test_public_speaker_photo_attribution_respects_request_and_visibility(
     event.cfp.save(update_fields=['fields'])
     request = Request(APIRequestFactory().get('/'))
     request.user = AnonymousUser()
+    request.event = event
 
     with scope(event=event):
         card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
