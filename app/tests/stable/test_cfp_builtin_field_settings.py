@@ -3,6 +3,7 @@ from datetime import timedelta
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
@@ -943,6 +944,28 @@ def test_session_videos_field_settings_customize_sync_and_reset(organizer_client
     assert preserved_entry is not None
     assert preserved_entry['label']['en'] == 'Resources'
     assert preserved_entry['label']['de'] == 'Resources'
+
+    # German organizer views also preserve explicit identical-to-English override
+    with override('de'):
+        de_list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    assert 'Resources' in de_list_html
+    assert 'Ressourcen' not in de_list_html
+
+    # Enriched agenda cache is cleared on both save and reset
+    enriched_cache_key = f'eagenda:enriched:{event.current_schedule.pk}:0'
+    cache.set(enriched_cache_key, '{"stale": true}')
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Resources Updated',
+            f'help_text_{en_idx}': '',
+        },
+    )
+    assert cache.get(enriched_cache_key) is None
+
+    cache.set(enriched_cache_key, '{"stale": true}')
+    organizer_client.post(settings_url, {'action': 'reset'})
+    assert cache.get(enriched_cache_key) is None
 
     # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
     organizer_client.post(

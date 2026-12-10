@@ -249,21 +249,8 @@ def _localize_flow_value(value, locale: str) -> str | None:
 
 def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
     """Resolve customized label and help_text for a built-in field with default fallback."""
-    field_data = {}
-    step_id = FIELD_STEP_MAP.get(field_key, 'info')
-    cfp_flow = getattr(event, 'cfp_flow', None)
-    config = getattr(cfp_flow, 'config', None) if cfp_flow else None
-    if isinstance(config, dict):
-        fields_data = config.get('steps', {}).get(step_id, {}).get('fields', [])
-        if isinstance(fields_data, dict):
-            candidate = fields_data.get(field_key)
-            if isinstance(candidate, dict):
-                field_data = candidate
-        elif isinstance(fields_data, list):
-            field_data = next(
-                (f for f in fields_data if isinstance(f, dict) and f.get('key') == field_key),
-                {},
-            )
+    _, raw_field = get_flow_field_entry(event, field_key, create=False)
+    field_data = raw_field or {}
 
     custom_label = _localize_flow_value(field_data.get('label'), locale) if field_data.get('label') else None
     label = custom_label or get_field_default(field_key, 'label', locale)

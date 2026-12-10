@@ -7,7 +7,6 @@ import re
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
 from django.utils.translation import gettext
-from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
@@ -18,7 +17,6 @@ from eventyay.base.models import (
     TalkQuestionTarget,
     TalkQuestionVariant,
 )
-from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
 
 
@@ -133,7 +131,10 @@ def sync_session_video_question_texts(event) -> None:
         question.help_text = help_text
         question.save(update_fields=['question', 'help_text'])
     if event.pk:
-        bump_schedule_cache_version_on_commit(event.pk)
+        # Local import avoids circular import with eventyay.agenda.views.utils.
+        from eventyay.agenda.views.utils import clear_schedule_caches
+
+        clear_schedule_caches(event)
 
 
 def _create_session_video_question(event):
