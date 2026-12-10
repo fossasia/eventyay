@@ -4,14 +4,22 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.timezone import localtime, now
 from django.utils.translation import gettext_lazy as _
 from django.views import View
-from django.views.generic import CreateView, ListView, UpdateView
+from django.views.generic import CreateView, TemplateView, UpdateView
 
 from eventyay.base.models.announcement import Announcement
 from eventyay.base.services.announcement import broadcast_announcement, is_announcements_enabled
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.eventyay_common.forms.announcement import AnnouncementForm
+
+
+STATE_ORDER = {
+    Announcement.States.DRAFT: 0,
+    Announcement.States.ACTIVE: 1,
+    Announcement.States.ARCHIVED: 2,
+}
 
 
 def _log_data(announcement):
@@ -22,8 +30,20 @@ def _log_data(announcement):
     }
 
 
+def sorted_announcements(event):
+    """Same order as the old video admin list: draft, active (expired last), archived, then newest show_until."""
+    announcements = list(event.announcements.all())
+    far_past = now().replace(year=1)
+    announcements.sort(key=lambda a: a.show_until or far_past, reverse=True)
+    announcements.sort(
+        key=lambda a: (STATE_ORDER[a.state], a.state == Announcement.States.ACTIVE and not a.is_visible)
+    )
+    return announcements
+
+
 class AnnouncementViewMixin(EventPermissionRequiredMixin):
     permission = 'can_change_event_settings'
+    template_name = 'eventyay_common/event/announcements/index.html'
 
     def dispatch(self, request, *args, **kwargs):
         if not is_announcements_enabled(request.event):
@@ -39,31 +59,29 @@ class AnnouncementViewMixin(EventPermissionRequiredMixin):
     def get_object(self, queryset=None):
         return self.get_announcement(self.kwargs['announcement'])
 
-    def _url(self, name, **kwargs):
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['announcements'] = sorted_announcements(self.request.event)
+        ctx['now_local'] = localtime(now()).strftime('%Y-%m-%dT%H:%M')
+        return ctx
+
+    def edit_url(self, announcement):
         return reverse(
-            f'eventyay_common:{name}',
+            'eventyay_common:event.announcements.edit',
             kwargs={
                 'organizer': self.request.event.organizer.slug,
                 'event': self.request.event.slug,
-                **kwargs,
+                'announcement': announcement.pk,
             },
         )
 
-    def edit_url(self, announcement):
-        return self._url('event.announcements.edit', announcement=announcement.pk)
 
-
-class AnnouncementList(AnnouncementViewMixin, ListView):
-    template_name = 'eventyay_common/event/announcements/index.html'
-    context_object_name = 'announcements'
-
-    def get_queryset(self):
-        return self.request.event.announcements.order_by('-timestamp')
+class AnnouncementList(AnnouncementViewMixin, TemplateView):
+    pass
 
 
 class AnnouncementCreate(AnnouncementViewMixin, CreateView):
     form_class = AnnouncementForm
-    template_name = 'eventyay_common/event/announcements/edit.html'
 
     def get_initial(self):
         initial = super().get_initial()
@@ -94,7 +112,6 @@ class AnnouncementCreate(AnnouncementViewMixin, CreateView):
 
 class AnnouncementUpdate(AnnouncementViewMixin, UpdateView):
     form_class = AnnouncementForm
-    template_name = 'eventyay_common/event/announcements/edit.html'
     context_object_name = 'announcement'
 
     def post(self, request, *args, **kwargs):

@@ -93,7 +93,7 @@ def test_create_saves_a_draft_and_logs(organizer_client, enabled_event):
     with patch(BROADCAST) as broadcast:
         response = organizer_client.post(
             url(enabled_event, 'event.announcements.add'),
-            {'text': 'Lunch is in Hall B', 'show_until_0': '', 'show_until_1': ''},
+            {'text': 'Lunch is in Hall B', 'show_until': ''},
         )
     announcement = enabled_event.announcements.get()
     assert response.status_code == 302
@@ -109,7 +109,7 @@ def test_show_until_uses_the_event_timezone(organizer_client, enabled_event):
     enabled_event.settings.timezone = 'Asia/Kolkata'
     organizer_client.post(
         url(enabled_event, 'event.announcements.add'),
-        {'text': 'Doors open', 'show_until_0': '2030-01-01', 'show_until_1': '10:00:00'},
+        {'text': 'Doors open', 'show_until': '2030-01-01T10:00'},
     )
     announcement = enabled_event.announcements.get()
     assert announcement.show_until == dt.datetime(2030, 1, 1, 10, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
@@ -119,7 +119,7 @@ def test_show_until_uses_the_event_timezone(organizer_client, enabled_event):
 def test_draft_can_be_edited(organizer_client, enabled_event, draft):
     organizer_client.post(
         url(enabled_event, 'event.announcements.edit', announcement=draft.pk),
-        {'text': 'Keynote moves to Hall C', 'show_until_0': '', 'show_until_1': ''},
+        {'text': 'Keynote moves to Hall C', 'show_until': ''},
     )
     draft.refresh_from_db()
     assert draft.text == 'Keynote moves to Hall C'
@@ -165,12 +165,30 @@ def test_state_change_rejects_unknown_state_and_get(organizer_client, enabled_ev
 
 
 @pytest.mark.django_db
+def test_edit_page_shows_list_and_panel_in_old_order(organizer_client, enabled_event, draft):
+    from django.utils.timezone import now
+
+    archived = Announcement.objects.create(event=enabled_event, text='Old', state=Announcement.States.ARCHIVED)
+    expired = Announcement.objects.create(
+        event=enabled_event, text='Gone', state=Announcement.States.ACTIVE, show_until=now() - dt.timedelta(hours=1)
+    )
+    active = Announcement.objects.create(event=enabled_event, text='Live', state=Announcement.States.ACTIVE)
+
+    response = organizer_client.get(url(enabled_event, 'event.announcements.edit', announcement=draft.pk))
+    assert response.status_code == 200
+    assert [a.pk for a in response.context['announcements']] == [draft.pk, active.pk, expired.pk, archived.pk]
+    content = response.content.decode()
+    assert 'id="btn-progress-state"' in content
+    assert 'data-show-until-minutes="10"' in content
+
+
+@pytest.mark.django_db
 def test_active_announcement_cannot_be_edited(organizer_client, enabled_event, draft):
     draft.state = Announcement.States.ACTIVE
     draft.save()
     organizer_client.post(
         url(enabled_event, 'event.announcements.edit', announcement=draft.pk),
-        {'text': 'Changed after going live', 'show_until_0': '', 'show_until_1': ''},
+        {'text': 'Changed after going live', 'show_until': ''},
     )
     draft.refresh_from_db()
     assert draft.text == 'Keynote moves to Hall B'
