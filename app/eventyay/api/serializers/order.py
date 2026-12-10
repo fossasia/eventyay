@@ -304,16 +304,14 @@ class PositionDownloadsField(serializers.Field):
         responses = register_ticket_outputs.send(instance.order.event)
         for receiver, response in responses:
             provider = response(instance.order.event)
-            if not provider.is_enabled:
-                continue
-            if provider.identifier != 'badge' and not instance.generate_ticket:
-                continue
             if provider.identifier == 'badge':
                 from eventyay.plugins.badges.utils import get_badge_layout_for_position
 
                 layout = get_badge_layout_for_position(instance.order.event, instance)
                 if not layout:
                     continue
+            elif not provider.is_enabled or not instance.generate_ticket:
+                continue
             entry = {
                 'output': provider.identifier,
                 'url': reverse(
