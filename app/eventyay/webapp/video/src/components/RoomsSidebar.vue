@@ -11,7 +11,7 @@ aside.c-rooms-sidebar(
 )
 		.startpage-sidebar-inner
 			.startpage-sidebar-context
-				router-link.dropdown-toggle(:to="{name: 'about'}", @click="onNavClick")
+				a.dropdown-toggle(:href="eventUrl", @click="onNavClick")
 					span.fa-stack.context-icon-badge
 						i.mdi.mdi-video-vintage
 					.context-indicator
@@ -164,6 +164,7 @@ import { isRoomVisibleToAttendee } from 'lib/video-providers'
 export default {
 	name: 'RoomsSidebar',
 	components: { Avatar, ChannelBrowser, CreateDmPrompt },
+	inject: ['eventUrl'],
 	props: {
 		collapsed: {
 			type: Boolean,
