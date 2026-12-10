@@ -174,6 +174,9 @@ def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[Menu
     if api_item:
         nav.append(api_item)
 
+    if has_settings_perm and is_announcements_enabled(event):
+        nav.append(announcements_nav_item(event, url))
+
     if has_orders_perm:
         nav.append(
             {
@@ -255,6 +258,21 @@ def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[Menu
         )
 
     return nav
+
+
+def announcements_nav_item(event: Event, url) -> MenuItem:
+    return {
+        'label': _('Announcements'),
+        'url': reverse(
+            'eventyay_common:event.announcements',
+            kwargs={
+                'event': event.slug,
+                'organizer': event.organizer.slug,
+            },
+        ),
+        'active': (url.url_name or '').startswith('event.announcements'),
+        'icon': 'bullhorn',
+    }
 
 
 def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
@@ -356,20 +374,7 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
         )
 
     if has_settings_perm and is_announcements_enabled(event):
-        nav.append(
-            {
-                'label': _('Announcements'),
-                'url': reverse(
-                    'eventyay_common:event.announcements',
-                    kwargs={
-                        'event': event.slug,
-                        'organizer': event.organizer.slug,
-                    },
-                ),
-                'active': (url.url_name or '').startswith('event.announcements'),
-                'icon': 'bullhorn',
-            }
-        )
+        nav.append(announcements_nav_item(event, url))
 
     plugin_responses = nav_event_common.send(event, request=request)
     plugin_nav_items = []

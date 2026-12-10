@@ -6,7 +6,7 @@ from eventyay.base.services.announcement import (
     create_announcement,
     get_announcement,
     get_announcements,
-    is_announcements_enabled,
+    is_announcements_enabled_fresh,
     update_announcement,
 )
 from eventyay.core.permissions import Permission
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 async def announcements_enabled_async(event) -> bool:
-    return await database_sync_to_async(is_announcements_enabled)(event)
+    return await database_sync_to_async(is_announcements_enabled_fresh)(event)
 
 
 class AnnouncementModule(BaseModule):

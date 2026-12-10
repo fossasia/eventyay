@@ -54,6 +54,7 @@ from eventyay.base.meetup import (
 from eventyay.base.models import Event, EventAnonymizationRun, EventMetaValue, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.announcement import send_to_event_after_commit
 from eventyay.base.services.notifications import notify_organizer_followers
 from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.models.cfp import default_fields
@@ -926,6 +927,9 @@ class EventUpdate(
                 user=self.request.user,
                 data={k: self.request.event.settings.get(k) for k in self.sform.changed_data},
             )
+            if 'announcements_enabled' in self.sform.changed_data:
+                # Connected video clients read live_features.announcements from their config.
+                send_to_event_after_commit(self.request.event.pk, {'type': 'event.update'})
 
         has_updates = any(
             (

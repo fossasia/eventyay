@@ -6,9 +6,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.apps import apps
 from django.urls import reverse
+from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import Announcement, LogEntry, Team, User
+from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
+from eventyay.base.models import Announcement, Event, LogEntry, Team, User
+from eventyay.base.services.announcement import broadcast_announcement, is_announcements_enabled_fresh
+from eventyay.base.services.event import _config_serializer
 
 
 BROADCAST = 'eventyay.eventyay_common.views.announcements.broadcast_announcement'
@@ -166,8 +170,6 @@ def test_state_change_rejects_unknown_state_and_get(organizer_client, enabled_ev
 
 @pytest.mark.django_db
 def test_edit_page_shows_list_and_panel_in_old_order(organizer_client, enabled_event, draft):
-    from django.utils.timezone import now
-
     archived = Announcement.objects.create(event=enabled_event, text='Old', state=Announcement.States.ARCHIVED)
     expired = Announcement.objects.create(
         event=enabled_event, text='Gone', state=Announcement.States.ACTIVE, show_until=now() - dt.timedelta(hours=1)
@@ -203,8 +205,6 @@ def test_clone_prefills_the_form(organizer_client, enabled_event, draft):
 
 @pytest.mark.django_db
 def test_announcement_of_another_event_is_404(organizer_client, enabled_event, organizer):
-    from eventyay.base.models import Event
-
     other_event = Event.objects.create(
         organizer=organizer,
         name='Other',
@@ -220,8 +220,6 @@ def test_announcement_of_another_event_is_404(organizer_client, enabled_event, o
 
 @pytest.mark.django_db
 def test_broadcast_sends_to_the_event_group_after_commit(enabled_event, draft, django_capture_on_commit_callbacks):
-    from eventyay.base.services.announcement import broadcast_announcement
-
     layer = MagicMock()
     layer.group_send = AsyncMock()
     with patch('eventyay.base.services.announcement.get_channel_layer', return_value=layer):
@@ -240,8 +238,6 @@ def test_broadcast_sends_to_the_event_group_after_commit(enabled_event, draft, d
 
 @pytest.mark.django_db
 def test_video_config_follows_the_event_setting(event):
-    from eventyay.base.services.event import _config_serializer
-
     event.config = {'live_features': {'announcements': True, 'chat_rooms': True}}
     event.save()
     with scope(event=event):
@@ -252,8 +248,6 @@ def test_video_config_follows_the_event_setting(event):
 
 @pytest.mark.django_db
 def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
-    from eventyay.base.models import Event
-
     migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
     disabled = Event.objects.create(
@@ -279,3 +273,87 @@ def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
     event.refresh_from_db()
     assert event.config == {'live_features': {'chat_rooms': True, 'announcements': True}}
     assert not stored.exists()
+
+
+@pytest.mark.django_db
+def test_migration_keeps_truthy_values_and_restores_explicit_false(organizer, event):
+    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
+    event.config = {'live_features': {'announcements': 1}}
+    event.save()
+
+    migration.move_flag_to_settings(apps, None)
+    assert Event_SettingsStore.objects.get(object_id=event.pk, key='announcements_enabled').value == 'True'
+
+    # Turned off from Home while an old client left a stale True in the config.
+    Event_SettingsStore.objects.filter(object_id=event.pk, key='announcements_enabled').update(value='False')
+    event.refresh_from_db()
+    event.config = {'live_features': {'announcements': True}}
+    event.save()
+
+    migration.move_flag_back_to_config(apps, None)
+    event.refresh_from_db()
+    assert event.config == {'live_features': {'announcements': False}}
+
+
+@pytest.mark.django_db
+def test_broadcast_failure_after_commit_is_logged(enabled_event, draft, django_capture_on_commit_callbacks, caplog):
+    layer = MagicMock()
+    layer.group_send = AsyncMock(side_effect=ConnectionError('channel layer down'))
+    with patch('eventyay.base.services.announcement.get_channel_layer', return_value=layer):
+        with django_capture_on_commit_callbacks(execute=True):
+            broadcast_announcement(draft)
+    assert 'Could not send announcement.created_or_updated' in caplog.text
+
+
+@pytest.mark.django_db
+def test_enabling_from_home_tells_connected_video_clients(organizer_client, event):
+    # Same minimal form data as tests/stable/test_publication.py
+    data = {
+        'name_0': 'Test Event',
+        'slug': event.slug,
+        'date_from_0': '2026-10-01',
+        'date_from_1': '10:00:00',
+        'date_to_0': '2026-10-02',
+        'date_to_1': '18:00:00',
+        'email': event.email,
+        'settings-timezone': 'UTC',
+        'settings-locale': 'en',
+        'settings-locales': ['en'],
+        'settings-announcements_enabled': 'on',
+        'header-links-TOTAL_FORMS': '0',
+        'header-links-INITIAL_FORMS': '0',
+        'header-links-MIN_NUM_FORMS': '0',
+        'header-links-MAX_NUM_FORMS': '1000',
+        'footer-links-TOTAL_FORMS': '0',
+        'footer-links-INITIAL_FORMS': '0',
+        'footer-links-MIN_NUM_FORMS': '0',
+        'footer-links-MAX_NUM_FORMS': '1000',
+    }
+    with patch('eventyay.eventyay_common.views.event.send_to_event_after_commit') as send:
+        response = organizer_client.post(url(event, 'event.update'), data)
+    assert response.status_code == 302
+    send.assert_called_once_with(event.pk, {'type': 'event.update'})
+    event.settings.flush()
+    assert event.settings.announcements_enabled is True
+
+
+@pytest.mark.django_db
+def test_fresh_read_sees_a_change_made_on_another_instance(event):
+    consumer_event = Event.objects.get(pk=event.pk)
+    assert is_announcements_enabled_fresh(consumer_event) is False
+    assert consumer_event.settings.announcements_enabled is False  # now cached on this instance
+
+    Event.objects.get(pk=event.pk).settings.announcements_enabled = True
+
+    assert consumer_event.settings.announcements_enabled is False
+    assert is_announcements_enabled_fresh(consumer_event) is True
+
+
+@pytest.mark.django_db
+def test_meetup_navigation_has_the_announcements_item(organizer_client, enabled_event):
+    enabled_event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
+    response = organizer_client.get(url(enabled_event, 'event.update'))
+    assert response.status_code == 200
+    assert 'Meetup settings' in response.content.decode()
+    assert url(enabled_event, 'event.announcements') in response.content.decode()

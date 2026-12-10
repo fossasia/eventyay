@@ -9,7 +9,8 @@ def move_flag_to_settings(apps, schema_editor):
 
     for event in Event.objects.filter(config__live_features__has_key='announcements'):
         live_features = event.config['live_features']
-        if live_features.pop('announcements') is True:
+        # The old check was bool(...), so keep any truthy value enabled.
+        if live_features.pop('announcements'):
             # Hierarkey stores boolean True as string 'True'
             Event_SettingsStore.objects.update_or_create(
                 object=event,
@@ -24,9 +25,11 @@ def move_flag_back_to_config(apps, schema_editor):
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
 
     stored = Event_SettingsStore.objects.filter(key='announcements_enabled')
-    for event in Event.objects.filter(pk__in=stored.filter(value='True').values('object_id')):
+    for setting in stored:
+        event = Event.objects.get(pk=setting.object_id)
         config = event.config or {}
-        config.setdefault('live_features', {})['announcements'] = True
+        # Write False as well, so it still overrides a stale True left in the config.
+        config.setdefault('live_features', {})['announcements'] = setting.value == 'True'
         event.config = config
         event.save(update_fields=['config'])
     stored.delete()

@@ -1,3 +1,5 @@
+import logging
+
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
@@ -5,7 +7,11 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import now
 
+from eventyay.base.models import Event
 from eventyay.base.models.announcement import Announcement
+
+
+logger = logging.getLogger(__name__)
 
 
 def is_announcements_enabled(event) -> bool:
@@ -16,21 +22,43 @@ def is_announcements_enabled(event) -> bool:
     return bool(event.settings.get('announcements_enabled', as_type=bool, default=False))
 
 
-def broadcast_announcement(announcement):
-    """Push an announcement change to everyone connected to the event once the transaction commits."""
-    payload = announcement.serialize_public()
-    payload.pop('is_visible')
+def is_announcements_enabled_fresh(event) -> bool:
+    """Like is_announcements_enabled, for an Event that lives longer than one request.
+
+    A websocket consumer keeps one Event for the whole connection, and hierarkey caches the
+    settings on that instance, so a change made from Home would not be seen. Read the setting
+    through a new instance instead.
+    """
+    return is_announcements_enabled(Event.objects.get(pk=event.pk))
+
+
+def send_to_event_after_commit(event_id, message):
+    """Send a channel layer message to everyone connected to the event once the transaction commits.
+
+    The data is already saved at that point, so a channel layer failure is logged instead of
+    turning the organizer's request into an error.
+    """
 
     def send():
-        async_to_sync(get_channel_layer().group_send)(
-            f'event.{announcement.event_id}',
-            {
-                'type': 'announcement.created_or_updated',
-                'announcement': payload,
-            },
-        )
+        try:
+            async_to_sync(get_channel_layer().group_send)(f'event.{event_id}', message)
+        except Exception:
+            logger.exception('Could not send %s to connected clients of event %s', message['type'], event_id)
 
     transaction.on_commit(send)
+
+
+def broadcast_announcement(announcement):
+    """Push an announcement change to everyone connected to the event."""
+    payload = announcement.serialize_public()
+    payload.pop('is_visible')
+    send_to_event_after_commit(
+        announcement.event_id,
+        {
+            'type': 'announcement.created_or_updated',
+            'announcement': payload,
+        },
+    )
 
 
 @database_sync_to_async

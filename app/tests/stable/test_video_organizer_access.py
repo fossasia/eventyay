@@ -3,6 +3,7 @@ from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
 import pytest
 
+from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
 
 
@@ -357,6 +358,7 @@ def test_get_event_config_for_user_aliases_world_and_event_update():
     from eventyay.base.services.event import get_event_config_for_user
 
     with patch.object(Event, 'settings', new=MagicMock(get=lambda *a, **kw: None)), \
+         patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False), \
          patch.object(Event, 'rooms', new_callable=PropertyMock) as mock_rooms:
         mock_rooms.return_value = MagicMock(all=lambda: [])
         event = Event(
@@ -462,8 +464,6 @@ def test_ensure_video_configuration_preserves_existing_config():
 
 
 def test_is_announcements_enabled_helper():
-    from eventyay.base.services.announcement import is_announcements_enabled
-
     for stored, expected in ((True, True), (False, False)):
         event = MagicMock()
         event.settings.get.return_value = stored

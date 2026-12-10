@@ -22,7 +22,7 @@ STATE_ORDER = {
 }
 
 
-def _log_data(announcement):
+def announcement_log_data(announcement):
     return {
         'id': str(announcement.pk),
         'text': announcement.text,
@@ -50,9 +50,13 @@ class AnnouncementViewMixin(EventPermissionRequiredMixin):
             raise Http404(_('Announcements are not enabled for this event.'))
         return super().dispatch(request, *args, **kwargs)
 
-    def get_announcement(self, pk):
+    def get_announcement(self, pk, for_update=False):
+        announcements = self.request.event.announcements.all()
+        if for_update:
+            # Lock the row so the state check and the write see the same state.
+            announcements = announcements.select_for_update()
         try:
-            return self.request.event.announcements.get(pk=pk)
+            return announcements.get(pk=pk)
         except (Announcement.DoesNotExist, ValidationError):
             raise Http404(_('The requested announcement does not exist.'))
 
@@ -97,7 +101,7 @@ class AnnouncementCreate(AnnouncementViewMixin, CreateView):
         self.request.event.log_action(
             'eventyay.event.announcement.added',
             user=self.request.user,
-            data=_log_data(self.object),
+            data=announcement_log_data(self.object),
         )
         messages.success(self.request, _('The announcement has been saved as a draft.'))
         return response
@@ -114,8 +118,9 @@ class AnnouncementUpdate(AnnouncementViewMixin, UpdateView):
     form_class = AnnouncementForm
     context_object_name = 'announcement'
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        announcement = self.get_object()
+        announcement = self.get_announcement(self.kwargs['announcement'], for_update=True)
         if announcement.state != Announcement.States.DRAFT:
             messages.error(request, _('Only draft announcements can be edited.'))
             return redirect(self.edit_url(announcement))
@@ -127,7 +132,7 @@ class AnnouncementUpdate(AnnouncementViewMixin, UpdateView):
             self.request.event.log_action(
                 'eventyay.event.announcement.changed',
                 user=self.request.user,
-                data=_log_data(self.object),
+                data=announcement_log_data(self.object),
             )
         messages.success(self.request, _('Your changes have been saved.'))
         return response
@@ -153,8 +158,9 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
         ),
     }
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        announcement = self.get_object()
+        announcement = self.get_announcement(self.kwargs['announcement'], for_update=True)
         new_state = request.POST.get('state')
         if (
             new_state not in self.transitions
@@ -165,10 +171,9 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
             return redirect(self.edit_url(announcement))
 
         action_type, message = self.transitions[new_state]
-        with transaction.atomic():
-            announcement.state = new_state
-            announcement.save(update_fields=['state'])
-            request.event.log_action(action_type, user=request.user, data=_log_data(announcement))
-            broadcast_announcement(announcement)
+        announcement.state = new_state
+        announcement.save(update_fields=['state'])
+        request.event.log_action(action_type, user=request.user, data=announcement_log_data(announcement))
+        broadcast_announcement(announcement)
         messages.success(request, message)
         return redirect(self.edit_url(announcement))
