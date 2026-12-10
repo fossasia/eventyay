@@ -86,6 +86,8 @@ async function sendTestEmail(form, input, btn, feedbackEl) {
             // JSON parse failed
         }
 
+        if (response.ok) window.eventyayFormChanges?.markClean(form);
+
         if (data && data.message) {
             setFeedback(feedbackEl, data.status || (response.ok ? 'success' : 'error'), data.message);
         } else if (!response.ok) {

@@ -84,6 +84,7 @@ const initContactModal = () => {
                 .then((resp) => resp.json().then((data) => ({ ok: resp.ok, data: data })))
                 .then((result) => {
                     if (result.ok && result.data.success) {
+                        window.eventyayFormChanges?.markClean(form);
                         form.style.display = 'none';
                         if (successMsg) successMsg.style.display = 'block';
                     } else {

@@ -837,6 +837,18 @@ const markFormSaved = (form) => {
     takeBaseline(form)
 }
 
+// form.submit() fires no submit event, so mark the form as saved here.
+if (typeof HTMLFormElement !== 'undefined') {
+    const nativeSubmit = HTMLFormElement.prototype.submit
+    HTMLFormElement.prototype.submit = function () {
+        if (originalData.has(this)) markFormSaved(this)
+        nativeSubmit.call(this)
+    }
+}
+
+// These forms cancel the normal submit but still save, using a script.
+const SCRIPT_SAVED_SELECTOR = '[data-asynctask], [data-import-task]'
+
 const markFormSubmitted = (form, event) => {
     if (!form) return
     // A save that is already in flight keeps its rollback baseline.
@@ -847,8 +859,14 @@ const markFormSubmitted = (form, event) => {
     takeBaseline(form)
     // Other submit handlers rewrite fields (e.g. locales) after this one runs.
     window.setTimeout(() => {
-        if (!form.isConnected || event?.defaultPrevented) return
-        if (pendingBaselines.has(form)) takeBaseline(form)
+        if (!form.isConnected || !pendingBaselines.has(form)) return
+        if (event?.defaultPrevented && !form.matches(SCRIPT_SAVED_SELECTOR)) {
+            // The save was canceled, so the old values are still the saved ones.
+            originalData.set(form, pendingBaselines.get(form))
+            pendingBaselines.delete(form)
+            return
+        }
+        takeBaseline(form)
     }, 0)
 }
 
@@ -1094,7 +1112,7 @@ onReady(() => {
         .forEach((element) => initSelect(element))
     window.addEventListener('beforeunload', handleUnload)
     // Danger-zone links clear the warning through this hook.
-    window.eventyayFormChanges = { markClean: takeBaseline }
+    window.eventyayFormChanges = { markClean: markFormSaved }
     document
         .querySelectorAll("form[method=post]")
         .forEach((form) => {

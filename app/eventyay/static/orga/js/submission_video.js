@@ -314,6 +314,8 @@ const getSubmissionVideoDialog = () => {
                 return false
             }
             setButtonState(activeButton, data.urls || [])
+            const savedForm = dialog.querySelector('form')
+            if (savedForm) window.eventyayFormChanges?.markClean(savedForm)
             if (typeof dialog.close === 'function') {
                 dialog.close()
             }

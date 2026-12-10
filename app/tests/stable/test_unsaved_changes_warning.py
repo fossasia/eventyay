@@ -38,7 +38,7 @@ def test_detector_has_single_baseline_code_path():
     assert source.count("const isDirty = ") == 1
     assert source.count("window.addEventListener('beforeunload', handleUnload)") == 1
     # Danger-zone links must be able to accept the current values.
-    assert "window.eventyayFormChanges = { markClean: takeBaseline }" in source
+    assert "window.eventyayFormChanges = { markClean: markFormSaved }" in source
 
 
 def test_detector_ignores_disabled_fields():
