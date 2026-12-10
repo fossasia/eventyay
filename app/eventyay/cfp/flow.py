@@ -1056,6 +1056,8 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         form.is_valid()
         form.user = request.user
         form.save()
+        for warning in form.warning_messages:
+            messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()
         submission = getattr(request, 'submission', None)

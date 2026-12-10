@@ -9,7 +9,7 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
 from eventyay.common.image import get_thumbnail, get_thumbnail_field_name, is_svg_filename
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
@@ -157,10 +157,13 @@ class SpeakerProfile(PretalxModel):
 
     def default_photo_source(self) -> tuple[str | None, str | None]:
         """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
-        for field_name in ('profile_picture', 'avatar'):
-            source = getattr(self.user, field_name)
-            if source and source.name and source.name != 'False':
-                return field_name, source.name
+        if self.user.has_profile_picture:
+            return 'profile_picture', self.user.profile_picture.name
+        if self.user.default_photo_cleared:
+            return None, None
+        source = self.user.avatar
+        if source and source.name and source.name != 'False':
+            return 'avatar', source.name
         return None, None
 
     def copy_from_user(self):
@@ -180,10 +183,12 @@ class SpeakerProfile(PretalxModel):
             self.job_title = user.default_job_title
         if self.organization is None and user.default_organization:
             self.organization = user.default_organization
-        if not self.photo_source:
-            self.photo_source = user.avatar_source
-        if not self.photo_license:
-            self.photo_license = user.avatar_license
+        source_field_name, _ = self.default_photo_source()
+        if source_field_name == 'avatar':
+            if not self.photo_source:
+                self.photo_source = user.avatar_source
+            if not self.photo_license:
+                self.photo_license = user.avatar_license
 
     def copy_photo_from_user(self, source_name, source_field_name='avatar'):
         """Give this profile its own copy of the account photo file ``source_name``.
@@ -419,6 +424,25 @@ def give_account_first_name(user, name) -> bool:
     if updated:
         user.fullname = name
     return bool(updated)
+
+
+def preserve_profile_display_names(user, previous_fullname, *, exclude_profile_id=None) -> int:
+    """Pin existing profiles without an explicit display_name to ``previous_fullname``.
+
+    Profiles with an empty ``display_name`` fall back to ``user.fullname``;
+    writing the prior name before ``user.fullname`` changes prevents existing
+    events from changing when account defaults are updated.
+    """
+    if not previous_fullname or not user or not user.pk:
+        return 0
+    with scopes_disabled():
+        qs = SpeakerProfile.objects.filter(
+            user_id=user.pk,
+            removed_at__isnull=True,
+        ).filter(models.Q(display_name__isnull=True) | models.Q(display_name=''))
+        if exclude_profile_id:
+            qs = qs.exclude(pk=exclude_profile_id)
+        return qs.update(display_name=previous_fullname)
 
 
 def copy_image_file(source, target) -> bool:

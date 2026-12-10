@@ -25,4 +25,9 @@ class Migration(migrations.Migration):
             name='default_organization',
             field=models.CharField(blank=True, help_text='Used as your starting organization when submitting to a new event.', max_length=255, null=True, verbose_name='Default organization'),
         ),
+        migrations.AddField(
+            model_name='user',
+            name='default_photo_cleared',
+            field=models.BooleanField(default=False),
+        ),
     ]

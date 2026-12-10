@@ -390,6 +390,7 @@ class User(
         verbose_name=_('Default organization'),
         help_text=_('Used as your starting organization when submitting to a new event.'),
     )
+    default_photo_cleared = models.BooleanField(default=False)
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -1207,10 +1208,13 @@ the eventyay team"""
     def default_speaker_photo(self):
         """Account photo copied onto new speaker profiles.
 
-        Uses ``profile_picture`` first, falling back to legacy ``avatar``.
+        Uses ``profile_picture`` first, falling back to legacy ``avatar``
+        unless the account photo was explicitly cleared.
         """
         if self.has_profile_picture:
             return self.profile_picture
+        if self.default_photo_cleared:
+            return None
         if self.avatar and self.avatar.name and self.avatar.name != 'False':
             return self.avatar
         return None
@@ -1219,7 +1223,20 @@ the eventyay team"""
     def default_speaker_photo_url(self) -> str:
         if self.has_profile_picture:
             return self.get_profile_picture_url()
+        if self.default_photo_cleared:
+            return ''
         return self.avatar_url
+
+    def queue_profile_picture_processing(self):
+        """Compress a newly saved profile picture and build its thumbnails on commit."""
+        # Celery task module; imported here because it imports this module.
+        from eventyay.person.tasks import process_user_profile_picture
+
+        user_id = self.pk
+        transaction.on_commit(
+            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            robust=True,
+        )
 
     def regenerate_token(self) -> Token:
         """Generates a new API access token, deleting the old one."""

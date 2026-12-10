@@ -10,7 +10,7 @@ from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, transaction
+from django.db import transaction
 from django.db.models import Count, Q
 from django.db.models.functions import Trim
 from django.utils.crypto import get_random_string
@@ -27,6 +27,7 @@ from eventyay.base.models.profile import (
     SPEAKER_PHOTO_FIELDS,
     copy_image_file,
     give_account_first_name,
+    preserve_profile_display_names,
 )
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
@@ -145,6 +146,8 @@ class SpeakerProfileForm(
         self.with_email = kwargs.pop('with_email', True)
         self.essential_only = kwargs.pop('essential_only', False)
         self.allow_save_as_default = kwargs.pop('allow_save_as_default', False)
+        self.warning_messages = []
+        self._pending_default_photo_rollback = None
         # Orga Speakers → Add speaker only. Never enable on public/CFP forms.
         self.allow_no_email = kwargs.pop('allow_no_email', False)
         if self.allow_no_email and self.user and self.user.email:
@@ -504,20 +507,56 @@ class SpeakerProfileForm(
                 self.save_questions(key, value)
         return result
 
+    def rollback_default_photo(self):
+        """Delete any copied default photo file and restore the previous user photo state."""
+        pending = self._pending_default_photo_rollback
+        if not pending:
+            return
+        self._pending_default_photo_rollback = None
+        (
+            storage,
+            copied_photo_name,
+            previous_picture_name,
+            previous_thumb_name,
+            previous_tiny_name,
+            previous_photo_cleared,
+        ) = pending
+        try:
+            storage.delete(copied_photo_name)
+        except OSError:
+            logging.getLogger(__name__).warning(
+                'Could not delete rolled-back default profile picture %s',
+                copied_photo_name,
+            )
+        self.user.profile_picture = previous_picture_name
+        self.user.profile_picture_thumbnail = previous_thumb_name
+        self.user.profile_picture_thumbnail_tiny = previous_tiny_name
+        self.user.default_photo_cleared = previous_photo_cleared
+        self.user.__dict__.pop('profile_picture_url', None)
+
+    def _clear_default_photo_rollback(self):
+        self._pending_default_photo_rollback = None
+
     def save_default_profile(self):
         """Write this form's values to the account defaults, copying any photo file."""
         update_fields = []
+        previous_fullname = None
         if 'fullname' in self.fields and 'fullname' in self.user_fields:
             fullname = self.cleaned_data.get('fullname')
             if fullname:
+                current_fullname = (
+                    User.objects.filter(pk=self.user.pk)
+                    .values_list('fullname', flat=True)
+                    .first()
+                )
+                if current_fullname and current_fullname != fullname:
+                    previous_fullname = current_fullname
                 self.user.fullname = fullname
                 update_fields.append('fullname')
         default_field_map = (
             ('biography', 'default_biography'),
             ('job_title', 'default_job_title'),
             ('organization', 'default_organization'),
-            ('avatar_source', 'avatar_source'),
-            ('avatar_license', 'avatar_license'),
         )
         for form_field, user_field in default_field_map:
             if form_field in self.fields:
@@ -526,38 +565,76 @@ class SpeakerProfileForm(
 
         copied_photo_name = None
         previous_picture_name = self.user.profile_picture.name if self.user.profile_picture else None
+        previous_thumb_name = (
+            self.user.profile_picture_thumbnail.name if self.user.profile_picture_thumbnail else None
+        )
+        previous_tiny_name = (
+            self.user.profile_picture_thumbnail_tiny.name if self.user.profile_picture_thumbnail_tiny else None
+        )
+        previous_photo_cleared = self.user.default_photo_cleared
         if 'avatar' in self.fields:
             if self.instance.has_own_photo:
                 if copy_image_file(self.instance.photo, self.user.profile_picture):
                     copied_photo_name = self.user.profile_picture.name
                     self.user.profile_picture_thumbnail = None
                     self.user.profile_picture_thumbnail_tiny = None
+                    self.user.default_photo_cleared = False
+                    self._pending_default_photo_rollback = (
+                        self.user.profile_picture.storage,
+                        copied_photo_name,
+                        previous_picture_name,
+                        previous_thumb_name,
+                        previous_tiny_name,
+                        previous_photo_cleared,
+                    )
                     update_fields.extend(
-                        ['profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny']
+                        [
+                            'profile_picture',
+                            'profile_picture_thumbnail',
+                            'profile_picture_thumbnail_tiny',
+                            'default_photo_cleared',
+                        ]
+                    )
+                else:
+                    self.warning_messages.append(
+                        _(
+                            'Your other default profile details were saved, but your speaker photo '
+                            'could not be copied to your account defaults. Please try saving again.'
+                        )
                     )
             elif self.cleaned_data.get('avatar') is False:
                 self.user.profile_picture = None
                 self.user.profile_picture_thumbnail = None
                 self.user.profile_picture_thumbnail_tiny = None
+                self.user.default_photo_cleared = True
                 update_fields.extend(
-                    ['profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny']
+                    [
+                        'profile_picture',
+                        'profile_picture_thumbnail',
+                        'profile_picture_thumbnail_tiny',
+                        'default_photo_cleared',
+                    ]
                 )
 
         if not update_fields:
             return
+        saved = False
         try:
-            self.user.save(update_fields=update_fields)
-        except DatabaseError:
-            if copied_photo_name:
-                self.user.profile_picture.storage.delete(copied_photo_name)
-                self.user.profile_picture = previous_picture_name
-            raise
+            with transaction.atomic():
+                if previous_fullname:
+                    preserve_profile_display_names(
+                        self.user,
+                        previous_fullname,
+                        exclude_profile_id=self.instance.pk,
+                    )
+                self.user.save(update_fields=update_fields)
+            saved = True
+        finally:
+            if not saved:
+                self.rollback_default_photo()
         if copied_photo_name:
-            user = self.user
-            transaction.on_commit(
-                lambda: user.process_image('profile_picture', generate_thumbnail=True),
-                robust=True,
-            )
+            transaction.on_commit(self._clear_default_photo_rollback, robust=True)
+            self.user.queue_profile_picture_processing()
 
     def get_update_fields(self, *, photo_changed):
         """The profile columns this form edits, for saving an existing profile."""

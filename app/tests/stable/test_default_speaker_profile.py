@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 from bs4 import BeautifulSoup
+from django.contrib import messages
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -15,9 +16,12 @@ from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 
-from eventyay.base.models import Event, SpeakerProfile, SubmissionType
+from eventyay.base.models import Event, SpeakerProfile, SubmissionType, User
 from eventyay.cfp.flow import CfPFlow
+from eventyay.cfp.views.user import ProfileView
+from eventyay.common.image import create_thumbnail, process_image
 from eventyay.person.forms.profile import SpeakerProfileForm
+from eventyay.person.tasks import process_user_profile_picture
 
 
 def _png_bytes(color='red'):
@@ -576,3 +580,300 @@ def test_save_default_profile_cleans_up_copied_photo_on_database_error(
     pic_files = list((media_root / 'profile_pictures').rglob('*.*'))
     assert len(pic_files) == 1
     assert pic_files[0].name == original_name.rsplit('/', 1)[-1]
+
+
+@pytest.mark.django_db
+def test_profile_picture_does_not_inherit_legacy_avatar_source_or_license(user, event, other_event, profile_for):
+    user.avatar_source = 'Legacy Photographer'
+    user.avatar_license = 'CC-BY-4.0'
+    user.save()
+    user.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+
+    # Without profile_picture, legacy avatar attribution is inherited.
+    legacy_profile = profile_for(user, event)
+    assert legacy_profile.photo_source == 'Legacy Photographer'
+    assert legacy_profile.photo_license == 'CC-BY-4.0'
+
+    # Once profile_picture is set, new profiles copy profile_picture without legacy avatar attribution.
+    user.profile_picture.save('account.png', ContentFile(_png_bytes('blue')), save=True)
+    new_profile = profile_for(user, other_event)
+    assert new_profile.photo.name
+    assert not new_profile.photo_source
+    assert not new_profile.photo_license
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_save_as_default_and_account_settings_preserve_empty_display_names_on_other_events(
+    authenticated_client, user_with_defaults, event, other_event, third_event, profile_for
+):
+    profile_for(user_with_defaults, event)
+    with scopes_disabled():
+        SpeakerProfile.objects.bulk_create([
+            SpeakerProfile(user=user_with_defaults, event=other_event, display_name=''),
+            SpeakerProfile(
+                user=user_with_defaults,
+                event=third_event,
+                display_name='',
+                removed_at=timezone.now(),
+            ),
+        ])
+        other_profile = SpeakerProfile.objects.get(user=user_with_defaults, event=other_event)
+        removed_profile = SpeakerProfile.objects.get(user=user_with_defaults, event=third_event)
+    assert other_profile.get_display_name() == 'Ana Speaker'
+
+    # Updating fullname via save_as_default pins other_profile to 'Ana Speaker' and leaves removed_profile empty.
+    with scope(event=event):
+        form = SpeakerProfileForm(
+            data={
+                'fullname': 'Stage Name',
+                'biography': '<p>Bio</p>',
+                'save_as_default': 'on',
+            },
+            event=event,
+            user=user_with_defaults,
+            with_email=False,
+            allow_save_as_default=True,
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+
+    user_with_defaults.refresh_from_db()
+    other_profile.refresh_from_db()
+    removed_profile.refresh_from_db()
+    assert user_with_defaults.fullname == 'Stage Name'
+    assert other_profile.display_name == 'Ana Speaker'
+    assert other_profile.get_display_name() == 'Ana Speaker'
+    assert not removed_profile.display_name
+
+    # Also verify changing fullname in Account Settings preserves empty display_name profiles.
+    with scopes_disabled():
+        other_profile.display_name = None
+        other_profile.save(update_fields=['display_name'])
+    response = authenticated_client.post(
+        reverse('eventyay_common:account.general'),
+        {
+            'fullname': 'Brand New Account Name',
+            'locale': 'en',
+            'timezone': 'UTC',
+        },
+        follow=True,
+    )
+    assert response.status_code == 200
+    user_with_defaults.refresh_from_db()
+    other_profile.refresh_from_db()
+    assert user_with_defaults.fullname == 'Brand New Account Name'
+    assert other_profile.display_name == 'Stage Name'
+    assert other_profile.get_display_name() == 'Stage Name'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previous(
+    authenticated_client, user_with_defaults, event, profile_for, monkeypatch, media_root
+):
+    with scope(event=event):
+        event.is_public = True
+        event.talks_published = True
+        event.feature_flags['use_tracks'] = False
+        event.save()
+        SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
+    profile_for(user_with_defaults, event)
+    original_name = user_with_defaults.profile_picture.name
+
+    def fail_social_links(self, profile):
+        raise RuntimeError('social links write failed')
+
+    monkeypatch.setattr(ProfileView, 'save_social_media_formset', fail_social_links)
+    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    with pytest.raises(RuntimeError, match='social links write failed'):
+        authenticated_client.post(
+            url,
+            {
+                'form': 'profile',
+                'fullname': 'Rolled Back Name',
+                'biography': '<p>Rolled back bio</p>',
+                'avatar': SimpleUploadedFile('rollback.png', _png_bytes('magenta'), content_type='image/png'),
+                'save_as_default': 'on',
+            },
+        )
+
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name == original_name
+    pic_files = list((media_root / 'profile_pictures').rglob('*.*'))
+    assert len(pic_files) == 1
+    assert pic_files[0].name == original_name.rsplit('/', 1)[-1]
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_save_default_profile_warns_when_photo_copy_fails_while_saving_text_defaults(
+    authenticated_client, user_with_defaults, event, profile_for, monkeypatch
+):
+    with scope(event=event):
+        event.is_public = True
+        event.talks_published = True
+        event.feature_flags['use_tracks'] = False
+        event.save()
+        SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
+    profile_for(user_with_defaults, event)
+    original_default_photo = user_with_defaults.profile_picture.name
+    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', lambda source, target: False)
+
+    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    response = authenticated_client.post(
+        url,
+        {
+            'form': 'profile',
+            'fullname': 'Ana Speaker',
+            'biography': '<p>Saved text bio</p>',
+            'job_title': 'Saved Text Title',
+            'organization': 'Saved Text Org',
+            'save_as_default': 'on',
+        },
+        follow=True,
+    )
+    assert response.status_code == 200
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.default_biography == '<p>Saved text bio</p>'
+    assert user_with_defaults.default_job_title == 'Saved Text Title'
+    assert user_with_defaults.default_organization == 'Saved Text Org'
+    assert user_with_defaults.profile_picture.name == original_default_photo
+
+    rendered_messages = [(m.level, str(m)) for m in response.context['messages']]
+    assert any(
+        level == messages.WARNING and 'speaker photo could not be copied' in text
+        for level, text in rendered_messages
+    )
+    assert not any(level == messages.SUCCESS for level, _ in rendered_messages)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_explicitly_clearing_profile_picture_does_not_fall_back_to_legacy_avatar(
+    authenticated_client, user, event, other_event, third_event, profile_for
+):
+    user.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+    user.profile_picture.save('account.png', ContentFile(_png_bytes('blue')), save=True)
+
+    # Clear default photo via SpeakerProfileForm with save_as_default checked.
+    profile_for(user, event)
+    with scope(event=event):
+        form = SpeakerProfileForm(
+            data={
+                'fullname': 'Test User',
+                'biography': '<p>Bio</p>',
+                'avatar-clear': 'on',
+                'save_as_default': 'on',
+            },
+            event=event,
+            user=user,
+            with_email=False,
+            allow_save_as_default=True,
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+
+    user.refresh_from_db()
+    assert not user.profile_picture
+    assert user.default_photo_cleared is True
+    assert user.default_speaker_photo is None
+    assert user.default_speaker_photo_url == ''
+
+    # A new event must NOT resurrect the legacy user.avatar.
+    second_profile = profile_for(user, other_event)
+    assert not second_profile.photo
+
+    # Uploading a new profile_picture in Account Settings re-enables default photo copying.
+    upload_resp = authenticated_client.post(
+        reverse('eventyay_common:account.general'),
+        {
+            'fullname': 'Test User',
+            'profile_picture': SimpleUploadedFile('fresh.png', _png_bytes('green'), content_type='image/png'),
+            'locale': 'en',
+            'timezone': 'UTC',
+        },
+        follow=True,
+    )
+    assert upload_resp.status_code == 200
+    user.refresh_from_db()
+    assert user.default_photo_cleared is False
+    assert user.has_profile_picture
+
+    # Clearing profile_picture in Account Settings persists the explicit clear state too.
+    clear_resp = authenticated_client.post(
+        reverse('eventyay_common:account.general'),
+        {
+            'fullname': 'Test User',
+            'clear_profile_picture': 'on',
+            'locale': 'en',
+            'timezone': 'UTC',
+        },
+        follow=True,
+    )
+    assert clear_resp.status_code == 200
+    user.refresh_from_db()
+    assert not user.profile_picture
+    assert user.default_photo_cleared is True
+
+    third_profile = profile_for(user, third_event)
+    assert not third_profile.photo
+
+
+@pytest.mark.django_db
+def test_process_user_profile_picture_updates_thumbnails_conditionally_without_overwriting_edits(
+    user, monkeypatch
+):
+    user.fullname = 'Initial Name'
+    user.default_job_title = 'Initial Title'
+    user.save()
+    user.profile_picture.save('initial.png', ContentFile(_png_bytes('blue')), save=True)
+
+    # Part A: Concurrent account text edit during thumbnail generation must be preserved.
+    real_create_thumbnail = create_thumbnail
+    edited = False
+
+    def create_thumbnail_with_concurrent_edit(image, size, *, save=True):
+        nonlocal edited
+        if not edited:
+            edited = True
+            User.objects.filter(pk=user.pk).update(
+                fullname='Concurrent Name',
+                default_job_title='Concurrent Title',
+            )
+        return real_create_thumbnail(image, size, save=save)
+
+    monkeypatch.setattr('eventyay.person.tasks.create_thumbnail', create_thumbnail_with_concurrent_edit)
+    process_user_profile_picture(user.pk)
+
+    user.refresh_from_db()
+    assert user.fullname == 'Concurrent Name'
+    assert user.default_job_title == 'Concurrent Title'
+    assert user.profile_picture_thumbnail.name.endswith('.webp')
+    assert user.profile_picture_thumbnail_tiny.name.endswith('.webp')
+
+    # Part B: Concurrent replacement of profile_picture prevents stale rename and thumbnail overwrites.
+    user.profile_picture.save('stale.png', ContentFile(_png_bytes('red')), save=True)
+    user.profile_picture_thumbnail = None
+    user.profile_picture_thumbnail_tiny = None
+    user.save(update_fields=['profile_picture_thumbnail', 'profile_picture_thumbnail_tiny'])
+    stale_name = user.profile_picture.name
+    newer_name = default_storage.save('profile_pictures/newer.png', ContentFile(_png_bytes('green')))
+
+    real_process_image = process_image
+
+    def process_image_after_replacement(**kwargs):
+        User.objects.filter(pk=user.pk).update(profile_picture=newer_name)
+        return real_process_image(**kwargs)
+
+    monkeypatch.setattr('eventyay.person.tasks.create_thumbnail', real_create_thumbnail)
+    monkeypatch.setattr('eventyay.person.tasks.process_image', process_image_after_replacement)
+    process_user_profile_picture(user.pk)
+
+    user.refresh_from_db()
+    assert user.profile_picture.name == newer_name
+    assert not user.profile_picture_thumbnail
+    assert not user.profile_picture_thumbnail_tiny
+    assert default_storage.exists(newer_name)
+    assert default_storage.exists(stale_name)
+
