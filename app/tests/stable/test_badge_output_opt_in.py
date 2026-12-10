@@ -463,3 +463,47 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
     with scope(organizer=event.organizer):
         rendered = render_pdf(event, [regular_pos, badge_only_pos], OPTIONS['one'])
         assert len(PdfReader(rendered).pages) == 2
+
+
+@pytest.mark.django_db
+def test_badge_layout_resolution_error_does_not_abort_other_tickets(badge_event, monkeypatch):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    order, positions = _create_order(
+        event,
+        [(badge_event['general_product'], Decimal('20.00'), 'Resilient Attendee')],
+    )
+
+    def _raise_error(self, *args, **kwargs):
+        raise RuntimeError('Simulated layout resolution failure')
+
+    monkeypatch.setattr(BadgeOutputProvider, 'is_available_for_order', _raise_error)
+    monkeypatch.setattr(BadgeOutputProvider, 'is_available_for_position', _raise_error)
+
+    with scope(organizer=event.organizer):
+        combined_names = [name for name, _ct in get_tickets_for_order(order)]
+        assert combined_names == [f'{event.slug.upper()}-{order.code}-pdf.pdf']
+
+        pos_names = [name for name, _ct in get_tickets_for_order(order, base_position=positions[0])]
+        assert pos_names == [f'{event.slug.upper()}-{order.code}-{positions[0].positionid}-pdf.pdf']
+
+
+@pytest.mark.django_db
+def test_mixed_order_hides_badge_button_for_non_badge_position(badge_event, client):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    order, positions = _create_order(
+        event,
+        [
+            (badge_event['general_product'], Decimal('20.00'), 'Printable Guest'),
+            (badge_event['no_badge_product'], Decimal('10.00'), 'No Badge Guest'),
+        ],
+    )
+    printable_pos, no_badge_pos = positions
+
+    html = client.get(_presale_order_url(event, order)).content.decode()
+    printable_dl = f'download/{printable_pos.pk}/badge'
+    no_badge_dl = f'download/{no_badge_pos.pk}/badge'
+    assert printable_dl in html
+    assert no_badge_dl not in html
+    assert f'download/{no_badge_pos.pk}/pdf' in html
