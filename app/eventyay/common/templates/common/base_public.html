@@ -260,6 +260,7 @@
                             <div class="presale-tabs-scroll">
                                 {% block header_tabs %}{% endblock header_tabs %}
                             </div>
+                            {% event_hub current_event %}
                             <div class="header-row-right">
                                 {% block header_right %}
                                     {% include "common/fragment_header_user.html" with current_event=current_event %}
