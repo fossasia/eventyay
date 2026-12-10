@@ -4,7 +4,6 @@ from channels.db import database_sync_to_async
 
 from eventyay.base.services.announcement import (
     create_announcement,
-    get_announcement,
     get_announcements,
     is_announcements_enabled_fresh,
     update_announcement,
@@ -56,16 +55,14 @@ class AnnouncementModule(BaseModule):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        old_announcement = await get_announcement(
-            body.get("id"), event=self.consumer.event.id
-        )
-        new_announcement = await update_announcement(
+        was_visible, new_announcement = await update_announcement(
             event=self.consumer.event.id, **body
         )
 
         await self.consumer.send_success({"announcement": new_announcement})
 
-        if old_announcement.pop("is_visible") or new_announcement.pop("is_visible"):
+        is_visible = new_announcement.pop("is_visible")
+        if was_visible or is_visible:
             await self.consumer.channel_layer.group_send(
                 GROUP_EVENT.format(id=self.consumer.event.id),
                 {

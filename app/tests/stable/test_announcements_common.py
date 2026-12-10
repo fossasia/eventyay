@@ -12,7 +12,11 @@ from freezegun import freeze_time
 
 from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import Announcement, Event, LogEntry, Team, User
-from eventyay.base.services.announcement import broadcast_announcement, is_announcements_enabled_fresh
+from eventyay.base.services.announcement import (
+    broadcast_announcement,
+    is_announcements_enabled_fresh,
+    update_announcement,
+)
 from eventyay.base.services.event import _config_serializer
 from eventyay.eventyay_common.views.announcements import sorted_announcements
 from eventyay.features.live.modules.announcement import AnnouncementModule
@@ -427,3 +431,35 @@ async def test_push_announce_does_not_query_per_client():
         await module.push_announce({'announcement': {'id': '1', 'text': 'Hi'}})
     enabled.assert_not_called()
     consumer.send_json.assert_awaited_once_with(['announcement.created_or_updated', {'id': '1', 'text': 'Hi'}])
+
+
+@pytest.mark.django_db
+def test_websocket_update_reports_visibility_read_under_the_lock(enabled_event, draft):
+    draft.state = Announcement.States.ACTIVE
+    draft.save()
+    # .func is the sync function behind database_sync_to_async, so it runs in the test transaction.
+    was_visible, result = update_announcement.func(id=draft.pk, event=enabled_event.pk, state='archived')
+    assert was_visible is True
+    assert result['state'] == 'archived'
+    assert result['is_visible'] is False
+
+
+@pytest.mark.asyncio
+async def test_websocket_archive_of_a_visible_announcement_is_broadcast():
+    consumer = MagicMock()
+    consumer.user = MagicMock()
+    consumer.event.id = 1
+    consumer.event.has_permission_async = AsyncMock(return_value=True)
+    consumer.send_success = AsyncMock()
+    consumer.channel_layer.group_send = AsyncMock()
+    module = AnnouncementModule(consumer)
+    archived = {'id': '1', 'text': 'Hi', 'show_until': None, 'state': 'archived', 'is_visible': False}
+    with (
+        patch('eventyay.features.live.modules.announcement.announcements_enabled_async', AsyncMock(return_value=True)),
+        patch(
+            'eventyay.features.live.modules.announcement.update_announcement',
+            AsyncMock(return_value=(True, archived)),
+        ),
+    ):
+        await module.update_announcement({'id': '1', 'state': 'archived'})
+    consumer.channel_layer.group_send.assert_awaited_once()

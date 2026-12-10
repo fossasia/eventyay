@@ -98,6 +98,8 @@ def update_announcement(**kwargs):
     announcement = Announcement.objects.select_for_update().get(
         pk=kwargs.pop("id"), event=kwargs.pop("event")
     )
+    # Read under the lock, so the caller's broadcast decision matches what was changed.
+    was_visible = announcement.is_visible
     permitted_fields = {
         field.name
         for field in Announcement._meta.get_fields()
@@ -111,4 +113,4 @@ def update_announcement(**kwargs):
             setattr(announcement, key, value)
     announcement.save()
     announcement.refresh_from_db()
-    return announcement.serialize_public()
+    return was_visible, announcement.serialize_public()
