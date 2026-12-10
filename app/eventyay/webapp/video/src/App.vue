@@ -584,6 +584,7 @@ export default {
 			container-type: inline-size
 			container-name: admin-content
 			background: #ffffff !important
+			transition: none
 		+above('m')
 			padding-left: 250px !important
 			&.sidebar-collapsed

@@ -1,6 +1,6 @@
 <template lang="pug">
 aside.c-organiser-sidebar(
-	:class="{'sidebar-collapsed': collapsed, 'sidebar-mobile-open': showMobile && !snapBack}",
+	:class="{'sidebar-collapsed': collapsed, 'sidebar-collapse-snap': isTogglingCollapse, 'sidebar-mobile-open': showMobile && !snapBack}",
 	:style="sidebarStyle",
 	role="navigation",
 	:aria-label="$t('Video Organiser Navigation')",
@@ -226,6 +226,7 @@ export default {
 			lastPointer: null,
 			pointerMovementX: 0,
 			snapBack: false,
+			isTogglingCollapse: false,
 			kiosks: [],
 			showDMCreationPrompt: false,
 			openFolds: {
@@ -315,6 +316,15 @@ export default {
 		}
 	},
 	watch: {
+		collapsed() {
+			this.isTogglingCollapse = true
+			this.$nextTick(() => {
+				if (this.$el) {
+					void this.$el.offsetWidth
+				}
+				this.isTogglingCollapse = false
+			})
+		},
 		'$store.state.connected': {
 			immediate: true,
 			handler(connected) {
@@ -412,6 +422,30 @@ export default {
 }
 </script>
 <style lang="stylus">
+@keyframes organiser-sidebar-hold-width
+	from, to
+		min-width: 250px
+
+organiser-sidebar-peek()
+	width: 250px
+	overflow-y: auto
+	overflow-x: hidden
+
+	.startpage-sidebar-context
+		.context-indicator
+			display: flex
+
+	.startpage-sidebar-nav
+		.nav-link .sidebar-text
+			display: block
+
+		.nav-fold
+			.has-children .arrow-btn
+				display: flex
+
+			.nav-sub-list
+				display: flex
+
 .c-organiser-sidebar
 	background-color: #f8f8f8
 	border-right: 1px solid #e7e7e7
@@ -429,14 +463,15 @@ export default {
 	font-size: 14px
 	overflow-y: auto
 	overflow-x: hidden
-	transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 
 	+above('m')
 		transform: translateX(0)
 		box-shadow: none
+		transition: none
 
-		&.sidebar-collapsed:not(:hover)
+		&.sidebar-collapsed
 			width: 45px
+			overflow: hidden
 
 			.startpage-sidebar-context
 				.context-indicator
@@ -445,37 +480,23 @@ export default {
 					margin-right: 0
 
 			.startpage-sidebar-nav
-				.sidebar-text,
-				.notifications
+				.nav-link .sidebar-text
 					display: none
+
 				.nav-fold
-					.arrow-btn,
+					.has-children .arrow-btn,
 					.nav-sub-list
 						display: none
 
-		&.sidebar-collapsed:hover
-			width: 250px
-			box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15)
-			z-index: 160
-
-			.startpage-sidebar-context
-				.context-indicator
-					display: flex
-
-			.sidebar-text
-				display: inline-block
-
-			.arrow-btn
-				display: flex
-
-			.nav-sub-list
-				display: flex
+			&:focus-within
+				organiser-sidebar-peek()
 
 	+below('m')
 		z-index: 150
 		width: min(260px, 85vw)
 		box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2)
 		transform: translateX(-100%)
+		transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 		&.sidebar-mobile-open
 			transform: translateX(0)
 
@@ -546,6 +567,9 @@ export default {
 			font-size: 11px
 			color: var(--color-text-lighter, #777777)
 			line-height: 14px
+			overflow: hidden
+			text-overflow: ellipsis
+			white-space: nowrap
 
 		.btn-close-mobile
 			position: absolute
@@ -753,5 +777,28 @@ export default {
 
 				&.nav-link-add
 					font-style: italic
+
+@media screen and (min-width: ($mq.measures.m + 1)) and (prefers-reduced-motion: no-preference)
+	.c-organiser-sidebar.sidebar-collapsed
+		transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1)
+		overflow-x: hidden
+
+		&.sidebar-collapse-snap
+			transition: none
+
+		&:focus-within .startpage-sidebar-inner
+			animation: organiser-sidebar-hold-width 0.2s
+
+@media screen and (min-width: ($mq.measures.m + 1)) and (hover: hover)
+	.c-organiser-sidebar.sidebar-collapsed:hover
+		organiser-sidebar-peek()
+
+@media screen and (min-width: ($mq.measures.m + 1)) and (hover: hover) and (prefers-reduced-motion: no-preference)
+	.c-organiser-sidebar.sidebar-collapsed:hover .startpage-sidebar-inner
+		animation: organiser-sidebar-hold-width 0.2s
+
+@media screen and (max-width: $mq.measures.m) and (prefers-reduced-motion: reduce)
+	.c-organiser-sidebar
+		transition: none
 
 </style>
