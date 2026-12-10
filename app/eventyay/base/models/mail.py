@@ -2,6 +2,7 @@ import functools
 import logging
 from collections import defaultdict
 from copy import deepcopy
+from importlib import import_module
 
 import rules
 from django.conf import settings
@@ -17,14 +18,15 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import get_reply_to_address
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.i18n import is_rtl
 from eventyay.helpers.placeholders import escape_stray_braces
 from eventyay.mail.context import get_available_placeholders, get_mail_context, get_used_placeholders
 from eventyay.mail.placeholders import SimpleFunctionalMailTextPlaceholder
 from eventyay.mail.signals import queuedmail_post_send, queuedmail_pre_send
 from eventyay.talk_rules.submission import orga_can_change_submissions
-from eventyay.helpers.i18n import is_rtl
 
 from .mixins import PretalxModel
+
 
 logger = logging.getLogger(__name__)
 
@@ -274,8 +276,10 @@ class MailTemplate(PretalxModel):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='missing_placeholders', event_id=event.pk if event else None, object_id=self.pk)
                 logger.warning('Mail template (pk=%s, role=%s) uses placeholders not available in this context', self.pk, self.role)
             try:
+                rich_text = import_module('eventyay.base.templatetags.rich_text')
                 subject = escape_stray_braces(str(self.subject)).format_map(defaultdict(str, context))
                 text = escape_stray_braces(str(self.text)).format_map(defaultdict(str, context))
+                text = rich_text.unwrap_resolved_email_chips(text)
             except (KeyError, IndexError, ValueError):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='render_error', event_id=event.pk if event else None, object_id=self.pk)
                 raise SendMailException('Experienced error when rendering email text.', already_logged=True)
@@ -441,6 +445,8 @@ class QueuedMail(PretalxModel):
     )
     subject = models.CharField(max_length=200, verbose_name=pgettext_lazy('email subject', 'Subject'))
     text = models.TextField(verbose_name=_('Text'))
+    # The rich source and its legacy text stay paired across mixed-version writes.
+    outbox_body = models.JSONField(null=True, blank=True, editable=False)
     sent = models.DateTimeField(null=True, blank=True, verbose_name=_('Sent at'))
     is_draft = models.BooleanField(
         default=False,
@@ -484,8 +490,18 @@ class QueuedMail(PretalxModel):
         sent = self.sent.isoformat() if self.sent else None
         return f'OutboxMail(to={self.to}, subject={self.subject}, sent={sent})'
 
+    @property
+    def body_source(self) -> str:
+        # Older versions and integrations can still edit text directly.
+        if isinstance(self.outbox_body, dict):
+            text = self.outbox_body.get('text')
+            source = self.outbox_body.get('source')
+            if isinstance(text, str) and isinstance(source, str) and text == self.text:
+                return source
+        return self.text
+
     def make_html(self):
-        from eventyay.base.templatetags.rich_text import compile_email_body
+        rich_text = import_module('eventyay.base.templatetags.rich_text')
 
         event = getattr(self, 'event', None)
         sig = None
@@ -496,7 +512,7 @@ class QueuedMail(PretalxModel):
             )
             if sig and sig.strip().startswith('-- '):
                 sig = sig.strip()[3:].strip()
-        body_md = compile_email_body(self.text)
+        body_md = rich_text.compile_email_body(self.body_source, preserve_legacy_structure=True)
         testmode_banner = None
         if event:
             if event.private_testmode_talks_enabled:
@@ -525,6 +541,8 @@ class QueuedMail(PretalxModel):
         return get_template('mail/mailwrapper.html').render(html_context)
 
     def make_text(self):
+        rich_text = import_module('eventyay.base.templatetags.rich_text')
+
         event = getattr(self, 'event', None)
         sig = None
         if event:
@@ -533,6 +551,8 @@ class QueuedMail(PretalxModel):
                 or event.mail_settings.get('signature', '')
             ) or None
         text = self.text
+        if self.body_source == text and rich_text.is_tiptap_email_html(text):
+            text = rich_text.email_html_to_plain_text(text, preserve_legacy_structure=True)
         if event:
             banner_text = None
             if event.private_testmode_talks_enabled:

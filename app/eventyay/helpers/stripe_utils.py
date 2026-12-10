@@ -111,7 +111,15 @@ def handle_stripe_errors(operation_name: str):
             except stripe.error.InvalidRequestError as e:
                 log_event('plugins', 'connection.stripe', OUTCOME_FAILURE, error_code='invalid_request', backend='stripe')
                 logger.error('Invalid request error during %s: %s', operation_name, e)
-                raise ValidationError('Invalid request.')
+                if getattr(e, 'code', None) == 'resource_missing':
+                    raise ValidationError(
+                        'Your saved billing profile or payment method could not be found in Stripe. '
+                        'Please contact support to reset your billing profile.'
+                    )
+                raise ValidationError(
+                    'The payment provider could not process this request. '
+                    'Please check your billing details in the General tab or contact support.'
+                )
             except stripe.error.SignatureVerificationError as e:
                 log_event('plugins', 'connection.stripe', OUTCOME_FAILURE, error_code='signature_error', backend='stripe')
                 logger.error('Signature verification failed during %s: %s', operation_name, e)
