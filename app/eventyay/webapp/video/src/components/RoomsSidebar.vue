@@ -11,7 +11,7 @@ aside.c-rooms-sidebar(
 )
 		.startpage-sidebar-inner
 			.startpage-sidebar-context
-				router-link.dropdown-toggle(:to="{name: 'about'}", @click="onNavClick")
+				a.dropdown-toggle(:href="eventStartUrl", @click="onNavClick")
 					span.fa-stack.context-icon-badge
 						i.mdi.mdi-video-vintage
 					.context-indicator
@@ -196,6 +196,10 @@ export default {
 		...mapGetters(['hasPermission']),
 		...mapGetters('chat', ['notificationCount']),
 		...mapGetters('schedule', ['currentSessionPerRoom']),
+		eventStartUrl() {
+			// The event name leads back to the public event start page; Overview covers the video about page.
+			return window.eventyay?.eventUrl || this.$router.resolve({name: 'about'}).href
+		},
 		eventDateSubtitle() {
 			const dateFrom = this.world?.date_from || window.eventyay?.eventDates?.date_from
 			const dateTo = this.world?.date_to || window.eventyay?.eventDates?.date_to
