@@ -1,0 +1,217 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from django.utils.html import format_html
+from django_scopes import scopes_disabled
+
+from eventyay.base.models import Event
+from eventyay.base.models.auth import User, public_profile
+from eventyay.base.services.user import (
+    get_public_users,
+    get_user,
+    publish_video_public_profile,
+    sync_video_user_with_account_profile,
+    update_user,
+)
+from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.signals import user_dashboard_links
+from eventyay.common.templatetags.event_tags import short_user_label
+from eventyay.eventyay_common.utils import encode_email
+
+
+fetch_users = getattr(get_public_users, 'func', get_public_users)
+
+
+def _video_user(event, token_id, name, email, show_publicly=False, avatar=None):
+    profile = {'display_name': name, 'contact_email': email}
+    if avatar is not None:
+        profile['avatar'] = avatar
+    return User.objects.create(
+        event=event,
+        token_id=token_id,
+        show_publicly=show_publicly,
+        profile=profile,
+    )
+
+
+@pytest.mark.django_db
+def test_organizer_and_public_video_share_one_profile(event):
+    """The account public profile is what both video areas show."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='hong@example.com',
+            password='x',
+            fullname='Hong Phuc Dang',
+        )
+        token = encode_email(account.email)
+        public = _video_user(
+            event,
+            token,
+            'Public Nick',
+            account.email,
+            show_publicly=True,
+            avatar={'identicon': 'p'},
+        )
+        public.last_login = timezone.now()
+        public.save(update_fields=['last_login'])
+        orga = _video_user(event, f'{token}:orga', account.fullname, account.email, show_publicly=False)
+
+        sync_video_user_with_account_profile(orga, account)
+
+        public.refresh_from_db()
+        orga.refresh_from_db()
+        account.refresh_from_db()
+        assert public.profile['display_name'] == 'Public Nick'
+        assert orga.profile['display_name'] == 'Public Nick'
+        assert orga.profile['avatar'] == {'identicon': 'p'}
+        assert public.show_publicly is True
+        assert orga.show_publicly is True
+        assert account.profile['display_name'] == 'Public Nick'
+        assert account.profile['video_show_publicly'] is True
+        assert 'video_show_publicly' not in public_profile(account.profile)
+        assert short_user_label(account) == 'Hong'
+
+        personal = orga.serialize_public(include_personal_data=True)
+        assert personal['account_name'] == 'Hong Phuc Dang'
+        assert 'account_name' not in orga.serialize_public()
+
+        update_user(
+            event.id,
+            orga.id,
+            data={'profile': {'display_name': 'Stage Name', 'avatar': {'identicon': 's'}}},
+            serialize=False,
+        )
+        public.refresh_from_db()
+        account.refresh_from_db()
+        assert public.profile['display_name'] == 'Stage Name'
+        assert public.profile['avatar'] == {'identicon': 's'}
+        assert account.profile['display_name'] == 'Stage Name'
+        assert public.show_publicly is True
+
+        orga.refresh_from_db()
+        orga.show_publicly = False
+        orga.save(update_fields=['show_publicly'])
+        publish_video_public_profile(orga, include_visibility=True)
+        public.refresh_from_db()
+        account.refresh_from_db()
+        assert public.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
+def test_public_profile_is_shared_across_events(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='shared@example.com',
+            password='x',
+            fullname='Shared Person',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Other Event',
+            slug='otherevent',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='other@example.com',
+        )
+        here = _video_user(event, token, 'Shared Nick', account.email, show_publicly=True)
+        there = _video_user(other, token, 'Other Nick', account.email, show_publicly=False)
+        here.last_login = timezone.now()
+        here.save(update_fields=['last_login'])
+
+        sync_video_user_with_account_profile(here, account)
+
+        there.refresh_from_db()
+        assert there.profile['display_name'] == 'Shared Nick'
+        assert there.show_publicly is True
+
+
+@pytest.mark.django_db
+def test_ticket_persona_without_account_keeps_its_own_profile(event):
+    with scopes_disabled():
+        lonely = _video_user(event, 'ticket-only', 'Walk In', 'walkin@example.invalid', show_publicly=True)
+        sync_video_user_with_account_profile(lonely)
+        lonely.refresh_from_db()
+        assert lonely.profile['display_name'] == 'Walk In'
+        assert lonely.show_publicly is True
+        assert lonely.serialize_public(include_personal_data=True)['account_name'] == ''
+
+
+@pytest.mark.django_db
+def test_login_reuses_one_video_user_and_keeps_the_account_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='login@example.com',
+            password='x',
+            fullname='Login Person',
+        )
+        created = get_user(event, with_platform_user=account, is_organizer=False)
+        again = get_user(event, with_platform_user=account, is_organizer=False)
+        assert created.id == again.id
+        assert created.profile['display_name'] == 'Login Person'
+        assert created.serialize_public(include_personal_data=True)['account_name'] == 'Login Person'
+
+
+@pytest.mark.django_db
+def test_moderators_see_the_account_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='mod@example.com',
+            password='x',
+            fullname='Moderation Name',
+        )
+        token = encode_email(account.email)
+        video_user = _video_user(event, token, 'Public Nick', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(video_user, account)
+
+        admin_rows = fetch_users(event.id, ids=[video_user.id], include_admin_info=True)
+        assert admin_rows[0]['account_name'] == 'Moderation Name'
+        assert admin_rows[0]['profile']['display_name'] == 'Public Nick'
+        assert 'contact_email' not in admin_rows[0]['profile']
+
+        public_rows = fetch_users(event.id, ids=[video_user.id])
+        assert 'account_name' not in public_rows[0]
+
+
+@pytest.mark.django_db
+def test_profile_menu_plugin_links_follow_dropdown_order():
+    from django.contrib.auth.models import AnonymousUser
+    from django.test import RequestFactory
+
+    def link(label, icon, href):
+        def receiver(sender, **kwargs):
+            return format_html(
+                '<a class="dropdown-item" href="{}"><i class="fa {}"></i> {}</a>',
+                href,
+                icon,
+                label,
+            )
+
+        return receiver
+
+    receivers = (
+        link('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
+        link('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
+        link('Skip me', 'fa-link', 'javascript:alert(1)'),
+    )
+    for index, receiver in enumerate(receivers):
+        user_dashboard_links.connect(receiver, dispatch_uid=f'test_video_menu_link_{index}')
+    try:
+        request = RequestFactory().get('/video/')
+        request.user = AnonymousUser()
+        links = profile_dropdown_plugin_links(request)
+    finally:
+        for index in range(len(receivers)):
+            user_dashboard_links.disconnect(dispatch_uid=f'test_video_menu_link_{index}')
+
+    assert [(item['label'], item['icon'], item['href']) for item in links] == [
+        ('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
+        ('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
+    ]

@@ -245,6 +245,28 @@ def admin_public_fields_from_user_row(user_row, ticket_by_token, account_by_toke
     }
 
 
+def resolve_account_names_by_email(emails):
+    """Return a lowercase email -> account full name map for platform users."""
+    uniq = list(dict.fromkeys((e or "").strip().lower() for e in emails if e))
+    if not uniq:
+        return {}
+    email_conditions = reduce(
+        operator.or_, (Q(email__iexact=e) for e in uniq), Q()
+    )
+    with scopes_disabled():
+        rows = list(
+            User.objects.filter(event__isnull=True)
+            .filter(email_conditions)
+            .values("email", "fullname")
+        )
+    result = {}
+    for row in rows:
+        email = (row.get("email") or "").strip().lower()
+        if email and email not in result:
+            result[email] = (row.get("fullname") or "").strip()
+    return result
+
+
 def resolve_wikimedia_usernames_by_email(emails):
     """Return a lowercase email -> Wikimedia username map from account users."""
     uniq = list(dict.fromkeys((e or "").strip().lower() for e in emails if e))
@@ -561,6 +583,12 @@ def _resolve_admin_fields_for_users(event_id, users_data):
                 email = (fields.get("email") or "").strip().lower()
                 if email and email in email_to_wikimedia:
                     fields["wikimedia_username"] = email_to_wikimedia[email]
+    account_names = resolve_account_names_by_email(
+        [fields.get("email") for fields in admin_fields_by_id.values()]
+    )
+    for fields in admin_fields_by_id.values():
+        email = (fields.get("email") or "").strip().lower()
+        fields["account_name"] = account_names.get(email, "")
     return admin_fields_by_id
 
 
@@ -703,6 +731,242 @@ def get_public_users(
     ]
 
 
+def _video_token_base(token_id):
+    raw = (token_id or "").strip()
+    if raw.endswith(":orga"):
+        return raw[:-5]
+    return raw
+
+
+def platform_user_for_video_user(video_user):
+    """Platform account linked to an event video persona, if one exists."""
+    if video_user is None or not video_user.event_id or video_user.type != User.UserType.PERSON:
+        return None
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    email = video_contact_email_from_profile(profile)
+    if not email:
+        base = _video_token_base(video_user.token_id)
+        if _is_email_hash_uid_token(base):
+            account = _ticket_lookup(resolve_account_fields_by_token_ids([base]), base)
+            email = (account.get("email") or "").strip()
+    if not email:
+        return None
+    with scopes_disabled():
+        return User.objects.filter(event__isnull=True, email__iexact=email).first()
+
+
+def account_fullname_for_video_user(video_user):
+    """Account full name for the nav and for moderation. Empty when there is no account."""
+    if video_user is None:
+        return ""
+    cached = getattr(video_user, "_account_fullname", None)
+    if cached is not None:
+        return cached
+    if not getattr(video_user, "event_id", None):
+        name = (getattr(video_user, "fullname", None) or "").strip()
+        video_user._account_fullname = name
+        return name
+    platform_user = platform_user_for_video_user(video_user)
+    name = (platform_user.fullname or "").strip() if platform_user else ""
+    video_user._account_fullname = name
+    return name
+
+
+def account_video_users(platform_user):
+    """Event video personas that belong to this platform account."""
+    email = (platform_user.email or "").strip()
+    if not email:
+        return []
+    token = encode_email(email)
+    with scopes_disabled():
+        rows = User.objects.filter(
+            event__isnull=False,
+            deleted=False,
+            type=User.UserType.PERSON,
+        ).filter(
+            Q(token_id=token)
+            | Q(token_id=f"{token}:orga")
+            | Q(profile__contact_email__iexact=email)
+        )
+        seen = set()
+        users = []
+        for user in rows:
+            if user.id in seen:
+                continue
+            seen.add(user.id)
+            users.append(user)
+        return users
+
+
+def _canonical_public_identity(platform_user):
+    profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    name = video_display_name_from_profile(profile)
+    if not name:
+        return None
+    show = profile.get("video_show_publicly")
+    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+    return {
+        "display_name": name,
+        "avatar": avatar,
+        "show_publicly": show if isinstance(show, bool) else None,
+    }
+
+
+def _promote_public_identity(platform_user, siblings):
+    """Pick one public name from existing video personas.
+
+    A custom name (anything other than the account name) wins over a copy of
+    the account name. The most recently used custom name is the one that is kept.
+    Visibility stays public if any persona had opted in.
+    """
+    fullname = (platform_user.fullname or "").strip()
+    fallback = fullname or ((platform_user.email or "").split("@")[0] if platform_user.email else "")
+    named = []
+    custom = []
+    for user in siblings:
+        name = video_display_name_from_profile(user.profile if isinstance(user.profile, dict) else {})
+        if not name:
+            continue
+        named.append(user)
+        if not fullname or name != fullname:
+            custom.append(user)
+
+    def recent(user):
+        return user.last_login or user.date_joined or now()
+
+    pool = custom or named
+    pool.sort(key=recent, reverse=True)
+    chosen = pool[0] if pool else None
+    display_name = (
+        video_display_name_from_profile(chosen.profile if isinstance(chosen.profile, dict) else {})
+        if chosen
+        else fallback
+    )
+    avatar = None
+    for user in ([chosen] if chosen else []) + [user for user in pool if user is not chosen]:
+        profile = user.profile if isinstance(user.profile, dict) else {}
+        if isinstance(profile.get("avatar"), dict):
+            avatar = profile["avatar"]
+            break
+    return {
+        "display_name": display_name,
+        "avatar": avatar,
+        "show_publicly": any(bool(user.show_publicly) for user in siblings),
+    }
+
+
+def _store_canonical_public_identity(platform_user, identity):
+    profile = dict(platform_user.profile or {})
+    profile["display_name"] = identity["display_name"]
+    if identity.get("show_publicly") is not None:
+        profile["video_show_publicly"] = bool(identity["show_publicly"])
+    if identity.get("avatar") is not None:
+        profile["avatar"] = identity["avatar"]
+    stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    if profile == stored:
+        return
+    platform_user.profile = profile
+    platform_user.save(update_fields=["profile"])
+
+
+def _apply_public_identity(user, identity):
+    profile = dict(user.profile or {})
+    name = identity["display_name"]
+    avatar = identity.get("avatar")
+    show = identity.get("show_publicly")
+    changed = video_display_name_from_profile(profile) != name
+    if changed:
+        profile["display_name"] = name
+    if avatar is not None and profile.get("avatar") != avatar:
+        profile["avatar"] = avatar
+        changed = True
+    fields = []
+    if changed:
+        user.profile = profile
+        fields.append("profile")
+    if show is not None and bool(user.show_publicly) != bool(show):
+        user.show_publicly = bool(show)
+        fields.append("show_publicly")
+    if fields:
+        user.save(update_fields=fields)
+
+
+def _fanout_public_identity(platform_user, identity, current=None):
+    users = account_video_users(platform_user)
+    seen = set()
+    ordered = []
+    for user in users:
+        if user.id in seen:
+            continue
+        seen.add(user.id)
+        ordered.append(current if current is not None and user.id == current.id else user)
+    if current is not None and current.id not in seen:
+        ordered.append(current)
+    for user in ordered:
+        _apply_public_identity(user, identity)
+
+
+def sync_video_user_with_account_profile(video_user, platform_user=None):
+    """Copy the account public profile onto this video persona and its siblings.
+
+    Ticket-only personas with no platform account are left unchanged.
+    """
+    if (
+        video_user is None
+        or video_user.type != User.UserType.PERSON
+        or not video_user.event_id
+        or video_user.deleted
+    ):
+        return video_user
+    if platform_user is None:
+        platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None or platform_user.event_id:
+        video_user._account_fullname = ""
+        return video_user
+    video_user._account_fullname = (platform_user.fullname or "").strip()
+    identity = _canonical_public_identity(platform_user)
+    if identity is None or identity.get("show_publicly") is None:
+        siblings = account_video_users(platform_user)
+        if video_user.id and all(user.id != video_user.id for user in siblings):
+            siblings.append(video_user)
+        if identity is None:
+            identity = _promote_public_identity(platform_user, siblings)
+            if not identity["display_name"]:
+                return video_user
+        else:
+            identity["show_publicly"] = any(bool(user.show_publicly) for user in siblings)
+        _store_canonical_public_identity(platform_user, identity)
+    _fanout_public_identity(platform_user, identity, current=video_user)
+    return video_user
+
+
+def publish_video_public_profile(video_user, include_visibility=False):
+    """Store this persona's public name and avatar on the account.
+
+    Visibility is included only when the user toggles it, so renaming does not
+    overwrite a sibling persona that had already opted in.
+    """
+    if video_user is None or video_user.type != User.UserType.PERSON or not video_user.event_id:
+        return video_user
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return video_user
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    name = video_display_name_from_profile(profile)
+    if not name:
+        return sync_video_user_with_account_profile(video_user, platform_user)
+    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+    identity = {
+        "display_name": name,
+        "avatar": avatar,
+        "show_publicly": bool(video_user.show_publicly) if include_visibility else None,
+    }
+    _store_canonical_public_identity(platform_user, identity)
+    video_user._account_fullname = (platform_user.fullname or "").strip()
+    _fanout_public_identity(platform_user, identity, current=video_user)
+    return video_user
+
+
 def get_user(
     event=None,
     *,
@@ -758,7 +1022,7 @@ def get_user(
                     'contact_email': with_platform_user.email,
                 },
             )
-            return user
+            return sync_video_user_with_account_profile(user, with_platform_user)
     elif with_token:
         from eventyay.eventyay_common.video.traits_sync import apply_live_team_video_traits
         from eventyay.eventyay_common.video.permissions import video_attendee_trait
@@ -812,6 +1076,8 @@ def get_user(
                 user = get_user_by_id(event.id, user.id)
             if token_id:
                 apply_video_jwt_contact_to_profile(user, event.id, token_id)
+        if with_token or with_platform_user:
+            return sync_video_user_with_account_profile(user, with_platform_user)
         return user
 
     traits = token_traits if with_token else None
@@ -836,6 +1102,7 @@ def get_user(
             traits=traits,
             pretalx_id=with_token.get("pretalx_id") if with_token else None,
         )
+        return sync_video_user_with_account_profile(user)
     else:
         user = create_user(
             event_id=event.id,
@@ -966,6 +1233,8 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
+        if "profile" in save_fields:
+            user = publish_video_public_profile(user)
 
     return (
         user.serialize_public(
