@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from django_scopes import ScopedManager, scope
 from phonenumber_field.modelfields import PhoneNumberField
+from psycopg import errors as pg_errors
 
 from eventyay.base.email import get_email_context
 from eventyay.base.i18n import language
@@ -26,20 +27,24 @@ from .product import Product, ProductVariation
 
 logger = logging.getLogger(__name__)
 RETRY_DELAY = 5
+LOCK_CONTENTION_ERRORS = (pg_errors.LockNotAvailable, pg_errors.DeadlockDetected, pg_errors.SerializationFailure)
 
 
 class WaitingListException(Exception):  # NOQA: N818
+    log_failure = True
+
     def __init__(self, *args):
         super().__init__(*args)
-        log_event('tickets', 'waitinglist.error', OUTCOME_FAILURE, error_code='waitinglist_error')
+        if self.log_failure:
+            log_event('tickets', 'waitinglist.error', OUTCOME_FAILURE, error_code='waitinglist_error')
 
 
 class WaitingListBusy(WaitingListException):  # NOQA: N818
-    pass
+    log_failure = False
 
 
 class WaitingListUnavailable(WaitingListException):  # NOQA: N818
-    pass
+    log_failure = False
 
 
 class WaitingListEntry(LoggedModel):
@@ -136,20 +141,18 @@ class WaitingListEntry(LoggedModel):
         with scope(event=event):
             try:
                 with event.lock():
-                    self._reserve_voucher(user, auth, eligible)
+                    self.reserve_voucher(user, auth, eligible)
                     reserved = True
             except (LockTimeoutException, LockReleaseException, OperationalError) as exc:
-                if not reserved:
-                    if isinstance(exc, OperationalError):
-                        cause = exc.__cause__ or exc
-                        sqlstate = getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)
-                        if sqlstate not in {'40001', '40P01', '55P03'}:
-                            raise
+                if reserved:
+                    logger.warning('Could not release the booking lock for event %s', event.pk, exc_info=True)
+                elif isinstance(exc, OperationalError) and not isinstance(exc.__cause__, LOCK_CONTENTION_ERRORS):
+                    raise
+                else:
                     raise WaitingListBusy(_('The event is busy. Please try again.')) from exc
-                logger.warning('Could not release the booking lock for event %s', event.pk, exc_info=True)
-            self._mail_voucher()
+            self.mail_voucher()
 
-    def _reserve_voucher(self, user, auth, eligible):
+    def reserve_voucher(self, user, auth, eligible):
         """Lock and check the current entry and quotas before creating its voucher."""
         with transaction.atomic():
             entries = WaitingListEntry.objects.select_related('event', 'product', 'variation', 'subevent')
@@ -205,7 +208,7 @@ class WaitingListEntry(LoggedModel):
             self.voucher = v
             self.save(update_fields=['voucher'])
 
-    def _mail_voucher(self):
+    def mail_voucher(self):
         """Send the notification using the reserved entry's locale."""
         with language(self.locale, self.event.settings.region):
             mail(

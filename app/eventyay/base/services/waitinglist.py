@@ -30,6 +30,7 @@ def assign_automatically(self, event: Event, user_id: int = None, subevent_id: i
             entries = entries.filter(subevent_id=subevent_id)
 
         def eligible(entry):
+            # The locked refresh can see a date change made after the initial query.
             return (
                 (subevent_id is None or entry.subevent_id == subevent_id)
                 and (entry.subevent or entry.event).presale_is_running
@@ -47,6 +48,7 @@ def assign_automatically(self, event: Event, user_id: int = None, subevent_id: i
             except WaitingListBusy as exc:
                 raise self.retry(args=(event.pk, user_id, subevent_id, sent), kwargs={}, countdown=RETRY_DELAY, exc=exc)
             except WaitingListUnavailable:
+                # The entry may have changed product, variation, or date during the refresh.
                 unavailable.add((entry.product_id, entry.variation_id, entry.subevent_id))
                 continue
             except WaitingListException:
