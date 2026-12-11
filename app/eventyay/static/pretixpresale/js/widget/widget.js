@@ -1621,13 +1621,17 @@ var shared_root_computed = {
 };
 
 function widgetStylesheetUrl(targetUrl) {
-    if (!targetUrl) {
+    if (!targetUrl || !URL.canParse(targetUrl, document.baseURI)) {
         return '';
     }
-    if (targetUrl.charAt(targetUrl.length - 1) !== '/') {
-        targetUrl += '/';
+    var url = new URL(targetUrl, document.baseURI);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+        return '';
     }
-    return targetUrl + 'widget/v1.css';
+    url.pathname = url.pathname.replace(/\/?$/, '/') + 'widget/v1.css';
+    url.search = '';
+    url.hash = '';
+    return url.href;
 }
 
 // Other scripts on the host page select pretix-widget / .pretix-widget and can

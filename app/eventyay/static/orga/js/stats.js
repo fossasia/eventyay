@@ -598,9 +598,8 @@ const singleSeries = (label, color, filterDim, filterValue, rows, dateAxis) => (
 })
 
 const statusOptionLabel = (value) => {
-    const input = document.querySelector(
-        `.td-analytics-multi[data-stats-dim="status"] input[value="${String(value).replace(/"/g, '\\"')}"]`,
-    )
+    const inputs = document.querySelectorAll('.td-analytics-multi[data-stats-dim="status"] input[value]')
+    const input = Array.from(inputs).find((item) => item.value === String(value))
     const option = input && input.closest(".td-analytics-multi-option")
     const label = option && option.querySelector(".td-analytics-multi-option-label")
     if (label && label.textContent) return label.textContent.trim()
