@@ -29,7 +29,7 @@ def orga_can_change_submissions(user, obj):
     event = getattr(obj, 'event', None)
     if not user or user.is_anonymous or not obj or not event:
         return False
-    if user.is_administrator:
+    if getattr(user, 'admin_mode_active', False):
         return True
     return 'can_change_submissions' in user.get_permissions_for_event(event)
 

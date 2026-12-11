@@ -2,7 +2,7 @@ import logging
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Min, Q, Value
+from django.db.models import Min, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, Lower, NullIf
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -29,6 +29,7 @@ from eventyay.common.views.mixins import (
 from eventyay.event.forms import OrganizerForm
 from eventyay.base.models import Event, Order, OrderPosition, User
 from eventyay.base.models.organizer import Organizer
+from eventyay.base.models.profile import SpeakerProfile
 from eventyay.orga.forms.submission import get_speaker_choice_label
 from eventyay.person.forms import UserSpeakerFilterForm
 
@@ -200,9 +201,16 @@ def speaker_autocomplete_results(*, event: Event, search: str) -> list[dict[str,
         }
 
     with scope(event=event, organizer=event.organizer):
-        name_or_email = Q(fullname__icontains=query) | Q(email__icontains=query)
+        # The name this event uses for the speaker, if it has one.
+        event_name = Subquery(
+            SpeakerProfile.objects.filter(user=OuterRef('pk'), event=event, removed_at__isnull=True)
+            .exclude(Q(display_name__isnull=True) | Q(display_name=''))
+            .values('display_name')[:1]
+        )
+        name_or_email = Q(event_name__icontains=query) | Q(fullname__icontains=query) | Q(email__icontains=query)
         users = (
-            User.objects.filter(
+            User.objects.annotate(event_name=event_name)
+            .filter(
                 name_or_email,
                 Q(profiles__event=event) | Q(submissions__event=event),
             )
@@ -211,7 +219,7 @@ def speaker_autocomplete_results(*, event: Event, search: str) -> list[dict[str,
             [:SPEAKER_AUTOCOMPLETE_CANDIDATE_LIMIT]
         )
         for user in users:
-            add_result(email=user.email, name=user.fullname)
+            add_result(email=user.email, name=user.event_name or user.fullname)
 
         no_attendee_email = Q(attendee_email__isnull=True) | Q(attendee_email='')
         attendee_match = (

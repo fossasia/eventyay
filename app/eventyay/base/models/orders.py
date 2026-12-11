@@ -227,6 +227,11 @@ class Order(LockModel, LoggedModel):
                 name='order_code_trgm',
                 opclasses=['gin_trgm_ops'],
             ),
+            GinIndex(
+                fields=['email'],
+                name='order_email_trgm',
+                opclasses=['gin_trgm_ops'],
+            ),
         ]
 
     def __str__(self):

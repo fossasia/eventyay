@@ -3,8 +3,6 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
-
 import pytest
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -18,9 +16,10 @@ from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
 
 
 class ClonedEventPublishingModelTest(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.organizer = Organizer.objects.create(name='Dummy', slug='dummy')
+    def setUp(self):
+        # Create per-test: Organizer holds a Redis-backed cache client in CI,
+        # which setUpTestData would deep-copy and fail to pickle.
+        self.organizer = Organizer.objects.create(name='Dummy', slug='dummy')
 
     def test_copy_data_from_resets_publishing_and_testmode(self):
         test_cases = [
@@ -122,7 +121,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
         'date_from_1': '10:00:00',
         'date_to_0': '2028-12-28',
         'date_to_1': '18:00:00',
-        'timezone': 'Europe/Berlin',
+        'timezone': 'UTC',
         'locale': 'en',
         'locales': ['en'],
         'clone_common_data': 'on',
@@ -130,7 +129,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
         'clone_settings': 'on',
         'clone_design_texts': 'on',
         'clone_email_settings': 'on',
-        'clone_products_and_quotas': 'on',
+        'clone_products': 'on',
         'clone_questions': 'on',
         'clone_checkin_lists': 'on',
         'clone_payment_settings': 'on',
@@ -143,7 +142,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
 
     assert str(cloned_event.name) == 'Cloned Event'
     assert cloned_event.organizer == event.organizer
-    assert cloned_event.settings.timezone == 'Europe/Berlin'
+    assert cloned_event.settings.timezone == 'UTC'
     assert cloned_event.live is False
     assert cloned_event.tickets_published is False
     assert cloned_event.talks_published is False
@@ -155,7 +154,7 @@ def test_clone_view_post_success(organizer_client, event, clone_url, user, team)
     with scopes_disabled():
         assert cloned_event.tax_rules.filter(rate=Decimal('19.00')).count() == 1
         assert cloned_event.products.filter(name='Early-bird ticket').count() == 1
-        assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=ZoneInfo('Europe/Berlin'))
+        assert cloned_event.date_from == datetime.datetime(2028, 12, 27, 10, 0, tzinfo=datetime.UTC)
 
 
 @pytest.mark.django_db

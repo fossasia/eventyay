@@ -27,7 +27,7 @@ def is_event_organiser(user, request, event=None) -> bool:
     """
     if not user.is_authenticated or not event:
         return False
-    if user.is_administrator:
+    if is_admin_mode_active(request):
         return True
     return user.has_event_permission(
         event.organizer, event, request=request

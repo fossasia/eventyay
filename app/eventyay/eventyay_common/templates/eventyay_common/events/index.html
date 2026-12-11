@@ -151,7 +151,7 @@
                                 <div class="event-logo"><span class="fa fa-calendar"></span></div>
                             {% endif %}
                             <div class="event-name-text">
-                                <strong><a href='{% url "eventyay_common:event.index" organizer=e.organizer.slug event=e.slug %}'>{{ e.name }}</a></strong>
+                                <strong><a href="{{ e.entry_url }}">{{ e.name }}</a></strong>
                                 <a href="{% eventurl e 'presale:event.index' %}" class="public-url" target="_blank" rel="noopener noreferrer" data-toggle="tooltip" title="{% trans 'Public URL' %}"><span class="fa fa-external-link public-url-icon"></span></a>
                             </div>
                         </div>
@@ -260,6 +260,13 @@
                                data-toggle="tooltip">
                                 <span class="fa fa-edit"></span>
                             </a>
+                            {% if e.pk in cloneable_event_ids %}
+                                <a href="{% url 'eventyay_common:event.clone' organizer=e.organizer.slug event=e.slug %}"
+                                   class="btn btn-sm btn-default" title="{% trans 'Clone event' %}"
+                                   aria-label="{% trans 'Clone event' %}" data-toggle="tooltip">
+                                    <span class="fa fa-copy" aria-hidden="true"></span>
+                                </a>
+                            {% endif %}
                         </div>
                     </td>
                     </tr>

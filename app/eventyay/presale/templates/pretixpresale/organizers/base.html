@@ -186,13 +186,7 @@
 {% endblock %}
 
 {% block alerts %}
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert {{ message.tags }}">
-                {{ message }}
-            </div>
-        {% endfor %}
-    {% endif %}
+    {% include 'common/includes/flash_messages.html' %}
 {% endblock %}
 
 {% block body_attrs %}

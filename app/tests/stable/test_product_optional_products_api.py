@@ -7,7 +7,7 @@ from eventyay.base.models import Event, Product, ProductVariation
 
 
 @pytest.fixture
-def token_client(team):
+def token_client(team, allow_all_entitlements):
     client = APIClient()
     token = team.tokens.create(name='Optional products API tests')
     client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)

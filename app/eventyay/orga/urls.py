@@ -13,6 +13,7 @@ from eventyay.orga.views import (
     schedule,
     speaker,
     submission,
+    submission_bulk,
     typeahead,
 )
 
@@ -225,6 +226,16 @@ urlpatterns = [
                     'submissions/apply-pending/',
                     submission.ApplyPendingBulk.as_view(),
                     name='submissions.apply_pending.bulk',
+                ),
+                path(
+                    'submissions/bulk/',
+                    submission_bulk.SubmissionBulkStart.as_view(),
+                    name='submissions.bulk',
+                ),
+                path(
+                    'submissions/bulk/confirm/',
+                    submission_bulk.SubmissionBulkConfirm.as_view(),
+                    name='submissions.bulk.confirm',
                 ),
                 path(
                     'submissions/feedback/',

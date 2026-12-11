@@ -12,7 +12,7 @@ from django.utils import translation
 from django_scopes import scope
 from kombu.exceptions import OperationalError as BrokerError
 
-from eventyay.base.models import Event, Review, ReviewScore, ReviewScoreCategory, User
+from eventyay.base.models import Event, Review, ReviewScore, ReviewScoreCategory, Team, User
 from eventyay.base.models.submission import Submission
 from eventyay.orga.forms.review import ReviewExportForm
 
@@ -28,14 +28,23 @@ def reviewer(db):
 
 
 @pytest.fixture
-def exporter(db):
-    return User.objects.create_user(
+def exporter(db, organizer, event):
+    user = User.objects.create_user(
         email='exporter@example.com',
         password='exporterpass123',
         fullname='Exporter',
         locale='en',
-        is_administrator=True,
     )
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Review export team',
+        all_events=True,
+        can_change_event_settings=True,
+        can_change_submissions=True,
+        is_reviewer=True,
+    )
+    team.members.add(user)
+    return user
 
 
 @pytest.fixture

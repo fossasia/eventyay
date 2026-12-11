@@ -24,7 +24,13 @@ class MenuItem(TypedDict, total=False):
 
 
 # Pages opened from the event danger zone. They keep "Event settings" open and "General" highlighted in the sidebar.
-EVENT_SETTINGS_SUBPAGE_URL_NAMES = ('event.anonymize', 'event.retention', 'event.orders.invoice_downloads')
+EVENT_SETTINGS_SUBPAGE_URL_NAMES = (
+    'event.anonymize',
+    'event.retention',
+    'event.orders.invoice_downloads',
+    'event.shredder.start',
+    'event.shredder.download',
+)
 
 
 def get_global_navigation(request: HttpRequest) -> List[MenuItem]:
