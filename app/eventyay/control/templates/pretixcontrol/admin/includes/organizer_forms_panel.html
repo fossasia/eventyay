@@ -1,7 +1,7 @@
 {% load i18n %}
 <div class="organiser-form-fields cfp-forms-page">
   <p>
-    {% trans 'These questions appear on the public organizer request form. Turn a question off to hide it, and choose whether an answer is required. Drag a question to a new place, or focus its move button and press the Up or Down arrow key. Name, email, organizer name, and short form stay on the form because approving a request uses them.' %}
+    {% trans 'These questions appear on the public organizer request form. Turn a question off to hide it, and choose whether an answer is required. Drag a question by its handle to a new place, or focus the handle and press the Up or Down arrow key. Name, email, organizer name, and short form stay on the form because approving a request uses them.' %}
   </p>
   <form
     method="post"
@@ -33,6 +33,7 @@
       <table class="table table-sm cfp-option-table">
         <thead>
           <tr>
+            <th class="drag-handle-col" aria-label="{% trans 'Reorder' %}"></th>
             <th></th>
             <th class="text-center">{% trans 'Active' %}</th>
             <th class="text-center">{% trans 'Required' %}</th>
@@ -42,6 +43,24 @@
         <tbody dragsort-url="{% url 'eventyay_admin:admin.organizer_forms.order' %}">
           {% for row in field_rows %}
             <tr dragsort-id="{{ row.sort_id }}" data-sort-id="{{ row.sort_id }}" {% if row.toggle_url %}data-organiser-field data-url="{{ row.toggle_url }}"{% endif %}>
+              <td class="drag-handle-cell" data-label="{% trans 'Reorder' %}">
+                <button
+                  type="button"
+                  draggable="true"
+                  class="dragsort-button organizer-form-drag-handle"
+                  title="{% trans 'Drag to reorder' %}"
+                  aria-label="{% blocktrans with label=row.label %}Move {{ label }}{% endblocktrans %}"
+                >
+                  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+                    <circle cx="9" cy="6" r="1.75" fill="currentColor"></circle>
+                    <circle cx="15" cy="6" r="1.75" fill="currentColor"></circle>
+                    <circle cx="9" cy="12" r="1.75" fill="currentColor"></circle>
+                    <circle cx="15" cy="12" r="1.75" fill="currentColor"></circle>
+                    <circle cx="9" cy="18" r="1.75" fill="currentColor"></circle>
+                    <circle cx="15" cy="18" r="1.75" fill="currentColor"></circle>
+                  </svg>
+                </button>
+              </td>
               <th>
                 {% if row.is_custom %}
                   <a href="{{ row.edit_url }}">{{ row.label }}</a>
@@ -73,19 +92,7 @@
                   </select>
                 </div>
               </td>
-              <td class="text-right" data-label="{% trans 'Settings' %}">
-                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% trans 'Move item' %}" aria-label="{% blocktrans with label=row.label %}Move {{ label }}{% endblocktrans %}">
-                  <i class="fa fa-arrows" aria-hidden="true"></i>
-                </button>
-                {% if row.edit_url %}
-                  <a href="{{ row.edit_url }}" class="btn btn-sm btn-info" title="{% trans 'Edit' %}" aria-label="{% trans 'Edit question' %}">
-                    <i class="fa fa-edit" aria-hidden="true"></i>
-                  </a>
-                  <a href="{{ row.delete_url }}" class="btn btn-sm btn-danger" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete question' %}">
-                    <i class="fa fa-trash" aria-hidden="true"></i>
-                  </a>
-                {% endif %}
-              </td>
+              <td class="text-right" data-label="{% trans 'Settings' %}">{% if row.edit_url %}<a href="{{ row.edit_url }}" class="btn btn-sm btn-info" title="{% trans 'Edit' %}" aria-label="{% trans 'Edit question' %}"><i class="fa fa-edit" aria-hidden="true"></i></a><a href="{{ row.delete_url }}" class="btn btn-sm btn-danger" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete question' %}"><i class="fa fa-trash" aria-hidden="true"></i></a>{% endif %}</td>
             </tr>
           {% endfor %}
         </tbody>
