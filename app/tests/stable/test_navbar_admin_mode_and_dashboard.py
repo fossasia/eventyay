@@ -1,13 +1,17 @@
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bs4 import BeautifulSoup
-from django.test import override_settings
+from django.contrib.auth.models import AnonymousUser
+from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import Team
 from eventyay.base.models.auth import StaffSession
+from eventyay.multidomain.views import VideoSPAView
 
 APP_DIR = Path(__file__).resolve().parents[2]
 APP_BAR_VUE = APP_DIR / 'eventyay' / 'webapp' / 'video' / 'src' / 'components' / 'AppBar.vue'
@@ -245,6 +249,64 @@ def test_stop_staff_session_ends_all_duplicate_active_sessions(staff_client, sta
         session_key=staff_client.session.session_key,
         date_end__isnull=True,
     ).exists()
+
+
+def _extract_video_eventyay_config(response):
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    marker = '<script>window.eventyay='
+    start = body.index(marker) + len(marker)
+    end = body.index('</script>', start)
+    return json.loads(body[start:end])
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_video_spa_injects_dashboard_url_and_auth_flag_for_authenticated_and_anonymous_requests(
+    event, user, staff_user
+):
+    dashboard_url = reverse('eventyay_common:dashboard')
+
+    auth_request = RequestFactory().get(f'/{event.organizer.slug}/{event.slug}/video/')
+    auth_request.user = user
+    auth_request.session = SimpleNamespace(session_key=None)
+    with scope(event=event):
+        auth_response = VideoSPAView.as_view()(
+            auth_request,
+            organizer=event.organizer.slug,
+            event=event.slug,
+        )
+    auth_config = _extract_video_eventyay_config(auth_response)
+    assert auth_config['isAuthenticated'] is True
+    assert auth_config['dashboardUrl'] == dashboard_url
+
+    anon_request = RequestFactory().get(f'/{event.organizer.slug}/{event.slug}/video/')
+    anon_request.user = AnonymousUser()
+    anon_request.session = SimpleNamespace(session_key=None)
+    with scope(event=event):
+        anon_response = VideoSPAView.as_view()(
+            anon_request,
+            organizer=event.organizer.slug,
+            event=event.slug,
+        )
+    anon_config = _extract_video_eventyay_config(anon_response)
+    assert anon_config['isAuthenticated'] is False
+    assert anon_config['dashboardUrl'] == dashboard_url
+
+    event.slug = 'video'
+    event.save(update_fields=['slug'])
+    orga_request = RequestFactory().get(f'/video/event/{event.organizer.slug}/{event.slug}/')
+    orga_request.user = staff_user
+    orga_request.session = SimpleNamespace(session_key=None)
+    with scope(event=event):
+        orga_response = VideoSPAView.as_view(is_organizer=True)(
+            orga_request,
+            organizer=event.organizer.slug,
+            event=event.slug,
+        )
+    orga_config = _extract_video_eventyay_config(orga_response)
+    assert orga_config['isAuthenticated'] is True
+    assert orga_config['dashboardUrl'] == dashboard_url
 
 
 def test_video_app_bar_moves_admin_mode_into_dropdown_and_adds_dashboard_link():
