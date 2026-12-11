@@ -99,7 +99,7 @@ def badge_event(db, organizer, settings):
         }
 
 
-def _create_order(event, positions_spec, *, status=Order.STATUS_PAID, total=None):
+def create_order(event, positions_spec, *, status=Order.STATUS_PAID, total=None):
     with scope(organizer=event.organizer):
         if total is None:
             total = sum(price for _product, price, _name in positions_spec)
@@ -126,7 +126,7 @@ def _create_order(event, positions_spec, *, status=Order.STATUS_PAID, total=None
         return order, positions
 
 
-def _create_checkin_device(organizer):
+def create_checkin_device(organizer):
     with scope(organizer=organizer):
         return Device.objects.create(
             organizer=organizer,
@@ -138,24 +138,24 @@ def _create_checkin_device(organizer):
         )
 
 
-def _device_client(device):
+def device_client(device):
     api_client = APIClient()
     api_client.credentials(HTTP_AUTHORIZATION='Device ' + device.api_token)
     return api_client
 
 
-def _presale_order_url(event, order, suffix=''):
+def presale_order_url(event, order, suffix=''):
     return f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/{suffix}'
 
 
-def _presale_position_url(event, order, position, suffix=''):
+def presale_position_url(event, order, position, suffix=''):
     return (
         f'/{event.organizer.slug}/{event.slug}/ticket/'
         f'{order.code}/{position.positionid}/{position.web_secret}/{suffix}'
     )
 
 
-def _ticket_settings_url(event):
+def ticket_settings_url(event):
     return f'/control/event/{event.organizer.slug}/{event.slug}/settings/tickets'
 
 
@@ -180,7 +180,7 @@ def test_ticket_settings_ui_toggles_badge_output_only_when_plugin_enabled(
     badge_event, organizer_client
 ):
     event = badge_event['event']
-    url = _ticket_settings_url(event)
+    url = ticket_settings_url(event)
 
     response = organizer_client.get(url)
     assert response.status_code == 200
@@ -246,7 +246,7 @@ def test_order_confirmation_and_resend_emails_respect_badge_setting(
     price = Decimal('0.00') if is_free else Decimal('20.00')
 
     # Disabled by default: confirmation, resent, and attendee-specific emails attach only PDF tickets.
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [(product, price, 'Ada Lovelace')],
         status=Order.STATUS_PENDING,
@@ -319,14 +319,14 @@ def test_multi_ticket_multiple_layouts_and_no_badge_product_tickets(badge_event)
     vip = badge_event['vip_product']
     no_badge = badge_event['no_badge_product']
 
-    order_multi, _ = _create_order(
+    order_multi, _ = create_order(
         event,
         [
             (general, Decimal('20.00'), 'General Guest'),
             (vip, Decimal('50.00'), 'VIP Guest'),
         ],
     )
-    order_no_badge, _ = _create_order(
+    order_no_badge, _ = create_order(
         event,
         [(no_badge, Decimal('10.00'), 'No Badge Guest')],
     )
@@ -354,18 +354,18 @@ def test_multi_ticket_multiple_layouts_and_no_badge_product_tickets(badge_event)
 @pytest.mark.django_db
 def test_public_order_pages_and_direct_download_endpoints(badge_event, client):
     event = badge_event['event']
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [(badge_event['general_product'], Decimal('20.00'), 'Public Attendee')],
     )
     pos = positions[0]
 
-    order_url = _presale_order_url(event, order)
-    position_url = _presale_position_url(event, order, pos)
-    combined_badge_dl = _presale_order_url(event, order, 'download/badge')
-    single_badge_dl = _presale_order_url(event, order, f'download/{pos.pk}/badge')
-    position_badge_dl = _presale_position_url(event, order, pos, f'download/{pos.pk}/badge')
-    single_pdf_dl = _presale_order_url(event, order, f'download/{pos.pk}/pdf')
+    order_url = presale_order_url(event, order)
+    position_url = presale_position_url(event, order, pos)
+    combined_badge_dl = presale_order_url(event, order, 'download/badge')
+    single_badge_dl = presale_order_url(event, order, f'download/{pos.pk}/badge')
+    position_badge_dl = presale_position_url(event, order, pos, f'download/{pos.pk}/badge')
+    single_pdf_dl = presale_order_url(event, order, f'download/{pos.pk}/pdf')
 
     # Disabled by default: public order & position pages hide badge download, direct URLs reject badge download.
     assert 'Download Badge' not in client.get(order_url).content.decode()
@@ -400,7 +400,7 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
     badge_event, organizer_client, client, allow_all_entitlements
 ):
     event = badge_event['event']
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [
             (badge_event['general_product'], Decimal('20.00'), 'Regular Attendee'),
@@ -424,35 +424,35 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
 
     # 2. Check-in device / organizer API exposes combined order and position badge downloads
     # (including position downloads for badge-only products) when attendee output is disabled.
-    device = _create_checkin_device(event.organizer)
-    device_client = _device_client(device)
+    device = create_checkin_device(event.organizer)
+    api_client = device_client(device)
 
-    order_resp = device_client.get(
+    order_resp = api_client.get(
         f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/'
     )
     assert order_resp.status_code == 200
     assert any(d['output'] == 'badge' for d in order_resp.data['downloads'])
 
-    no_badge_order, _ = _create_order(
+    no_badge_order, _ = create_order(
         event,
         [(badge_event['no_badge_product'], Decimal('10.00'), 'No Badge Order')],
         total=Decimal('10.00'),
     )
-    no_badge_order_resp = device_client.get(
+    no_badge_order_resp = api_client.get(
         f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{no_badge_order.code}/'
     )
     assert no_badge_order_resp.status_code == 200
     assert not any(d['output'] == 'badge' for d in no_badge_order_resp.data['downloads'])
 
     for pos in (regular_pos, badge_only_pos):
-        pos_resp = device_client.get(
+        pos_resp = api_client.get(
             f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orderpositions/{pos.pk}/'
         )
         assert pos_resp.status_code == 200
         badge_entry = next(d for d in pos_resp.data['downloads'] if d['output'] == 'badge')
         assert badge_entry['layout'] == badge_event['default_layout'].pk
 
-        dl_resp = device_client.get(
+        dl_resp = api_client.get(
             f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orderpositions/{pos.pk}/download/badge/',
             HTTP_ACCEPT='application/pdf',
         )
@@ -470,14 +470,14 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
 
     # 4. Badge-only product does not expose attendee-facing badge downloads even when opt-in is enabled.
     event.settings.ticketoutput_badge__enabled = True
-    badge_only_order, _ = _create_order(
+    badge_only_order, _ = create_order(
         event,
         [(badge_event['badge_only_product'], Decimal('0.00'), 'Badge Only')],
         total=Decimal('0.00'),
     )
     with scope(organizer=event.organizer):
         assert get_tickets_for_order(badge_only_order) == []
-    assert 'Download Badge' not in client.get(_presale_order_url(event, badge_only_order)).content.decode()
+    assert 'Download Badge' not in client.get(presale_order_url(event, badge_only_order)).content.decode()
 
     # 5. Direct badge rendering via exporter remains functional.
     with scope(organizer=event.organizer):
@@ -489,7 +489,7 @@ def test_organizer_and_checkin_badge_access_works_when_attendee_output_disabled(
 def test_badge_layout_resolution_error_does_not_abort_other_tickets(badge_event, monkeypatch):
     event = badge_event['event']
     event.settings.ticketoutput_badge__enabled = True
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [(badge_event['general_product'], Decimal('20.00'), 'Resilient Attendee')],
     )
@@ -512,7 +512,7 @@ def test_badge_layout_resolution_error_does_not_abort_other_tickets(badge_event,
 def test_mixed_order_hides_badge_button_for_non_badge_position(badge_event, client):
     event = badge_event['event']
     event.settings.ticketoutput_badge__enabled = True
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [
             (badge_event['general_product'], Decimal('20.00'), 'Printable Guest'),
@@ -521,7 +521,7 @@ def test_mixed_order_hides_badge_button_for_non_badge_position(badge_event, clie
     )
     printable_pos, no_badge_pos = positions
 
-    html = client.get(_presale_order_url(event, order)).content.decode()
+    html = client.get(presale_order_url(event, order)).content.decode()
     printable_dl = f'download/{printable_pos.pk}/badge'
     no_badge_dl = f'download/{no_badge_pos.pk}/badge'
     assert printable_dl in html
@@ -534,7 +534,7 @@ def test_multiple_default_badge_layouts_do_not_break_public_order_page(badge_eve
     event = badge_event['event']
     event.settings.ticketoutput_badge__enabled = True
     event.badge_layouts.create(name='Duplicate Default', default=True)
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [(badge_event['general_product'], Decimal('20.00'), 'Resilient Page Guest')],
     )
@@ -544,7 +544,7 @@ def test_multiple_default_badge_layouts_do_not_break_public_order_page(badge_eve
         assert provider.is_available_for_order(order) is False
         assert provider.is_available_for_position(positions[0]) is False
 
-    resp = client.get(_presale_order_url(event, order))
+    resp = client.get(presale_order_url(event, order))
     assert resp.status_code == 200
     html = resp.content.decode()
     assert f'download/{positions[0].pk}/pdf' in html
@@ -555,7 +555,7 @@ def test_multiple_default_badge_layouts_do_not_break_public_order_page(badge_eve
 def test_bulk_export_reports_ambiguous_default_without_breaking_assigned_layouts(badge_event):
     event = badge_event['event']
     event.badge_layouts.create(name='Duplicate Default', default=True)
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [
             (badge_event['vip_product'], Decimal('50.00'), 'Assigned VIP'),
@@ -577,7 +577,7 @@ def test_mixed_order_with_ambiguous_default_delivers_assigned_badge(badge_event)
     event = badge_event['event']
     event.settings.ticketoutput_badge__enabled = True
     event.badge_layouts.create(name='Duplicate Default', default=True)
-    order, positions = _create_order(
+    order, positions = create_order(
         event,
         [
             (badge_event['vip_product'], Decimal('50.00'), 'Assigned VIP Guest'),

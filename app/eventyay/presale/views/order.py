@@ -379,7 +379,7 @@ class TicketPageMixin:
         return ctx
 
 
-def _assign_position_download_buttons(event, positions, download_buttons):
+def assign_position_download_buttons(event, positions, download_buttons):
     if not download_buttons:
         for pos in positions:
             pos.download_buttons = []
@@ -437,7 +437,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
             queryset=self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule'),
             order=self.order,
         )
-        _assign_position_download_buttons(
+        assign_position_download_buttons(
             self.request.event,
             ctx['cart']['positions'],
             ctx['download_buttons'] if ctx['can_download'] else [],
@@ -567,7 +567,7 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
             ),
             order=self.order,
         )
-        _assign_position_download_buttons(
+        assign_position_download_buttons(
             self.request.event,
             ctx['cart']['positions'],
             ctx['download_buttons'] if ctx['can_download'] else [],

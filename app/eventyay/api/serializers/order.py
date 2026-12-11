@@ -56,6 +56,7 @@ from eventyay.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.consts import SizeKey
 from eventyay.multidomain.urlreverse import build_absolute_uri
+from eventyay.plugins.badges.utils import position_has_printable_badge
 
 
 class CompatibleCountryField(serializers.Field):
@@ -269,8 +270,6 @@ class OrderDownloadsField(serializers.Field):
             if provider.identifier == 'badge':
                 if 'eventyay.plugins.badges' not in instance.event.plugins:
                     continue
-                from eventyay.plugins.badges.utils import position_has_printable_badge
-
                 if not any(
                     position_has_printable_badge(instance.event, pos) for pos in instance.positions_with_tickets
                 ):
