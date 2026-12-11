@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { captionCloseAction, captionWsUrlWithToken } from './caption-url.js'
+import { captionCloseAction, captionEndpoint, captionWsUrlWithToken } from './caption-url.js'
 
 const BASE = 'https://eventyay.example/video/event/org/ev/rooms/1'
 
@@ -24,11 +24,40 @@ test('replaces an existing token', () => {
 	)
 })
 
-test('resolves a relative URL against the base', () => {
+test('resolves a relative URL against the base as a WebSocket URL', () => {
 	assert.equal(
 		captionWsUrlWithToken('/ws/captions/1/', 't', BASE),
-		'https://eventyay.example/ws/captions/1/?token=t'
+		'wss://eventyay.example/ws/captions/1/?token=t'
 	)
+	assert.equal(
+		captionWsUrlWithToken('/ws/captions/1/', 't', 'http://localhost:8000/video/'),
+		'ws://localhost:8000/ws/captions/1/?token=t'
+	)
+})
+
+test('does not send the token over a non-WebSocket scheme', () => {
+	assert.equal(captionWsUrlWithToken('ftp://vox.example/ws', 't', BASE), 'ftp://vox.example/ws')
+	assert.equal(captionWsUrlWithToken('javascript:alert(1)', 't', BASE), 'javascript:alert(1)')
+})
+
+test('a token refresh keeps the caption endpoint', () => {
+	const before = captionWsUrlWithToken('wss://vox.example/ws/captions/ev/1/?lang=de', 'old', BASE)
+	const after = captionWsUrlWithToken('wss://vox.example/ws/captions/ev/1/?lang=de', 'new', BASE)
+	assert.notEqual(before, after)
+	assert.equal(captionEndpoint(before, BASE), captionEndpoint(after, BASE))
+	assert.equal(captionEndpoint(after, BASE), captionEndpoint('wss://vox.example/ws/captions/ev/1/?lang=de', BASE))
+})
+
+test('another room or language is another caption endpoint', () => {
+	assert.notEqual(
+		captionEndpoint('wss://vox.example/ws/captions/ev/1/?token=t', BASE),
+		captionEndpoint('wss://vox.example/ws/captions/ev/2/?token=t', BASE)
+	)
+	assert.notEqual(
+		captionEndpoint('wss://vox.example/ws/captions/ev/1/?lang=de', BASE),
+		captionEndpoint('wss://vox.example/ws/captions/ev/1/?lang=fr', BASE)
+	)
+	assert.notEqual(captionEndpoint(null, BASE), captionEndpoint('wss://vox.example/ws', BASE))
 })
 
 test('returns an unparseable URL unchanged', () => {

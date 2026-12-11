@@ -10,7 +10,7 @@
 
 <script>
 import { logOperational } from 'lib/operationalLog'
-import { captionCloseAction } from 'lib/caption-url'
+import { CAPTION_AUTH_FAILED, captionCloseAction, captionEndpoint } from 'lib/caption-url'
 
 const AUTH_REFRESH_WAIT_MS = 5000
 
@@ -55,12 +55,16 @@ export default {
 		}
 	},
 	watch: {
-		wsUrl(newUrl) {
+		wsUrl(newUrl, oldUrl) {
 			this.teardown()
 			this.lines = []
 			this.liveId = null
 			this.reconnectAttempts = 0
-			this.authRefreshRequested = false
+			// A refreshed token changes only the token: keep the refresh attempt, so a
+			// rejected refreshed token stops instead of asking again.
+			if (captionEndpoint(newUrl, window.location.href) !== captionEndpoint(oldUrl, window.location.href)) {
+				this.authRefreshRequested = false
+			}
 			if (newUrl) {
 				this.connect()
 			}
@@ -91,6 +95,9 @@ export default {
 					hasUrl: Boolean(this.wsUrl),
 					authRefreshRequested: this.authRefreshRequested
 				})
+				if (event.code === CAPTION_AUTH_FAILED) {
+					logOperational({action: 'captions.ws', outcome: 'failure', backend: 'captions', error_code: action === 'stop' ? 'token_rejected_after_refresh' : 'token_rejected'})
+				}
 				if (action === 'stop') {
 					this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
 				} else if (action === 'refresh-token') {
@@ -149,6 +156,8 @@ export default {
 				if (data.type !== 'caption' && data.type !== 'translated_caption') {
 					return
 				}
+				// Captions arrived, so the token works: a later 4001 means it expired.
+				this.authRefreshRequested = false
 				const text = typeof data.text === 'string' ? data.text.trim() : ''
 				if (data.status === 'clear') {
 					// Keep committed finals; Voxbento clears between utterances.

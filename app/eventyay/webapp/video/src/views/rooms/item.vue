@@ -146,6 +146,9 @@ import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
 
+const CAPTION_TOKEN_FETCH_ATTEMPTS = 3
+const CAPTION_TOKEN_RETRY_MS = 1000
+
 export default {
 	name: 'Room',
 	components: {
@@ -180,7 +183,7 @@ export default {
 			isManualCCOverride: false,
 			selectedCcLanguage: 'Original',
 			listenerToken: null,
-			captionTokenRefreshed: false,
+			captionTokenRefreshing: false,
 			activeTranslationConfig: null,
 			interpMuted: false,
 			prevInterpVolume: 0.8,
@@ -307,11 +310,9 @@ export default {
 			if (!this.ccEnabled) return null
 			const lang = this.pluginLanguages.find(l => l.language === this.selectedCcLanguage)
 			if (!lang?.caption_ws_url) return null
-			if (lang.is_schedule_stream) {
-				return lang.caption_ws_url
-			}
 			// Without a join code VoxBento captions are public, so a missing token is fine.
-			// The URL comes from this room's interpretation config, which is where the token is issued for.
+			// The URL always comes from this room's interpretation config, which the token is
+			// issued for: schedule streams cannot set their own caption URL (pluginLanguageStreams).
 			return captionWsUrlWithToken(lang.caption_ws_url, this.listenerToken, window.location.href)
 		},
 		usesStreamPolling() {
@@ -342,7 +343,7 @@ export default {
 				if (room?.id !== oldRoom?.id) {
 					this.$store.dispatch('stopStreamPolling')
 					this.listenerToken = null
-					this.captionTokenRefreshed = false
+					this.captionTokenRefreshing = false
 					if (room?.id && this.usesStreamPolling) {
 						this.$store.dispatch('startStreamPolling', room.id)
 					}
@@ -434,19 +435,31 @@ export default {
 			}
 		},
 		async fetchListenerToken() {
-			if (!this.room?.id) return
+			if (!this.room?.id) return false
 			const currentRoomId = this.room.id
 			const token = await fetchListenerToken(this.$store, currentRoomId)
-			if (this.room?.id !== currentRoomId) return
+			if (this.room?.id !== currentRoomId) return false
 			if (token) {
 				this.listenerToken = token
 			}
+			return Boolean(token)
 		},
-		refreshCaptionToken() {
-			// Only once per room, so a token VoxBento keeps rejecting cannot cause a reconnect loop.
-			if (this.captionTokenRefreshed) return
-			this.captionTokenRefreshed = true
-			this.fetchListenerToken()
+		async refreshCaptionToken() {
+			// LiveCaptions asks again only after the new token has delivered captions,
+			// so a token VoxBento keeps rejecting cannot cause a reconnect loop.
+			if (this.captionTokenRefreshing) return
+			this.captionTokenRefreshing = true
+			const roomId = this.room?.id
+			try {
+				// Retry a failed fetch a few times within LiveCaptions' wait for the new token.
+				for (let attempt = 0; attempt < CAPTION_TOKEN_FETCH_ATTEMPTS; attempt++) {
+					if (attempt > 0) await new Promise(resolve => setTimeout(resolve, CAPTION_TOKEN_RETRY_MS))
+					if (this.room?.id !== roomId) return
+					if (await this.fetchListenerToken()) return
+				}
+			} finally {
+				if (this.room?.id === roomId) this.captionTokenRefreshing = false
+			}
 		},
 		checkDirectAccess() {
 			if (!this.rooms) return
