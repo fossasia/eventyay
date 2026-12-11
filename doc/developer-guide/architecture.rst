@@ -205,13 +205,16 @@ Eventyay can be deployed in several configurations:
 Environment Variables
 ---------------------
 
-Unified environment variables (replacing component-specific ones):
+Eventyay settings use the ``EVY_`` prefix. Common options include:
 
-* ``EVENTYAY_DB_URL`` - Database connection
-* ``EVENTYAY_REDIS_URL`` - Redis connection
-* ``EVENTYAY_CONFIG_FILE`` - Configuration file path
-* ``EVENTYAY_DATA_DIR`` - Data directory
-* ``EVENTYAY_DEBUG`` - Debug mode (development only)
+* ``EVY_POSTGRES_HOST``, ``EVY_POSTGRES_PORT``, ``EVY_POSTGRES_DB``,
+  ``EVY_POSTGRES_USER``, and ``EVY_POSTGRES_PASSWORD`` configure PostgreSQL.
+* ``EVY_REDIS_URL`` configures the Redis connection.
+* ``EVY_DEBUG`` controls debug mode for development.
+
+See the `deployment environment sample
+<https://github.com/fossasia/eventyay/blob/dev/deployment/env.sample>`_ for
+example deployment settings.
 
 Migration from Legacy Systems
 -----------------------------
@@ -219,7 +222,7 @@ Migration from Legacy Systems
 If migrating from standalone Pretix, Pretalx, or Venueless:
 
 1. **Database Migration:** Use the provided migration scripts in ``app/eventyay/base/migrations/``
-2. **Configuration:** Update environment variables to use ``EVENTYAY_`` prefix
+2. **Configuration:** Map the old configuration to supported ``EVY_`` settings.
 3. **Plugins:** Update plugin entry points to use ``eventyay.plugin``
 4. **Custom Code:** Update imports from ``pretix.*`` to ``eventyay.*``
 
