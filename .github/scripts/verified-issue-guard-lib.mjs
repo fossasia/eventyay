@@ -2,6 +2,7 @@
 // The labels are set by .github/workflows/issue-verification.yml.
 
 const VERIFIED_LABEL = 'verified';
+const ALLOWED_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
 // Single left-to-right pass so delimiters inside code are not treated as HTML comments or nested fences.
 const MASK_PATTERN = new RegExp(
@@ -87,6 +88,18 @@ async function collectLinkedIssues({ github, owner, repo, body, number }) {
   ]);
 }
 
+async function authorHasWriteAccess({ github, owner, repo, login }) {
+  if (!login) return false;
+  try {
+    const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: login });
+    // role_name keeps "maintain"; the legacy permission field reports it as "write".
+    return ALLOWED_PERMISSIONS.has(data.role_name) || ALLOWED_PERMISSIONS.has(data.permission);
+  } catch (err) {
+    if (err?.status === 404) return false;
+    throw err;
+  }
+}
+
 async function filterUnverified({ github, owner, repo, issueNumbers }) {
   const unverified = [];
   for (const issueNumber of issueNumbers) {
@@ -103,6 +116,11 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
 
   if (pr.state !== 'open' || pr.user?.type === 'Bot') {
     core.info(`#${number}: skipping (state=${pr.state}, author=${pr.user?.type}/${pr.author_association}).`);
+    return { closed: false, wouldClose: false };
+  }
+
+  if (await authorHasWriteAccess({ github, owner, repo, login: pr.user?.login })) {
+    core.info(`#${number}: skipping, author has admin, maintain, or write access.`);
     return { closed: false, wouldClose: false };
   }
 
@@ -137,24 +155,25 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   const list = finalUnverified.map((n) => `#${n}`).join(', ');
   const reason = finalNoLink ? 'no linked issue' : `unverified linked issue(s) ${list}`;
   if (dryRun) {
-    core.info(`#${number}: [dry-run] would ${finalNoLink ? 'close' : 'comment and close'}, ${reason}.`);
+    core.info(`#${number}: [dry-run] would comment and close, ${reason}.`);
     return { closed: false, wouldClose: true };
   }
 
-  if (!finalNoLink) {
-    await github.rest.issues.createComment({
-      owner,
-      repo,
-      issue_number: number,
-      body: [
+  const body = finalNoLink
+    ? [
+        `Hi @${pr.user.login}, thanks for your contribution!`,
+        '',
+        'This pull request is not linked to an issue, so we are closing it for now.',
+      ].join('\n')
+    : [
         `Hi @${pr.user.login}, thanks for your contribution!`,
         '',
         `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
         '',
         `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
-      ].join('\n'),
-    });
-  }
+      ].join('\n');
+
+  await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
 
   const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
   if (beforeClose.state !== 'open' || beforeClose.body !== pr.body) {

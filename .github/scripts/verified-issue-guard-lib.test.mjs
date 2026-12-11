@@ -16,6 +16,8 @@ function fakeGithub({
   current,
   onPullGet,
   onCreateComment,
+  permission = 'read',
+  roleName = permission,
 } = {}) {
   const calls = { comments: [], closed: [], updates: [] };
   const pages = developmentPages ?? [development];
@@ -49,6 +51,9 @@ function fakeGithub({
           calls.comments.push(body);
           onCreateComment?.(body);
         },
+      },
+      repos: {
+        getCollaboratorPermissionLevel: async () => ({ data: { permission, role_name: roleName } }),
       },
       pulls: {
         get: async () => ({ data: onPullGet ? onPullGet() : current }),
@@ -203,7 +208,10 @@ test('paginates Development references beyond the first page', async () => {
 test('closes a PR without a linked issue', async () => {
   const calls = await run({ pr: { body: 'Related to #1' }, issues: { 1: { labels: ['not verified'] } } });
   assert.deepEqual(calls.closed, [10]);
-  assert.deepEqual(calls.comments, []);
+  assert.equal(
+    calls.comments[0],
+    ['Hi @someone, thanks for your contribution!', '', 'This pull request is not linked to an issue, so we are closing it for now.'].join('\n'),
+  );
 });
 
 test('leaves an unlinked PR open when its description changes before close', async () => {
@@ -223,7 +231,7 @@ test('leaves an unlinked PR open when its description changes before close', asy
       return pullGets === 1 ? pr : { ...pr, body: 'Fixes #1' };
     },
   });
-  assert.deepEqual(calls.comments, []);
+  assert.match(calls.comments[0], /not linked to an issue/);
   assert.deepEqual(calls.closed, []);
 });
 
@@ -256,6 +264,18 @@ test('closes a PR that only references a pull request or a missing issue', async
   const calls = await run({ pr: { body: 'Fixes #1, fixes #2' }, issues: { 1: { labels: [], pull_request: {} } } });
   assert.deepEqual(calls.closed, [10]);
 });
+
+  for (const roleName of ['admin', 'maintain', 'write']) {
+    test(`leaves a PR open when the author has ${roleName} access`, async () => {
+      const calls = await run({
+        pr: { body: '' },
+        permission: roleName === 'maintain' ? 'write' : roleName,
+        roleName,
+      });
+      assert.deepEqual(calls.closed, []);
+      assert.deepEqual(calls.comments, []);
+    });
+  }
 
   test('closes a PR by a MEMBER when linked to an unverified issue', async () => {
     const calls = await run({
