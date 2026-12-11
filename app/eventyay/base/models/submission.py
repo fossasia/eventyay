@@ -968,12 +968,17 @@ class Submission(GenerateCode, PretalxModel):
         # Local import: mail context is loaded with the mail models.
         from eventyay.mail.context import current_preloaded_speaker_names
 
-        speaker_ids = [speaker.pk for speaker in self.speakers.all()]
         preloaded = current_preloaded_speaker_names()
         if preloaded is not None:
+            speaker_ids = [speaker.pk for speaker in self.speakers.all()]
             return {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+        # Schedule export seeds this cache for the whole grid. The previous
+        # cached_property stored the same map under ``speaker_event_names``.
         cached = self.__dict__.get('_speaker_event_name_cache')
+        if cached is None and isinstance(self.__dict__.get('speaker_event_names'), dict):
+            cached = self.__dict__['speaker_event_names']
         if cached is None:
+            speaker_ids = [speaker.pk for speaker in self.speakers.all()]
             cached = load_speaker_event_names(self.event, speaker_ids)
             self.__dict__['_speaker_event_name_cache'] = cached
         return cached
