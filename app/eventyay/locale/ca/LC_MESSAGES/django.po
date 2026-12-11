@@ -9153,6 +9153,22 @@ msgstr ""
 msgid "Hidden field"
 msgstr "Camp ocult"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"Aquest camp i el seu camp d'entrada són invisibles per als clients a la "
+"botiga pública d'entrades. Aquesta funció està pensada per a ús intern. "
+"Només els membres del personal amb sessió iniciada al tauler de control "
+"poden veure i emplenar aquest camp. L'objectiu és prendre notes internes o "
+"fer seguiment d'informació que el client no necessita veure, com ara "
+"l'assignació interna de seients, l'estat VIP o notes internes."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Mostra la resposta a les factures"

@@ -9162,6 +9162,22 @@ msgstr "Non supportato da tutte le app di check-in per tutti i tipi di domanda."
 msgid "Hidden field"
 msgstr "Campo nascosto"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"Questo campo e il relativo campo di input sono invisibili ai clienti nel "
+"negozio pubblico dei biglietti. Questa funzionalità è pensata per uso "
+"interno. Solo i membri dello staff che hanno effettuato l'accesso al "
+"pannello di controllo possono vedere e compilare questo campo. Lo scopo è "
+"prendere note interne o tracciare informazioni che il cliente non deve "
+"vedere, come l'assegnazione interna dei posti, lo stato VIP o note interne."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Stampa la risposta sulle fatture"

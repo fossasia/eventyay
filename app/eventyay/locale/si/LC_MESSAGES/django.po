@@ -8999,6 +8999,20 @@ msgstr "සියලුම ප්‍රශ්න වර්ග සඳහා ස�
 msgid "Hidden field"
 msgstr "සැඟවූ ක්ෂේත්‍රය"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"මෙම ක්ෂේත්‍රය සහ එහි ආදාන ක්ෂේත්‍රය පොදු ටිකට් සාප්පුවේ ගනුදෙනුකරුවන්ට නොපෙනේ. මෙම විශේෂාංගය "
+"අභ්‍යන්තර භාවිතයට අදාලයි. පාලන පැනලයට ලොග් වී ඇති කාර්ය මණ්ඩල සාමාජිකයින්ට පමණක් මෙම ක්ෂේත්‍රය දැක "
+"පිරවිය හැක. ඉලක්කය වන්නේ ගනුදෙනුකරුවාට දැකීමට අවශ්‍ය නොවන තොරතුරු (උදා: අභ්‍යන්තර අසුන් පැවරීම, "
+"VIP තත්ත්වය, හෝ අභ්‍යන්තර සටහන්) සටහන් කර තබාගැනීම හෝ තොරතුරු ලුහුබැඳීමයි."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "ඉන්වොයිස් වල පිළිතුර මුද්‍රණය කරන්න"

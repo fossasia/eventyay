@@ -9051,6 +9051,21 @@ msgstr "அனைத்து கேள்வி வகைகளுக்கு�
 msgid "Hidden field"
 msgstr "மறைக்கப்பட்ட புலம்"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"இந்தப் புலமும் அதன் உள்ளீட்டுப் புலமும் பொது டிக்கெட் கடையில் வாடிக்கையாளர்களுக்குப் புலப்படாது. "
+"இந்த அம்சம் உள் பயன்பாட்டிற்காக உள்ளது. கட்டுப்பாட்டு பலகையில் உள்நுழைந்துள்ள பணியாளர்கள் மட்டுமே "
+"இந்தப் புலத்தைப் பார்க்கவும் நிரப்பவும் முடியும். வாடிக்கையாளர் பார்க்க வேண்டாத தகவல்களை—உதாரணமாக "
+"உள்நாட்டு இருக்கை ஒதுக்கீடு, VIP நிலை, அல்லது உள்நாட்டு குறிப்புகள்—உள் குறிப்பெடுப்பு "
+"அல்லது தகவல் கண்காணிப்பிற்காக பயன்படுத்துவதே இதன் நோக்கம்."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "விலைப்பட்டியலில் பதிலை அச்சிடவும்"

@@ -9107,6 +9107,21 @@ msgstr "Không phải tất cả ứng dụng check-in đều hỗ trợ mọi l
 msgid "Hidden field"
 msgstr "Trường ẩn"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"Trường này và ô nhập liệu của nó sẽ không hiển thị cho khách hàng trên cửa "
+"hàng vé công khai. Tính năng này dùng cho mục đích nội bộ. Chỉ nhân viên "
+"đăng nhập vào bảng điều khiển mới thấy và điền trường này. Mục đích là để "
+"ghi chú nội bộ hoặc theo dõi thông tin mà khách hàng không cần xem, ví dụ: "
+"phân ghế nội bộ, trạng thái VIP hoặc ghi chú nội bộ."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "In câu trả lời trên hóa đơn"
