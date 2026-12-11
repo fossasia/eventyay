@@ -821,12 +821,6 @@ def resolve_textarea_font(font, text_content):
             if font_supports_text(candidate, text_content):
                 return candidate, text_content
 
-    # For multi-script text, preserve requested font (Open Sans) as base font.
-    # Script runs are wrapped in <font name="..."> tags in _draw_textarea().
-    # The rest is drawn in the base font, so if the requested font has no glyphs
-    # for it (e.g. Latin text in Droid Sans Fallback), use Open Sans instead.
-    # Characters neither font has (e.g. emoji) do not block the switch. Characters
-    # only the requested font can draw are wrapped back onto that font at draw time.
     base_text = _SCRIPT_RUNS_RE.sub('', text_content)
     if base_text.strip() and not font_supports_text(font, base_text):
         suffix = next((s for s in (' B I', ' B', ' I') if font.endswith(s)), '')
