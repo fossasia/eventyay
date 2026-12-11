@@ -681,12 +681,12 @@ const isVisible = (element) => {
  * `_searchChoices` of the vendored Choices.js (pinned in static/vendored), and
  * quietly does nothing if they are missing after an upgrade.
  */
-const hideSelectedChoicesInSearch = (instance) => {
+window.hideSelectedChoicesInSearch = (instance) => {
     const searcher = instance._searcher
     if (!searcher || typeof searcher.search !== "function") return
     const originalSearch = searcher.search.bind(searcher)
-    searcher.search = (query) =>
-        originalSearch(query)
+    searcher.search = (...args) =>
+        originalSearch(...args)
             .filter((result) => !result.item.selected)
             .map((result, index) => ({ ...result, rank: index + 1 }))
 
