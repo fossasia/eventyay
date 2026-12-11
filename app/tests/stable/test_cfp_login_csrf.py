@@ -42,8 +42,10 @@ def test_proposal_by_signed_in_user_keeps_open_forms_valid(event, user, team, ac
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     orga_url = reverse('orga:cfp.questions.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
-    assert client.get(orga_url).status_code == 200
+    form = client.get(orga_url).context['sform']
     token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    form_data = {field.html_name: field.value() for field in form if field.value()}
+    form_data |= {form.add_prefix('cfp_title_max_length'): 90, 'csrfmiddlewaretoken': token}
 
     url = post_info_step(client, event, action=action, csrfmiddlewaretoken=token)
     if action == 'submit':
@@ -51,7 +53,9 @@ def test_proposal_by_signed_in_user_keeps_open_forms_valid(event, user, team, ac
 
     with scope(event=event):
         assert Submission.all_objects.get(event=event, title='My talk').state == state
-    assert client.post(orga_url, data={'csrfmiddlewaretoken': token}).status_code != 403
+    assert client.post(orga_url, data=form_data).status_code == 302
+    event.cfp.refresh_from_db()
+    assert event.cfp.fields['title']['max_length'] == 90
 
 
 @pytest.mark.django_db
