@@ -125,7 +125,7 @@ def complete_retention(event: Event, policy: EventDataRetention, run: EventAnony
     policy.save(update_fields=['enabled', 'email_claimed_until'])
 
 
-@app.task(queue='longrunning', acks_late=True, reject_on_worker_lost=True)
+@app.task(acks_late=True, reject_on_worker_lost=True)
 def process_retention(event_id: int) -> None:
     with transaction.atomic():
         event = Event.objects.select_for_update().select_related('organizer').filter(pk=event_id).first()
