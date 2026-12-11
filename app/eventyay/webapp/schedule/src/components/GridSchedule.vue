@@ -53,51 +53,52 @@
 				)
 	.print-grids
 		template(v-for="(chunk, chunkIdx) of printChunks", :key="chunk.key || chunkIdx")
-			.print-chunk
-				.print-day-header(v-if="chunk.dayLabel") {{ chunk.dayLabel }}
-				.print-rooms-bar(:style="{'--total-rooms': chunk.rooms.length}")
-					.room
-					.room(v-for="(room, index) of chunk.rooms", :key="room.id || index")
-						span.room-name {{ getLocalizedString(room.name) }}
-				template(v-for="(block, blockIdx) of chunk.blocks", :key="blockIdx")
-					.print-grid(:style="block.gridStyle")
-						template(v-for="slice of block.visibleTimeslices")
-							.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)")
-								span.timeslice-label {{ getSliceLabel(slice) }}
-							.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
-						template(v-for="session of block.sessions")
-							component(
-								:is="SessionComponent",
-								v-if="isProperSession(session)",
-								:session="session",
-								:now="now",
-								:locale="locale",
-								:timezone="timezone",
-								:style="getChunkSessionStyle(session, chunk.rooms)",
-								:showAbstract="false", :showRoom="false",
-								:showSessionType="true",
-								:showFavCount="showFavCount",
-								:faved="favSet.has(session.id)",
-								:hasAmPm="hasAmPm",
-								:onHomeServer="onHomeServer",
-								@fav="$emit('fav', session.id)",
-								@unfav="$emit('unfav', session.id)"
-							)
-							grid-break(
-								v-else,
-								:session="session",
-								:timezone="timezone",
-								:hasAmPm="hasAmPm",
-								:style="getChunkSessionStyle(session, chunk.rooms)"
-							)
-					.print-gap-row(v-if="block.gapSlice")
-						.timeslice.gap
-							span.timeslice-label {{ getSliceLabel(block.gapSlice) }}
-							span.gap-dots(aria-hidden="true")
-								span.dot
-								span.dot
-								span.dot
-						.timeline.gap
+			table.print-chunk
+				thead.print-chunk-head
+					tr
+						th
+							.print-day-header(v-if="chunk.dayLabel") {{ chunk.dayLabel }}
+							.print-rooms-bar(:style="{'--total-rooms': chunk.rooms.length}")
+								.room
+								.room(v-for="(room, index) of chunk.rooms", :key="room.id || index")
+									span.room-name {{ getLocalizedString(room.name) }}
+				tbody
+					tr
+						td
+							.print-grid(:style="chunk.gridStyle")
+								template(v-for="slice of chunk.visibleTimeslices")
+									.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)")
+										span.timeslice-label {{ getSliceLabel(slice) }}
+										span.gap-dots(v-if="slice.gap", aria-hidden="true")
+											span.dot
+											span.dot
+											span.dot
+									.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
+								template(v-for="session of chunk.sessions")
+									component(
+										:is="SessionComponent",
+										v-if="isProperSession(session)",
+										:session="session",
+										:now="now",
+										:locale="locale",
+										:timezone="timezone",
+										:style="getChunkSessionStyle(session, chunk.rooms)",
+										:showAbstract="false", :showRoom="false",
+										:showSessionType="true",
+										:showFavCount="showFavCount",
+										:faved="favSet.has(session.id)",
+										:hasAmPm="hasAmPm",
+										:onHomeServer="onHomeServer",
+										@fav="$emit('fav', session.id)",
+										@unfav="$emit('unfav', session.id)"
+									)
+									grid-break(
+										v-else,
+										:session="session",
+										:timezone="timezone",
+										:hasAmPm="hasAmPm",
+										:style="getChunkSessionStyle(session, chunk.rooms)"
+									)
 </template>
 <script>
 // TODO
@@ -315,21 +316,6 @@ export default {
 						...slice,
 						gap: (slice.dayEnd || idx === arr.length - 1) ? false : slice.gap
 					}))
-				const sliceGroups = []
-				let currentGroupSlices = []
-				for (const slice of activeDaySlices) {
-					const isEmptyGap = slice.gap && !slice.hasBreak && !slice.hasStart
-					if (isEmptyGap) {
-						currentGroupSlices.push({ ...slice, gap: false, isBlockEnd: true })
-						sliceGroups.push({ slices: currentGroupSlices, gapSlice: slice })
-						currentGroupSlices = []
-					} else {
-						currentGroupSlices.push(slice.gap ? { ...slice, gap: false } : slice)
-					}
-				}
-				if (currentGroupSlices.length) {
-					sliceGroups.push({ slices: currentGroupSlices, gapSlice: null })
-				}
 				const dayMoment = dayKey
 					? (tz ? moment.tz(dayKey, tz) : moment(dayKey))
 					: null
@@ -347,30 +333,34 @@ export default {
 						return chunkSet.has(s.room)
 					})
 					if (!chunkSessions.length) continue
-					const blocks = sliceGroups.map((group, gIdx) => {
-						const startMs = group.slices[0].date.valueOf()
-						const nextGroup = sliceGroups[gIdx + 1]
-						const endMs = nextGroup ? nextGroup.slices[0].date.valueOf() : Infinity
-						const blockSessions = chunkSessions.filter(s => {
-							const sMs = s.start ? s.start.valueOf() : 0
-							return sMs >= startMs && sMs < endMs
+					let minStartMs = Infinity
+					let maxEndMs = -Infinity
+					for (const s of chunkSessions) {
+						if (s.start) minStartMs = Math.min(minStartMs, s.start.valueOf())
+						if (s.end) maxEndMs = Math.max(maxEndMs, s.end.valueOf())
+					}
+					const chunkSlices = activeDaySlices
+						.filter(slice => {
+							const t = slice.date.valueOf()
+							return t >= minStartMs && t <= maxEndMs
 						})
-						const blockVisibleSlices = group.slices.filter(slice =>
-							!slice.isBlockEnd && slice.date.minute() % minimumSliceMins === 0
-						)
-						return {
-							visibleTimeslices: blockVisibleSlices,
-							sessions: blockSessions,
-							gapSlice: group.gapSlice,
-							gridStyle: this.buildPrintBlockGridStyle(group.slices, blockSessions, chunkRooms.length)
-						}
-					}).filter(b => b.sessions.length > 0 || b.gapSlice)
+						.map((slice, idx, arr) => ({
+							...slice,
+							gap: idx === arr.length - 1 ? false : slice.gap
+						}))
+					const effectiveSlices = chunkSlices.length ? chunkSlices : activeDaySlices
+					const visibleTimeslices = effectiveSlices.filter((slice, idx, arr) =>
+						!(idx === arr.length - 1 && !slice.hasSession && !slice.hasBreak && slice.hasEnd) &&
+						slice.date.minute() % minimumSliceMins === 0
+					)
 					chunks.push({
 						key: `${dayKey || 'all'}-${rIdx}`,
 						dayKey,
 						dayLabel,
 						rooms: chunkRooms,
-						blocks
+						visibleTimeslices,
+						sessions: chunkSessions,
+						gridStyle: this.buildPrintBlockGridStyle(effectiveSlices, chunkSessions, chunkRooms.length)
 					})
 				}
 			}
@@ -649,13 +639,15 @@ export default {
 			const sliceNames = new Set(blockSlices.map(s => s.name))
 			const rowsList = blockSlices.map((slice, index) => {
 				const next = blockSlices[index + 1]
-				let height = 60
+				let height = 36
 				if (slice.isBlockEnd || (index === blockSlices.length - 1 && !slice.hasSession && !slice.hasBreak && slice.hasEnd)) {
-					height = 16
+					height = 0
+				} else if (slice.gap) {
+					height = 32
 				} else if (slice.datebreak) {
-					height = 36
+					height = 28
 				} else if (next) {
-					height = Math.min(60, next.date.diff(slice.date, 'minutes') * 2)
+					height = Math.min(36, Math.max(12, next.date.diff(slice.date, 'minutes')))
 				}
 				return `[${slice.name}] minmax(${height}px, auto)`
 			})
@@ -1258,26 +1250,39 @@ export default {
 			display: none
 		.print-grids
 			display: block
-			.print-chunk
+			table.print-chunk
+				width: 100%
+				border-collapse: collapse
+				table-layout: fixed
 				&:not(:last-child)
 					break-after: page
 					page-break-after: always
+				thead.print-chunk-head
+					display: table-header-group
+					th
+						padding: 0
+						border: none
+						font-weight: normal
+						text-align: left
+				tr
+					break-inside: auto
+					page-break-inside: auto
+				td
+					padding: 0
+					border: none
 				.print-day-header
-					font-size: 16px
+					font-size: 15px
 					font-weight: 700
-					padding: 4px 0 8px
+					padding: 2px 0 6px
 					border-bottom: 2px solid #999
-					margin-bottom: 4px
-					break-after: avoid
-					page-break-after: avoid
+					margin-bottom: 2px
 				.print-rooms-bar
 					display: grid
 					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
-					break-after: avoid
-					page-break-after: avoid
+					background-color: #fff
 					.room
 						text-align: center
-						font-size: 14px
+						font-size: 13px
 						font-weight: 600
 						padding: 6px 4px
 						border-bottom: 2px solid #ccc
@@ -1290,13 +1295,16 @@ export default {
 					display: grid
 					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
 					position: relative
-					break-inside: avoid
-					page-break-inside: avoid
+					background: linear-gradient(to right, #f5f5f5 78px, transparent 78px)
+					-webkit-print-color-adjust: exact
+					print-color-adjust: exact
+					color-adjust: exact
 					.timeslice
+						background: transparent
+						border-top: none
 						padding: 4px 6px 0
 						text-align: center
-						break-inside: avoid
-						page-break-inside: avoid
+						font-size: 11px
 						-webkit-print-color-adjust: exact
 						print-color-adjust: exact
 						color-adjust: exact
@@ -1304,16 +1312,20 @@ export default {
 						position: relative
 						align-self: start
 						left: 0
+						height: 1px
+						background-color: #e0e0e0
 						-webkit-print-color-adjust: exact
 						print-color-adjust: exact
 						color-adjust: exact
 						&.gap
 							align-self: stretch
+							height: 100%
 							z-index: 0
 					.c-linear-schedule-session,
 					.c-grid-schedule-break
-						margin: 4px
+						margin: 3px 4px
 						min-width: 0
+						font-size: 12px
 						box-sizing: border-box
 						break-inside: avoid
 						page-break-inside: avoid
@@ -1326,23 +1338,4 @@ export default {
 							-webkit-print-color-adjust: exact
 							print-color-adjust: exact
 							color-adjust: exact
-				.print-gap-row
-					display: grid
-					grid-template-columns: 78px 1fr
-					min-height: 36px
-					position: relative
-					break-inside: avoid
-					page-break-inside: avoid
-					.timeslice.gap
-						padding: 4px 6px 0
-						-webkit-print-color-adjust: exact
-						print-color-adjust: exact
-						color-adjust: exact
-					.timeline.gap
-						position: relative
-						height: 100%
-						left: 0
-						-webkit-print-color-adjust: exact
-						print-color-adjust: exact
-						color-adjust: exact
 </style>
