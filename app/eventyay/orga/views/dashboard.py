@@ -36,6 +36,7 @@ def legacy_orga_event_redirect(request, event):
                 return redirect(url, permanent=True)
         raise Http404()
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.models import Review, Submission, SubmissionStates
 from eventyay.base.models.profile import SpeakerProfile
 from eventyay.base.models.event import Event
@@ -166,7 +167,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             internal_note = request.POST.get('internal_note', '')
             if len(internal_note) > 1000:
                 messages.error(request, _('Internal note must be at most 1000 characters.'))
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
             # Keep talks notes separate from tickets Event.comment (control:event.comment).
             request.event.settings.set('orga_internal_note', internal_note)
             request.event.log_action(
@@ -175,7 +176,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 data={'new_note': internal_note},
             )
             messages.success(request, _('Internal note saved.'))
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
         return HttpResponseNotAllowed(['GET', 'POST'])
 
     def enhance_timeline(self, event, stages):

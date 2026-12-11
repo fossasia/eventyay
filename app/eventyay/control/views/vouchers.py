@@ -32,6 +32,7 @@ from django.views.generic import (
 )
 from django_scopes import scope
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.models import CartPosition, Event, LogEntry, Quota, Voucher
 from eventyay.base.models.vouchers import _generate_random_code
 from eventyay.base.services.locking import NoLockManager
@@ -104,7 +105,7 @@ class VoucherList(PaginationMixin, EventPermissionRequiredMixin, ListView):
         if request.GET.get('tab') == 'tags':
             query = request.GET.copy()
             query.pop('tab')
-            return HttpResponseRedirect(f'{request.path}?{query.urlencode()}' if query else request.path)
+            return redirect_to_local_url(f'{request.path}?{query.urlencode()}' if query else request.path)
         if request.GET.get('download', '') == 'yes':
             return self._download_csv()
         return super().get(request, *args, **kwargs)
