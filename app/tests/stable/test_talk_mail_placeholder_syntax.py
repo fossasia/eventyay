@@ -62,6 +62,16 @@ def test_mail_name_without_event_uses_account_name(context):
     assert get_mail_context(user=user, **context)['name'] == 'Account Name'
 
 
+@pytest.mark.parametrize('fullname', [None, '', '   '])
+def test_mail_name_without_event_does_not_render_a_blank_fullname_as_none(fullname):
+    user = SimpleNamespace(
+        fullname=fullname,
+        email='recipient@example.org',
+        get_display_name=lambda: 'recipient@example.org',
+    )
+    assert get_mail_context(user=user)['name'] == 'recipient@example.org'
+
+
 def test_used_placeholders_treat_stray_braces_as_text():
     """Only ``{placeholder}`` slots count as used, including Markdown-escaped names."""
     assert get_used_placeholders('TEST {} {event_name} {{name}} {join\\_online\\_event} See you :} {') == {

@@ -94,14 +94,30 @@ def get_all_reviews(submission):
     return '\n\n--------------\n\n'.join(texts)
 
 
-def get_recipient_name(user, event) -> str | None:
-    if event is None:
-        return user.fullname
+def account_name(user) -> str:
+    """Account name for mail, never None.
 
+    A blank ``fullname`` falls back to ``get_display_name()`` so ``{name}``
+    does not render as the text ``None``.
+    """
+    fullname = getattr(user, 'fullname', None)
+    if isinstance(fullname, str) and fullname.strip():
+        return fullname
+    get_display_name = getattr(user, 'get_display_name', None)
+    if callable(get_display_name):
+        return get_display_name() or ''
+    return ''
+
+
+def get_recipient_name(user, event) -> str:
+    if event is None:
+        return account_name(user)
+
+    # Local import: the submission models are loaded with the mail models.
     from eventyay.base.models.submission import load_speaker_event_names
 
     event_names = load_speaker_event_names(event, [user.pk])
-    return event_names.get(user.pk) or user.get_display_name()
+    return event_names.get(user.pk) or account_name(user)
 
 
 def placeholder_aliases(identifiers, args, func, sample, explanation=None):
