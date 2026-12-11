@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from django.dispatch import receiver
 from django.template.defaultfilters import date as _date
 from django.utils.timezone import now
@@ -109,9 +112,41 @@ def account_name(user) -> str:
     return ''
 
 
+_preloaded_speaker_names: ContextVar[dict | None] = ContextVar('preloaded_speaker_names', default=None)
+
+
+@contextmanager
+def preloaded_speaker_names(names):
+    """Reuse one event-name lookup while several mails are rendered."""
+    token = _preloaded_speaker_names.set(names)
+    try:
+        yield
+    finally:
+        _preloaded_speaker_names.reset(token)
+
+
+def speaker_names_for(event, users):
+    """Load event speaker names for a bulk send, in one query."""
+    from eventyay.base.models.submission import load_speaker_event_names
+
+    user_ids = []
+    for user in users:
+        if isinstance(user, int):
+            user_ids.append(user)
+            continue
+        pk = getattr(user, 'pk', None)
+        if pk is not None:
+            user_ids.append(pk)
+    return load_speaker_event_names(event, user_ids)
+
+
 def get_recipient_name(user, event) -> str:
     if event is None:
         return account_name(user)
+
+    preloaded = _preloaded_speaker_names.get()
+    if preloaded is not None:
+        return preloaded.get(getattr(user, 'pk', None)) or account_name(user)
 
     # Local import: the submission models are loaded with the mail models.
     from eventyay.base.models.submission import load_speaker_event_names

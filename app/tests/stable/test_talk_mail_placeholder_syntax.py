@@ -8,7 +8,13 @@ from i18nfield.strings import LazyI18nString
 from eventyay.api.serializers.mail import MailTemplateSerializer
 from eventyay.base.models import MailTemplate, SpeakerProfile, Submission, SubmissionType, Team
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
-from eventyay.mail.context import get_mail_context, get_malformed_placeholders, get_used_placeholders
+from eventyay.mail.context import (
+    get_mail_context,
+    get_malformed_placeholders,
+    get_recipient_name,
+    get_used_placeholders,
+    preloaded_speaker_names,
+)
 
 
 # The subject from the #6251 review recording.
@@ -50,6 +56,27 @@ def test_session_mail_uses_the_event_name_for_recipient_and_speakers(event, user
 
 
 @pytest.mark.django_db
+def test_session_mail_recipient_preview_uses_the_event_name(orga_client, event, user):
+    with scope(event=event):
+        user.fullname = 'Ana Account'
+        user.save(update_fields=['fullname'])
+        profile, _created = user.profiles.get_or_create(event=event)
+        profile.display_name = 'Ana at A'
+        profile.save(update_fields=['display_name'])
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(event=event, submission_type=submission_type, title='Session')
+        submission.speakers.add(user)
+
+    response = orga_client.get(
+        f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/sessions/recipients',
+        {'speakers': user.pk},
+    )
+
+    assert response.status_code == 200
+    assert response.json()['recipients'][0]['name'] == 'Ana at A'
+
+
+@pytest.mark.django_db
 def test_mail_name_without_speaker_profile_uses_account_name(event, user):
     with scope(event=event):
         assert get_mail_context(event=event, user=user)['name'] == user.fullname
@@ -70,6 +97,16 @@ def test_mail_name_without_event_does_not_render_a_blank_fullname_as_none(fullna
         get_display_name=lambda: 'recipient@example.org',
     )
     assert get_mail_context(user=user)['name'] == 'recipient@example.org'
+
+
+def test_preloaded_speaker_names_are_reused_for_each_recipient():
+    event = object()
+    first = SimpleNamespace(pk=1, fullname='Account One')
+    second = SimpleNamespace(pk=2, fullname='Account Two')
+    with preloaded_speaker_names({1: 'Stage One'}):
+        assert get_recipient_name(first, event) == 'Stage One'
+        assert get_recipient_name(second, event) == 'Account Two'
+    assert get_recipient_name(first, None) == 'Account One'
 
 
 def test_used_placeholders_treat_stray_braces_as_text():

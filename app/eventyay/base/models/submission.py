@@ -168,6 +168,7 @@ def load_speaker_event_names(event, user_ids) -> dict:
 
     Users without an event name are left out. Removed profiles map to a
     placeholder, so callers never fall back to the account name for them.
+    When several profiles exist for one user, the newest row wins.
     """
     user_ids = list(user_ids)
     if not user_ids:
@@ -175,8 +176,10 @@ def load_speaker_event_names(event, user_ids) -> dict:
     from .profile import REMOVED_SPEAKER_NAME, SpeakerProfile
 
     with scope(event=event):
-        rows = SpeakerProfile.objects.filter(event=event, user_id__in=user_ids).values_list(
-            'user_id', 'display_name', 'removed_at'
+        rows = (
+            SpeakerProfile.objects.filter(event=event, user_id__in=user_ids)
+            .order_by('pk')
+            .values_list('user_id', 'display_name', 'removed_at')
         )
         return {
             user_id: str(REMOVED_SPEAKER_NAME) if removed_at else display_name
@@ -1263,12 +1266,13 @@ class Submission(GenerateCode, PretalxModel):
         if not _from:
             raise ValueError('Please enter a sender for this invitation.')
 
-        subject = phrases.cfp.invite_subject.format(speaker=_from.get_display_name())
+        speaker_name = load_speaker_event_names(self.event, [_from.pk]).get(_from.pk) or _from.get_display_name()
+        subject = phrases.cfp.invite_subject.format(speaker=speaker_name)
         text = phrases.cfp.invite_text.format(
             event=self.event.name,
             title=self.title,
             url=self.urls.accept_invitation.full(),
-            speaker=_from.get_display_name(),
+            speaker=speaker_name,
         )
 
         address = (to or '').strip().lower()
