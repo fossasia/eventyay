@@ -6,9 +6,10 @@ from django_scopes import scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
 from eventyay.api.serializers.mail import MailTemplateSerializer
-from eventyay.base.models import MailTemplate, Team
+from eventyay.base.models import MailTemplate, SpeakerProfile, Submission, SubmissionType, Team
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
-from eventyay.mail.context import get_malformed_placeholders, get_used_placeholders
+from eventyay.mail.context import get_mail_context, get_malformed_placeholders, get_used_placeholders
+
 
 # The subject from the #6251 review recording.
 REVIEW_SUBJECT = 'TEST "{"    Chai ki Tapri "}"'
@@ -30,6 +31,33 @@ def orga_client(client, user, event, settings):
         team.members.add(user)
     client.force_login(user)
     return client
+
+
+@pytest.mark.django_db
+def test_session_mail_uses_the_event_name_for_recipient_and_speakers(event, user):
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=user, display_name='Stage Name')
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(event=event, submission_type=submission_type, title='Session')
+        submission.speakers.add(user)
+        template = MailTemplate(event=event, subject='Hi {name}', text='Dear {name}, speakers: {speakers}')
+        mail = template.to_mail(user, context_kwargs={'user': user, 'submission': submission}, commit=False)
+
+    assert mail.subject == 'Hi Stage Name'
+    assert mail.text == 'Dear Stage Name, speakers: Stage Name'
+
+
+@pytest.mark.django_db
+def test_mail_name_without_speaker_profile_uses_account_name(event, user):
+    with scope(event=event):
+        assert get_mail_context(event=event, user=user)['name'] == user.fullname
+        assert not SpeakerProfile.objects.filter(event=event, user=user).exists()
+
+
+@pytest.mark.parametrize('context', [{}, {'event': None}])
+def test_mail_name_without_event_uses_account_name(context):
+    user = SimpleNamespace(fullname='Account Name', email='recipient@example.org')
+    assert get_mail_context(user=user, **context)['name'] == 'Account Name'
 
 
 def test_used_placeholders_treat_stray_braces_as_text():

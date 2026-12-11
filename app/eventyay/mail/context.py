@@ -1,11 +1,12 @@
 from django.dispatch import receiver
 from django.template.defaultfilters import date as _date
 from django.utils.timezone import now
+from django.utils.translation import get_language, override
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 
 from eventyay.helpers.formats.variants import get_notification_date_format
 from eventyay.helpers.placeholders import find_malformed_placeholders, find_placeholder_names
+from eventyay.mail.signals import talk_register_mail_placeholders
 from eventyay.schedule.notifications import (
     get_current_notifications,
     get_full_notifications,
@@ -13,11 +14,12 @@ from eventyay.schedule.notifications import (
 )
 
 from .placeholders import SimpleFunctionalMailTextPlaceholder
-from eventyay.mail.signals import talk_register_mail_placeholders
 
 
 def get_mail_context(**kwargs):
-    event = kwargs['event']
+    event = kwargs.get('event')
+    if event is None:
+        kwargs.pop('event', None)
     if 'submission' in kwargs and 'slot' not in kwargs:
         slot = kwargs['submission'].slot
         if slot and slot.start and slot.room:
@@ -92,6 +94,16 @@ def get_all_reviews(submission):
     return '\n\n--------------\n\n'.join(texts)
 
 
+def get_recipient_name(user, event) -> str | None:
+    if event is None:
+        return user.fullname
+
+    from eventyay.base.models.submission import load_speaker_event_names
+
+    event_names = load_speaker_event_names(event, [user.pk])
+    return event_names.get(user.pk) or user.get_display_name()
+
+
 def placeholder_aliases(identifiers, args, func, sample, explanation=None):
     result = []
     is_visible = True
@@ -112,7 +124,7 @@ def placeholder_aliases(identifiers, args, func, sample, explanation=None):
 
 @receiver(talk_register_mail_placeholders, dispatch_uid='pretalx_register_base_placeholders')
 def base_placeholders(sender, **kwargs):
-    with override(sender.locale):
+    with override(sender.locale if sender is not None else get_language()):
         date_format = get_notification_date_format()
         time = _date(now().replace(hour=9, minute=0), date_format)
         time2 = _date(now().replace(hour=11, minute=0), date_format)
@@ -287,7 +299,7 @@ def base_placeholders(sender, **kwargs):
         SimpleFunctionalMailTextPlaceholder(
             'name',
             ['user'],
-            lambda user: user.fullname,
+            lambda user: get_recipient_name(user, sender),
             _('Jane Doe'),
             _('The addressed user’s full name'),
         ),
