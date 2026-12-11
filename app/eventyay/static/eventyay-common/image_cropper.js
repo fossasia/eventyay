@@ -25,15 +25,16 @@ $(function() {
         if ($input.length === 0) return;
 
         // Insert hidden fields right after the input
-        var fieldName = $input.attr('name');
-        var hiddenFields = `
-            <input type="hidden" name="${fieldName}_crop_x" id="id_${fieldName}_crop_x">
-            <input type="hidden" name="${fieldName}_crop_y" id="id_${fieldName}_crop_y">
-            <input type="hidden" name="${fieldName}_crop_w" id="id_${fieldName}_crop_w">
-            <input type="hidden" name="${fieldName}_crop_h" id="id_${fieldName}_crop_h">
-        `;
-        $input.after(hiddenFields);
-
+        const input = $input[0];
+        const hiddenFields = document.createDocumentFragment();
+        for (const suffix of ['x', 'y', 'w', 'h']) {
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = `${input.name}_crop_${suffix}`;
+            field.id = `id_${field.name}`;
+            hiddenFields.appendChild(field);
+        }
+        input.after(hiddenFields);
 
         $input.on('mousedown click', function() {
             this.value = '';
@@ -101,14 +102,12 @@ $(function() {
             cropApplied = true;
             var cropData = cropper.getData(true);
             var $input = $('#' + currentInput);
-            var fieldName = $input.attr('name');
-            
-            // Construct the hidden field ID based on the input name
-            // The name is usually "settings-event_logo_image", so hidden field ID is "id_settings-event_logo_image_crop_x"
-            $('#id_' + fieldName + '_crop_x').val(cropData.x);
-            $('#id_' + fieldName + '_crop_y').val(cropData.y);
-            $('#id_' + fieldName + '_crop_w').val(cropData.width);
-            $('#id_' + fieldName + '_crop_h').val(cropData.height);
+            const fieldName = $input[0].name;
+            for (const [suffix, value] of Object.entries({
+                x: cropData.x, y: cropData.y, w: cropData.width, h: cropData.height
+            })) {
+                document.getElementById(`id_${fieldName}_crop_${suffix}`).value = value;
+            }
 
             // Persist the preview directly into the form's existing thumbnail
             var canvas = cropper.getCroppedCanvas();

@@ -190,10 +190,7 @@ export function getVideoProviderStartingConfig(type) {
 	}
 	if (type?.id === 'channel-loungemesh') {
 		return {
-			prefer_server: '',
-			enable_notes: true,
-			enable_whiteboard: true,
-			enable_spatial_chat: true
+			prefer_server: ''
 		}
 	}
 	return {}
