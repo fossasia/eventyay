@@ -18,6 +18,7 @@
         <script type="text/javascript" src="{% static "bootstrap/js/bootstrap.js" %}"></script>
         <script type="text/javascript" src="{% static "pretixcontrol/js/ui/collapse_state.js" %}"></script>
     {% endcompress %}
+    <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
 
     {% if development_warning or debug_warning %}
@@ -71,13 +72,7 @@
         <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" class="logo"/>
     </a>
     {% endblock %}
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert {{ message.tags }}">
-                {{ message }}
-            </div>
-        {% endfor %}
-    {% endif %}
+    {% include 'common/includes/flash_messages.html' %}
     {% comment %} {% if request.user.is_hijacked %}
         <div class="impersonate-warning">
             <span class="fa fa-user-secret"></span>

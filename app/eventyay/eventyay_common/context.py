@@ -21,7 +21,13 @@ logger = logging.getLogger(__name__)
 
 # Event pages served under /control/ that use the unified layout with the Home, Tickets, Talks and Video navigation.
 COMMON_LAYOUT_CONTROL_URL_NAMES = frozenset(
-    {'event.anonymize', 'event.retention', 'event.orders.invoice_downloads'}
+    {
+        'event.anonymize',
+        'event.retention',
+        'event.orders.invoice_downloads',
+        'event.shredder.start',
+        'event.shredder.download',
+    }
 )
 
 
@@ -76,6 +82,7 @@ def _default_context(request: HttpRequest):
         return ctx
 
     from django.urls import reverse
+
     ctx['talk_edit_url'] = reverse(
         'orga:event.dashboard',
         kwargs={'organizer': event.organizer.slug, 'event': event.slug},

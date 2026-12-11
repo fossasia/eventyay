@@ -20,6 +20,9 @@ _RICH_TEXT_TAGS: frozenset[str] = frozenset({
 })
 
 _EMAIL_TAGS: frozenset[str] = _RICH_TEXT_TAGS | frozenset({'span', 'img'})
+_LEGACY_EMAIL_TAGS = frozenset({
+    'code', 'del', 'hr', 'pre', 's', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr',
+})
 
 _LINK_ATTRIBUTES: dict[str, set[str]] = {'a': {'href'}}
 
@@ -117,7 +120,7 @@ def sanitize_page_rich_text(html: str) -> str:
     )
 
 
-def sanitize_email_html(html: str) -> str:
+def sanitize_email_html(html: str, *, preserve_legacy_structure: bool = False) -> str:
     """Sanitize HTML from the email body editor profile.
 
     Like ``sanitize_rich_text``, but does not inject ``rel`` (email clients are
@@ -126,7 +129,7 @@ def sanitize_email_html(html: str) -> str:
     """
     return _clean(
         html,
-        tags=_EMAIL_TAGS,
+        tags=_EMAIL_TAGS | _LEGACY_EMAIL_TAGS if preserve_legacy_structure else _EMAIL_TAGS,
         attributes=_EMAIL_ATTRIBUTES,
         attribute_filter=_EMAIL_ATTR_FILTER,
         link_rel=None,

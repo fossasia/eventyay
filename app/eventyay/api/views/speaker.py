@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.utils.functional import cached_property
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -33,8 +34,22 @@ from eventyay.talk_rules.submission import (
 class SpeakerSearchFilter(filters.SearchFilter):
     def get_search_fields(self, view, request):
         if view.is_orga:
-            return ('user__fullname', 'user__email')
-        return ('user__fullname',)
+            return ('display_name', 'user__fullname', 'user__email')
+        return ('display_name',)
+
+    def filter_queryset(self, request, queryset, view):
+        if view.is_orga:
+            return super().filter_queryset(request, queryset, view)
+        # The public never gets removed profiles, with or without a search term.
+        queryset = queryset.filter(removed_at__isnull=True)
+        # Match the name the public sees: the event name, or the account name
+        # only where the event has none.
+        no_event_name = Q(display_name__isnull=True) | Q(display_name='')
+        for term in self.get_search_terms(request):
+            queryset = queryset.filter(
+                Q(display_name__icontains=term) | (no_event_name & Q(user__fullname__icontains=term))
+            )
+        return queryset
 
 
 class SpeakerImportRecordSerializer(serializers.Serializer):
@@ -124,7 +139,7 @@ class SpeakerViewSet(
     serializer_class = SpeakerSerializer
     queryset = SpeakerProfile.objects.none()
     lookup_field = 'user__code__iexact'
-    search_fields = ('user__fullname', 'user__email')
+    search_fields = ('display_name', 'user__fullname', 'user__email')
     endpoint = 'speakers'
     allow_public_read = True
     write_permission = 'can_change_submissions'

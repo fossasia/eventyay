@@ -307,17 +307,6 @@
                         {% trans "You have a ticket with price greater than 0, so you need to choose a payment method." %}
                     </div>
                     <div class="payment-methods-grid">
-                        {% if form.payment_banktransfer__enabled %}
-                            <div class="payment-tile {% if form.payment_banktransfer__enabled.value %}selected{% endif %}" data-target="#id_payment_banktransfer__enabled">
-                                <div class="tile-header">
-                                    <i class="fa fa-university tile-icon" aria-hidden="true"></i>
-                                    <input type="checkbox" name="payment_banktransfer__enabled" id="id_payment_banktransfer__enabled" aria-label="{% trans 'Bank transfer' %}" {% if form.payment_banktransfer__enabled.value %}checked{% endif %}>
-                                </div>
-                                <label for="id_payment_banktransfer__enabled" class="tile-title">{% trans "Bank transfer" %}</label>
-                                <p class="tile-desc">{% trans "Attendees will receive bank details to complete the transfer." %}</p>
-                            </div>
-                        {% endif %}
-
                         {% if form.payment_manualpayment__enabled %}
                             <div class="payment-tile {% if form.payment_manualpayment__enabled.value %}selected{% endif %}" data-target="#id_payment_manualpayment__enabled">
                                 <div class="tile-header">
@@ -332,7 +321,7 @@
                         {% if form.payment_stripe__enabled %}
                             <div class="payment-tile {% if form.payment_stripe__enabled.value %}selected{% endif %}" data-target="#id_payment_stripe__enabled">
                                 <div class="tile-header">
-                                    <i class="fa fa-cc-stripe tile-icon" aria-hidden="true"></i>
+                                    <img src="{% static 'pretixcontrol/img/stripe-logo.svg' %}" class="tile-icon" alt="">
                                     <input type="checkbox" name="payment_stripe__enabled" id="id_payment_stripe__enabled" aria-label="{% trans 'Stripe' %}" {% if form.payment_stripe__enabled.value %}checked{% endif %}>
                                 </div>
                                 <label for="id_payment_stripe__enabled" class="tile-title">{% trans "Stripe" %}</label>
@@ -351,19 +340,6 @@
                             </div>
                         {% endif %}
                     </div>
-
-                    <!-- Expandable bank details -->
-                    {% if form.payment_banktransfer__enabled %}
-                        <div id="banktransfer-details-box" class="payment-details-box{% if not form.payment_banktransfer__enabled.value %} is-hidden{% endif %}">
-                            <h5 class="payment-details-title">{% trans "Bank transfer details" %}</h5>
-                            {% bootstrap_field form.payment_banktransfer_bank_details_type layout="control" %}
-                            {% bootstrap_field form.payment_banktransfer_bank_details_sepa_name layout="control" %}
-                            {% bootstrap_field form.payment_banktransfer_bank_details_sepa_iban layout="control" %}
-                            {% bootstrap_field form.payment_banktransfer_bank_details_sepa_bic layout="control" %}
-                            {% bootstrap_field form.payment_banktransfer_bank_details_sepa_bank layout="control" %}
-                            {% bootstrap_field form.payment_banktransfer_bank_details layout="control" %}
-                        </div>
-                    {% endif %}
 
                     <div class="payment-helper-link">
                         <i class="fa fa-info-circle"></i>

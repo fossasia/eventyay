@@ -5,7 +5,11 @@
 		scrollbars(y)
 			avatar(:user="user", :size="128")
 			.name
-				.online-status(v-if="!user.deleted", :class="onlineStatus ? 'online' : (onlineStatus === false ? 'offline' : 'unknown')", v-tooltip="onlineStatus ? $t('Online') : (onlineStatus === false ? $t('Offline') : '')")
+				.online-status(
+					v-if="!user.deleted",
+					:class="onlineStatus ? 'online' : (onlineStatus === false ? 'offline' : 'unknown')",
+					:aria-label="onlineStatus ? $t('Online') : (onlineStatus === false ? $t('Offline') : '')"
+				)
 				| {{ getUserName(user) }}
 				.ui-badge(v-for="badge in user.badges") {{ badge }}
 			.state {{ userStates.join(', ') }}

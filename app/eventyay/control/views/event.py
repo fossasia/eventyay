@@ -77,6 +77,7 @@ from eventyay.base.services.event_anonymization import (
 )
 from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.services.invoices import build_preview_invoice_pdf
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.base.templatetags.rich_text import (
     expand_email_preview_placeholders,
@@ -1334,7 +1335,6 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['event'] = self.request.event
-        kwargs['run'] = self.run
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -1381,6 +1381,7 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
 
     def form_valid(self, form):
         event = self.request.event
+        keep_trash = bool(GlobalSettingsObject().settings.ticketing_retention_allow_trash)
         with transaction.atomic():
             # Two requests must not both pass the admission check, so they queue up on the event row first.
             Event.objects.select_for_update().filter(pk=event.pk).first()
@@ -1389,7 +1390,7 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                 defaults={
                     'trigger': EventAnonymizationRun.Trigger.MANUAL,
                     'requested_by': self.request.user,
-                    'keep_trash': form.cleaned_data.get('keep_trash', False),
+                    'keep_trash': keep_trash,
                 },
             )
             if not created:
@@ -1400,8 +1401,8 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                     )
                     return redirect(self.get_success_url())
                 update_fields = ['status', 'started', 'error', 'finished']
-                if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
-                    run.keep_trash = form.cleaned_data['keep_trash']
+                if can_change_run_keep_trash(run):
+                    run.keep_trash = keep_trash
                     update_fields.append('keep_trash')
                     if not run.keep_trash or not snapshot_is_live(run):
                         run.snapshot_key = ''
@@ -1974,7 +1975,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
                 payment_enabled = any(
                     bool(form.cleaned_data.get(k))
                     for k in (
-                        'payment_banktransfer__enabled',
                         'payment_manualpayment__enabled',
                         'payment_stripe__enabled',
                         'payment_paypal__enabled',
@@ -1989,7 +1989,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
         else:
             plugins_active = self.request.event.get_plugins()
             payment_plugins = {
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.stripe',
                 'eventyay.plugins.paypal',
                 'eventyay.plugins.manualpayment',
@@ -2084,28 +2083,6 @@ class QuickSetupView(EventPermissionRequiredMixin, FormView):
 
         else:
             self.request.event.settings.ticket_download = False
-
-        if form.cleaned_data.get('payment_banktransfer__enabled', None):
-            if 'eventyay.plugins.banktransfer' not in plugins_active:
-                self.request.event.log_action(
-                    'eventyay.event.plugins.enabled',
-                    user=self.request.user,
-                    data={'plugin': 'eventyay.plugins.banktransfer'},
-                )
-                plugins_active.append('eventyay.plugins.banktransfer')
-            self.request.event.settings.payment_banktransfer__enabled = True
-            for f in (
-                'bank_details',
-                'bank_details_type',
-                'bank_details_sepa_name',
-                'bank_details_sepa_iban',
-                'bank_details_sepa_bic',
-                'bank_details_sepa_bank',
-            ):
-                self.request.event.settings.set(
-                    'payment_banktransfer_%s' % f,
-                    form.cleaned_data.get('payment_banktransfer_%s' % f),
-                )
 
         if form.cleaned_data.get('payment_stripe__enabled', None):
             if 'eventyay.plugins.stripe' not in plugins_active:

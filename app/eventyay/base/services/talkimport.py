@@ -18,7 +18,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
 from django.utils.timezone import is_naive, make_aware, now
 from django.utils.translation import gettext as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.i18n import language
 from eventyay.base.import_utils import normalize_header_value
@@ -35,6 +35,7 @@ from eventyay.base.models import (
     Track,
     User,
 )
+from eventyay.base.models.profile import give_account_first_name
 from eventyay.base.models.question import (
     TalkQuestion,
     TalkQuestionRequired,
@@ -783,7 +784,12 @@ def _find_user_for_speaker(event, ref):
     user = User.objects.filter(email__iexact=ref).first()
     if user:
         return user
-    profile = SpeakerProfile.objects.filter(event=event, user__fullname__iexact=ref).select_related('user').first()
+    active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True).select_related('user')
+    # The event name wins. The account name still finds a speaker who goes by
+    # another name here, so a re-import does not create a second account.
+    profile = (
+        active.filter(display_name__iexact=ref).first() or active.filter(user__fullname__iexact=ref).first()
+    )
     if profile:
         return profile.user
     return None
@@ -844,9 +850,6 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
 
     if user:
         update_fields = []
-        if normalized_name and user.fullname != normalized_name:
-            user.fullname = normalized_name
-            update_fields.append('fullname')
         if (
             normalized_email
             and not user.email
@@ -863,6 +866,7 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
             update_fields.append('code')
         if update_fields:
             user.save(update_fields=update_fields)
+        give_account_first_name(user, normalized_name)
     else:
         fallback_name = normalized_name
         if not fallback_name:
@@ -887,7 +891,10 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
                 pw_reset_time=now() + dt.timedelta(days=60),
             )
 
-    SpeakerProfile.objects.get_or_create(user=user, event=event)
+    profile, _created = SpeakerProfile.objects.get_or_create(user=user, event=event)
+    if normalized_name and not profile.removed_at and profile.display_name != normalized_name:
+        profile.display_name = normalized_name
+        profile.save(update_fields=['display_name'])
     return user
 
 @app.task(base=ProfiledEventTask, bind=True, throws=(ImportExecutionError,))
@@ -977,19 +984,12 @@ def import_speakers(self, event: Event, fileid: str, settings: dict, locale: str
         cf.delete()
     return {'created': created, 'updated': updated, 'skipped': skipped, 'errors': errors}
 
-def _apply_user_optional_fields(user, *, locale_val, avatar_url, avatar_source, avatar_license, identifier):
+def _apply_user_optional_fields(user, *, locale_val, identifier):
     """Apply optional field updates to a User instance and return changed field names."""
     update_fields = []
     if locale_val:
         user.locale = locale_val
         update_fields.append('locale')
-    if avatar_source:
-        user.avatar_source = avatar_source
-        update_fields.append('avatar_source')
-    if avatar_license:
-        user.avatar_license = avatar_license
-        update_fields.append('avatar_license')
-    update_fields.extend(_set_external_avatar_url(user, avatar_url))
     if identifier:
         if (
             identifier
@@ -1013,14 +1013,17 @@ def _normalize_avatar_url(value: str) -> str:
         return avatar_url
     return ''
 
-def _set_external_avatar_url(user: User, avatar_url: str) -> list[str]:
-    avatar_url = _normalize_avatar_url(avatar_url)
-    if not avatar_url:
-        return []
+def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[str]:
+    """Download ``avatar_url`` as this event's speaker photo.
 
-    # Skip if user already has a locally stored avatar
-    if user.avatar:
+    Returns the profile fields to save. An existing event photo is kept. If the
+    download fails, the URL is stored on an account that has no photo and no other
+    event, which the event falls back to. Other accounts are left unchanged.
+    """
+    avatar_url = _normalize_avatar_url(avatar_url)
+    if not avatar_url or profile.has_own_photo:
         return []
+    user = profile.user
 
     # Determine file extension from URL
     url_path = urlparse(avatar_url).path
@@ -1063,21 +1066,24 @@ def _set_external_avatar_url(user: User, avatar_url: str) -> list[str]:
         log_event('talk', 'connection.get', OUTCOME_FAILURE, error_code='avatar_download', backend='talkimport')
         logger.warning('Could not download avatar for user %s', user.pk)
         # Fall back: store the external URL in profile so it can still be displayed
-        profile = dict(user.profile or {})
-        avatar = profile.get('avatar')
-        avatar = dict(avatar) if isinstance(avatar, dict) else {}
-        if avatar.get('url') == avatar_url:
+        # The account URL shows on every event without its own photo.
+        with scopes_disabled():
+            in_other_events = SpeakerProfile.objects.filter(user=user).exclude(event=profile.event).exists()
+        if user.has_avatar or in_other_events:
             return []
+        account_data = dict(user.profile or {})
+        avatar = account_data.get('avatar')
+        avatar = dict(avatar) if isinstance(avatar, dict) else {}
         avatar['url'] = avatar_url
-        profile['avatar'] = avatar
-        user.profile = profile
-        return ['profile']
+        account_data['avatar'] = avatar
+        user.profile = account_data
+        user.save(update_fields=['profile'])
+        return []
 
     filename = f'avatar_{user.code or user.pk}{ext}'
-    # save=False: we return ['avatar'] so the caller includes it in user.save(update_fields=...)
-    # process_image must be called by the caller AFTER user.save() to avoid a race condition
-    user.avatar.save(filename, ContentFile(content), save=False)
-    return ['avatar']
+    # save=False: the caller saves the row first, then queues the photo processing.
+    profile.photo.save(filename, ContentFile(content), save=False)
+    return ['photo']
 
 def _parse_featured_position(value: str) -> int | None:
     if not value:
@@ -1247,9 +1253,6 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
 
     optional_kwargs = dict(
         locale_val=locale_val,
-        avatar_url=avatar_url,
-        avatar_source=avatar_source,
-        avatar_license=avatar_license,
         identifier=normalized_identifier,
     )
 
@@ -1291,9 +1294,9 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
     try:
         with transaction.atomic():
             if user:
-                user.fullname = name
-                extra = _apply_user_optional_fields(user, **optional_kwargs)
-                update_fields = ['fullname', *extra]
+                # The imported name belongs to this event. An account only takes its first one.
+                give_account_first_name(user, name)
+                update_fields = _apply_user_optional_fields(user, **optional_kwargs)
                 if (
                     normalized_email
                     and not user.email
@@ -1301,9 +1304,8 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 ):
                     user.email = normalized_email
                     update_fields.append('email')
-                user.save(update_fields=update_fields)
-                if 'avatar' in update_fields:
-                    user.process_image('avatar', generate_thumbnail=True)
+                if update_fields:
+                    user.save(update_fields=update_fields)
             else:
                 user = User.objects.create_user(
                     password=get_random_string(32),
@@ -1316,14 +1318,24 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 extra = _apply_user_optional_fields(user, **optional_kwargs)
                 if extra:
                     user.save(update_fields=extra)
-                if 'avatar' in extra:
-                    user.process_image('avatar', generate_thumbnail=True)
 
             profile, profile_created = SpeakerProfile.objects.get_or_create(
                 user=user,
                 event=event,
             )
             profile_update_fields = []
+            if not profile.removed_at:
+                profile.display_name = name
+                profile_update_fields.append('display_name')
+                if avatar_source:
+                    profile.photo_source = avatar_source
+                    profile_update_fields.append('photo_source')
+                if avatar_license:
+                    profile.photo_license = avatar_license
+                    profile_update_fields.append('photo_license')
+                # A new profile of an account with a photo copies that photo instead.
+                if not (profile_created and user.avatar):
+                    profile_update_fields += _set_external_avatar_url(profile, avatar_url)
             if clean_biography:
                 profile.biography = clean_biography
                 profile_update_fields.append('biography')
@@ -1343,6 +1355,8 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                     profile_update_fields.append('position')
             if profile_update_fields:
                 profile.save(update_fields=profile_update_fields)
+            if 'photo' in profile_update_fields:
+                profile.queue_photo_processing()
             if social_links_val:
                 _sync_speaker_social_links(profile, social_links_val)
 
@@ -1354,7 +1368,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                         SpeakerRole.objects.get_or_create(submission=sub, user=user)
 
             # Question answers
-            question_mappings = caches.get('question_mappings') if caches else []
+            question_mappings = (caches or {}).get('question_mappings', [])
             question_cache = caches.get('question_cache') if caches else None
             for question_id, mapping_value in question_mappings:
                 answer_text = _resolve_csv(mapping_value, record)

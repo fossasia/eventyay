@@ -7,7 +7,7 @@ from django.db import transaction
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Event, Submission, User
+from eventyay.base.models import Event, SpeakerProfile, Submission, User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
@@ -23,6 +23,7 @@ def task_process_image(*, model: str, pk: int, field: str, generate_thumbnail: b
         'Event': Event,
         'Submission': Submission,
         'User': User,
+        'Speakerprofile': SpeakerProfile,
     }
     if model not in models:
         return
@@ -46,6 +47,7 @@ def task_cleanup_file(*, model: str, pk: int, field: str, path: str):
         'Event': Event,
         'Submission': Submission,
         'User': User,
+        'Speakerprofile': SpeakerProfile,
     }
     if model not in models:
         return

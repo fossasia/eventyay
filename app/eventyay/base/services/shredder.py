@@ -68,7 +68,7 @@ def export(event: Event, shredders: List[str], session_key=None) -> None:
 
 
 @app.task(base=ProfiledEventTask, throws=(ShredError,))
-def shred(event: Event, fileid: str, confirm_code: str) -> None:
+def shred(event: Event, fileid: str, confirm_code: str) -> list[str]:
     known_shredders = event.get_data_shredders()
     try:
         cf = CachedFile.objects.get(pk=fileid)
@@ -84,6 +84,8 @@ def shred(event: Event, fileid: str, confirm_code: str) -> None:
         if not shredder:
             continue
         shredders.append(shredder)
+    if not shredders:
+        raise ShredError(_('Please select at least one kind of data to shred.'))
     if any(shredder.require_download_confirmation for shredder in shredders):
         if indexdata['confirm_code'] != confirm_code:
             raise ShredError(_('The confirm code you entered was incorrect.'))
@@ -95,3 +97,4 @@ def shred(event: Event, fileid: str, confirm_code: str) -> None:
 
     cf.file.delete(save=False)
     cf.delete()
+    return [shredder.identifier for shredder in shredders]

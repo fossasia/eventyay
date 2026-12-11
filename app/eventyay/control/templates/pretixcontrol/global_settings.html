@@ -11,7 +11,7 @@
             src="{% static 'control/js/global-settings-pages.js' %}"
             data-business-redirect-url="{{ business_settings_url }}"
             data-ticketing-redirect-url="{% url 'eventyay_admin:admin.global.ticketing' %}"></script>
-    <script type="text/javascript" src="{% static 'control/js/admin-test-email.js' %}"></script>
+    <script type="module" src="{% static 'control/js/admin-test-email.js' %}"></script>
     <script type="text/javascript" src="{% static 'control/js/admin-test-turnstile.js' %}"></script>
 {% endblock %}
 
@@ -117,11 +117,14 @@
                                     {% trans "Sends a test email to the entered recipient address or comma-separated recipient addresses to verify the email settings are working." %}
                                 </span>
                                 <div id="admin-test-email-feedback"
-                                     class="{% if test_email_feedback %}alert alert-{% if test_email_feedback.level == 'success' %}success{% else %}danger{% endif %}{% endif %}"
-                                     role="status"
+                                     class="{% if test_email_feedback %}alert alert-dismissible alert-{% if test_email_feedback.level == 'success' %}success{% else %}danger{% endif %}{% endif %}"
+                                     role="{% if test_email_feedback and test_email_feedback.level != 'success' %}alert{% else %}status{% endif %}"
                                      aria-live="polite"
                                      {% if not test_email_feedback %}hidden{% endif %}>
-                                    {% if test_email_feedback %}{{ test_email_feedback.message }}{% endif %}
+                                    <button type="button" class="close" data-close-alert="hide" aria-label="{% trans 'Close' %}">
+                                        <span aria-hidden="true">&times;</span>
+                                    </button>
+                                    <span class="flash-message-text" data-feedback-text>{% if test_email_feedback %}{{ test_email_feedback.message }}{% endif %}</span>
                                 </div>
 
                             </div>
@@ -224,10 +227,15 @@
                                     {% trans "Tests connectivity to Cloudflare Turnstile servers and verifies the secret key." %}
                                 </span>
                                 <div id="admin-test-turnstile-feedback"
-                                     class="{% if test_turnstile_feedback %}alert alert-{% if test_turnstile_feedback.level == 'success' %}success{% else %}danger{% endif %}{% else %}hidden{% endif %}"
-                                     role="status"
+                                     class="{% if test_turnstile_feedback %}alert alert-dismissible alert-{% if test_turnstile_feedback.level == 'success' %}success{% else %}danger{% endif %}{% else %}hidden{% endif %}"
+                                     role="{% if test_turnstile_feedback and test_turnstile_feedback.level != 'success' %}alert{% else %}status{% endif %}"
                                      aria-live="polite">
-                                    {% if test_turnstile_feedback %}{{ test_turnstile_feedback.message }}{% endif %}
+                                    {% if test_turnstile_feedback %}
+                                        <button type="button" class="close" data-dismiss="alert" aria-label="{% trans 'Close' %}">
+                                            <span aria-hidden="true">&times;</span>
+                                        </button>
+                                        <div class="flash-message-text">{{ test_turnstile_feedback.message }}</div>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>

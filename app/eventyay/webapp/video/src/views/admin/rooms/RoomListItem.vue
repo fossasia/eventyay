@@ -1,6 +1,10 @@
 <template lang="pug">
 router-link.c-room-list-item.table-row(:to="to", :class="{'mystery': !inferredType, 'is-provider-disabled': isProviderDisabled}", draggable="false")
-	.handle.mdi.mdi-drag-vertical(:class="{disabled}", v-handle, v-tooltip="disabled ? $t('sorting is disabled while searching') : ''")
+	.handle.mdi.mdi-drag-vertical(
+		v-if="!disabled",
+		v-handle,
+		:aria-label="$t('Drag to reorder')"
+	)
 	.name(v-html="$emojify(room.name)")
 	.badge-cell
 		.badges-wrapper
@@ -88,27 +92,55 @@ export default {
 		user-select: none
 		cursor: row-resize
 		font-size: 24px
-		&.disabled
-			cursor: auto
-			color: $clr-grey-300
+		flex: none
+		flex-shrink: 0
+		width: 28px
+		min-width: 28px
+		max-width: 28px
+		overflow: visible
+		white-space: normal
+		text-overflow: clip
+		line-height: 1
+		display: flex
+		align-items: center
+		justify-content: center
+		box-sizing: border-box
 	.name
-		flex: auto
+		flex: 1 1 auto
+		min-width: 0
 		ellipsis()
 	.badge-cell
 		display: flex
 		align-items: center
 		justify-content: flex-end
+		flex: 0 0 240px
+		width: 240px
+		max-width: 240px
+		min-width: 0
+		box-sizing: border-box
+		overflow: visible
+		white-space: normal
+		+below('m')
+			flex: 0 0 42%
+			width: 42%
+			max-width: 42%
 	.badges-wrapper
 		display: flex
 		flex-direction: row
 		align-items: center
+		justify-content: flex-end
+		flex-wrap: wrap
 		gap: 8px
+		width: 100%
+		min-width: 0
+		max-width: 100%
 	.room-type-badge
-		display: flex
+		display: inline-flex
 		align-items: center
 		gap: 4px
 		flex: none
-		max-width: 260px
+		max-width: 100%
+		min-width: 0
 		padding: 4px 10px
 		border-radius: 999px
 		font-size: 12px
@@ -117,6 +149,10 @@ export default {
 		color: $clr-secondary-text-light
 		border: 1px solid $clr-grey-200
 		white-space: nowrap
+		box-sizing: border-box
+		+below('m')
+			padding: 4px 8px
+			font-size: 11px
 		.mdi
 			font-size: 14px
 			flex: none

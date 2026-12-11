@@ -2,88 +2,91 @@
 .c-mainconfig
 	.ui-page-header
 		h1 {{ $t('Settings') }}
+		organiser-module-nav
 	scrollbars(y)
 		bunt-progress-circular(size="huge", v-if="!loaded && !error")
 		.config-error(v-if="error && !loaded")
 			.error-message {{ $t('We could not fetch the current configuration.') }}
 			bunt-button.btn-retry(@click="retryFetch") {{ $t('Retry') }}
 		.ui-form-body(v-if="loaded")
-			.config-tabs(role="tablist")
-				button.tab-btn(type="button", role="tab", v-if="hasGeneral", :class="{active: activeTab === 'general'}", @click="activeTab = 'general'") {{ $t('General & Live Features') }}
-				button.tab-btn(type="button", role="tab", v-if="hasInterpretation", :class="{active: activeTab === 'interpretation'}", @click="activeTab = 'interpretation'") {{ $t('Interpretation') }}
-				button.tab-btn(type="button", role="tab", v-if="hasBBB", :class="{active: activeTab === 'bbb'}", @click="activeTab = 'bbb'") {{ $t('BigBlueButton') }}
-				button.tab-btn(type="button", role="tab", v-if="hasZoom", :class="{active: activeTab === 'zoom'}", @click="activeTab = 'zoom'") {{ $t('Zoom') }}
-				button.tab-btn(type="button", role="tab", v-if="hasJitsi", :class="{active: activeTab === 'jitsi'}", @click="activeTab = 'jitsi'") {{ $t('Jitsi Meet') }}
-				button.tab-btn(type="button", role="tab", v-if="hasJanus", :class="{active: activeTab === 'janus'}", @click="activeTab = 'janus'") {{ $t('Janus WebRTC') }}
-				button.tab-btn(type="button", role="tab", v-if="hasStage", :class="{active: activeTab === 'stages'}", @click="activeTab = 'stages'") {{ $t('Stages & Streams') }}
-			.tab-content(v-if="hasGeneral", v-show="activeTab === 'general'")
-				h2 {{ $t('Live platform features') }}
-				bunt-checkbox.feature-checkbox(v-model="config.live_features.chat_rooms", name="enable_chat_rooms")
-					span.checkbox-label-content
-						span.label-text {{ $t('Enable Chat Rooms') }}
-						span.experimental-badge {{ $t('Experimental') }}
-				bunt-checkbox.feature-checkbox(v-model="config.live_features.kiosks", name="enable_kiosks")
-					span.checkbox-label-content
-						span.label-text {{ $t('Enable Kiosks') }}
-						span.experimental-badge {{ $t('Experimental') }}
-				bunt-checkbox.feature-checkbox(v-model="config.live_features.direct_messaging", name="enable_direct_messaging")
-					span.checkbox-label-content
-						span.label-text {{ $t('Enable Direct messaging') }}
-						span.experimental-badge {{ $t('Experimental') }}
-				bunt-checkbox.feature-checkbox(v-model="config.live_features.announcements", name="allow_announcements")
-					span.checkbox-label-content
-						span.label-text {{ $t('Allow Announcements') }}
-						span.experimental-badge {{ $t('Experimental') }}
-				h2 {{ $t('Tracking and statistics') }}
-				bunt-checkbox(v-model="config.track_room_views", :label="$t('Track room views')", name="track_room_views")
-				bunt-checkbox(v-model="config.track_video_event_views", :label="$t('Track video event views')", name="track_video_event_views")
-			.tab-content(v-if="hasBBB", v-show="activeTab === 'bbb'")
-				h2 {{ $t('Settings for newly-created BBB rooms') }}
-				bunt-checkbox(v-model="config.bbb_defaults.record", :label="$t('Allow recording')", name="record")
-				bunt-checkbox(v-model="config.bbb_defaults.hide_presentation", :label="$t('Hide presentation when users join')", name="hide_presentation")
-				bunt-checkbox(v-model="config.bbb_defaults.waiting_room", :label="$t('Put new users in waiting room first (needs to be set before first join)')", name="waiting_room")
-				bunt-checkbox(v-model="config.bbb_defaults.auto_microphone", :label="$t('Auto-join users with microphone on (skip dialog asking how to join)')", name="auto_microphone")
-				bunt-checkbox(v-model="config.bbb_defaults.auto_camera", :label="$t('Auto-join users with camera on')", name="auto_camera")
-				bunt-checkbox(v-model="config.bbb_defaults.bbb_mute_on_start", :label="$t('Auto-mute users')", name="bbb_mute_on_start")
-				bunt-checkbox(v-model="config.bbb_defaults.bbb_disable_cam", :label="$t('Disable camera for non-moderators')", name="bbb_disable_cam")
-				bunt-checkbox(v-model="config.bbb_defaults.bbb_disable_chat", :label="$t('Disable public chat for non-moderators')", name="bbb_disable_chat")
-			.tab-content(v-if="hasZoom", v-show="activeTab === 'zoom'")
-				h2 {{ $t('Settings for newly-created Zoom rooms') }}
-				bunt-checkbox(v-model="config.zoom_defaults.disable_chat", :label="$t('Disable Zoom in-meeting chat')", name="zoom_disable_chat")
-				bunt-checkbox(v-model="config.zoom_defaults.enable_platform_chat", :label="$t('Enable platform chat sidebar by default')", name="zoom_enable_platform_chat")
-				bunt-checkbox(v-model="config.zoom_defaults.enable_platform_qa", :label="$t('Enable platform Q&A by default')", name="zoom_enable_platform_qa")
-				bunt-checkbox(v-model="config.zoom_defaults.enable_platform_polls", :label="$t('Enable platform polls by default')", name="zoom_enable_platform_polls")
-			.tab-content(v-if="hasJitsi", v-show="activeTab === 'jitsi'")
-				h2 {{ $t('Settings for newly-created Jitsi Meet rooms') }}
-				bunt-checkbox(v-model="config.jitsi_defaults.waiting_room", :label="$t('Put new users in waiting room first (needs to be set before first join)')", name="jitsi_waiting_room")
-				bunt-checkbox(v-model="config.jitsi_defaults.start_with_audio_muted", :label="$t('Auto-mute users on join')", name="jitsi_start_with_audio_muted")
-				bunt-checkbox(v-model="config.jitsi_defaults.start_with_video_muted", :label="$t('Auto-disable camera on join')", name="jitsi_start_with_video_muted")
-				bunt-checkbox(v-model="config.jitsi_defaults.record", :label="$t('Allow recording')", name="jitsi_record")
-				bunt-checkbox(v-model="config.jitsi_defaults.livestreaming", :label="$t('Allow livestreaming')", name="jitsi_livestreaming")
-				bunt-checkbox(v-model="config.jitsi_defaults.disable_cam", :label="$t('Disable camera for non-moderators')", name="jitsi_disable_cam")
-				bunt-checkbox(v-model="config.jitsi_defaults.disable_chat", :label="$t('Disable public chat for non-moderators')", name="jitsi_disable_chat")
-				bunt-checkbox(v-model="config.jitsi_defaults.require_display_name", :label="$t('Require display name to join')", name="jitsi_require_display_name")
-			.tab-content(v-if="hasJanus", v-show="activeTab === 'janus'")
-				h2 {{ $t('Settings for newly-created Janus WebRTC rooms') }}
-				bunt-checkbox(v-model="config.janus_defaults.waiting_room", :label="$t('Put new users in waiting room first')", name="janus_waiting_room")
-				bunt-checkbox(v-model="config.janus_defaults.start_with_audio_muted", :label="$t('Auto-mute users on join')", name="janus_start_with_audio_muted")
-				bunt-checkbox(v-model="config.janus_defaults.start_with_video_muted", :label="$t('Auto-disable camera on join')", name="janus_start_with_video_muted")
-				bunt-checkbox(v-model="config.janus_defaults.disable_cam", :label="$t('Disable camera for non-moderators')", name="janus_disable_cam")
-				bunt-checkbox(v-model="config.janus_defaults.disable_chat", :label="$t('Disable public chat for non-moderators')", name="janus_disable_chat")
-			.tab-content(v-if="hasStage", v-show="activeTab === 'stages'")
-				h2 {{ $t('Settings for stages') }}
-				bunt-input-outline-container(:label="$t('hls.js config')", :class="{error: v$.hlsConfig.$invalid}")
-					template(#default="{focus, blur}")
-						textarea(@focus="focus", @blur="blur", v-model="hlsConfig")
-				.json-error-message(v-if="v$.hlsConfig.$invalid") {{ v$.hlsConfig.$errors[0]?.$message || $t('Invalid JSON') }}
-			.tab-content(v-if="hasInterpretation", v-show="activeTab === 'interpretation'")
-				h2 {{ $t('Enable Interpretation') }}
-				bunt-checkbox(v-model="config.interpretation.is_enabled", :label="$t('Enable live interpretation for this event')", name="interpretation_is_enabled")
-				bunt-checkbox(v-model="config.interpretation.use_plugin_streams", :label="$t('Use plugin language streams in the video room')", name="interpretation_use_plugin_streams")
-				p.help-block(v-if="config.interpretation.use_plugin_streams", style="margin-left: 32px; color: #64748b; font-size: 13px; max-width: 600px; line-height: 1.4;") {{ $t('When enabled, the video room audio translation dropdown reads language streams from this plugin instead of the core video room module.') }}
-	.ui-form-actions(v-if="loaded")
-		bunt-button.btn-save(@click="save", :loading="saving", :error-message="error") {{ $t('Save') }}
-		.errors {{ validationErrors.join(', ') }}
+			.config-shell
+				.config-tabs(role="tablist")
+					button.tab-btn(type="button", role="tab", v-if="hasGeneral", :class="{active: activeTab === 'general'}", @click="activeTab = 'general'") {{ $t('General & Live Features') }}
+					button.tab-btn(type="button", role="tab", v-if="hasInterpretation", :class="{active: activeTab === 'interpretation'}", @click="activeTab = 'interpretation'") {{ $t('Interpretation') }}
+					button.tab-btn(type="button", role="tab", v-if="hasBBB", :class="{active: activeTab === 'bbb'}", @click="activeTab = 'bbb'") {{ $t('BigBlueButton') }}
+					button.tab-btn(type="button", role="tab", v-if="hasZoom", :class="{active: activeTab === 'zoom'}", @click="activeTab = 'zoom'") {{ $t('Zoom') }}
+					button.tab-btn(type="button", role="tab", v-if="hasJitsi", :class="{active: activeTab === 'jitsi'}", @click="activeTab = 'jitsi'") {{ $t('Jitsi Meet') }}
+					button.tab-btn(type="button", role="tab", v-if="hasJanus", :class="{active: activeTab === 'janus'}", @click="activeTab = 'janus'") {{ $t('Janus WebRTC') }}
+					button.tab-btn(type="button", role="tab", v-if="hasStage", :class="{active: activeTab === 'stages'}", @click="activeTab = 'stages'") {{ $t('Stages & Streams') }}
+				.tab-panels
+					.tab-content(v-if="hasGeneral", v-show="activeTab === 'general'")
+						h2 {{ $t('Live platform features') }}
+						bunt-checkbox.feature-checkbox(v-model="config.live_features.chat_rooms", name="enable_chat_rooms")
+							span.checkbox-label-content
+								span.label-text {{ $t('Enable Chat Rooms') }}
+								span.experimental-badge {{ $t('Experimental') }}
+						bunt-checkbox.feature-checkbox(v-model="config.live_features.kiosks", name="enable_kiosks")
+							span.checkbox-label-content
+								span.label-text {{ $t('Enable Kiosks') }}
+								span.experimental-badge {{ $t('Experimental') }}
+						bunt-checkbox.feature-checkbox(v-model="config.live_features.direct_messaging", name="enable_direct_messaging")
+							span.checkbox-label-content
+								span.label-text {{ $t('Enable Direct messaging') }}
+								span.experimental-badge {{ $t('Experimental') }}
+						bunt-checkbox.feature-checkbox(v-model="config.live_features.announcements", name="allow_announcements")
+							span.checkbox-label-content
+								span.label-text {{ $t('Allow Announcements') }}
+								span.experimental-badge {{ $t('Experimental') }}
+						h2 {{ $t('Tracking and statistics') }}
+						bunt-checkbox(v-model="config.track_room_views", :label="$t('Track room views')", name="track_room_views")
+						bunt-checkbox(v-model="config.track_video_event_views", :label="$t('Track video event views')", name="track_video_event_views")
+					.tab-content(v-if="hasBBB", v-show="activeTab === 'bbb'")
+						h2 {{ $t('Settings for newly-created BBB rooms') }}
+						bunt-checkbox(v-model="config.bbb_defaults.record", :label="$t('Allow recording')", name="record")
+						bunt-checkbox(v-model="config.bbb_defaults.hide_presentation", :label="$t('Hide presentation when users join')", name="hide_presentation")
+						bunt-checkbox(v-model="config.bbb_defaults.waiting_room", :label="$t('Put new users in waiting room first (needs to be set before first join)')", name="waiting_room")
+						bunt-checkbox(v-model="config.bbb_defaults.auto_microphone", :label="$t('Auto-join users with microphone on (skip dialog asking how to join)')", name="auto_microphone")
+						bunt-checkbox(v-model="config.bbb_defaults.auto_camera", :label="$t('Auto-join users with camera on')", name="auto_camera")
+						bunt-checkbox(v-model="config.bbb_defaults.bbb_mute_on_start", :label="$t('Auto-mute users')", name="bbb_mute_on_start")
+						bunt-checkbox(v-model="config.bbb_defaults.bbb_disable_cam", :label="$t('Disable camera for non-moderators')", name="bbb_disable_cam")
+						bunt-checkbox(v-model="config.bbb_defaults.bbb_disable_chat", :label="$t('Disable public chat for non-moderators')", name="bbb_disable_chat")
+					.tab-content(v-if="hasZoom", v-show="activeTab === 'zoom'")
+						h2 {{ $t('Settings for newly-created Zoom rooms') }}
+						bunt-checkbox(v-model="config.zoom_defaults.disable_chat", :label="$t('Disable Zoom in-meeting chat')", name="zoom_disable_chat")
+						bunt-checkbox(v-model="config.zoom_defaults.enable_platform_chat", :label="$t('Enable platform chat sidebar by default')", name="zoom_enable_platform_chat")
+						bunt-checkbox(v-model="config.zoom_defaults.enable_platform_qa", :label="$t('Enable platform Q&A by default')", name="zoom_enable_platform_qa")
+						bunt-checkbox(v-model="config.zoom_defaults.enable_platform_polls", :label="$t('Enable platform polls by default')", name="zoom_enable_platform_polls")
+					.tab-content(v-if="hasJitsi", v-show="activeTab === 'jitsi'")
+						h2 {{ $t('Settings for newly-created Jitsi Meet rooms') }}
+						bunt-checkbox(v-model="config.jitsi_defaults.waiting_room", :label="$t('Put new users in waiting room first (needs to be set before first join)')", name="jitsi_waiting_room")
+						bunt-checkbox(v-model="config.jitsi_defaults.start_with_audio_muted", :label="$t('Auto-mute users on join')", name="jitsi_start_with_audio_muted")
+						bunt-checkbox(v-model="config.jitsi_defaults.start_with_video_muted", :label="$t('Auto-disable camera on join')", name="jitsi_start_with_video_muted")
+						bunt-checkbox(v-model="config.jitsi_defaults.record", :label="$t('Allow recording')", name="jitsi_record")
+						bunt-checkbox(v-model="config.jitsi_defaults.livestreaming", :label="$t('Allow livestreaming')", name="jitsi_livestreaming")
+						bunt-checkbox(v-model="config.jitsi_defaults.disable_cam", :label="$t('Disable camera for non-moderators')", name="jitsi_disable_cam")
+						bunt-checkbox(v-model="config.jitsi_defaults.disable_chat", :label="$t('Disable public chat for non-moderators')", name="jitsi_disable_chat")
+						bunt-checkbox(v-model="config.jitsi_defaults.require_display_name", :label="$t('Require display name to join')", name="jitsi_require_display_name")
+					.tab-content(v-if="hasJanus", v-show="activeTab === 'janus'")
+						h2 {{ $t('Settings for newly-created Janus WebRTC rooms') }}
+						bunt-checkbox(v-model="config.janus_defaults.waiting_room", :label="$t('Put new users in waiting room first')", name="janus_waiting_room")
+						bunt-checkbox(v-model="config.janus_defaults.start_with_audio_muted", :label="$t('Auto-mute users on join')", name="janus_start_with_audio_muted")
+						bunt-checkbox(v-model="config.janus_defaults.start_with_video_muted", :label="$t('Auto-disable camera on join')", name="janus_start_with_video_muted")
+						bunt-checkbox(v-model="config.janus_defaults.disable_cam", :label="$t('Disable camera for non-moderators')", name="janus_disable_cam")
+						bunt-checkbox(v-model="config.janus_defaults.disable_chat", :label="$t('Disable public chat for non-moderators')", name="janus_disable_chat")
+					.tab-content(v-if="hasStage", v-show="activeTab === 'stages'")
+						h2 {{ $t('Settings for stages') }}
+						bunt-input-outline-container(:label="$t('hls.js config')", :class="{error: v$.hlsConfig.$invalid}")
+							template(#default="{focus, blur}")
+								textarea(@focus="focus", @blur="blur", v-model="hlsConfig")
+						.json-error-message(v-if="v$.hlsConfig.$invalid") {{ v$.hlsConfig.$errors[0]?.$message || $t('Invalid JSON') }}
+					.tab-content(v-if="hasInterpretation", v-show="activeTab === 'interpretation'")
+						h2 {{ $t('Enable Interpretation') }}
+						bunt-checkbox(v-model="config.interpretation.is_enabled", :label="$t('Enable live interpretation for this event')", name="interpretation_is_enabled")
+						bunt-checkbox(v-model="config.interpretation.use_plugin_streams", :label="$t('Use plugin language streams in the video room')", name="interpretation_use_plugin_streams")
+						p.help-block(v-if="config.interpretation.use_plugin_streams", style="margin-left: 32px; color: #64748b; font-size: 13px; max-width: 600px; line-height: 1.4;") {{ $t('When enabled, the video room audio translation dropdown reads language streams from this plugin instead of the core video room module.') }}
+			.ui-form-actions
+				.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
+				bunt-button.btn-save(@click="save", :loading="saving", :error-message="error") {{ $t('Save') }}
 </template>
 <script setup>
 import { ref, computed, watch, onMounted, getCurrentInstance } from 'vue'
@@ -92,6 +95,7 @@ import { useVuelidate } from '@vuelidate/core'
 import api from 'lib/api'
 import i18n from 'i18n'
 import { required, integer, isJson, url } from 'lib/validators'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)
@@ -389,12 +393,13 @@ async function save() {
 	flex-direction: column
 	min-height: 0
 	height: 100%
+	background-color: $clr-white
 	.ui-page-header
 		flex: none
 		position: sticky
 		top: 0
 		z-index: 10
-		background-color: $clr-grey-50
+		background-color: $clr-white
 	> .c-scrollbars
 		flex: auto
 		min-height: 0
@@ -409,29 +414,66 @@ async function save() {
 			color: $clr-danger
 			font-size: 16px
 			font-weight: 500
+	.config-shell
+		display: flex
+		flex-direction: column
+		width: 100%
 	.config-tabs
 		display: flex
-		border-bottom: 1px solid #e2e8f0
-		margin-bottom: 20px
-		gap: 8px
+		flex-wrap: wrap
+		border-bottom: 1px solid #dddddd
+		margin-bottom: 0
+		gap: 2px
+		position: relative
+		z-index: 1
 		.tab-btn
 			background: transparent
-			border: none
-			border-bottom: 2px solid transparent
-			padding: 10px 16px
+			border: 1px solid transparent
+			border-radius: 4px 4px 0 0
+			padding: 10px 15px
 			font-size: 14px
-			font-weight: 600
-			color: #64748b
+			font-weight: normal
+			color: #337ab7
 			cursor: pointer
-			transition: color 0.15s ease, border-bottom-color 0.15s ease
-			&:hover
-				color: #0f172a
+			margin-bottom: -1px
+			position: relative
+			z-index: 0
+			transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease
+			&:hover, &:focus
+				background-color: #eeeeee
+				border-color: #eeeeee #eeeeee #dddddd
+				color: #23527c
+				text-decoration: none
 			&.active
-				color: var(--color-primary, #2185d0)
-				border-bottom-color: var(--color-primary, #2185d0)
+				color: #555555
+				background-color: #ffffff
+				border: 1px solid #dddddd
+				border-bottom-color: #ffffff
+				font-weight: normal
+				cursor: default
+				z-index: 2
+	.tab-panels
+		border: 1px solid #dddddd
+		border-top: none
+		border-radius: 0 0 5px 5px
+		padding: 20px
+		background-color: #ffffff
+		margin-bottom: 0
 	.tab-content
 		display: flex
 		flex-direction: column
+		h2, h3
+			font-size: 18px
+			font-weight: 600
+			color: #1e293b
+			margin: 0 0 12px 0
+			padding-bottom: 6px
+			border-bottom: 1px solid #e7e7e7
+			&:not(:first-child)
+				margin-top: 20px
+		.feature-checkbox, .bunt-checkbox
+			margin-left: 8px
+			margin-bottom: 10px
 	.feature-checkbox
 		margin-bottom: 6px
 		label
@@ -456,13 +498,7 @@ async function save() {
 			border: 1px solid #fde68a
 			line-height: 1.2
 	.ui-form-actions
-		flex: none
-		position: sticky
-		bottom: 0
-		background-color: white
-		border-top: border-separator()
-		padding: 16px
-		z-index: 10
+		position: static
 	.bunt-input-outline-container
 		margin-top: 16px
 		&.error
