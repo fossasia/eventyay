@@ -983,7 +983,7 @@ class OrderRefundCancel(OrderView):
     def post(self, *args, **kwargs):
         with transaction.atomic():
             # Lock and recheck so a refund completed concurrently, e.g. by a bulk refund, is never canceled.
-            refund = self.order.refunds.select_for_update(of=OF_SELF).get(pk=self.refund.pk)
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
             cancelable = refund.state in (
                 OrderRefund.REFUND_STATE_CREATED,
                 OrderRefund.REFUND_STATE_TRANSIT,
@@ -1072,11 +1072,8 @@ class OrderRefundDone(OrderView):
     def post(self, *args, **kwargs):
         with transaction.atomic():
             # Lock and recheck so a refund canceled concurrently is never completed.
-            refund = self.order.refunds.select_for_update(of=OF_SELF).get(pk=self.refund.pk)
-            completable = refund.state in (
-                OrderRefund.REFUND_STATE_CREATED,
-                OrderRefund.REFUND_STATE_TRANSIT,
-            )
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            completable = refund.can_mark_done_manually()
             if completable:
                 refund.done(user=self.request.user)
         if completable:

@@ -748,7 +748,7 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             data['value'] = LazyI18nString(data['value'])
 
     if action_type == 'eventyay.event.orders.bulk_refund.started':
-        order_count = data.get('order_count')
+        order_count = data.get('order_count') if isinstance(data, dict) else None
         if isinstance(order_count, int) and not isinstance(order_count, bool):
             return ngettext(
                 'A bulk refund batch was started for %(count)d order.',

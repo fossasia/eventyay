@@ -1,11 +1,14 @@
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from decimal import ROUND_DOWN, Decimal
+from uuid import UUID
 
 from celery.exceptions import BackendError
 from django.conf import settings
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db.models import F
 from django.utils.timezone import now
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
@@ -86,6 +89,15 @@ def prefetched_order_refund_sum(order: Order) -> Decimal:
     return payment_sum - refund_sum
 
 
+def bulk_refund_selection_snapshot(orders: Sequence[Order]) -> str:
+    """Bind a preview to its order codes, available balances, and refund histories."""
+    payload = ';'.join(
+        f'{order.code}:{prefetched_order_refund_sum(order)}:{prefetched_order_refund_revision(order)}'
+        for order in sorted(orders, key=lambda order: order.code)
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
 def _cap_to_currency(amount: Decimal, cap: Decimal, currency: str) -> Decimal:
     """Round ``amount`` to ``currency`` places without exceeding the largest currency-valid value <= ``cap``."""
     if amount <= Decimal('0.00') or cap <= Decimal('0.00'):
@@ -147,7 +159,7 @@ def _build_auto_proposals(
     raw_proposals = order.propose_auto_refunds(target_amount, payments=confirmed_payments)
     validated: dict[OrderPayment, Decimal] = {}
     for payment, value in raw_proposals.items():
-        if value <= Decimal('0.00'):
+        if value <= Decimal('0.00') or value != round_decimal(value, event.currency):
             continue
         if not event.allows_refund(payment.provider, original=True):
             continue
@@ -161,24 +173,29 @@ def _build_auto_proposals(
     return validated, max(Decimal('0.00'), target_amount - auto_sum)
 
 
+def _refund_ids(item: OrderRefundBatchItem) -> list[int]:
+    if not isinstance(item.refund_ids, list):
+        return []
+    return [pk for pk in item.refund_ids if type(pk) is int]
+
+
 def reconcile_bulk_refund_items(items: Sequence[OrderRefundBatchItem]) -> None:
     """
     Refresh refunded amounts and outcomes of processed batch items from the live state of their refunds,
     so refunds completed or canceled after batch execution are reflected. ``CREATED`` refunds stay pending.
     Sets ``pending_amount`` on each item for display.
     """
-    refund_ids = {
-        pk for item in items if isinstance(item.refund_ids, list) for pk in item.refund_ids if isinstance(pk, int)
-    }
+    ids_by_item = [(item, _refund_ids(item)) for item in items]
+    refund_ids = {pk for _, ids in ids_by_item for pk in ids}
     states = {
         pk: (state, amount)
         for pk, state, amount in OrderRefund.objects.filter(pk__in=refund_ids).values_list('pk', 'state', 'amount')
     }
-    for item in items:
+    for item, ids in ids_by_item:
         item.pending_amount = Decimal('0.00')
         if item.status in (OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING):
             continue
-        live = [states[pk] for pk in (item.refund_ids or []) if pk in states]
+        live = [states[pk] for pk in ids if pk in states]
         if not live:
             continue
         refunded = sum(
@@ -208,12 +225,18 @@ def reconcile_bulk_refund_items(items: Sequence[OrderRefundBatchItem]) -> None:
             OrderRefundBatchItem.objects.filter(pk=item.pk).update(refunded_amount=refunded, status=status)
 
 
-def dispatch_bulk_refund_batch(event: Event, batch: OrderRefundBatch) -> bool:
+def dispatch_bulk_refund_batch(event: Event, batch: OrderRefundBatch, *, retry_failed: bool = False) -> bool:
     """
     Publish the Celery task for ``batch`` if it is still pending and not yet durably marked dispatched.
     Returns ``True`` when dispatched (or already dispatched/finished), ``False`` when broker publication failed.
     """
     with scope(organizer=event.organizer, event=event):
+        if retry_failed:
+            OrderRefundBatch.objects.filter(
+                pk=batch.pk,
+                status=OrderRefundBatch.STATUS_FAILED,
+                items__status__in=(OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING),
+            ).update(status=OrderRefundBatch.STATUS_PENDING, dispatched_at=None, finished=None)
         batch.refresh_from_db(fields=['status', 'dispatched_at'])
         if batch.status != OrderRefundBatch.STATUS_PENDING or batch.dispatched_at is not None:
             return True
@@ -247,8 +270,11 @@ def create_bulk_refund_batch(
     notify_attendee: bool = False,
     user: User | None = None,
     enqueue: bool = True,
+    expected_snapshot: str | None = None,
 ) -> tuple[OrderRefundBatch, bool]:
     normalized_codes = list(dict.fromkeys(code.strip().upper() for code in order_codes if code.strip()))
+    if not normalized_codes:
+        raise OrderError(_('No orders were selected for bulk refund.'))
 
     with scope(organizer=event.organizer, event=event):
         existing = OrderRefundBatch.objects.filter(event=event, idempotency_key=idempotency_key).first()
@@ -272,6 +298,16 @@ def create_bulk_refund_batch(
                         _('These orders do not exist anymore: %(codes)s') % {'codes': ', '.join(missing_codes)}
                     )
                 ordered_orders = [orders_by_code[code] for code in normalized_codes]
+                if (
+                    expected_snapshot is not None
+                    and bulk_refund_selection_snapshot(ordered_orders) != expected_snapshot
+                ):
+                    raise OrderError(
+                        _(
+                            'The selected orders changed since you reviewed them. '
+                            'Check the updated preview and confirm again.'
+                        )
+                    )
 
                 batch = OrderRefundBatch.objects.create(
                     event=event,
@@ -321,10 +357,9 @@ def create_bulk_refund_batch(
                     },
                     user=user,
                 )
-        except IntegrityError:
+        except (IntegrityError, OrderError):
             existing = OrderRefundBatch.objects.filter(event=event, idempotency_key=idempotency_key).first()
             if existing is None:
-                # Not a duplicate submission, but some other constraint failure.
                 raise
             if enqueue and existing.status == OrderRefundBatch.STATUS_PENDING and existing.dispatched_at is None:
                 dispatch_bulk_refund_batch(event, existing)
@@ -349,7 +384,7 @@ def _send_attendee_refund_notification(
     successful_refunds: Sequence[OrderRefund],
     user: User | None,
 ) -> None:
-    if not order.email or not successful_refunds:
+    if order.is_anonymized or not order.email or not successful_refunds:
         return
     with language(order.locale, order.event.settings.region):
         lines = []
@@ -398,8 +433,16 @@ def _abort_interrupted_item(
                 state=OrderRefund.REFUND_STATE_CANCELED
             ):
                 canceled.append(refund)
-        OrderRefundBatchItem.objects.filter(pk=item.pk).update(
+        refunded_amount = sum(
+            order.refunds.filter(
+                pk__in=_refund_ids(item),
+                state__in=(OrderRefund.REFUND_STATE_DONE, OrderRefund.REFUND_STATE_TRANSIT),
+            ).values_list('amount', flat=True),
+            Decimal('0.00'),
+        )
+        OrderRefundBatchItem.objects.filter(pk=item.pk, status=OrderRefundBatchItem.STATUS_PROCESSING).update(
             status=OrderRefundBatchItem.STATUS_FAILED,
+            refunded_amount=refunded_amount,
             message=str(_('Refund processing was interrupted by an unexpected error.')),
             processed_at=now(),
         )
@@ -452,12 +495,11 @@ def _execute_refund(
         return str(_('Payment provider is unavailable.')), ''
 
     is_new_giftcard = refund.provider == 'giftcard' and refund.payment_id is None
-    prev_info = refund.info
     try:
         if is_new_giftcard:
             with transaction.atomic():
-                card_id = refund.info_data.get('gift_card')
-                if not card_id:
+                refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=OF_SELF))
+                if refund.state == OrderRefund.REFUND_STATE_CREATED and not refund.info_data.get('gift_card'):
                     giftcard = event.organizer.issued_gift_cards.create(
                         expires=event.organizer.default_gift_card_expiry,
                         currency=event.currency,
@@ -472,10 +514,12 @@ def _execute_refund(
         else:
             provider.execute_refund(refund)
     except PaymentException:
-        if is_new_giftcard:
-            refund.info = prev_info
-        refund.state = OrderRefund.REFUND_STATE_FAILED
-        refund.save(update_fields=['state', 'info'] if is_new_giftcard else ['state'])
+        OrderRefund.objects.filter(pk=refund.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+            state=OrderRefund.REFUND_STATE_FAILED
+        )
+        refund.refresh_from_db()
+        if refund.state == OrderRefund.REFUND_STATE_CANCELED:
+            return str(_('The refund was canceled before execution.')), ''
         logger.warning(
             'Bulk refund payment exception for order %s refund %s (%s): payment_exception',
             order.code,
@@ -528,6 +572,14 @@ def _execute_item_refunds(
         if not is_local:
             # An external provider may already have paid out even if its call fails, so this refund must
             # never be canceled by the interruption cleanup.
+            info = refund.info_data
+            info.pop('bulk_refund_unattempted', None)
+            refund.info_data = info
+            changed = OrderRefund.objects.filter(pk=refund.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+                info=refund.info
+            )
+            if not changed:
+                continue
             unattempted.remove(refund)
         error_message, status_note = _execute_refund(event, batch, order, refund, user)
         if is_local:
@@ -549,6 +601,10 @@ def _execute_item_refunds(
             refund
             for refund in current_refunds
             if refund.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
+            and (
+                refund.provider != 'giftcard'
+                or (refund.state == OrderRefund.REFUND_STATE_DONE and refund.has_gift_card_credit())
+            )
         ]
         any_success = bool(successful_refunds)
         any_failed = len(successful_refunds) < len(current_refunds)
@@ -580,15 +636,11 @@ def _execute_item_refunds(
         Decimal('0.00'),
     )
 
-    if batch.internal_note and any_success:
-        order.log_action('eventyay.event.order.refund.note', {'note': batch.internal_note}, user=user)
-
-    if batch.notify_attendee and any_success:
-        _send_attendee_refund_notification(order, successful_refunds, user=user)
-
     if any_failed or order_action_error:
         final_status = OrderRefundBatchItem.STATUS_FAILED
         final_message = ' '.join([*error_messages, order_action_error]).strip()
+        if not final_message:
+            final_message = str(_('One or more refunds could not be completed.'))
     elif all(refund.state == OrderRefund.REFUND_STATE_DONE for refund in successful_refunds):
         final_status = OrderRefundBatchItem.STATUS_SUCCEEDED
         final_message = ' '.join(status_notes)
@@ -601,6 +653,22 @@ def _execute_item_refunds(
     item.message = final_message
     item.processed_at = now()
     item.save(update_fields=['status', 'refunded_amount', 'message', 'processed_at'])
+
+    if batch.internal_note and any_success:
+        try:
+            with transaction.atomic():
+                locked_order.log_action('eventyay.event.order.refund.note', {'note': batch.internal_note}, user=user)
+        except DatabaseError:
+            logger.exception('Could not save the bulk refund note for order %s', order.code)
+            item.message = f'{item.message} {_("The internal note could not be saved.")}'.strip()
+            item.save(update_fields=['message'])
+
+    if batch.notify_attendee and any_success:
+        try:
+            locked_order.refresh_from_db(fields=['email', 'is_anonymized', 'locale'])
+            _send_attendee_refund_notification(locked_order, successful_refunds, user=user)
+        except DatabaseError:
+            logger.exception('Could not record the bulk refund notification for order %s', order.code)
     return item
 
 
@@ -755,6 +823,8 @@ def process_bulk_refund_item(
                     )
 
         for refund in refunds:
+            if refund.provider not in _LOCAL_REFUND_PROVIDERS:
+                refund.info_data = {'bulk_refund_unattempted': True}
             refund.save()
             order.log_action(
                 'eventyay.event.order.refund.created',
@@ -781,35 +851,67 @@ def process_bulk_refund_item(
     return item
 
 
-def _sync_batch_progress(batch: OrderRefundBatch) -> None:
+def _sync_batch_progress(batch: OrderRefundBatch) -> int:
     total = batch.items.count()
     processed = batch.items.exclude(
         status__in=(OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING)
     ).count()
-    OrderRefundBatch.objects.filter(pk=batch.pk).update(total_orders=total, processed_orders=processed)
-    batch.total_orders = total
+    OrderRefundBatch.objects.filter(pk=batch.pk).update(processed_orders=processed)
     batch.processed_orders = processed
+    return total
+
+
+@contextmanager
+def _batch_worker_lock(batch_id: str) -> Iterator[bool]:
+    # A session lock survives commits between phases and is released if the worker's connection dies.
+    digest = hashlib.sha256(f'bulk-refund:{batch_id}'.encode()).digest()
+    key = int.from_bytes(digest[:8], byteorder='big', signed=True)
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_try_advisory_lock(%s)', [key])
+        acquired = cursor.fetchone()[0]
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_advisory_unlock(%s)', [key])
+
+
+def _recover_interrupted_items(batch: OrderRefundBatch, user: User | None) -> None:
+    for item in batch.items.filter(status=OrderRefundBatchItem.STATUS_PROCESSING).select_related('order'):
+        reservations = item.order.refunds.filter(pk__in=_refund_ids(item), state=OrderRefund.REFUND_STATE_CREATED)
+        releasable = [
+            refund for refund in reservations
+            if refund.provider in _LOCAL_REFUND_PROVIDERS or refund.info_data.get('bulk_refund_unattempted') is True
+        ]
+        _abort_interrupted_item(item, item.order, releasable, user)
 
 
 @app.task(
     base=ProfiledEventTask,
     bind=True,
+    acks_late=True,
+    reject_on_worker_lost=True,
     max_retries=3,
     default_retry_delay=5,
+    autoretry_for=(DatabaseError,),
 )
 def process_bulk_refund_batch(self, event: Event, batch_id: str) -> dict[str, int]:
-    with scope(organizer=event.organizer, event=event):
+    with scope(organizer=event.organizer, event=event), _batch_worker_lock(str(UUID(batch_id))) as acquired:
         with transaction.atomic():
             batch = (
                 OrderRefundBatch.objects.select_for_update(of=OF_SELF)
                 .select_related('user')
                 .get(pk=batch_id, event=event)
             )
-            if batch.status in (OrderRefundBatch.STATUS_COMPLETED, OrderRefundBatch.STATUS_RUNNING):
+            if not acquired and not self.request.called_directly and batch.status != OrderRefundBatch.STATUS_COMPLETED:
+                raise self.retry()
+            if not acquired or batch.status == OrderRefundBatch.STATUS_COMPLETED:
                 return {'processed': batch.processed_orders, 'total': batch.total_orders}
 
             batch.status = OrderRefundBatch.STATUS_RUNNING
-            update_fields = ['status']
+            batch.finished = None
+            update_fields = ['status', 'finished']
             if batch.dispatched_at is None:
                 batch.dispatched_at = now()
                 update_fields.append('dispatched_at')
@@ -818,42 +920,57 @@ def process_bulk_refund_batch(self, event: Event, batch_id: str) -> dict[str, in
         finished = False
         try:
             user = batch.user
+            _recover_interrupted_items(batch, user)
             queued_item_pks = list(
                 batch.items.filter(status=OrderRefundBatchItem.STATUS_QUEUED).values_list('pk', flat=True)
             )
             _sync_batch_progress(batch)
-            _safe_update_task_progress(self, 0)
+            _safe_update_task_progress(self, batch.progress_percent)
 
             for item_pk in queued_item_pks:
                 try:
-                    process_bulk_refund_item(event, batch, item_pk, user)
+                    item = process_bulk_refund_item(event, batch, item_pk, user)
+                    processed = item.status not in (
+                        OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING,
+                    )
                 except OrderRefundBatchItem.DoesNotExist:
                     logger.warning('Bulk refund item %s in batch %s no longer exists; skipping.', item_pk, batch.pk)
+                    processed = False
                 except (LockTimeoutException, OrderError) as exc:
                     logger.exception('Bulk refund failed for batch %s item %s', batch.pk, item_pk)
-                    OrderRefundBatchItem.objects.filter(pk=item_pk, batch=batch).update(
-                        status=OrderRefundBatchItem.STATUS_FAILED,
-                        message=str(exc),
-                        processed_at=now(),
+                    processed = bool(
+                        OrderRefundBatchItem.objects.filter(pk=item_pk, batch=batch).update(
+                            status=OrderRefundBatchItem.STATUS_FAILED,
+                            message=str(exc),
+                            processed_at=now(),
+                        )
                     )
-                _sync_batch_progress(batch)
-                if batch.total_orders:
-                    _safe_update_task_progress(self, round(batch.processed_orders / batch.total_orders * 100, 2))
+                if processed:
+                    OrderRefundBatch.objects.filter(pk=batch.pk).update(processed_orders=F('processed_orders') + 1)
+                    batch.processed_orders += 1
+                else:
+                    _sync_batch_progress(batch)
+                _safe_update_task_progress(self, batch.progress_percent)
 
-            batch.status = OrderRefundBatch.STATUS_COMPLETED
+            live_total = _sync_batch_progress(batch)
+            batch.status = (
+                OrderRefundBatch.STATUS_COMPLETED
+                if batch.processed_orders == live_total
+                else OrderRefundBatch.STATUS_FAILED
+            )
             batch.finished = now()
             batch.save(update_fields=['status', 'finished'])
+            _safe_update_task_progress(self, batch.progress_percent)
             finished = True
         finally:
             if not finished:
-                # Without this the batch would stay RUNNING, and the RUNNING guard above would block any retry.
-                logger.error('Bulk refund batch %s was interrupted and has been marked as failed.', batch.pk)
-                OrderRefundBatch.objects.filter(pk=batch.pk).update(
-                    status=OrderRefundBatch.STATUS_FAILED,
-                    finished=now(),
-                )
+                logger.error('Bulk refund batch %s was interrupted.', batch.pk)
                 try:
+                    OrderRefundBatch.objects.filter(pk=batch.pk).update(
+                        status=OrderRefundBatch.STATUS_FAILED,
+                        finished=now(),
+                    )
                     _sync_batch_progress(batch)
                 except DatabaseError:
-                    logger.exception('Could not update the progress of interrupted bulk refund batch %s', batch.pk)
+                    logger.exception('Could not record interruption of bulk refund batch %s', batch.pk)
         return {'processed': batch.processed_orders, 'total': batch.total_orders}
