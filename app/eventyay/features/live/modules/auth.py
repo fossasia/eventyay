@@ -395,7 +395,6 @@ class AuthModule(BaseModule):
             from eventyay.base.models.room import RoomView
 
             user.show_publicly = value
-            user.save(update_fields=["show_publicly"])
             publish_video_visibility(user)
             return list(
                 RoomView.objects.filter(user=user, end__isnull=True)

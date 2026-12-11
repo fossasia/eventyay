@@ -1011,10 +1011,27 @@ def _fanout_public_identity(platform_user, identity, current=None, personas=None
     return ordered
 
 
+def _lock_platform_account(platform_user):
+    """Lock the account row so sync and a privacy toggle cannot pass each other.
+
+    The caller must already be inside a transaction. The returned row is the
+    current database state, not the object the caller loaded earlier.
+    """
+    if platform_user is None or not platform_user.pk or platform_user.event_id:
+        return None
+    with scopes_disabled():
+        return (
+            User.objects.select_for_update()
+            .filter(pk=platform_user.pk, event__isnull=True)
+            .first()
+        )
+
+
 def sync_video_user_with_account_profile(video_user, platform_user=None):
     """Copy the account public profile onto this video persona and its siblings.
 
     Ticket-only personas with no platform account are left unchanged.
+    The account row is locked from the visibility read through the persona writes.
     """
     if (
         video_user is None
@@ -1028,24 +1045,29 @@ def sync_video_user_with_account_profile(video_user, platform_user=None):
     if platform_user is None or platform_user.event_id or _persona_contact_conflicts(video_user, platform_user.email):
         video_user._account_fullname = ""
         return video_user
-    video_user._account_fullname = (platform_user.fullname or "").strip()
-    identity = _canonical_public_identity(platform_user)
-    personas = None
-    if identity is None or identity.get("show_publicly") is None:
-        personas = _account_personas(platform_user, video_user)
-        if identity is None:
-            identity = _promote_public_identity(platform_user, personas)
-            if not identity["display_name"]:
-                return video_user
-        else:
-            identity["show_publicly"] = any(bool(user.show_publicly) for user in personas)
-        _store_canonical_public_identity(platform_user, identity)
-    _fanout_public_identity(
-        platform_user,
-        identity,
-        current=video_user,
-        personas=personas,
-    )
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            video_user._account_fullname = ""
+            return video_user
+        video_user._account_fullname = (platform_user.fullname or "").strip()
+        identity = _canonical_public_identity(platform_user)
+        personas = None
+        if identity is None or identity.get("show_publicly") is None:
+            personas = _account_personas(platform_user, video_user)
+            if identity is None:
+                identity = _promote_public_identity(platform_user, personas)
+                if not identity["display_name"]:
+                    return video_user
+            else:
+                identity["show_publicly"] = any(bool(user.show_publicly) for user in personas)
+            _store_canonical_public_identity(platform_user, identity)
+        _fanout_public_identity(
+            platform_user,
+            identity,
+            current=video_user,
+            personas=personas,
+        )
     return video_user
 
 
@@ -1057,22 +1079,28 @@ def publish_video_visibility(video_user):
     """
     if video_user is None or video_user.type != User.UserType.PERSON or not video_user.event_id:
         return video_user
-    platform_user = platform_user_for_video_user(video_user)
-    if platform_user is None or _persona_contact_conflicts(video_user, platform_user.email):
-        return video_user
-    show = bool(video_user.show_publicly)
-    stored = dict(platform_user.profile or {})
-    if stored.get("video_show_publicly") is not show:
-        stored["video_show_publicly"] = show
-        platform_user.profile = stored
-        platform_user.save(update_fields=["profile"])
-    account_name = (platform_user.fullname or "").strip()
-    video_user._account_fullname = account_name
-    for user in _account_personas(platform_user, video_user):
-        if user.id != video_user.id and bool(user.show_publicly) != show:
-            user.show_publicly = show
-            user.save(update_fields=["show_publicly"])
-        _schedule_persona_refresh(user, account_name)
+    with atomic():
+        platform_user = platform_user_for_video_user(video_user)
+        if platform_user is None or _persona_contact_conflicts(video_user, platform_user.email):
+            video_user.save(update_fields=["show_publicly"])
+            return video_user
+        platform_user = _lock_platform_account(platform_user)
+        video_user.save(update_fields=["show_publicly"])
+        if platform_user is None:
+            return video_user
+        show = bool(video_user.show_publicly)
+        stored = dict(platform_user.profile or {})
+        if stored.get("video_show_publicly") is not show:
+            stored["video_show_publicly"] = show
+            platform_user.profile = stored
+            platform_user.save(update_fields=["profile"])
+        account_name = (platform_user.fullname or "").strip()
+        video_user._account_fullname = account_name
+        for user in _account_personas(platform_user, video_user):
+            if user.id != video_user.id and bool(user.show_publicly) != show:
+                user.show_publicly = show
+                user.save(update_fields=["show_publicly"])
+            _schedule_persona_refresh(user, account_name)
     return video_user
 
 
@@ -1094,15 +1122,19 @@ def publish_video_public_profile(video_user, include_visibility=False):
         if include_visibility:
             return publish_video_visibility(video_user)
         return sync_video_user_with_account_profile(video_user, platform_user)
-    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
-    identity = {
-        "display_name": name,
-        "avatar": avatar,
-        "show_publicly": bool(video_user.show_publicly) if include_visibility else None,
-    }
-    _store_canonical_public_identity(platform_user, identity)
-    video_user._account_fullname = (platform_user.fullname or "").strip()
-    _fanout_public_identity(platform_user, identity, current=video_user, notify_all=True)
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            return video_user
+        avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+        identity = {
+            "display_name": name,
+            "avatar": avatar,
+            "show_publicly": bool(video_user.show_publicly) if include_visibility else None,
+        }
+        _store_canonical_public_identity(platform_user, identity)
+        video_user._account_fullname = (platform_user.fullname or "").strip()
+        _fanout_public_identity(platform_user, identity, current=video_user, notify_all=True)
     return video_user
 
 
@@ -1294,6 +1326,19 @@ def update_user(
     event_id, id, *, traits=None, data=None, is_admin=False, serialize=True
 ):
     # TODO: Exception handling
+    # Lock the account before this persona. Sync locks the account and then
+    # writes personas, so the opposite order deadlocks.
+    if not is_admin and isinstance((data or {}).get("profile"), dict):
+        with scopes_disabled():
+            preview = User.objects.filter(id=id, event_id=event_id).first()
+        if (
+            preview is not None
+            and preview.event_id
+            and preview.type == User.UserType.PERSON
+        ):
+            account = platform_user_for_video_user(preview)
+            if account is not None:
+                _lock_platform_account(account)
     user = (
         User.objects.select_related("event")
         .select_for_update()

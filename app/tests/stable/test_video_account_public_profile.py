@@ -384,6 +384,34 @@ def test_visibility_toggle_keeps_stored_name_when_display_name_is_empty(event, o
 
 
 @pytest.mark.django_db
+def test_sync_keeps_a_visibility_change_made_after_the_account_was_loaded(event):
+    """A login that already holds the public flag must not write that flag back."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='race@example.com',
+            password='x',
+            fullname='Race Person',
+            profile={'display_name': 'Race Nick', 'video_show_publicly': True},
+        )
+        token = encode_email(account.email)
+        persona = _video_user(event, token, 'Race Nick', account.email, show_publicly=True)
+        stale = User.objects.get(pk=account.pk)
+        account.profile = {'display_name': 'Race Nick', 'video_show_publicly': False}
+        account.save(update_fields=['profile'])
+        persona.show_publicly = False
+        persona.save(update_fields=['show_publicly'])
+
+        sync_video_user_with_account_profile(persona, stale)
+
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        stale.refresh_from_db()
+        assert persona.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
+        assert stale.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
 def test_connected_sibling_receives_the_published_profile(
     event, organizer, django_capture_on_commit_callbacks
 ):
