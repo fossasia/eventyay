@@ -9,9 +9,6 @@ from eventyay.base.models.orders import OrderPayment
 
 @pytest.fixture
 def cancellation_order_factory(event):
-    event.plugins = 'eventyay.plugins.banktransfer'
-    event.save(update_fields=['plugins'])
-
     def create_order(prices=('10.00', '10.00'), percentage='10.00', fixed='2.00', extra_fees=()):
         event.settings.cancel_allow_user_paid = True
         event.settings.cancel_allow_user_paid_keep = Decimal(fixed)
@@ -32,7 +29,7 @@ def cancellation_order_factory(event):
         for fee_type, value in extra_fees:
             order.fees.create(fee_type=fee_type, value=Decimal(value))
         order.payments.create(
-            provider='banktransfer',
+            provider='manual',
             state=OrderPayment.PAYMENT_STATE_CONFIRMED,
             amount=total,
         )

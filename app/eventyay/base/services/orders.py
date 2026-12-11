@@ -2621,13 +2621,11 @@ class OrderChangeManager:
             return
 
         with transaction.atomic():
-            with scope(organizer=self.order.event.organizer, event=self.order.event):
-                Order.objects.select_for_update().get(pk=self.order.pk)
+            locked_order = lock_order_for_identity_edit(self.order)
+            if locked_order.is_anonymized and not self.order.is_anonymized:
+                raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
             self._payment_fee_diff()
             with self.order.event.lock():
-                locked_order = lock_order_for_identity_edit(self.order)
-                if locked_order.is_anonymized and not self.order.is_anonymized:
-                    raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
                 if check_quotas:

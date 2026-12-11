@@ -1176,6 +1176,7 @@ def test_cancellation_review_stale_position_after_anonymization(
     assert 'attendee_form_data' not in order.all_positions.get(pk=position.pk).meta_info_data
     assert stale_position.meta_info_data['attendee_form_data'] == {'name': 'Alex'}
 
+    order.refresh_from_db()
     manager = OrderChangeManager(order, None, notify=False)
     if operation == 'cancel':
         manager.cancel(stale_position)
