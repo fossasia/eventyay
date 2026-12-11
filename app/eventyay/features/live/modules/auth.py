@@ -36,7 +36,7 @@ from eventyay.base.services.user import (
     get_user_by_id,
     list_users,
     login,
-    publish_video_public_profile,
+    publish_video_visibility,
     set_user_banned,
     set_user_free,
     set_user_silenced,
@@ -396,7 +396,7 @@ class AuthModule(BaseModule):
 
             user.show_publicly = value
             user.save(update_fields=["show_publicly"])
-            publish_video_public_profile(user, include_visibility=True)
+            publish_video_visibility(user)
             return list(
                 RoomView.objects.filter(user=user, end__isnull=True)
                 .values_list("room_id", flat=True)

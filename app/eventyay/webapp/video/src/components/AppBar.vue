@@ -77,11 +77,12 @@
 					i.fa.fa-caret-down(aria-hidden="true")
 				transition(name="dropdown-reveal")
 					.profile-dropdown(v-if="profileMenuOpen", role="menu", @click.stop)
-						template(v-for="item in menuItems", :key="item.key")
-							hr(v-if="item.separatorBefore")
-							a.menu-item(:href="getItemHref(item)", role="menuitem", @click.prevent="onMenuItem(item)")
-								i(:class="item.icon", aria-hidden="true")
-								span.menu-item-label {{ item.label }}
+						.profile-dropdown-body
+							template(v-for="item in menuItems", :key="item.key")
+								hr(v-if="item.separatorBefore")
+								a.menu-item(:href="getItemHref(item)", role="menuitem", @click.prevent="onMenuItem(item)")
+									i(:class="item.icon", aria-hidden="true")
+									span.menu-item-label {{ item.label }}
 </template>
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
@@ -906,8 +907,7 @@ onBeforeUnmount(() => {
 			min-width: 160px
 			max-width: 400px
 			width: max-content
-			max-height: 50vh
-			overflow-y: auto
+			overflow: visible
 			background: white
 			color: var(--clr-primary, var(--color-primary, #2185d0))
 			border: 1px solid var(--color-grey-lighter, #e9ecef)
@@ -934,6 +934,11 @@ onBeforeUnmount(() => {
 				right: 10px
 				border: 7px solid transparent
 				border-bottom-color: white
+			.profile-dropdown-body
+				max-height: 50vh
+				overflow-y: auto
+				overscroll-behavior: contain
+				border-radius: inherit
 			hr
 				width: 100%
 				margin: 4px 0 0
