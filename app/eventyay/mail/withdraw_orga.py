@@ -6,10 +6,10 @@ from eventyay.base.models import SubmissionStates
 
 def build_withdraw_orga_extra_context(event, submission, withdrawing_user, *, remaining_speaker_names=''):
     """Context for the editable organizer withdraw template (#8208)."""
-    state_display = str(SubmissionStates.display_values.get(submission.state, submission.state))
     schedule_link = event.orga_urls.schedule.full()
     in_published_schedule = bool(submission.current_slots)
     with override(event.locale):
+        state_display = str(SubmissionStates.display_values.get(submission.state, submission.state))
         if in_published_schedule:
             schedule_paragraph = _(
                 'If this session was in the public schedule, please release a new schedule version '
@@ -24,7 +24,7 @@ def build_withdraw_orga_extra_context(event, submission, withdrawing_user, *, re
         else:
             other_speakers_line = ''
     return {
-        'speaker': withdrawing_user.get_display_name(),
+        'speaker': submission.speaker_event_name(withdrawing_user),
         'state': state_display,
         'title': submission.title,
         'session_link': submission.orga_urls.edit.full(),

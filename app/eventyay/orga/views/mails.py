@@ -16,7 +16,7 @@ from django_context_decorator import context
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer
-from eventyay.base.models.mail import MailTemplate, QueuedMail, get_prefixed_subject
+from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import language
@@ -944,6 +944,8 @@ class MailTemplateView(OrgaCRUDView):
     }
 
     def get_queryset(self):
+        for role, __ in MailTemplateRoles.choices:
+            self.request.event.get_mail_template(role)
         qs = self.request.event.mail_templates.filter(is_auto_created=False).order_by('role')
         for template in qs:
             if template.role:

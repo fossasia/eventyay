@@ -136,9 +136,18 @@ def test_lifecycle_orga_notice_uses_template_subject(event, team, user):
 
 
 @pytest.mark.django_db
-def test_system_notices_hidden_from_sent_and_outbox_lists(event, team, user):
+def test_system_notices_hidden_from_sent_and_outbox_lists(event, team, user, organizer_client):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
     event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
     with scope(event=event):
+        unsent_notice = QueuedMail.objects.create(
+            event=event,
+            subject='Unsent System Notice',
+            text='Stored when mail server down',
+            to=user.email,
+            is_system_notice=True,
+        )
         speaker_mail = QueuedMail.objects.create(
             event=event,
             subject='Speaker update',
@@ -147,14 +156,48 @@ def test_system_notices_hidden_from_sent_and_outbox_lists(event, team, user):
             is_system_notice=False,
         )
         speaker_mail.to_users.add(user)
+        unsent_speaker = QueuedMail.objects.create(
+            event=event,
+            subject='Speaker outbox mail',
+            text='Pending speaker mail',
+            is_system_notice=False,
+        )
+        unsent_speaker.to_users.add(user)
 
         assert event.queued_mails.filter(is_system_notice=True).exists()
-        assert (
-            event.queued_mails.filter(sent__isnull=False, is_system_notice=False, to_users=user).exists()
-        )
-        assert not event.queued_mails.filter(sent__isnull=True, is_system_notice=True).exists()
-        sent_visible = event.queued_mails.filter(sent__isnull=False, is_system_notice=False)
-        assert sent_visible.filter(to_users=user).exists()
-        assert not sent_visible.filter(is_system_notice=True).exists()
+        assert event.pending_mails == 1
+
+    outbox_resp = organizer_client.get(event.orga_urls.outbox)
+    assert outbox_resp.status_code == 200
+    assert unsent_notice.subject not in outbox_resp.text
+    assert unsent_speaker.subject in outbox_resp.text
+
+    sent_resp = organizer_client.get(event.orga_urls.sent_mails)
+    assert sent_resp.status_code == 200
+    assert 'Your event dashboard is ready' not in sent_resp.text
+    assert speaker_mail.subject in sent_resp.text
 
     assert _build_stage_check_cache(event)['has_sent_mails'] is True
+
+
+@pytest.mark.django_db
+def test_orga_mail_templates_list_shows_and_saves_withdraw_template(event, team, organizer_client):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    response = organizer_client.get(event.orga_urls.mail_templates)
+    assert response.status_code == 200
+    assert 'Talk withdrawn: {title}' in response.text
+
+    template = event.get_mail_template(MailTemplateRoles.SUBMISSION_WITHDRAWN)
+    edit_resp = organizer_client.post(
+        template.urls.edit,
+        follow=True,
+        data={
+            'subject_0': 'Edited withdraw: {title}',
+            'text_0': '<p>{speaker} withdrew from {title}: {session_link}</p>',
+        },
+    )
+    assert edit_resp.status_code == 200
+    with scope(event=event):
+        template.refresh_from_db()
+        assert 'Edited withdraw: {title}' in str(template.subject)
