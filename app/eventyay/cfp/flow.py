@@ -234,8 +234,11 @@ def _load_flow_config(event) -> dict:
 def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
     """Retrieve the flow config and the mutable step_data dict for step_id."""
     config = _load_flow_config(event)
-    steps = config.setdefault('steps', {})
-    step_data = steps.setdefault(step_id, {})
+    steps = config.get('steps')
+    if not isinstance(steps, dict):
+        steps = {}
+        config['steps'] = steps
+    step_data = steps.get(step_id)
     if not isinstance(step_data, dict):
         step_data = {}
         steps[step_id] = step_data
@@ -383,6 +386,8 @@ def i18n_string(data, locales):
 
     for locale in locales:
         if locale != 'en':
+            if locale not in data and '-' in locale and data.get(locale.split('-')[0]) == '':
+                continue
             if locale in data and data[locale] == '':
                 continue
             stored = data.get(locale, '')

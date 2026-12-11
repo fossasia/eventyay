@@ -1145,6 +1145,17 @@ class CfPStepIntroSettings(EventPermissionRequired, FormView):
         'profile': _('Speaker information'),
     }
 
+    def has_permission(self):
+        request = getattr(self, 'request', None)
+        if (
+            request
+            and hasattr(request, 'user')
+            and hasattr(request.user, 'has_active_staff_session')
+            and request.user.has_active_staff_session(request.session.session_key)
+        ):
+            return True
+        return bool(request and request.user.has_perm(self.permission_required, self.get_permission_object()))
+
     def dispatch(self, request, *args, **kwargs):
         step_id = self.kwargs.get('step')
         if step_id not in STEP_INTRO_DEFAULTS:
@@ -1191,32 +1202,33 @@ class CfPStepIntroSettings(EventPermissionRequired, FormView):
         step_id = self.kwargs['step']
         event = request.event
 
-        config, step_data = get_flow_step_entry(event, step_id)
-        step_data.pop('title', None)
-        step_data.pop('text', None)
-
         with transaction.atomic():
-            event.cfp.settings['flow'] = config
-            event.cfp.save(update_fields=['settings'])
+            locked_cfp = event.cfp.__class__.objects.select_for_update().get(pk=event.cfp.pk)
+            event.cfp = locked_cfp
+            config, step_data = get_flow_step_entry(event, step_id)
+            step_data.pop('title', None)
+            step_data.pop('text', None)
+            locked_cfp.settings['flow'] = config
+            locked_cfp.save(update_fields=['settings'])
             event.__dict__.pop('cfp_flow', None)
-
-        event.cfp.log_action(
-            'eventyay.cfp.update',
-            person=request.user,
-            orga=True,
-            data={'step': step_id, 'action': 'reset'},
-        )
+            locked_cfp.log_action(
+                'eventyay.cfp.update',
+                person=request.user,
+                orga=True,
+                data={'step': step_id, 'action': 'reset'},
+            )
         messages.success(request, _('Reset to default values.'))
         return redirect(self.get_success_url())
 
     def form_valid(self, form):
-        form.save()
-        self.request.event.cfp.log_action(
-            'eventyay.cfp.update',
-            person=self.request.user,
-            orga=True,
-            data={'step': self.kwargs['step']},
-        )
+        with transaction.atomic():
+            form.save()
+            self.request.event.cfp.log_action(
+                'eventyay.cfp.update',
+                person=self.request.user,
+                orga=True,
+                data={'step': self.kwargs['step']},
+            )
         messages.success(self.request, phrases.base.saved)
         return redirect(self.get_success_url())
 

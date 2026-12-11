@@ -3,6 +3,7 @@ import re
 
 import pytest
 from django.conf import settings
+from django.contrib.sessions.backends.db import SessionStore
 from django.urls import reverse
 from django.utils.translation import override
 from django_scopes import scopes_disabled
@@ -51,7 +52,8 @@ def test_forms_overview_renders_intro_rows_first_and_distinguishable(organizer_c
         assert 'fa-cog' in row
 
     # Placed at the beginning of Proposal information and Speaker information tbodies
-    assert content.index('cfp-intro-text-row') < content.index('dragsort-id="title"')
+    proposal_section = content[content.index('id="proposal-information"'):content.index('id="speaker-information"')]
+    assert proposal_section.index('cfp-intro-text-row') < proposal_section.index('dragsort-id="title"')
     speaker_section = content[content.index('id="speaker-information"'):]
     assert speaker_section.index('cfp-intro-text-row') < speaker_section.index('dragsort-id="fullname"')
 
@@ -342,6 +344,14 @@ def test_forms_preview_uses_public_fallback_for_missing_locale(organizer_client,
 
     assert get_flow_step_texts(event, 'info', 'de') == ('Custom English heading', 'Custom English intro')
 
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    with override('de'):
+        forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Custom English heading' in forms_html
+
 
 def test_blank_heading_translation_preserves_setting_and_uses_public_fallback(organizer_client, client, event, user):
     """Verify blank localized heading preserves blank setting on reopen and matches public fallback."""
@@ -508,3 +518,58 @@ def test_reopening_intro_settings_after_enabling_locale_uses_public_fallback(org
     assert 'Custom English heading' in de_html
     assert 'Custom English intro' in de_html
     assert get_step_default('info', 'text', 'de') not in de_html
+
+
+def test_step_intro_settings_rejects_event_access_session_without_update_perm(client, event, user):
+    """Verify event-access preview session without base.update_event cannot edit step introductions."""
+    client.force_login(user)
+    parent_store = SessionStore()
+    parent_store['event_access'] = True
+    parent_store.create()
+
+    session = client.session
+    session[f'eventyay_event_access_{event.pk}'] = parent_store.session_key
+    session.save()
+
+    info_url = reverse(
+        'orga:cfp.step.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'step': 'info'},
+    )
+    assert client.get(info_url).status_code == 404
+    assert client.post(info_url, {'action': 'reset'}).status_code == 404
+
+
+def test_malformed_flow_steps_does_not_crash_forms_page(organizer_client, event):
+    """Verify non-dict steps in stored flow config is normalized instead of raising AttributeError."""
+    event.cfp.settings['flow'] = {'steps': ['invalid']}
+    event.cfp.save(update_fields=['settings'])
+
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    resp = organizer_client.get(forms_url)
+    assert resp.status_code == 200
+
+
+def test_regional_locale_preserves_blank_base_locale_intro(organizer_client, event):
+    """Verify regional locale (e.g. de-formal) stays blank when base locale (de) is explicitly blank."""
+    event.locale = 'en'
+    event.locale_array = 'en,de,de-formal'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    event.cfp.settings['flow'] = {
+        'steps': {
+            'info': {
+                'title': {'en': 'Custom heading', 'de': 'Überschrift'},
+                'text': {'en': 'Custom English intro', 'de': ''},
+            }
+        }
+    }
+    event.cfp.save(update_fields=['settings'])
+    event.__dict__.pop('cfp_flow', None)
+
+    assert get_flow_step_texts(event, 'info', 'de-formal')[1] == ''
+    step = InfoStep(event)
+    assert 'de-formal' not in step.text.data

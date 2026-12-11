@@ -1226,23 +1226,24 @@ class CfPStepIntroSettingsForm(I18nFormMixin, forms.Form):
         )
 
     def save(self):
-        config, step_data = get_flow_step_entry(self.event, self.step_id)
         default_fn = lambda attr, loc: get_step_default(self.step_id, attr, loc)
-        _merge_i18n_flow_entry(
-            step_data, 'title', self.cleaned_data['title'], self.event.locales, default_fn, 'title'
-        )
-        _merge_i18n_flow_entry(
-            step_data,
-            'text',
-            self.cleaned_data['text'],
-            self.event.locales,
-            default_fn,
-            'text',
-            sanitize=True,
-        )
-
         with transaction.atomic():
-            self.event.cfp.settings['flow'] = config
-            self.event.cfp.save(update_fields=['settings'])
+            locked_cfp = self.event.cfp.__class__.objects.select_for_update().get(pk=self.event.cfp.pk)
+            self.event.cfp = locked_cfp
+            config, step_data = get_flow_step_entry(self.event, self.step_id)
+            _merge_i18n_flow_entry(
+                step_data, 'title', self.cleaned_data['title'], self.event.locales, default_fn, 'title'
+            )
+            _merge_i18n_flow_entry(
+                step_data,
+                'text',
+                self.cleaned_data['text'],
+                self.event.locales,
+                default_fn,
+                'text',
+                sanitize=True,
+            )
+            locked_cfp.settings['flow'] = config
+            locked_cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)
 
