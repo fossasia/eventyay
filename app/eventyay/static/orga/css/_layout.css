@@ -228,27 +228,6 @@ details.card {
   }
 }
 
-@keyframes sidebar-hold-width {
-  from,
-  to {
-    min-width: 250px;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  aside.sidebar:not(.sidebar-uncollapsed) {
-    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  }
-  aside.sidebar:not(.sidebar-uncollapsed):focus-within > * {
-    animation: sidebar-hold-width 0.2s;
-  }
-  @media (hover: hover) {
-    aside.sidebar:not(.sidebar-uncollapsed):hover > * {
-      animation: sidebar-hold-width 0.2s;
-    }
-  }
-}
-
 aside.sidebar {
   background-color: var(--color-grey-ultralight);
   box-shadow: var(--shadow-lighter);
@@ -264,6 +243,10 @@ aside.sidebar {
   overflow-x: hidden;
   overflow-y: auto;
 
+  @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
   /* Submenus open and close instantly, like the video sidebar. */
   .collapse,
   .collapse.show {
@@ -273,6 +256,7 @@ aside.sidebar {
   &.sidebar-uncollapsed,
   &:focus-within {
     width: 250px;
+    z-index: 160;
 
     a.nav-link i+span {
       display: inline-block;
@@ -295,9 +279,11 @@ aside.sidebar {
     }
   }
 
-  @media (hover: hover) {
+  @media (min-width: 768px) and (hover: hover) {
     &:hover {
       width: 250px;
+      z-index: 160;
+      box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
 
       a.nav-link i+span {
         display: inline-block;
@@ -557,6 +543,12 @@ aside.sidebar {
         }
       }
     }
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  #page-content {
+    transition: margin-left 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
@@ -2896,12 +2888,15 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     top: var(--navbar-height);
     margin-top: 0;
     height: calc(100vh - var(--navbar-height));
-    display: none;
+    display: flex;
+    width: 250px;
+    transform: translateX(-100%);
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   aside.sidebar-uncollapsed {
-    display: flex;
     z-index: 600;
+    transform: translateX(0);
   }
 
   fieldset .alert.col-md-9.offset-md-3 {
