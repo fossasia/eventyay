@@ -239,16 +239,21 @@ class FlowFieldTexts(NamedTuple):
     has_custom_help_text: bool
 
 
-def _localize_flow_value(value, locale: str) -> str | None:
+def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str | None:
     if hasattr(value, 'localize'):
-        return value.localize(locale)
+        localized = value.localize(locale)
+        return localized if (allow_empty or localized) else None
     if isinstance(value, dict):
         if not value:
             return None
-        if locale in value:
+        if locale in value and (allow_empty or value[locale]):
             return value[locale]
-        return LazyI18nString(value).localize(locale)
-    return str(value) if value is not None else None
+        localized = LazyI18nString(value).localize(locale)
+        return localized if (allow_empty or localized) else None
+    if value is None:
+        return None
+    text = str(value)
+    return text if (allow_empty or text) else None
 
 
 def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
@@ -256,7 +261,11 @@ def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
     _, raw_field = get_flow_field_entry(event, field_key, create=False)
     field_data = raw_field or {}
 
-    custom_label = _localize_flow_value(field_data.get('label'), locale) if field_data.get('label') else None
+    custom_label = (
+        _localize_flow_value(field_data.get('label'), locale, allow_empty=False)
+        if field_data.get('label')
+        else None
+    )
     label = custom_label or get_field_default(field_key, 'label', locale)
 
     help_text_val = None
@@ -1244,6 +1253,12 @@ class CfPFlow:
             self.event.cfp.settings['flow'] = data
             self.event.cfp.save(update_fields=['settings'] if self.event.cfp.pk else None)
             self.config = data
+            _, saved_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if saved_sv != existing_sv and self.event.pk:
+                # Local import avoids circular import with eventyay.submission.forms.question.
+                from eventyay.common.session_video import sync_session_video_question_texts
+
+                sync_session_video_question_texts(self.event)
 
     def reset(self):
         # Local import avoids circular import with eventyay.submission.forms.question.

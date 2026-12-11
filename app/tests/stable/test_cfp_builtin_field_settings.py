@@ -1056,6 +1056,51 @@ def test_builtin_field_settings_retains_custom_texts_when_adding_locale(organize
     assert de_texts.has_custom_help_text is True
 
 
+@pytest.mark.django_db
+def test_builtin_field_settings_blank_translation_label_falls_back_to_custom_label(event):
+    """A blank label translation in a multi-locale dict falls back to the non-empty custom locale."""
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    event.cfp.settings['flow'] = {
+        'steps': {
+            'info': {
+                'fields': [
+                    {
+                        'key': 'session_videos',
+                        'label': {'en': 'Recording Links', 'de': ''},
+                    }
+                ]
+            }
+        }
+    }
+    event.cfp.save(update_fields=['settings'])
+
+    de_texts = get_flow_field_texts(event, 'session_videos', 'de')
+    assert de_texts.label == 'Recording Links'
+    assert de_texts.has_custom_label is True
+
+
+@pytest.mark.django_db
+def test_cfp_flow_save_config_syncs_explicit_session_videos_entry(event):
+    """Explicit session_videos changes saved via CfPFlow.save_config sync to the canonical TalkQuestion."""
+    question = ensure_session_video_question(event)
+    payload = event.cfp_flow.get_editor_config(json_compat=True)
+    info_step = next(step for step in payload if step['identifier'] == 'info')
+    info_step['fields'].append(
+        {
+            'key': 'session_videos',
+            'label': {'en': 'Editor Video Label'},
+            'help_text': {'en': 'Editor Video Help'},
+        }
+    )
+    event.cfp_flow.save_config(payload)
+    question.refresh_from_db()
+    assert question.question.data['en'] == 'Editor Video Label'
+    assert question.help_text.data['en'] == 'Editor Video Help'
+
+
 
 
 
