@@ -212,6 +212,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
         data['options'] = []
         data['answer'] = cf.file
+        data['other_answer'] = ''
         return data
 
     def validate(self, data):
@@ -242,6 +243,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
             if data.get('options'):
                 raise ValidationError('You should not specify options if the question is not of a choice type.')
 
+            data['other_answer'] = ''
             if data.get('question').type == Question.TYPE_BOOLEAN:
                 if data.get('answer') in ['true', 'True', '1', 'TRUE']:
                     data['answer'] = 'True'
@@ -558,6 +560,7 @@ class OrderPositionSerializer(I18nAwareModelSerializer):
                     if isinstance(answ_data['answer'], File):
                         a.file.save(answ_data['answer'].name, answ_data['answer'], save=False)
                         a.answer = 'file://' + a.file.name
+                        a.other_answer = ''
                     else:
                         for attr, value in answ_data.items():
                             setattr(a, attr, value)

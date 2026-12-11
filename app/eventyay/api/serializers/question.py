@@ -277,6 +277,8 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                 raise exceptions.ValidationError(
                     {"options": "This question type does not accept answer options."}
                 )
+            if "answer" in data or "answer_file" in data:
+                data["other_answer"] = ""
 
         target = question.target if question else None
         if target:
