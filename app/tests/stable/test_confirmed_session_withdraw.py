@@ -77,7 +77,7 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
     assert 'Do you really want to withdraw from this session?' in confirm_html
 
     mail.outbox.clear()
-    response = client.post(submission.urls.withdraw, {'reason': 'Travel conflict'})
+    response = client.post(submission.urls.withdraw)
     assert response.status_code == 302
 
     with scope(event=event):
@@ -93,12 +93,11 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
     orga_body = orga_mails[0].body
     assert 'Published Keynote' in orga_body
     assert user.get_display_name() in orga_body
-    assert str(room.name) in orga_body
-    assert 'Travel conflict' in orga_body
     assert submission.orga_urls.edit.full() in orga_body
+    assert event.orga_urls.schedule.full() in orga_body
     assert (
-        'This session is in the published schedule. '
-        'Release a new schedule version to bring the public schedule up to date.'
+        'If this session was in the public schedule, please release a new schedule version '
+        'so the public schedule is up to date:'
     ) in orga_body
 
     assert 'Published Keynote' in speaker_mails[0].body
@@ -122,7 +121,7 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
     )
 
     mail.outbox.clear()
-    response = client.post(submission.urls.withdraw, {'reason': 'Schedule clash'})
+    response = client.post(submission.urls.withdraw)
     assert response.status_code == 302
 
     with scope(event=event):
@@ -140,10 +139,8 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
     orga_body = orga_mails[0].body
     assert 'Panel Session' in orga_body
     assert user.get_display_name() in orga_body
-    assert 'Co Speaker' in orga_body
-    assert str(room.name) in orga_body
-    assert 'Schedule clash' in orga_body
-    assert 'This session is in the published schedule.' not in orga_body
+    assert 'Remaining speakers: Co Speaker' in orga_body
+    assert 'If this session was in the public schedule' not in orga_body
     assert 'Co Speaker' in speaker_mails[0].body
 
 
@@ -159,7 +156,7 @@ def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, tea
     client.force_login(user)
     mail.outbox.clear()
 
-    response = client.post(submission.urls.withdraw, {'reason': ''})
+    response = client.post(submission.urls.withdraw)
     assert response.status_code == 302
 
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
@@ -197,7 +194,7 @@ def test_confirmed_withdraw_stale_speaker_under_lock_does_not_duplicate(event, t
     client.force_login(user)
     mail.outbox.clear()
 
-    response = client.post(submission.urls.withdraw, {'reason': 'Duplicate submit'})
+    response = client.post(submission.urls.withdraw)
     assert response.status_code == 302
     assert mail.outbox == []
 
@@ -233,7 +230,7 @@ def test_withdraw_stale_speaker_when_concurrently_moved_to_accepted_blocks_withd
     client.force_login(user)
     mail.outbox.clear()
 
-    response = client.post(submission.urls.withdraw, {'reason': 'Stale withdraw'})
+    response = client.post(submission.urls.withdraw)
     assert response.status_code == 302
     assert mail.outbox == []
 

@@ -1,0 +1,134 @@
+"""Organizer withdraw notices and system-mail visibility (#8208)."""
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.utils.timezone import now
+from django_scopes import scope
+
+from eventyay.base.models import QueuedMail, Submission, SubmissionStates, SubmissionType
+from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.event.stages import _build_stage_check_cache
+
+
+User = get_user_model()
+
+
+def _submission(event, user, *, state, title='Talk title'):
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            title=title,
+            submission_type=stype,
+            state=state,
+            content_locale=event.locale,
+        )
+        submission.speakers.add(user)
+        return submission
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'state',
+    [SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED, SubmissionStates.CONFIRMED],
+)
+def test_withdraw_creates_orga_notice_for_each_state(event, team, user, client, state):
+    orga_user = User.objects.create_user(email='orga-withdraw@example.com', password='secret', fullname='Orga')
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _submission(event, user, state=state, title=f'Withdraw {state}')
+
+    client.force_login(user)
+    mail.outbox.clear()
+    response = client.post(submission.urls.withdraw)
+    assert response.status_code == 302
+
+    orga_messages = [m for m in mail.outbox if 'orga-withdraw@example.com' in m.to]
+    assert len(orga_messages) == 1
+    assert f'Withdraw {state}' in orga_messages[0].subject
+    assert submission.orga_urls.edit.full() in orga_messages[0].body
+
+    with scope(event=event):
+        queued = QueuedMail.objects.get(event=event, to='orga-withdraw@example.com')
+        assert queued.is_system_notice is True
+        assert queued.template.role == MailTemplateRoles.SUBMISSION_WITHDRAWN
+
+
+@pytest.mark.django_db
+def test_withdraw_orga_mail_uses_edited_template(event, team, user, client):
+    orga_user = User.objects.create_user(email='orga-edit@example.com', password='secret', fullname='Orga')
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _submission(event, user, state=SubmissionStates.ACCEPTED, title='Edited template talk')
+    template = event.get_mail_template(MailTemplateRoles.SUBMISSION_WITHDRAWN)
+    with scope(event=event):
+        template.text.data[event.locale] = 'CUSTOM BODY {session_link}'
+        template.save(update_fields=['text'])
+
+    client.force_login(user)
+    mail.outbox.clear()
+    client.post(submission.urls.withdraw)
+
+    orga_messages = [m for m in mail.outbox if 'orga-edit@example.com' in m.to]
+    assert len(orga_messages) == 1
+    assert 'CUSTOM BODY' in orga_messages[0].body
+    assert submission.orga_urls.edit.full() in orga_messages[0].body
+
+
+@pytest.mark.django_db
+def test_withdraw_schedule_paragraph_only_when_published(event, team, user, room, client):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from eventyay.base.models import TalkSlot
+
+    orga_user = User.objects.create_user(email='orga-sched@example.com', password='secret', fullname='Orga')
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _submission(event, user, state=SubmissionStates.CONFIRMED, title='Scheduled talk')
+    start = timezone.now()
+    with scope(event=event):
+        TalkSlot.objects.update_or_create(
+            submission=submission,
+            schedule=event.wip_schedule,
+            defaults={'room': room, 'start': start, 'end': start + timedelta(minutes=30), 'is_visible': True},
+        )
+        event.release_schedule('v1')
+
+    client.force_login(user)
+    mail.outbox.clear()
+    client.post(submission.urls.withdraw)
+
+    body = [m for m in mail.outbox if 'orga-sched@example.com' in m.to][0].body
+    assert event.orga_urls.schedule.full() in body
+    assert 'If this session was in the public schedule' in body
+
+
+@pytest.mark.django_db
+def test_system_notices_hidden_from_sent_and_outbox_lists(event, team, user):
+    event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
+    with scope(event=event):
+        speaker_mail = QueuedMail.objects.create(
+            event=event,
+            subject='Speaker update',
+            text='Hello speaker',
+            sent=now(),
+            is_system_notice=False,
+        )
+        speaker_mail.to_users.add(user)
+
+        assert event.queued_mails.filter(is_system_notice=True).exists()
+        assert (
+            event.queued_mails.filter(sent__isnull=False, is_system_notice=False, to_users=user).exists()
+        )
+        assert not event.queued_mails.filter(sent__isnull=True, is_system_notice=True).exists()
+        sent_visible = event.queued_mails.filter(sent__isnull=False, is_system_notice=False)
+        assert sent_visible.filter(to_users=user).exists()
+        assert not sent_visible.filter(is_system_notice=True).exists()
+
+    assert _build_stage_check_cache(event)['has_sent_mails'] is True
