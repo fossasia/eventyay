@@ -407,80 +407,40 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
 
-    @action(detail=True, methods=['POST'])
-    def accept(self, request, **kwargs):
+    def update_submission_status(self, request, transition: str) -> Response:
         submission = self.get_object()
         try:
-            submission.accept(person=request.user, orga=True)
+            getattr(submission, transition)(person=request.user, orga=True)
             return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except SubmissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception:
-            logger.exception('Submission status update failed')
+            # Preserve the status actions' JSON response for unexpected failures.
+            logger.exception('Submission status update failed for transition %s', transition)
             return Response(
                 {'detail': 'Could not update submission status.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @action(detail=True, methods=['POST'])
+    def accept(self, request, **kwargs):
+        return self.update_submission_status(request, 'accept')
 
     @action(detail=True, methods=['POST'])
     def reject(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.reject(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            logger.exception('Submission status update failed')
-            return Response(
-                {'detail': 'Could not update submission status.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self.update_submission_status(request, 'reject')
 
     @action(detail=True, methods=['POST'])
     def confirm(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.confirm(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            logger.exception('Submission status update failed')
-            return Response(
-                {'detail': 'Could not update submission status.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self.update_submission_status(request, 'confirm')
 
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.cancel(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            logger.exception('Submission status update failed')
-            return Response(
-                {'detail': 'Could not update submission status.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self.update_submission_status(request, 'cancel')
 
     @action(detail=True, methods=['POST'], url_path='make-submitted')
     def make_submitted(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.make_submitted(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            logger.exception('Submission status update failed')
-            return Response(
-                {'detail': 'Could not update submission status.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self.update_submission_status(request, 'make_submitted')
 
     @action(detail=True, methods=['POST'], url_path='add-speaker')
     def add_speaker(self, request, **kwargs):

@@ -234,6 +234,15 @@ class MessageView(AdministratorPermissionRequiredMixin, TemplateView):
     template_name = 'pretixcontrol/global_message.html'
 
 
+def log_gmail_test_failure(error: GmailTemporaryError | GmailDailyLimitError | GmailPermanentError) -> None:
+    # Gmail exception messages can include the raw HTTP response.
+    response = getattr(error.__cause__, 'resp', None)
+    logger.warning(
+        'Admin Gmail test failed (%s, HTTP status=%s)',
+        type(error).__name__, getattr(response, 'status', None),
+    )
+
+
 class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
     """
     Tests the current system-level email configuration without saving settings.
@@ -397,13 +406,15 @@ class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='gmail_missing_deps', backend='gmail')
             logger.exception('Admin Gmail test failed because dependencies are missing')
             return self._respond(request, 'error', _('The Gmail test could not run because dependencies are missing.'))
-        except GmailTemporaryError:
+        except GmailTemporaryError as exc:
+            log_gmail_test_failure(exc)
             return self._respond(
                 request,
                 'warning',
                 _('Gmail test email is temporarily delayed. Please try again later.'),
             )
-        except (GmailDailyLimitError, GmailPermanentError):
+        except (GmailDailyLimitError, GmailPermanentError) as exc:
+            log_gmail_test_failure(exc)
             return self._respond(request, 'error', _('Gmail test email could not be sent.'))
         except OSError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
