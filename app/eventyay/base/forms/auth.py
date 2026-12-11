@@ -265,7 +265,8 @@ class PasswordForgotForm(TurnstileValidationMixin, forms.Form):
 
 class ReauthForm(forms.Form):
     error_messages = {
-        'invalid_login': _('This combination of credentials is not known to our system.'),
+        # The email address is fixed on this form, so a failed attempt always means a wrong password
+        'invalid_login': _('The password you entered was invalid, please try again.'),
         'inactive': _('This account is inactive.'),
         'spam': SPAM_ACCOUNT_ERROR,
     }

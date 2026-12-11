@@ -172,6 +172,17 @@ class UserSettings2FATest(SoupTest):
         self.assertIn('/control/settings/2fa/', response['Location'])
         self.assertEqual(response.status_code, 302)
 
+    def test_reauth_wrong_password_shows_one_error(self):
+        session = self.client.session
+        session['pretix_auth_login_time'] = int(time.time()) - 3600 * 2
+        session.save()
+
+        response = self.client.post('/control/reauth/?next=/control/settings/2fa/', {'password': 'wrong'})
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert content.count('The password you entered was invalid, please try again.') == 1
+        assert 'This combination of credentials is not known to our system.' not in content
+
     def test_enable_require_device(self):
         r = self.client.post('/control/settings/2fa/enable', follow=True)
         assert 'alert-danger' in r.content.decode()
