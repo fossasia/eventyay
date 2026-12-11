@@ -33,6 +33,7 @@ from eventyay.common.views.mixins import (
     PermissionRequired,
     Sortable,
 )
+from eventyay.helpers.placeholders import escape_stray_braces
 from eventyay.helpers.timezone import format_scheduled_datetime, format_timezone_name
 from eventyay.mail.signals import request_pre_send
 from eventyay.orga.forms.mails import (
@@ -367,6 +368,13 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
     write_permission_required = 'base.update_queuedmail'
     permission_required = 'base.view_queuedmail'
 
+    @context
+    @cached_property
+    def action(self):
+        if self.object and self.object.sent is not None:
+            return 'view'
+        return super().action
+
     def get_object(self, queryset=None) -> QueuedMail:
         return self.request.event.queued_mails.filter(pk=self.kwargs.get('pk')).first()
 
@@ -451,19 +459,7 @@ class ComposeMailPreview(EventPermissionRequired, View):
                 request.event,
                 ['event', 'submission', 'user', 'slot'],
             )
-            try:
-                expanded = safe_html.format_map(context_dict)
-            except ValueError:
-                return JsonResponse(
-                    {
-                        'error': _(
-                            'Invalid email template! '
-                            'Please check that you don’t have stray { or } somewhere, '
-                            'and that there are no spaces inside the {} blocks.'
-                        )
-                    },
-                    status=400,
-                )
+            expanded = escape_stray_braces(safe_html).format_map(context_dict)
             preview_html = expand_email_variable_chips(expanded, dict(context_dict))
             return JsonResponse({'html': preview_html})
 
@@ -557,7 +553,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             subject = nh3.clean(subject_data.localize(locale), tags=set()) if subject_data else ''
             if not subject.strip():
                 subject = str(_('Example Subject for {event_name}'))
-            subject = get_prefixed_subject(event, subject.format_map(context_dict))
+            subject = get_prefixed_subject(event, escape_stray_braces(subject).format_map(context_dict))
 
             text_data = form.cleaned_data.get('text')
             text = text_data.localize(locale) if text_data else ''
@@ -577,7 +573,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                             'Best regards,\nThe {event_name} team'
                         )
                     )
-            text = text.format_map(context_dict)
+            text = escape_stray_braces(text).format_map(context_dict)
 
         mail_send_task.apply_async(
             kwargs={
@@ -649,7 +645,9 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                     subject = nh3.clean(subject_data.localize(locale), tags=set()) if subject_data else ''
                     if not subject.strip():
                         subject = str(_('Example Subject for {event_name}'))
-                    preview_subject = get_prefixed_subject(self.request.event, subject.format_map(context_dict))
+                    preview_subject = get_prefixed_subject(
+                        self.request.event, escape_stray_braces(subject).format_map(context_dict)
+                    )
                     message = text_data.localize(locale) if text_data else ''
                     if not str(message).strip():
                         if 'proposal_title' in context_dict:
@@ -669,7 +667,7 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
                                     'Best regards,\nThe {event_name} team'
                                 )
                             )
-                    preview_text = compile_email_body(message.format_map(context_dict))
+                    preview_text = compile_email_body(escape_stray_braces(message).format_map(context_dict))
                     self.output[locale] = {
                         'subject': _('Subject: {subject}').format(subject=preview_subject),
                         'html': preview_text,
@@ -950,7 +948,7 @@ class MailTemplateView(OrgaCRUDView):
     def get_generic_title(self, instance=None):
         if instance:
             if not instance.role:
-                return _('Email template') + f': {instance.subject}'
+                return _('Email template') + f': {instance.internal_name or instance.subject}'
             else:
                 return _('Email template') + f': {instance.get_role_display()}'
         if self.action == 'create':

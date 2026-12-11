@@ -1,10 +1,16 @@
 {% extends "pretixcontrol/event/settings_base.html" %}
 {% load i18n %}
 {% load bootstrap3 %}
+{% load static %}
+{% block custom_header %}
+    {{ block.super }}
+    <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/cancel-settings.css' %}" />
+    <script type="module" src="{% static 'pretixcontrol/js/refund-settings.js' %}"></script>
+{% endblock %}
 {% block inside %}
     {% trans "Cancellation settings" as header_title %}
     {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
-    <form action="" method="post" class="form-horizontal" enctype="multipart/form-data">
+    <form action="" method="post" class="form-horizontal cancel-settings-form" enctype="multipart/form-data">
         {% csrf_token %}
         {% bootstrap_form_errors form %}
         <div class="tabbed-form">
@@ -27,6 +33,14 @@
                     {% bootstrap_field form.cancel_allow_user_paid_adjust_fees_step layout="control" %}
                 </div>
                 {% bootstrap_field form.cancel_allow_user_paid_refund_as_giftcard layout="control" %}
+                {% bootstrap_field form.refund_original_method layout="control" %}
+                {% bootstrap_field form.refund_specific_methods layout="control" %}
+                {% bootstrap_field form.refund_methods layout="control" %}
+                <div class="form-group">
+                    <div class="col-md-9 col-md-offset-3">
+                        <button type="button" class="btn btn-default btn-sm" id="select-all-refund-methods">{% trans "Select all" %}</button>
+                    </div>
+                </div>
                 {% if not gets_notification %}
                     <div class="alert alert-warning">
                         {% blocktrans trimmed %}

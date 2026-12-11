@@ -10,7 +10,7 @@
     <div class="card mb-3 speaker-detail-card"><div class="card-body">
         <h3 class="card-title">
             <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=speaker.user.code %}">
-                {{ speaker.user.get_display_name }}
+                {{ speaker.name }}
             </a>
             {% if speaker.invitation and speaker.invitation.is_pending %}
                 <span class="badge bg-warning text-dark">{% translate "Pending" %}</span>

@@ -1,7 +1,7 @@
 <template lang="pug">
 .v-preferences
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		h1 {{ $t('Your profile') }}
 	scrollbars(y)
 		.inputs
@@ -27,9 +27,6 @@
 			template(v-else)
 				bunt-switch(name="notificationSettings.notify", :label="$t('Enable desktop notifications')", v-model="notificationSettings.notify")
 				bunt-switch(name="notificationSettings.playSounds", :label="$t('Play a sound for notifications')", v-model="notificationSettings.playSounds")
-			h2 {{ $t('Stream Autoplay') }}
-			p {{ $t('By default, livestreams start playing automatically when you enter a stage. Disable autoplay when you attend this event physically and want to use stage features without watching the livestream.') }}
-			bunt-switch(name="autoplay", v-model="autoplay", :label="$t('Autoplay streams')")
 	.ui-form-actions
 		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
 	transition(name="prompt")
@@ -60,7 +57,6 @@ export default {
 			profile: null,
 			interfaceLanguage: null,
 			notificationSettings: cloneDeep(this.$store.state.notifications.settings),
-			autoplay: true,
 			showChangeAvatar: false,
 			savingAvatar: false,
 			blockSave: false,
@@ -101,7 +97,6 @@ export default {
 	},
 	created() {
 		this.profile = Object.assign({}, this.user.profile)
-		this.autoplay = this.$store.getters.autoplay
 		this.interfaceLanguage = this.resolveInitialLanguage()
 		if (!this.profile.avatar || (!this.profile.avatar.url && !this.profile.avatar.identicon)) {
 			this.profile.avatar = {
@@ -132,7 +127,6 @@ export default {
 			this.saving = true
 			await this.$store.dispatch('updateUser', {profile: this.profile})
 			this.$store.dispatch('notifications/updateSettings', this.notificationSettings)
-			this.$store.dispatch('setAutoplay', this.autoplay)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
 			try {
 				await this.$store.dispatch('updateUserLocale', this.interfaceLanguage)

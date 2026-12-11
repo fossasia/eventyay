@@ -1,11 +1,19 @@
-from django.db import models
+import logging
+import re
+from functools import partial
+from pathlib import Path
+
+from django.core.files import File
+from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 
+from eventyay.common.image import get_thumbnail, get_thumbnail_field_name, is_svg_filename
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
+from eventyay.common.text.path import path_with_hash
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
 from eventyay.talk_rules.agenda import can_view_schedule, is_speaker_viewable
@@ -21,7 +29,27 @@ from eventyay.talk_rules.person import (
 from eventyay.talk_rules.submission import orga_can_change_submissions
 from eventyay.base.models.submission import SubmissionStates
 
+from .auth import User, public_image_url, public_url_for_path
 from .mixins import PretalxModel
+
+
+logger = logging.getLogger(__name__)
+
+SPEAKER_PHOTO_FIELDS = ('photo', 'photo_thumbnail', 'photo_thumbnail_tiny')
+REMOVED_SPEAKER_NAME = _('Removed speaker')
+
+
+def safe_path_part(value, fallback='speaker'):
+    """Keep only characters that are safe in a single path segment."""
+    return re.sub(r'[^A-Za-z0-9_-]', '', value or '') or fallback
+
+
+def speaker_photo_path(instance, filename):
+    """Store each event's speaker photo in its own file."""
+    extension = Path(filename).suffix
+    code = safe_path_part(instance.user.code if instance.user_id else None)
+    event = safe_path_part(instance.event.slug, fallback='event')
+    return path_with_hash(f'{event}/{code}{extension}', base_path='speaker_photos')
 
 
 class SpeakerProfile(PretalxModel):
@@ -68,6 +96,16 @@ class SpeakerProfile(PretalxModel):
     )
     position = models.PositiveIntegerField(null=True, blank=True)
     has_arrived = models.BooleanField(default=False, verbose_name=_('The speaker has arrived'))
+    # Per-event speaker name and photo. They start as a copy of the account
+    # values and are independent afterwards.
+    display_name = models.CharField(max_length=255, null=True, blank=True, verbose_name=_('Name'))
+    photo = models.ImageField(null=True, blank=True, upload_to=speaker_photo_path, verbose_name=_('Speaker photo'))
+    photo_thumbnail = models.ImageField(null=True, blank=True, upload_to='speaker_photos/')
+    photo_thumbnail_tiny = models.ImageField(null=True, blank=True, upload_to='speaker_photos/')
+    photo_source = models.TextField(null=True, blank=True, verbose_name=_('Speaker photo source'))
+    photo_license = models.TextField(null=True, blank=True, verbose_name=_('Speaker photo license'))
+    # Set when an organizer removed this speaker's details for the event.
+    removed_at = models.DateTimeField(null=True, blank=True)
 
     log_prefix = 'eventyay.user.profile'
 
@@ -100,6 +138,77 @@ class SpeakerProfile(PretalxModel):
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'
         voucher_cancel = '{base}voucher/cancel'
+
+    def save(self, *args, **kwargs):
+        copy_photo = self._state.adding and self.user_id and not self.removed_at
+        if copy_photo:
+            self.copy_from_user()
+        super().save(*args, **kwargs)
+        if copy_photo and not self.photo:
+            # Copy the file only once the new row is committed. A rolled-back
+            # creation then leaves no unreferenced file behind. The source is
+            # fixed now, so a later account photo change does not reach it.
+            source = self.user.avatar
+            source_name = source.name if source and source.name and source.name != 'False' else None
+            if source_name:
+                transaction.on_commit(partial(self.copy_photo_from_user, source_name), robust=True)
+
+    def copy_from_user(self):
+        """Copy the account name onto this profile once, on creation.
+
+        The photo follows in copy_photo_from_user() after the row commits.
+        Later changes to the account never reach an existing profile.
+        """
+        user = self.user
+        if not self.display_name:
+            self.display_name = user.fullname
+        if not self.photo_source:
+            self.photo_source = user.avatar_source
+        if not self.photo_license:
+            self.photo_license = user.avatar_license
+
+    def copy_photo_from_user(self, source_name):
+        """Give this profile its own copy of the account photo file ``source_name``.
+
+        Does nothing when the profile already has a photo.
+        """
+        if self.photo or not source_name:
+            return
+        source = self.user.avatar.field.attr_class(self.user, self.user.avatar.field, source_name)
+        if not copy_image_file(source, self.photo):
+            return
+        try:
+            with scope(event=self.event):
+                updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(
+                    models.Q(photo='') | models.Q(photo__isnull=True)
+                ).update(photo=self.photo.name)
+        except DatabaseError:
+            # Nothing refers to the new copy, so remove it before failing.
+            self.photo.storage.delete(self.photo.name)
+            self.photo = None
+            raise
+        if not updated:
+            # The row changed meanwhile; keep its photo and drop this copy.
+            self.photo.storage.delete(self.photo.name)
+            self.photo = None
+
+    def queue_photo_processing(self):
+        """Compress a newly saved photo, then build its thumbnails, once this commits.
+
+        One task does both steps in order. Thumbnails are written only to the
+        thumbnail fields, so the task never undoes a later edit of this profile.
+        """
+        # Celery task module; imported here because it imports this module.
+        from eventyay.person.tasks import process_speaker_photo
+
+        event_id, profile_id = self.event_id, self.pk
+        # The row is already saved, so a broker outage is logged and does not fail the request.
+        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]), robust=True)
+
+    def _delete_files(self):
+        # Photo files are removed by delete_speaker_photo_files after the
+        # delete commits, so a rolled-back delete keeps its files.
+        pass
 
     def __str__(self):
         """Help when debugging."""
@@ -152,15 +261,162 @@ class SpeakerProfile(PretalxModel):
     def reviewer_answers(self):
         return self.answers.filter(question__is_visible_to_reviewers=True).order_by('question__position')
 
+    def get_display_name(self) -> str:
+        """The speaker's name for this event.
+
+        Falls back to the account name for rows that have no event name yet.
+        A profile whose details were removed shows a placeholder instead.
+        """
+        if self.removed_at:
+            return str(REMOVED_SPEAKER_NAME)
+        if self.display_name:
+            return self.display_name
+        return self.user.get_display_name() if self.user_id else ''
+
+    @property
+    def public_name(self):
+        """The event name, or the account name, or None when neither is set."""
+        if self.removed_at:
+            return None
+        if self.display_name:
+            return self.display_name
+        if self.user_id and self.user.fullname:
+            return self.user.fullname
+        return None
+
+    @property
+    def has_own_photo(self) -> bool:
+        return bool(self.photo) and bool(self.photo.name) and self.photo.name != 'False'
+
+    @property
+    def has_photo(self) -> bool:
+        """Whether this event shows a photo for the speaker. Never for a removed profile."""
+        if self.removed_at:
+            return False
+        return self.has_own_photo or bool(self.external_photo_url)
+
+    @property
+    def external_photo_url(self) -> str:
+        """Photo URL from the account's single sign-on profile.
+
+        Used only when this event has no photo of its own and its details
+        were not removed.
+        """
+        if self.removed_at or self.has_own_photo or not self.user_id:
+            return ''
+        return self.user.external_avatar_url
+
+    def get_photo_url(self, thumbnail=None, *, generate_missing=True) -> str:
+        """URL of this event's speaker photo, optionally as a thumbnail.
+
+        With ``generate_missing=False`` no thumbnail is created and no file
+        is touched, which list views rely on. A removed profile has no photo.
+        """
+        if self.removed_at:
+            return ''
+        if not self.has_own_photo:
+            external = self.external_photo_url
+            if not external or external.startswith(('http://', 'https://')):
+                return external
+            return public_url_for_path(external, self.event)
+        image = self.photo
+        if thumbnail and not is_svg_filename(self.photo.name):
+            stored = getattr(self, get_thumbnail_field_name(self.photo, thumbnail), None)
+            if stored and stored.name and Path(stored.name).suffix.lower() == '.webp':
+                image = stored
+            elif generate_missing:
+                image = get_thumbnail(self.photo, thumbnail)
+            else:
+                return ''
+        if not image:
+            return ''
+        return public_image_url(image, self.event)
+
+    def preview_photo_url(self, size) -> str:
+        """Thumbnail URL for a page, or the full photo while the thumbnail is missing.
+
+        Rendering never writes the profile row, which would undo a concurrent
+        edit. A missing thumbnail is queued for the background task instead.
+        """
+        url = self.get_photo_url(size, generate_missing=False)
+        if url:
+            return url
+        if self.needs_photo_thumbnails():
+            # Celery task module; imported here because it imports this module.
+            from eventyay.person.tasks import enqueue_photo_thumbnails
+
+            transaction.on_commit(partial(enqueue_photo_thumbnails, self.event_id, self.pk), robust=True)
+        return self.get_photo_url()
+
+    @property
+    def tiny_photo_url(self) -> str:
+        return self.preview_photo_url('tiny')
+
+    def list_photo_urls(self, *, include=True) -> dict:
+        """Photo URLs for public payloads, keyed like the account avatar URLs."""
+        if not include or not self.has_photo:
+            return {
+                'avatar': None,
+                'avatar_thumbnail_default': None,
+                'avatar_thumbnail_tiny': None,
+            }
+        return {
+            'avatar': self.get_photo_url(generate_missing=False) or None,
+            'avatar_thumbnail_default': self.get_photo_url('default', generate_missing=False) or None,
+            'avatar_thumbnail_tiny': self.get_photo_url('tiny', generate_missing=False) or None,
+        }
+
+    def needs_photo_thumbnails(self, payload=None) -> bool:
+        if self.removed_at or not self.has_own_photo or is_svg_filename(self.photo.name):
+            return False
+        if payload and payload.get('avatar_thumbnail_tiny') and payload.get('avatar_thumbnail_default'):
+            return False
+        return True
+
     @cached_property
     def avatar(self):
-        if self.event.cfp.request_avatar:
-            return self.user.avatar
+        if self.event.cfp.request_avatar and self.has_own_photo and not self.removed_at:
+            return self.photo
 
     @cached_property
     def avatar_url(self):
         if self.event.cfp.request_avatar:
-            return self.user.get_avatar_url(event=self.event)
+            return self.get_photo_url()
+
+
+def give_account_first_name(user, name) -> bool:
+    """Name an account that has no name yet.
+
+    The write is conditional on the stored name still being empty, so a name
+    saved meanwhile by another request is kept. Returns whether it was set.
+    """
+    if not name or not user or not user.pk:
+        return False
+    updated = (
+        User.objects.filter(pk=user.pk)
+        .filter(models.Q(fullname__isnull=True) | models.Q(fullname=''))
+        .update(fullname=name)
+    )
+    if updated:
+        user.fullname = name
+    return bool(updated)
+
+
+def copy_image_file(source, target) -> bool:
+    """Copy the file behind ``source`` into a new file for ``target``.
+
+    ``target`` gets its own file, so deleting one never deletes the other.
+    Returns False when the source file cannot be read.
+    """
+    try:
+        handle = source.storage.open(source.name, 'rb')
+    except OSError:
+        logger.warning('Could not copy speaker photo %s: file is missing', source.name)
+        return False
+    # Storage reads the file in chunks, so a large photo is never held in memory.
+    with handle:
+        target.save(Path(source.name).name, File(handle), save=False)
+    return True
 
 
 def speaker_profile_has_released_slot(event, user_id) -> bool:
@@ -231,3 +487,26 @@ def invalidate_schedule_cache_on_speaker_social_link_change(sender, instance, **
     if profile is None:
         return
     invalidate_schedule_cache_on_speaker_profile_change(SpeakerProfile, profile)
+
+
+@receiver(post_delete, sender=SpeakerProfile)
+def delete_speaker_photo_files(sender, instance, **kwargs):
+    """Delete the profile's own photo files once the delete commits.
+
+    Every photo name is created by ``speaker_photo_path`` or
+    ``copy_image_file`` through ``Storage.save``, which never reuses an
+    existing name, so no other row points at these files.
+    """
+    files = [getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS]
+    names = [(f.storage, f.name) for f in files if f and f.name]
+    if not names:
+        return
+
+    def _delete():
+        for storage, name in names:
+            try:
+                storage.delete(name)
+            except OSError:
+                logger.warning('Could not delete speaker photo %s', name)
+
+    transaction.on_commit(_delete, robust=True)

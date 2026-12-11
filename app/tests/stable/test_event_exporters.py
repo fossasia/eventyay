@@ -32,7 +32,7 @@ from eventyay.plugins.badges.models import BadgeLayout
 
 
 PLUGINS = (
-    'eventyay.plugins.banktransfer,eventyay.plugins.ticketoutputpdf,eventyay.plugins.badges,'
+    'eventyay.plugins.manualpayment,eventyay.plugins.ticketoutputpdf,eventyay.plugins.badges,'
     'eventyay.plugins.checkinlists,eventyay.plugins.reports'
 )
 # Every export an event has with the plugins above, so a test fails when one of them is no longer registered.
@@ -90,7 +90,8 @@ def sample_event(event):
         )
         order.payments.create(
             amount=order.total,
-            provider='banktransfer',
+            # The first choice of the invoice export's provider filter, which the export tests submit.
+            provider='boxoffice',
             state=OrderPayment.PAYMENT_STATE_CONFIRMED,
             payment_date=now(),
         )

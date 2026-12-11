@@ -32,7 +32,6 @@ jobs:
       - name: Install Dependencies
         run: |
           sed -i '/eventyay-stripe/d' pyproject.toml
-          sed -i '/eventyay-paypal/d' pyproject.toml
           uv sync --group lint
         working-directory: ./app
       - name: Run Ruff

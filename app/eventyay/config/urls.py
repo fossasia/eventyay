@@ -59,9 +59,16 @@ def plugin_webhook_compat_paths(module_name: str, slug: str) -> list:
     ]
 
 
+def paypal_webhook_compat_paths(excluded_plugins) -> list:
+    """Retain PayPal webhook aliases when an operator explicitly opts back in to eventyay_paypal."""
+    if 'eventyay_paypal' in excluded_plugins:
+        return []
+    return plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+
+
 # Stripe payment plugin webhook compatibility (#2463).
 _stripe_webhook_aliases = plugin_webhook_compat_paths('eventyay_stripe', '_stripe')
-_paypal_webhook_aliases = plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+_paypal_webhook_aliases = paypal_webhook_compat_paths(settings.EVENTYAY_PLUGINS_EXCLUDE)
 
 
 base_patterns = [

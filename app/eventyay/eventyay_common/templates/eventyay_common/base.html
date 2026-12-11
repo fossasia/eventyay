@@ -98,6 +98,7 @@
             <script type="module" src="{% static 'eventyay-common/js/language-grid.js' %}"></script>
             <script type="module" src="{% static 'eventyay-common/js/image-preview-dialog.js' %}"></script>
 		{% endcompress %}
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
         {{ html_head|safe }}
 
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -352,13 +353,7 @@
                 <div class="container-fluid">
                     {% signal "eventyay.control.signals.html_page_start" request %}
                     <span id="organizer-messages"></span>
-                    {% if messages %}
-                        {% for message in messages %}
-                            <div class="alert {{ message.tags }}">
-                                {{ message|linebreaksbr }}
-                            </div>
-                        {% endfor %}
-                    {% endif %}
+                    {% include 'common/includes/flash_messages.html' with flash_linebreaks=True %}
                     {% if complain_testmode_orders %}
                         <div class="alert alert-warning">
                             {% blocktrans trimmed %}

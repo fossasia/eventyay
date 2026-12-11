@@ -16,7 +16,7 @@ from django.utils.decorators import method_decorator
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
 from django.utils.timezone import now
-from django.utils.translation import gettext as _, pgettext
+from django.utils.translation import get_language, gettext as _, pgettext
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import View
@@ -24,19 +24,51 @@ from django.views.static import serve as static_serve
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
-from eventyay.agenda.views.utils import build_public_schedule_exporters
+from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
-from eventyay.base.services.video_theme import build_video_theme_for_event
+from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
 from eventyay.consts import SizeKey
+from eventyay.base.meetup import is_meetup_event
+from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
+from eventyay.eventyay_common.utils import EventCreatedFor
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
 logger = logging.getLogger(__name__)
+
+
+def is_talk_event_created_for_nav(event) -> bool:
+    return (
+        event.settings.create_for == EventCreatedFor.BOTH.value
+        or event.settings.talk_schedule_public is not None
+    )
+
+
+def build_video_module_nav(request, event) -> dict[str, bool]:
+    """Visibility flags for the Video organiser Home/Tickets/Talks/Videos buttons."""
+    meetup = is_meetup_event(event)
+    user = getattr(request, 'user', None)
+    if user is None or not user.is_authenticated:
+        access = {
+            'has_ticket_access': False,
+            'has_talk_access': False,
+            'has_video_access': False,
+        }
+    else:
+        access = get_cached_event_dashboard_access(request, user, event.organizer, event)
+
+    talk_created = is_talk_event_created_for_nav(event)
+    return {
+        'home': not meetup,
+        'tickets': not meetup and access['has_ticket_access'],
+        'talks': not meetup and access['has_talk_access'] and talk_created,
+        'videos': access['has_video_access'],
+    }
 
 VIDEO_ASSET_CACHE = 'public, max-age=3600'
 
@@ -132,23 +164,16 @@ class VideoSPAView(View):
                 base_path = event.urls.video_base.rstrip('/')
                 base_href = event.urls.video_base
 
-            has_ticket_access = bool(
-                request.user.is_authenticated
-                and (
-                    request.user.is_staff
-                    or getattr(request.user, 'is_superuser', False)
-                    or request.user.has_event_permission(event.organizer, event, 'can_view_orders', request=request)
-                    or request.user.has_event_permission(event.organizer, event, 'can_change_items', request=request)
-                    or request.user.has_event_permission(event.organizer, event, 'can_change_event_settings', request=request)
-                )
+            module_nav = build_video_module_nav(request, event)
+            ticket_url = (
+                safe_reverse('control:event.index', organizer=event.organizer.slug, event=event.slug)
+                if module_nav['tickets']
+                else None
             )
-            has_talk_access = bool(
-                request.user.is_authenticated
-                and (
-                    request.user.is_staff
-                    or getattr(request.user, 'is_superuser', False)
-                    or request.user.has_event_permission(event.organizer, event, 'can_change_submissions', request=request)
-                )
+            talk_url = (
+                safe_reverse('orga:event.dashboard', organizer=event.organizer.slug, event=event.slug)
+                if module_nav['talks']
+                else None
             )
             can_manage = bool(
                 request.user.is_authenticated
@@ -176,8 +201,9 @@ class VideoSPAView(View):
                     'usePluginStreams': bool(event.settings.get('interpretation_use_plugin_streams', default=False, as_type=bool)) if has_interpretation else False,
                 },
                 'csrfToken': get_token(request),
-                'ticketUrl': safe_reverse('control:event.index', organizer=event.organizer.slug, event=event.slug) if has_ticket_access else None,
-                'talkUrl': safe_reverse('orga:event.dashboard', organizer=event.organizer.slug, event=event.slug) if has_talk_access else None,
+                'moduleNav': module_nav,
+                'ticketUrl': ticket_url,
+                'talkUrl': talk_url,
                 'videoUrl': f'/video/event/{event.organizer.slug}/{event.slug}/',
                 'commonAccountUrl': safe_reverse('eventyay_common:event.index', organizer=event.organizer.slug, event=event.slug),
                 'api': {
@@ -239,6 +265,11 @@ class VideoSPAView(View):
                 },
                 'eventTimezone': get_event_timezone_name(event),
                 'eventTitle': str(event.name),
+                'uiLanguage': getattr(request, 'ui_language', None) or get_language() or '',
+                'eventLanguage': getattr(request, 'event_language', None) or event.locale or '',
+                'eventLanguageLinked': bool(getattr(request, 'event_language_enforce_ui', True)),
+                **public_video_header_context(event),
+                'rtlLocales': sorted(settings.LANGUAGES_RTL),
                 'visibleLogoUrl': event.visible_logo_url or '',
                 'visibleHeaderImageUrl': event.visible_header_image_url or '',
                 'showDateTo': bool(event.settings.show_date_to),
@@ -321,7 +352,8 @@ class VideoSPAView(View):
                         return force_str(obj)
                     return super().default(obj)
 
-            extra_script = f'<script>window.eventyay={json.dumps(injected, cls=EventyayJSONEncoder)}</script>'
+            payload = escape_json_for_script(json.dumps(injected, cls=EventyayJSONEncoder))
+            extra_script = f'<script>window.eventyay={payload}</script>'
             # Inject extra_script before the first <script ...> occurrence (handles attributes like type/src)
             lower_html = html_content.lower()
             before, sep, _rest = lower_html.partition('<script ')

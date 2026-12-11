@@ -9,4 +9,3 @@ Payment settings
    ../../user/payments/fees
    ../../user/payments/paypal
    ../../user/payments/stripe
-   ../../user/payments/banktransfer

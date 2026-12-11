@@ -1,5 +1,7 @@
 # Eventyay Video Servers
 
+This directory is the dedicated-host video deployment. Local Janus, Coturn, and Jitsi follow `VIDEO_SERVER_TEST_MODE` in the repository root `.env.dev` when you run `docker compose up` there. `1` adds them. `0` removes their containers and best-effort removes their volumes and images. Do not use this directory's Compose file for that local switch. Validate video-server changes by routing those services through a Cloudflare Tunnel and testing against the tunnel hostname instead of raw localhost.
+
 Standalone Docker Compose deployment for Eventyay video services:
 - **Caddy**: Reverse proxy serving HTTPS with TLS termination for video endpoints
 - **Janus**: WebRTC signalling and media gateway (VideoRoom, audiobridge, etc.)

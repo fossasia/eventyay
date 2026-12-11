@@ -600,6 +600,7 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
         'eventyay.event.order.payment.failed': _('Payment {local_id} has failed.'),
         'eventyay.event.order.quotaexceeded': _('The order could not be marked as paid: {message}'),
         'eventyay.event.order.overpaid': _('The order has been overpaid.'),
+        'eventyay.event.order.refund.note': _('Internal refund note: {note}'),
         'eventyay.event.order.refund.created': _('Refund {local_id} has been created.'),
         'eventyay.event.order.refund.created.externally': _(
             'Refund {local_id} has been created by an external entity.'

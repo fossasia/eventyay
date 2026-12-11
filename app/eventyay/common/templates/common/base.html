@@ -79,6 +79,7 @@
             <script type="module" src="{% static 'common/js/dropdown.js' %}"></script>
             <script type="module" src="{% static 'common/js/contact-modal.js' %}"></script>
         {% endcompress %}
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
         <meta id="eventyay-file-input-i18n" data-choose-file="{% translate 'Choose file' %}">
         {% block scripts %}{% endblock scripts %}
         {% block custom_header %}{% endblock custom_header %}
@@ -213,9 +214,7 @@
             </header>
             <div class="card" id="main-card">
                 <main>
-                    {% if messages %}
-                        {% for message in messages %}<div class="alert {{ message.tags }}">{{ message }}</div>{% endfor %}
-                    {% endif %}
+                    {% include 'common/includes/flash_messages.html' %}
 
                     {% block content %}{% endblock content %}
                 </main>

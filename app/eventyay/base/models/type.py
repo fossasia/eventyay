@@ -77,21 +77,28 @@ class SubmissionType(OrderedModel, PretalxModel):
         delete = '{base}delete/'
         prefilled_cfp = '{self.event.cfp.urls.public}?submission_type={self.slug}'
 
-    def __str__(self) -> str:
-        """Used in choice drop downs."""
+    def get_choice_label(self, name=None) -> str:
+        """Label used in choice dropdowns, including default duration."""
+        display_name = self.name if name is None else name
         if not self.default_duration:
-            return str(self.name)
+            return str(display_name)
         if self.default_duration > 60 * 24:
             return _('{name} ({duration} days)').format(
-                name=self.name,
+                name=display_name,
                 duration=pleasing_number(round(self.default_duration / 60 / 24, 1)),
             )
         if self.default_duration > 90:
             return _('{name} ({duration} hours)').format(
-                name=self.name,
+                name=display_name,
                 duration=pleasing_number(round(self.default_duration / 60, 1)),
             )
-        return _('{name} ({duration} minutes)').format(name=self.name, duration=self.default_duration)
+        return _('{name} ({duration} minutes)').format(
+            name=display_name, duration=self.default_duration
+        )
+
+    def __str__(self) -> str:
+        """Used in choice drop downs."""
+        return self.get_choice_label()
 
     @property
     def log_parent(self):

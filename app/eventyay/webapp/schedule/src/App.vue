@@ -394,8 +394,11 @@ export default {
 			return this.schedule ? Math.min(this.scrollParentWidth, 78 + (this.schedule.rooms?.length || 0) * 365) : this.scrollParentWidth
 		},
 		showGrid () {
-			// Always allow a distinct calendar grid view when not explicitly in list format
-			return this.format !== 'list'
+			// Always allow a distinct calendar grid view when not explicitly in list format,
+			// unless there are no timed days (e.g. only pending accepted sessions).
+			if (this.format === 'list') return false
+			if (this.days && !this.days.length) return false
+			return true
 		},
 		exportsDisabled () {
 			return areScheduleExportsDisabled({
@@ -598,6 +601,7 @@ export default {
 		scheduleCoverageComplete () {
 			if (!this.schedule?.compact) return true
 			if (this.schedule.view_timezone !== this.currentTimezone) return false
+			if (!this.schedule.days?.length) return true
 			const targetDay = this.selectedDay || this.currentDay
 			const days = this.scheduleNeedsEveryDay ? this.schedule.days : [targetDay]
 			return !!days?.length && days.every(day => this.loadedScheduleDays[day]

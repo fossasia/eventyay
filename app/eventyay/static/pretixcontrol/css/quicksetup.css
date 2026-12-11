@@ -677,6 +677,10 @@
   color: #222222;
 }
 
+.quickstart-wizard-container .payment-tile .tile-header img.tile-icon {
+  height: 22px;
+}
+
 .quickstart-wizard-container .payment-tile .tile-header input[type="checkbox"] {
   margin: 0;
   cursor: pointer;

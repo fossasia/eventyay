@@ -36,9 +36,9 @@
                 <tr>
                     <th>{% translate "Code" %}</th>
                     {% if has_tracks %}
-                        <th>{% translate "Track" %}</th>
+                        <th>{% translate "Tracks" %}</th>
                     {% endif %}
-                    <th>{% translate "Session type" %}</th>
+                    <th>{% translate "Session types" %}</th>
                     <th class="numeric">{% translate "Uses" %}</th>
                     <th></th>
                 </tr>
@@ -48,42 +48,61 @@
                     <tr>
                         <td data-label="{% translate 'Code' %}">{{ code.code|copyable }}</td>
                         {% if has_tracks %}
-                            <td data-label="{% translate 'Track' %}">
-                                {% if code.track %}
-                                    <a href="{{ code.track.urls.base }}">{{ code.track.name }}</a>
-                                {% else %}
-                                    –
-                                {% endif %}
+                            <td data-label="{% translate 'Tracks' %}">
+                                {% with tracks=code.tracks.all %}
+                                    {% if tracks %}
+                                        <div class="access-code-values">
+                                            {% for track in tracks %}
+                                                <span class="access-code-value">
+                                                    <span class="color-square" style="background-color: {{ track.color }}" aria-hidden="true"></span>
+                                                    <span>{{ track.name }}</span>
+                                                </span>
+                                            {% endfor %}
+                                        </div>
+                                    {% else %}
+                                        <span class="text-muted">{% translate "All tracks" %}</span>
+                                    {% endif %}
+                                {% endwith %}
                             </td>
                         {% endif %}
-                        <td data-label="{% translate 'Session type' %}">
-                            {% if code.submission_type %}
-                                <a href="{{ code.submission_type.urls.base }}">{{ code.submission_type.name }}</a>
-                            {% else %}–{% endif %}
+                        <td data-label="{% translate 'Session types' %}">
+                            {% with types=code.submission_types.all %}
+                                {% if types %}
+                                    <div class="access-code-values access-code-values--comma">
+                                        {% for stype in types %}
+                                            <span class="access-code-value">{{ stype }}{% if not forloop.last %},{% endif %}</span>
+                                        {% endfor %}
+                                    </div>
+                                {% else %}
+                                    <span class="text-muted">{% translate "All session types" %}</span>
+                                {% endif %}
+                            {% endwith %}
                         </td>
                         <td class="numeric" data-label="{% translate 'Uses' %}">
                             {{ code.redeemed|default:0 }} / {{ code.maximum_uses|default:"∞" }}
                         </td>
-                        <td class="text-right" data-label="{% translate 'Settings' %}">
-                            <div data-destination="{{ code.urls.cfp_url.full }}"
-                                 role="button"
-                                 title="{% translate "Copy access code link" %}"
-                                 class="btn btn-sm btn-info copyable-text">
-                                <i class="fa fa-copy"></i>
-                            </div>
-                            <a href="{{ code.urls.send }}"
-                               title="{% translate "Send access code as email" %}"
-                               class="btn btn-sm btn-info">
-                                <i class="fa fa-envelope"></i>
-                            </a>
-                            <a href="{{ code.urls.edit }}" class="btn btn-sm btn-info">
-                                <i class="fa fa-edit"></i>
-                            </a>
-                            {% if not code.submissions.exists %}
-                                <a href="{{ code.urls.delete }}" class="btn btn-sm btn-danger">
-                                    <i class="fa fa-trash"></i>
+                        <td class="text-right access-code-actions" data-label="{% translate 'Settings' %}">
+                            <div class="access-code-actions-row">
+                                <div data-destination="{{ code.urls.cfp_url.full }}"
+                                     role="button"
+                                     title="{% translate "Copy access code link" %}"
+                                     class="btn btn-sm btn-info copyable-text">
+                                    <i class="fa fa-copy"></i>
+                                </div>
+                                <a href="{{ code.urls.send }}"
+                                   title="{% translate "Send access code as email" %}"
+                                   class="btn btn-sm btn-info">
+                                    <i class="fa fa-envelope"></i>
                                 </a>
-                            {% endif %}
+                                <a href="{{ code.urls.edit }}" class="btn btn-sm btn-info">
+                                    <i class="fa fa-edit"></i>
+                                </a>
+                                {% if not code.submissions.exists %}
+                                    <a href="{{ code.urls.delete }}" class="btn btn-sm btn-danger">
+                                        <i class="fa fa-trash"></i>
+                                    </a>
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                 {% endfor %}

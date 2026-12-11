@@ -1,7 +1,7 @@
 <template lang="pug">
 .c-question(:class="{queued: question.state === 'mod_queue', 'has-voted': question.voted, pinned: question.is_pinned, archived: question.state === 'archived', managing: isManaging}")
 	.moderation-block(v-if="question.state === 'mod_queue'")
-		bunt-icon-button(:disabled="!isManaging", :tooltip="isManaging ? $t('Approve question') : $t('Awaiting approval')", tooltip-placement="right", :tooltip-fixed="true", @click="doAction('approve')") {{ isManaging ? 'eye-check' : 'eye-off' }}
+		bunt-icon-button(:disabled="!isManaging", :aria-label="isManaging ? $t('Approve question') : $t('Awaiting approval')", @click="doAction('approve')") {{ isManaging ? 'eye-check' : 'eye-off' }}
 	.votes(v-else, @click="vote")
 		.mdi.mdi-menu-up.upvote(v-if="!isManaging")
 		.vote-count {{ question.score }}

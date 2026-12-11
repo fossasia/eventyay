@@ -47,6 +47,7 @@ from eventyay.person.forms import (
 )
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.forms import InfoForm
+from eventyay.submission.forms.submission import allowed_choice
 
 
 logger = logging.getLogger(__name__)
@@ -754,19 +755,26 @@ class InfoStep(GenericFlowStep, FormFlowStep):
         if not getattr(form, 'draft_save', False) or not form.is_bound:
             return form
 
-        access_code = getattr(self.request, 'access_code', None)
         form_data = copy.deepcopy(form.data)
         if not form_data.get('title'):
             # Use an internal, language-independent sentinel for empty draft titles.
             form_data['title'] = AUTO_DRAFT_TITLE
 
         if 'submission_type' in form.fields and not form_data.get('submission_type'):
-            default_submission_type = (
-                form.default_values.get('submission_type')
-                or getattr(access_code, 'submission_type', None)
-                or self.event.cfp.default_type
-                or form.fields['submission_type'].queryset.first()
-            )
+            # The singular access-code FK is gone. Fill a type the field already
+            # offers, so a code that allows several types cannot be given
+            # cfp.default_type when that type is not one of them.
+            choices = list(form.fields['submission_type'].queryset)
+            default_submission_type = None
+            if choices:
+                default_submission_type = (
+                    allowed_choice(
+                        choices,
+                        form.default_values.get('submission_type'),
+                        getattr(getattr(self.event, 'cfp', None), 'default_type', None),
+                    )
+                    or choices[0]
+                )
             if default_submission_type:
                 form_data['submission_type'] = str(default_submission_type.pk)
 
@@ -913,7 +921,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
-        result['enforce_account_name_match'] = True
         return result
 
     def get_extra_form_kwargs(self):
@@ -963,12 +970,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        email = getattr(self.request.user, 'email', None)
-        if email is None:
-            data = self.cfp_session.get('data', {}).get('user', {})
-            email = data.get('register_email', '')
-        if email:
-            result['gravatar_parameter'] = User(email=email).gravatar_parameter
         formset = kwargs.get('social_media_formset')
         if formset is None:
             formset = self.get_social_media_formset()
@@ -1098,12 +1099,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             'This information will be publicly displayed next to your session - '
             'you can always edit for as long as proposals are still open.'
         )
-
-    def get_csp_update(self, request):
-        return {
-            'img-src': 'https://www.gravatar.com',
-            'connect-src': 'https://www.gravatar.com',
-        }
 
 
 DEFAULT_STEPS = (
