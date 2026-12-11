@@ -54,7 +54,6 @@ def _default_context(request: HttpRequest):
         'settings': settings,
         'django_settings': settings,
         'DEBUG': settings.DEBUG,
-        'talk_hostname': settings.TALK_HOSTNAME,
     }
 
     gs = GlobalSettingsObject()
