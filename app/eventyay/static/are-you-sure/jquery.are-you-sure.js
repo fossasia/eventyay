@@ -33,8 +33,13 @@
         return null;
       }
 
-      // Keep the field value when a script disables it during page setup.
-      // Toggling disabled is not an edit; the checkbox or radio that does it still is.
+      // Enabling or disabling a field changes what is submitted. Keep that as an
+      // edit. Page setup that disables fields before the organizer types is
+      // absorbed when the baseline is retaken, not by ignoring disabled fields.
+      if ($field.is(':disabled')) {
+        return 'ays-disabled';
+      }
+
       var val;
       var type = $field.attr('type');
       if ($field.is('select')) {
