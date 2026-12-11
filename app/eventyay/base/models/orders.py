@@ -828,7 +828,8 @@ class Order(LockModel, LoggedModel):
 
         unused_payments = {
             p for p in payments
-            if (p.full_refund_possible or p.partial_refund_possible) and (not currency_precision or p.available_amount > 0)
+            if (p.full_refund_possible or p.partial_refund_possible)
+            and (not currency_precision or p.available_amount > 0)
         }
         to_refund = amount
         proposals = {}

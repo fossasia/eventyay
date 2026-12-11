@@ -5,6 +5,7 @@ import pytest
 from celery.exceptions import BackendError, Retry
 from django.core import mail
 from django.db import DatabaseError, connection
+from django.utils.translation import get_language, override
 from django_scopes import scope
 from kombu.exceptions import OperationalError as KombuOperationalError
 
@@ -92,6 +93,30 @@ def test_percentage_refund_logs_note_and_notifies_attendees(event, user):
         for order in (first, second):
             assert order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
     assert len(mail.outbox) == 2
+    for message, order in zip(mail.outbox, (first, second), strict=True):
+        assert order.code in message.subject
+        assert f'Refund status for order {order.code}:' in message.body
+
+
+@pytest.mark.parametrize('has_creator, expected', [(True, 'de'), (False, 'fr')])
+def test_batch_messages_use_creator_or_event_language(event, user, has_creator, expected):
+    user.locale = 'de'
+    user.save(update_fields=['locale'])
+    event.locale = 'fr'
+    event.save(update_fields=['locale'])
+    order = create_unpaid_order(event, code='LOCALE')
+
+    def localized_message(message):
+        return f'{get_language().split("-", 1)[0]}: {message}'
+
+    with override('en'), patch.object(bulk_refunds, '_', side_effect=localized_message):
+        batch = run_batch(
+            event, user if has_creator else None, [order.code], 'worker-language',
+            refund_method=OrderRefundBatch.METHOD_MANUAL,
+        )
+        assert get_language() == 'en'
+
+    assert items_by_code(event, batch)[order.code].message == f'{expected}: No refundable balance remaining.'
 
 
 def test_fixed_amount_is_capped_to_balance_and_pending_amounts_are_reported_separately(event, user):
@@ -427,7 +452,7 @@ def test_refund_canceled_meanwhile_fails_the_item_and_skips_the_order_action(
 ):
     enable_refund_methods(event, 'manual')
     order = create_paid_order(event, code='RACE01', amount='30.00')
-    real_execute = bulk_refunds._execute_refund
+    real_execute = bulk_refunds.execute_refund
 
     def cancel_concurrently(ev, b, o, refund, u):
         cancel = OrderRefund.objects.filter(pk=refund.pk).update
@@ -438,7 +463,7 @@ def test_refund_canceled_meanwhile_fails_the_item_and_skips_the_order_action(
         cancel(state=OrderRefund.REFUND_STATE_CANCELED)
         return result
 
-    with patch.object(bulk_refunds, '_execute_refund', side_effect=cancel_concurrently):
+    with patch.object(bulk_refunds, 'execute_refund', side_effect=cancel_concurrently):
         batch = run_batch(
             event,
             user,
@@ -514,7 +539,7 @@ def test_failure_outside_item_processing_still_marks_the_batch_failed(event, use
     )
 
     with (
-        patch.object(bulk_refunds, '_sync_batch_progress', side_effect=DatabaseError('database unavailable')),
+        patch.object(bulk_refunds, 'sync_batch_progress', side_effect=DatabaseError('database unavailable')),
         pytest.raises(DatabaseError),
     ):
         process_bulk_refund_batch(event.pk, str(batch.pk))
@@ -583,7 +608,7 @@ def test_duplicate_delivery_does_not_take_over_a_live_batch(event, user):
 
     other_connection = connection.copy()
     try:
-        with patch.object(bulk_refunds, 'connection', other_connection), bulk_refunds._batch_worker_lock(
+        with patch.object(bulk_refunds, 'connection', other_connection), bulk_refunds.batch_worker_lock(
             str(batch.pk)
         ) as acquired:
             assert acquired
@@ -839,13 +864,13 @@ def test_gift_card_refund_requires_a_credit_in_control_and_api(organizer_client,
 def test_canceling_a_gift_card_reservation_does_not_issue_a_card(event, user):
     enable_refund_methods(event, 'giftcard')
     order = create_paid_order(event, code='GCCAN1', amount='20.00')
-    execute_refund = bulk_refunds._execute_refund
+    execute_refund = bulk_refunds.execute_refund
 
     def cancel_before_provider(ev, batch, current_order, refund, current_user):
         OrderRefund.objects.filter(pk=refund.pk).update(state=OrderRefund.REFUND_STATE_CANCELED)
         return execute_refund(ev, batch, current_order, refund, current_user)
 
-    with patch.object(bulk_refunds, '_execute_refund', side_effect=cancel_before_provider):
+    with patch.object(bulk_refunds, 'execute_refund', side_effect=cancel_before_provider):
         batch = run_batch(
             event, user, [order.code], 'canceled-gift-card', refund_method=OrderRefundBatch.METHOD_GIFTCARD,
             order_action=OrderRefundBatch.ACTION_MARK_REFUNDED,
@@ -892,14 +917,14 @@ def test_payment_refund_api_respects_bulk_order_reservations(organizer_client, e
         assert response.status_code == 400
         assert 'only 0.00' in str(response.json())
 
-    execute = bulk_refunds._execute_refund
+    execute = bulk_refunds.execute_refund
 
     def execute_with_competing_api(*args):
         if before_credit:
             assert_api_rejected()
         return execute(*args)
 
-    with patch.object(bulk_refunds, '_execute_refund', side_effect=execute_with_competing_api):
+    with patch.object(bulk_refunds, 'execute_refund', side_effect=execute_with_competing_api):
         run_batch(event, user, [order.code], 'api-limit', refund_method=OrderRefundBatch.METHOD_GIFTCARD)
 
     if not before_credit:
