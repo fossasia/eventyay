@@ -1,5 +1,8 @@
 import re
+import shutil
+import subprocess
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -396,3 +399,82 @@ def test_results_page_counts_deleted_orders(organizer_client, event, user, delet
     assert results.context['summary']['deleted'] == 1
     assert b'1 order of this batch has been deleted since' in results.content
     assert organizer_client.get(detail_url(event, batch), {'format': 'json'}).json()['deleted'] == 1
+
+
+
+def test_batch_selection_buttons_and_submit_guard():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test bulk selection interactions.'
+    static = Path(__file__).resolve().parents[2] / 'eventyay/static/pretixcontrol/js'
+    script = r"""
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+
+function element(attributes = {}) {
+    return {
+        getAttribute: (name) => attributes[name] ?? null,
+        hasAttribute: (name) => name in attributes,
+        setAttribute: (name, value) => { attributes[name] = value; },
+        removeAttribute: (name) => { delete attributes[name]; },
+    };
+}
+
+const paid = element({ 'data-batch-refund-eligible': 'true' });
+const awaitingApproval = element({ 'data-batch-eligible': 'true' });
+const refund = element({ 'data-batch-eligibility-attr': 'data-batch-refund-eligible' });
+const approve = element({ 'data-batch-eligibility-attr': 'data-batch-eligible' });
+const checkboxes = [paid, awaitingApproval];
+const actions = element({ 'data-batch-disabled-reason-none': 'Select orders.' });
+const hint = {};
+actions.querySelector = () => hint;
+
+const form = element();
+form.querySelector = () => actions;
+form.querySelectorAll = () => checkboxes;
+let submit;
+form.addEventListener = (_, handler) => { submit = handler; };
+const chain = {
+    filter() { return this; }, find() { return this; },
+    prop() { return this; }, toggleClass() { return this; },
+    empty() {}, text() {},
+};
+
+const source = readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('var update = function()', source.indexOf('var hasPerActionEligibility'));
+const end = source.indexOf('$checkboxes.change(update)', start);
+assert.ok(start >= 0 && end > start);
+const ui = vm.createContext({
+    formEl: form, batchActionsEl: actions, actionButtonEls: [refund, approve], hasPerActionEligibility: true,
+    $checkboxes: Object.assign(checkboxes, { filter: () => chain }),
+    countLabels: chain, $selectAll: chain, $toggle: chain, $batchSelectActions: chain,
+});
+vm.runInContext(source.slice(start, end), ui);
+
+function canSubmit(submitter) {
+    let prevented = false;
+    submit({ submitter, preventDefault() { prevented = true; } });
+    return !prevented;
+}
+
+const selections = [[false, false], [true, false], [true, true], [false, true], [false, false]];
+for (const [selectPaid, selectApproval] of selections) {
+    paid.checked = selectPaid;
+    awaitingApproval.checked = selectApproval;
+    ui.update();
+    assert.equal(refund.disabled, !selectPaid);
+    assert.equal(approve.disabled, !selectApproval);
+    assert.equal(canSubmit(refund), selectPaid);
+    assert.equal(canSubmit(approve), selectApproval);
+}
+
+const preview = vm.createContext({ document: { addEventListener() {} } });
+vm.runInContext(readFileSync(process.argv[2], 'utf8'), preview);
+assert.equal(preview.parseScaledUnits('５０', 2), 5000n);
+assert.equal(preview.parseScaledUnits('٥٠,٢٥', 2), 5025n);
+assert.equal(preview.parseScaledUnits('50', 2), 5000n);
+"""
+    subprocess.run(
+        [node, '-e', script, str(static / 'ui/main.js'), str(static / 'bulk-refund.js')],
+        check=True, capture_output=True, text=True,
+    )
