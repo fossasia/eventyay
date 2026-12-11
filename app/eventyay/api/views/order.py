@@ -121,6 +121,7 @@ from eventyay.base.signals import (
 )
 from eventyay.base.templatetags.money import money_filter
 from eventyay.control.signals import order_search_filter_q
+from eventyay.helpers.database import OF_SELF
 
 
 logger = logging.getLogger(__name__)
@@ -1741,21 +1742,23 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         order = get_order_for_nested_route(self.request, self.kwargs['order'])
         return order.refunds.all()
 
+    def get_locked_refund(self):
+        refund = self.get_object()
+        return get_object_or_404(self.get_queryset().select_for_update(of=OF_SELF), pk=refund.pk)
+
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        refund = self.get_object()
-
-        if refund.state not in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-            OrderRefund.REFUND_STATE_EXTERNAL,
-        ):
-            return Response(
-                {'detail': 'Invalid state of refund'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         with transaction.atomic():
+            refund = self.get_locked_refund()
+            if refund.state not in (
+                OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_EXTERNAL,
+            ):
+                return Response(
+                    {'detail': 'Invalid state of refund'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             refund.state = OrderRefund.REFUND_STATE_CANCELED
             refund.save()
             refund.order.log_action(
@@ -1806,21 +1809,17 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['POST'])
     def done(self, request, **kwargs):
-        refund = self.get_object()
-
-        if refund.state not in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-        ):
-            return Response(
-                {'detail': 'Invalid state of refund'},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            refund = self.get_locked_refund()
+            if not refund.can_mark_done_manually():
+                return Response(
+                    {'detail': 'Invalid state of refund'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            refund.done(
+                user=self.request.user if self.request.user.is_authenticated else None,
+                auth=self.request.auth,
             )
-
-        refund.done(
-            user=self.request.user if self.request.user.is_authenticated else None,
-            auth=self.request.auth,
-        )
         return self.retrieve(request, [], **kwargs)
 
     def get_serializer_context(self):

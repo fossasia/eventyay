@@ -2258,6 +2258,14 @@ class OrderRefund(models.Model):
         """
         return self.order.event.get_payment_providers().get(self.provider)
 
+    def has_gift_card_credit(self) -> bool:
+        return self.gift_card_transactions.filter(order_id=self.order_id, value=self.amount).exists()
+
+    def can_mark_done_manually(self) -> bool:
+        return self.state in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT) and (
+            self.provider != 'giftcard' or self.has_gift_card_credit()
+        )
+
     @transaction.atomic
     def done(self, user=None, auth=None):
         """
@@ -2384,8 +2392,6 @@ class OrderRefundBatch(models.Model):
             return 100
         if not self.total_orders:
             return 0
-        if self.processed_orders >= self.total_orders:
-            return 100
         # Round down so an unfinished batch never shows 100%.
         return min(99, self.processed_orders * 100 // self.total_orders)
 
