@@ -20,6 +20,7 @@ body:
       description: Please select the option that best describes how you found it.
       default: 0
       options:
+        - Select one
         - An AI tool suggested it
         - I read the code (no reproduction yet)
         - I tried it on my local machine
@@ -44,7 +45,7 @@ body:
     id: screenshots
     attributes:
       label: Screenshot or screencast
-      description: Drag and drop an image or short video here. If it is not visible in the UI (backend, logs), paste the error message or log lines instead.
+      description: Drag and drop an image or short video here. If it is not visible in the UI (backend, logs), paste the error message or log lines instead. Remove secrets and personal data first.
   - type: textarea
     id: impact
     attributes:
