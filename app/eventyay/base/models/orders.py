@@ -568,7 +568,7 @@ class Order(LockModel, LoggedModel):
         ]
 
     def user_cancellation_fee_components(self) -> tuple[dict[int, Decimal], list[list[int | str]]]:
-        with scope(organizer=self.event.organizer):
+        with scope(organizer=self.event.organizer, event=self.event):
             fees = list(self.fees.order_by('pk').values_list('pk', 'fee_type', 'value'))
         return (
             {pk: value for pk, fee_type, value in fees if fee_type == OrderFee.FEE_TYPE_CANCELLATION},
@@ -580,7 +580,9 @@ class Order(LockModel, LoggedModel):
         groups = {}
         totals = set()
         canceled_total = Decimal('0.00')
-        for position in self.all_positions.only('order_id', 'canceled', 'price', 'meta_info'):
+        with scope(organizer=self.event.organizer, event=self.event):
+            positions = list(self.all_positions.only('order_id', 'canceled', 'price', 'meta_info'))
+        for position in positions:
             try:
                 metadata = position.meta_info_data
             except (TypeError, ValueError):
@@ -628,9 +630,10 @@ class Order(LockModel, LoggedModel):
         total = self.total - already_charged + previously_canceled
         retained_fees = Decimal('0.00')
         if self.event.settings.cancel_allow_user_paid_keep_fees:
-            retained_fees = self.fees.filter(
-                fee_type__in=(OrderFee.FEE_TYPE_PAYMENT, OrderFee.FEE_TYPE_SHIPPING, OrderFee.FEE_TYPE_SERVICE)
-            ).aggregate(s=Sum('value'))['s'] or Decimal('0.00')
+            with scope(organizer=self.event.organizer, event=self.event):
+                retained_fees = self.fees.filter(
+                    fee_type__in=(OrderFee.FEE_TYPE_PAYMENT, OrderFee.FEE_TYPE_SHIPPING, OrderFee.FEE_TYPE_SERVICE)
+                ).aggregate(s=Sum('value'))['s'] or Decimal('0.00')
         flat_fee = retained_fees + self.event.settings.cancel_allow_user_paid_keep
         if canceled_total is None:
             percentage_base = total - retained_fees

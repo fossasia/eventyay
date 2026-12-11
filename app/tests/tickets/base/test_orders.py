@@ -5,10 +5,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.core import mail as djmail
+from django.db import connection
 from django.test import TestCase
 from django.utils.timezone import make_aware, now
 from django_countries.fields import Country
-from django_scopes import scope
+from django_scopes import get_scope, scope, scopes_disabled
 
 from eventyay.base.decimal import round_decimal
 from eventyay.base.models import (
@@ -1419,6 +1420,46 @@ def test_cancellation_review_negative_fixed_partial_fee(cancellation_review_orde
     assert fee == Decimal('2.00')
     assert order.total == Decimal('12.00')
     assert order.pending_sum == Decimal('-8.00')
+
+
+@pytest.mark.django_db
+def test_cancellation_review_basis_queries_use_event_scope(paid_cancellation_order):
+    order = paid_cancellation_order
+    order.event.settings.cancel_allow_user_paid_keep_fees = True
+    observed = []
+
+    def capture(execute, sql, params, many, context):
+        if '"base_orderfee"' in sql or '"base_orderposition"' in sql:
+            observed.append((sql, get_scope().copy()))
+        return execute(sql, params, many, context)
+
+    with scope(event=None), scopes_disabled(), connection.execute_wrapper(capture):
+        assert order.user_cancellation_fee_basis() == (Decimal('0.00'), Decimal('0.00'))
+        assert order.user_cancellation_fee() == Decimal('4.00')
+
+    assert any('"base_orderfee"' in sql for sql, _ in observed)
+    assert any('"base_orderposition"' in sql for sql, _ in observed)
+    assert all(active.get('event') == order.event for _, active in observed)
+    assert all(active.get('organizer') == order.event.organizer for _, active in observed)
+
+
+@pytest.mark.django_db
+def test_cancellation_review_marker_write_uses_event_scope(paid_cancellation_order):
+    order = paid_cancellation_order
+    position_id = order.positions.first().pk
+    observed = []
+
+    def capture(execute, sql, params, many, context):
+        if sql.startswith('UPDATE "base_orderposition"') and 'CASE WHEN' in sql:
+            observed.append(get_scope().copy())
+        return execute(sql, params, many, context)
+
+    with scope(event=None), scopes_disabled(), connection.execute_wrapper(capture):
+        cancel_order_positions(order.pk, [position_id])
+
+    assert observed
+    assert all(active.get('event') == order.event for active in observed)
+    assert all(active.get('organizer') == order.event.organizer for active in observed)
 
 
 class OrderCancelTests(TestCase):

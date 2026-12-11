@@ -2921,7 +2921,7 @@ def _cancel_order_positions(
 
         ocm.commit()
         if cancellation_basis is not None:
-            with scope(organizer=order.event.organizer):
+            with scope(organizer=order.event.organizer, event=order.event):
                 positions = list(order.all_positions.filter(pk__in=canceled_ids).only('order_id', 'price', 'meta_info'))
                 for position in positions:
                     try:
