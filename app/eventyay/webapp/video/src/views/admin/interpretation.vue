@@ -320,7 +320,7 @@ function onIframeLoad() {
 				background: transparent
 				font-size: 14px
 				line-height: 24px
-				color: #333
+				color: #222222
 				appearance: none
 				-webkit-appearance: none
 				&::-webkit-search-decoration,
@@ -343,7 +343,7 @@ function onIframeLoad() {
 			border: 1px solid #c0c0c0
 			border-radius: 4px
 			background-color: #ffffff
-			color: #333333
+			color: #222222
 			font-size: 14px
 			line-height: 1.25
 			padding: 0 28px 0 10px

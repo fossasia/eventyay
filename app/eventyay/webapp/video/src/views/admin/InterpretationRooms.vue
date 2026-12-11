@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
 		height: 40px
 		font-size: 14px
 		font-weight: 700
-		color: #333
+		color: #222222
 		border-bottom: 2px solid #e7e7e7
 	.list-body
 		flex: 1 1 auto
@@ -334,7 +334,7 @@ onBeforeUnmount(() => {
 		min-height: 48px
 		border-bottom: 1px solid #e7e7e7
 		font-size: 14px
-		color: #333
+		color: #222222
 		&:hover
 			background: #f5f5f5
 	.col-name

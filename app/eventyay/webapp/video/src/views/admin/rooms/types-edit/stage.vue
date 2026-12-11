@@ -1630,8 +1630,6 @@ export default defineComponent({
 	
 	.interpretation-plugin-language-streams
 		margin-top: 24px
-		padding-top: 16px
-		border-top: 1px solid $clr-grey-300
 		
 		.new-room-hint
 			font-size: 13px
