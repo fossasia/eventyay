@@ -1,4 +1,5 @@
 from datetime import datetime, time
+from itertools import product
 
 from zoneinfo import ZoneInfo
 from dateutil.parser import parse
@@ -47,8 +48,16 @@ def i18n_exact_q(field, query):
     Translated values are stored as JSON such as ``{"de": "Foo", "en": "Bar"}``,
     so a value is matched by its ``: "value"`` part, which keeps language keys
     like ``en`` from matching. Plain string values are matched directly.
+
+    Non-ASCII letters are stored as escapes (``Ä`` as ``\\u00c4``), which the
+    database cannot compare case-insensitively, so every upper/lower case
+    spelling of the query is tried. Callers only use this for short queries.
     """
-    return Q(**{f'{field}__iexact': query}) | Q(**{f'{field}__icontains': f': "{i18ncomp(query)}"'})
+    spellings = {''.join(chars) for chars in product(*({c.lower(), c.upper()} for c in query))}
+    match = Q(**{f'{field}__iexact': query})
+    for spelling in spellings:
+        match |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
+    return match
 
 
 def serialize_user(u):
