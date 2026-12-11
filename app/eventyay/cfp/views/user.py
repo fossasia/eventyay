@@ -1,5 +1,4 @@
 import logging
-import textwrap
 import urllib
 
 from celery.exceptions import CeleryError
@@ -37,6 +36,8 @@ from eventyay.base.models import (
     Submission,
     SubmissionStates,
 )
+from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
@@ -186,22 +187,6 @@ class SubmissionsListView(LoggedInEventPageMixin, ListView):
         return self.request.event.submissions.filter(speakers__in=[self.request.user])
 
 
-def _format_withdraw_slots(slots, event_tz) -> str:
-    formatted = []
-    for slot in slots:
-        if not slot.start:
-            continue
-        start_local = timezone.localtime(slot.start, event_tz)
-        slot_str = f'{start_local:%Y-%m-%d %H:%M}'
-        if slot.end:
-            end_local = timezone.localtime(slot.end, event_tz)
-            slot_str = f'{slot_str}–{end_local:%H:%M}'
-        if slot.room:
-            slot_str = f'{slot_str}, {slot.room.name}'
-        formatted.append(slot_str)
-    return '; '.join(formatted)
-
-
 def _deliver_queued_mail(event, mail) -> None:
     if not mail:
         return
@@ -230,39 +215,19 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
         )
         return ctx
 
-    def _build_confirmed_withdraw_orga_notice(self, locked, remaining_names, slot_summary, in_published_schedule, reason):
-        lines = [
-            _('Hi,'),
-            '',
-            _('this is your content system at {event_dashboard}.'),
-        ]
-        if remaining_names:
-            lines.append(
-                _(
-                    'Speaker {user} has withdrawn from the confirmed session “{title}”. '
-                    'The session remains confirmed with the remaining speakers: {remaining_speakers}.'
-                )
-            )
-        else:
-            lines.append(_('Your confirmed session “{title}” by {user} was just withdrawn.'))
-        if slot_summary:
-            lines.append(_('Schedule slot: {slot}'))
-        if reason:
-            lines.append(_('Reason: {reason}'))
-        if in_published_schedule:
-            lines.append(
-                _(
-                    'This session is in the published schedule. '
-                    'Release a new schedule version to bring the public schedule up to date.'
-                )
-            )
-        lines.extend([
-            _('You can find details at {url}.'),
-            '',
-            _('Best regards,'),
-            'eventyay',
-        ])
-        return '\n'.join(str(line) for line in lines)
+    def _queue_withdraw_orga_mails(self, locked, *, remaining_speaker_names=''):
+        extra_context = build_withdraw_orga_extra_context(
+            locked.event,
+            locked,
+            self.request.user,
+            remaining_speaker_names=remaining_speaker_names,
+        )
+        return locked.event.create_orga_notice_mails(
+            MailTemplateRoles.SUBMISSION_WITHDRAWN,
+            context_kwargs={'user': self.request.user, 'submission': locked},
+            submission=locked,
+            extra_context=extra_context,
+        )
 
     def _create_speaker_withdraw_mail(self, locked, remaining_names):
         if not self.request.user.email:
@@ -309,7 +274,6 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             pending_mails = []
             speaker_mail = None
             removed_only_self = False
-            reason = (request.POST.get('reason') or '').strip()
             with scope(event=request.event), transaction.atomic():
                 locked = (
                     Submission.objects.select_for_update(of=('self',))
@@ -342,28 +306,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                     remaining_names = ', '.join(
                         name for s in remaining_speakers if (name := locked.speaker_event_name(s))
                     )
-                    published_slots = list(locked.current_slots or [])
-                    in_published_schedule = bool(published_slots)
-                    slots = published_slots or list(
-                        locked.event.wip_schedule.talks.filter(
-                            submission=locked, start__isnull=False
-                        ).select_related('room')
-                    )
-                    with override(locked.event.locale):
-                        slot_summary = _format_withdraw_slots(slots, locked.event.tz)
-                        template = self._build_confirmed_withdraw_orga_notice(
-                            locked, remaining_names, slot_summary, in_published_schedule, reason
-                        )
-                    pending_mails = locked.event.create_orga_mails(
-                        template,
-                        title=locked.title,
-                        user=request.user.get_display_name(),
-                        remaining_speakers=remaining_names,
-                        slot=slot_summary,
-                        reason=reason,
-                        event_dashboard=request.event.orga_urls.base.full(),
-                        url=locked.orga_urls.edit.full(),
-                    )
+                    pending_mails = self._queue_withdraw_orga_mails(locked, remaining_speaker_names=remaining_names)
                     speaker_mail = self._create_speaker_withdraw_mail(locked, remaining_names)
                     if remaining_speakers:
                         locked.remove_speaker(request.user, orga=False, user=request.user)
@@ -371,30 +314,8 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                     else:
                         locked.withdraw(person=request.user, force=True)
                 else:
-                    if locked.state == SubmissionStates.ACCEPTED:
-                        with override(locked.event.locale):
-                            template = _(
-                                textwrap.dedent(
-                                    """
-                    Hi,
-
-                    this is your content system at {event_dashboard}.
-                    Your accepted talk “{title}” by {speakers} was just withdrawn by {user}.
-                    You can find details at {url}.
-
-                    Best regards,
-                    eventyay
-                    """
-                                )
-                            )
-                        pending_mails = locked.event.create_orga_mails(
-                            template,
-                            title=locked.title,
-                            speakers=locked.display_speaker_names,
-                            user=request.user.get_display_name(),
-                            event_dashboard=request.event.orga_urls.base.full(),
-                            url=locked.orga_urls.edit.full(),
-                        )
+                    if locked.state in (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED):
+                        pending_mails = self._queue_withdraw_orga_mails(locked)
                     locked.withdraw(person=request.user)
                 obj = locked
 

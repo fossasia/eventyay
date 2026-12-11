@@ -28,18 +28,6 @@
         {% endblocktranslate %}
         {% endif %}
     </div>
-    <div class="form-group form-group-inline">
-        <label class="inline-form-label" for="id_withdraw_reason">
-            <span>{% translate 'Reason' %}</span>
-            <span class="optional">{% translate 'Optional' %}</span>
-        </label>
-        <textarea id="id_withdraw_reason" name="reason" class="form-control" rows="3"></textarea>
-        <small class="form-text text-muted">
-            {% blocktranslate trimmed %}
-                If provided, this reason will be included in the email sent to the organizers.
-            {% endblocktranslate %}
-        </small>
-    </div>
     {% else %}
     <h3>{% translate "Withdraw proposal" %}</h3>
     <div class="alert alert-danger">
