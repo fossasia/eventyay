@@ -5,7 +5,6 @@ import mimetypes
 import os
 import re
 import uuid
-from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from functools import partial
@@ -98,10 +97,10 @@ from eventyay.base.services.anonymize import (
 )
 from eventyay.base.services.bulk_refunds import (
     allowed_bulk_refund_methods,
+    bulk_refund_selection_snapshot,
     compute_order_refund_amount,
     create_bulk_refund_batch,
     dispatch_bulk_refund_batch,
-    prefetched_order_refund_revision,
     prefetched_order_refund_sum,
     reconcile_bulk_refund_items,
 )
@@ -3172,15 +3171,6 @@ def _bulk_item_status_label_class(status: str) -> str:
     return 'default'
 
 
-def _bulk_refund_selection_snapshot(orders: Sequence[Order]) -> str:
-    """Fingerprint of the reviewed orders and their balances, so confirming an outdated preview is rejected."""
-    payload = ';'.join(
-        f'{order.code}:{order.bulk_refundable_amount}:{prefetched_order_refund_revision(order)}'
-        for order in sorted(orders, key=lambda o: o.code)
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()[:32]
-
-
 class RefundList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     model = OrderRefund
     context_object_name = 'refunds'
@@ -3370,7 +3360,7 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
         ctx['max_filtered_orders'] = self.max_filtered_orders
         ctx['total_refundable'] = sum((o.bulk_refundable_amount for o in eligible), Decimal('0.00'))
         ctx['total_estimated'] = sum((o.bulk_preview_amount for o in eligible), Decimal('0.00'))
-        ctx['selection_snapshot'] = _bulk_refund_selection_snapshot(eligible)
+        ctx['selection_snapshot'] = bulk_refund_selection_snapshot(eligible)
         ctx['allowed_methods'] = allowed_bulk_refund_methods(self.request.event)
         ctx['has_allowed_methods'] = form.has_allowed_methods
         ctx['cancel_url'] = self._get_cancel_url()
@@ -3405,18 +3395,10 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
                     batch=str(existing_batch.pk),
                 )
 
-        if not self._explicit_order_codes():
+        order_codes = self._explicit_order_codes()
+        if not order_codes:
             # Confirmations act only on the orders shown in the preview, never on a filter query.
             messages.error(request, _('Please select at least one order to refund.'))
-            return self.render_to_response(self.get_context_data())
-
-        eligible, _ineligible, missing_codes, _truncated = self._load_orders()
-        if missing_codes:
-            messages.error(request, _('At least one selected order does not exist anymore.'))
-            return self.render_to_response(self.get_context_data())
-
-        if not eligible:
-            messages.error(request, _('None of the selected orders have a refundable balance.'))
             return self.render_to_response(self.get_context_data())
 
         form = self.refund_form
@@ -3424,7 +3406,8 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
             messages.error(request, _('Please check your input below and try again.'))
             return self.render_to_response(self.get_context_data())
 
-        if request.POST.get('selection_snapshot') != _bulk_refund_selection_snapshot(eligible):
+        expected_snapshot = request.POST.get('selection_snapshot')
+        if not expected_snapshot:
             messages.error(
                 request,
                 _('The selected orders changed since you reviewed them. Check the updated preview and confirm again.'),
@@ -3435,7 +3418,8 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
         try:
             batch, created = create_bulk_refund_batch(
                 event=request.event,
-                order_codes=[order.code for order in eligible],
+                order_codes=order_codes,
+                expected_snapshot=expected_snapshot,
                 idempotency_key=cd['idempotency_key'],
                 mode=cd['mode'],
                 partial_amount=cd.get('partial_amount'),
@@ -3526,9 +3510,14 @@ class OrderBulkRefundDetailView(EventPermissionRequiredMixin, TemplateView):
 
     def post(self, request, *args, **kwargs):
         batch = self.batch
-        if batch.status != OrderRefundBatch.STATUS_PENDING or batch.dispatched_at is not None:
+        with scope(organizer=request.organizer, event=request.event):
+            can_resume = batch.status == OrderRefundBatch.STATUS_FAILED and batch.items.filter(
+                status__in=(OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING),
+            ).exists()
+        needs_dispatch = batch.status == OrderRefundBatch.STATUS_PENDING and batch.dispatched_at is None
+        if not (needs_dispatch or can_resume):
             messages.info(request, _('This bulk refund batch has already been queued for processing.'))
-        elif dispatch_bulk_refund_batch(request.event, batch):
+        elif dispatch_bulk_refund_batch(request.event, batch, retry_failed=can_resume):
             messages.success(request, _('The bulk refund batch has been queued for processing.'))
         else:
             messages.error(
@@ -3583,6 +3572,7 @@ class OrderBulkRefundDetailView(EventPermissionRequiredMixin, TemplateView):
         ctx['summary'] = summary
         ctx['is_in_progress'] = is_in_progress
         ctx['needs_dispatch'] = needs_dispatch
+        ctx['can_resume'] = batch.status == OrderRefundBatch.STATUS_FAILED and summary['queued'] > 0
         ctx['batch_status_label_class'] = _bulk_batch_status_label_class(batch.status)
         ctx['progress_bar_class'] = _bulk_batch_progress_bar_class(batch.status, is_in_progress)
         return ctx

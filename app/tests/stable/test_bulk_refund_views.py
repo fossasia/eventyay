@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django_scopes import scope
 from kombu.exceptions import OperationalError as KombuOperationalError
 
-from eventyay.base.models import Event, OrderRefund, OrderRefundBatch, Team
+from eventyay.base.models import Event, OrderRefund, OrderRefundBatch, OrderRefundBatchItem, Team
 from eventyay.base.services.bulk_refunds import create_bulk_refund_batch, process_bulk_refund_batch
 from eventyay.control.views.orders import OrderBulkRefundView
 from tests.testutils.bulk_refunds import create_paid_order, create_unpaid_order, enable_refund_methods
@@ -135,30 +135,36 @@ def test_confirming_the_preview_creates_a_batch_and_shows_its_results(organizer_
     assert b'Result at execution' in results.content
 
 
-def test_confirmation_of_an_outdated_preview_is_rejected(organizer_client, event):
+def test_confirmation_rejects_a_change_just_before_batch_creation(organizer_client, event):
     enable_refund_methods(event, 'manual')
     order = create_paid_order(event, code='OLD001', amount='50.00')
-    html = preview(organizer_client, event, [order.code]).content.decode()
-    with scope(event=event, organizer=event.organizer):
-        order.refunds.create(
-            provider='manual', amount=Decimal('10.00'), state=OrderRefund.REFUND_STATE_DONE, source='admin'
-        )
 
-    response = organizer_client.post(
-        bulk_url(event),
-        {
-            'order': [order.code],
-            'idempotency_key': hidden_value(html, 'idempotency_key'),
-            'selection_snapshot': hidden_value(html, 'selection_snapshot'),
-            'mode': 'full',
-            'refund_method': 'manual',
-            'order_action': 'do_nothing',
-        },
-    )
+    def create_after_balance_changes(**kwargs):
+        with scope(event=event, organizer=event.organizer):
+            order.refunds.create(
+                provider='manual', amount=Decimal('10.00'), state=OrderRefund.REFUND_STATE_DONE, source='admin'
+            )
+        return create_bulk_refund_batch(**kwargs)
+
+    with patch('eventyay.control.views.orders.create_bulk_refund_batch', side_effect=create_after_balance_changes):
+        response, _ = confirm(organizer_client, event, [order.code], refund_method='manual')
 
     assert response.status_code == 200
     assert b'changed since you reviewed them' in response.content
     assert batches(event) == []
+
+
+def test_confirmation_accepts_unicode_decimal_digits(organizer_client, event):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='DIGIT1', amount='100.00')
+
+    response, _ = confirm(
+        organizer_client, event, [order.code], mode='partial', partial_amount='５０', refund_method='manual',
+    )
+
+    assert response.status_code == 302
+    with scope(event=event, organizer=event.organizer):
+        assert order.refunds.get().amount == Decimal('50.00')
 
 
 def test_confirmation_requires_an_explicit_order_selection(organizer_client, event):
@@ -194,6 +200,24 @@ def test_resubmitting_a_confirmation_shows_the_existing_batch(organizer_client, 
     assert first.status_code == second.status_code == 302
     assert first['Location'] == second['Location']
     assert len(batches(event)) == 1
+
+
+def test_concurrent_confirmation_reuses_batch_after_balance_is_refunded(organizer_client, event):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='RESUB2', amount='30.00')
+
+    def submit_concurrently(**kwargs):
+        create_bulk_refund_batch(**kwargs)
+        return create_bulk_refund_batch(**kwargs)
+
+    with patch('eventyay.control.views.orders.create_bulk_refund_batch', side_effect=submit_concurrently):
+        response, _ = confirm(organizer_client, event, [order.code], refund_method='manual', manual_state='done')
+
+    assert response.status_code == 302
+    batch, = batches(event)
+    assert response['Location'] == detail_url(event, batch)
+    with scope(event=event, organizer=event.organizer):
+        assert order.refunds.count() == 1
 
 
 def test_results_are_scoped_to_the_event_and_need_change_permission(client, organizer_client, event, organizer, user):
@@ -316,7 +340,40 @@ def test_results_page_queues_a_batch_whose_dispatch_failed(organizer_client, eve
     assert b'Queue batch again' not in organizer_client.get(detail_url(event, batch)).content
 
 
-def test_results_page_counts_orders_deleted_after_the_batch(organizer_client, event, user):
+def test_results_page_resumes_unfinished_orders(organizer_client, event, user):
+    enable_refund_methods(event, 'manual')
+    settled = create_paid_order(event, code='SETTLE', amount='30.00')
+    remaining = create_paid_order(event, code='REMAIN', amount='20.00')
+    batch, _ = create_bulk_refund_batch(
+        event=event, order_codes=[settled.code, remaining.code], idempotency_key='resume-failed',
+        mode=OrderRefundBatch.MODE_FULL, refund_method=OrderRefundBatch.METHOD_MANUAL,
+        manual_state='done', user=user, enqueue=False,
+    )
+    with scope(event=event, organizer=event.organizer):
+        refund = settled.refunds.create(
+            provider='manual', amount=Decimal('30.00'), state=OrderRefund.REFUND_STATE_DONE, source='admin'
+        )
+        batch.items.filter(order=settled).update(
+            status=OrderRefundBatchItem.STATUS_SUCCEEDED, refund_ids=[refund.pk], refunded_amount=refund.amount,
+        )
+        batch.status = OrderRefundBatch.STATUS_FAILED
+        batch.dispatched_at = batch.created
+        batch.save(update_fields=['status', 'dispatched_at'])
+
+    page = organizer_client.get(detail_url(event, batch))
+    assert b'Processing was interrupted' in page.content
+    assert b'Queue batch again' in page.content
+    assert organizer_client.post(detail_url(event, batch)).status_code == 302
+
+    batch.refresh_from_db()
+    assert batch.status == OrderRefundBatch.STATUS_COMPLETED
+    with scope(event=event, organizer=event.organizer):
+        assert settled.refunds.get().pk == refund.pk
+        assert remaining.refunds.get().state == OrderRefund.REFUND_STATE_DONE
+
+
+@pytest.mark.parametrize('deleted_before_start', [True, False])
+def test_results_page_counts_deleted_orders(organizer_client, event, user, deleted_before_start):
     enable_refund_methods(event, 'manual')
     kept = create_paid_order(event, code='KEPT01', amount='30.00')
     deleted = create_unpaid_order(event, code='GONE01')
@@ -328,9 +385,12 @@ def test_results_page_counts_orders_deleted_after_the_batch(organizer_client, ev
         refund_method=OrderRefundBatch.METHOD_MANUAL,
         manual_state='done',
         user=user,
+        enqueue=not deleted_before_start,
     )
     with scope(event=event, organizer=event.organizer):
         deleted.delete()
+    if deleted_before_start:
+        process_bulk_refund_batch(event.pk, str(batch.pk))
 
     results = organizer_client.get(detail_url(event, batch))
     assert results.context['summary']['deleted'] == 1

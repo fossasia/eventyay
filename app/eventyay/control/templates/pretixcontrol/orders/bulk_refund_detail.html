@@ -51,11 +51,15 @@
           <span class="fa fa-spinner fa-spin" aria-hidden="true"></span>
           {% trans "Refunds are being processed in the background. This page refreshes automatically when finished." %}
         </p>
-      {% elif needs_dispatch %}
+      {% elif needs_dispatch or can_resume %}
         <form method="post" action="" class="form-inline">
           {% csrf_token %}
           <p class="text-warning">
-            {% trans "This batch is saved but could not be queued for processing yet." %}
+            {% if can_resume %}
+              {% trans "Processing was interrupted. Queue the batch again to process the remaining orders." %}
+            {% else %}
+              {% trans "This batch is saved but could not be queued for processing yet." %}
+            {% endif %}
           </p>
           <button type="submit" class="btn btn-primary">
             <span class="fa fa-repeat" aria-hidden="true"></span>

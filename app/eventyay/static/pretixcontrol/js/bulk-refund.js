@@ -1,8 +1,20 @@
+const decimalDigit = /\p{Decimal_Number}/u;
+
+function normalizeDecimalDigit(digit) {
+  const code = digit.codePointAt(0);
+  let blockStart = code;
+  // Unicode decimal digits are ordered in runs of ten, including adjacent mathematical digit sets.
+  while (decimalDigit.test(String.fromCodePoint(blockStart - 1))) {
+    blockStart -= 1;
+  }
+  return String((code - blockStart) % 10);
+}
+
 function parseScaledUnits(raw, scale, roundMode = 'half-up') {
   if (raw === null || raw === undefined) {
     return 0n;
   }
-  const text = String(raw).trim().replace(/\s+/g, '');
+  const text = String(raw).trim().replace(/\s+/g, '').replace(/\p{Decimal_Number}/gu, normalizeDecimalDigit);
   if (!text || text.startsWith('-')) {
     return 0n;
   }
