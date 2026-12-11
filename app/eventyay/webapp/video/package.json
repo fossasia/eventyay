@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint . --ext .js,.vue",
     "lint:fix": "eslint . --ext .js,.vue --fix",
-    "test:announcements": "node --test tests/desktop-notifications.test.mjs",
+    "test:announcements": "node --test tests/*.test.mjs",
     "test:i18n": "node --test \"../i18n/*.test.js\"",
     "i18n:extract": "node ../i18n/extract.js",
     "analyze": "ANALYZE=true vite build"

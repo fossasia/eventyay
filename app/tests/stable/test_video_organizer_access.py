@@ -604,3 +604,26 @@ def test_live_features_existing_saved_settings_preserved():
 
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db
+async def test_config_patch_preserves_legacy_announcements_and_omitted_features():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from eventyay.features.live.modules.event import EventModule
+
+    consumer = MagicMock()
+    consumer.event.config = {'live_features': {'announcements': True, 'kiosks': True, 'chat_rooms': True}}
+    consumer.event.has_permission_async = AsyncMock(return_value=True)
+    consumer.send_success = AsyncMock()
+    update = {'live_features': {'announcements': False, 'kiosks': False}}
+    with (
+        patch('eventyay.features.live.modules.event._validate_event_config', return_value=({'pretalx': {}}, True, update, {})),
+        patch('eventyay.features.live.modules.event.save_event', return_value={'pretalx': {}}),
+        patch('eventyay.features.live.modules.event.notify_event_change'),
+        patch('eventyay.features.live.modules.event.is_video_provider_enabled_for_organizer_async', return_value=True),
+    ):
+        await EventModule(consumer).config_patch(update)
+
+    assert consumer.event.config['live_features'] == {'announcements': True, 'kiosks': False, 'chat_rooms': True}

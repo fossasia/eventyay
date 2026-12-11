@@ -11,17 +11,13 @@ from django_scopes import scope
 
 from eventyay.base.models import Event
 from eventyay.base.services.event_announcements import (
+    MAX_SUBSCRIPTIONS,
     SUBSCRIPTION_SALT,
     claim_notification,
-    enabled,
     group,
     session_binding,
     visible,
 )
-
-
-OFFER_SECONDS = 30
-MAX_SUBSCRIPTIONS = 50
 
 
 @database_sync_to_async
@@ -47,7 +43,7 @@ def dismiss(event_id, item_id, user_id):
         return
     with scope(event=event, organizer=event.organizer):
         item = event.announcements.filter(pk=item_id).first()
-        if item and enabled(event):
+        if item:
             item.dismissed_by.add(user_id)
 
 
@@ -55,7 +51,7 @@ class EventAnnouncementConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
         self.subscriptions = {}
         self.previews = set()
-        self.subscribed_at = {}
+        self.initial_items = {}
         headers = dict(self.scope['headers'])
         host = headers.get(b'host', b'')
         if settings.USE_X_FORWARDED_HOST:
@@ -92,10 +88,14 @@ class EventAnnouncementConsumer(AsyncJsonWebsocketConsumer):
             return
         if action == 'claim':
             deadline = self.subscriptions[event_id].pop(item_id, 0)
-            if deadline > time.monotonic() and await claim(event_id, item_id, self.user_id):
+            if deadline <= time.time():
+                return
+            claimed = await claim(event_id, item_id, self.user_id, deadline, preview=event_id in self.previews)
+            if claimed and deadline > time.time():
                 await self.send_json({'type': 'notify', 'event': event_id, 'id': item_id})
         elif action == 'dismiss':
             await dismiss(event_id, item_id, self.user_id)
+            await self.send_json({'type': 'dismissed', 'event': event_id, 'id': item_id})
 
     async def subscribe(self, token):
         if not isinstance(token, str) or len(token) > 2048 or len(self.subscriptions) >= MAX_SUBSCRIPTIONS:
@@ -116,24 +116,26 @@ class EventAnnouncementConsumer(AsyncJsonWebsocketConsumer):
             return
         self.subscriptions[event_id] = {}
         await self.channel_layer.group_add(group(event_id), self.channel_name)
-        self.subscribed_at[event_id] = time.time()
         items = await snapshot(event_id, self.user_id, event_id in self.previews)
+        self.initial_items[event_id] = {item['id'] for item in items}
         await self.send_json({'type': 'snapshot', 'event': event_id, 'items': items})
 
     async def announcements_changed(self, message):
         event_id = str(message['event_id'])
         items = await snapshot(event_id, self.user_id, event_id in self.previews)
         activation = message.get('activation')
-        current = time.monotonic()
+        current = time.time()
+        deadline = message.get('deadline')
         offers = self.subscriptions[event_id]
         self.subscriptions[event_id] = {item: deadline for item, deadline in offers.items() if deadline > current}
         if (
             activation
             and self.user_id
-            and message['changed_at'] >= self.subscribed_at[event_id]
+            and deadline is not None and deadline > current
+            and activation not in self.initial_items[event_id]
             and any(item['id'] == activation for item in items)
         ):
-            self.subscriptions[event_id][activation] = current + OFFER_SECONDS
+            self.subscriptions[event_id][activation] = deadline
         else:
             activation = None
         await self.send_json({'type': 'snapshot', 'event': event_id, 'items': items, 'activation': activation})

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -15,7 +16,7 @@ from django.urls import reverse
 from django.utils.timezone import now, override
 from django_scopes import scope
 
-from eventyay.base.models import Announcement, Event, Order, OrderPosition, Product
+from eventyay.base.models import Announcement, Event, Order, OrderPosition, Product, User
 from eventyay.base.services.event_announcements import (
     SUBSCRIPTION_SALT,
     claim_notification,
@@ -124,7 +125,7 @@ async def test_feed_only_offers_live_activations_to_connected_tabs(settings, mon
     event_id = '1'
     item_id = 'f2123c44-f899-44ea-8e02-2087cff462ea'
     item = {'id': item_id, 'text': 'Venue change'}
-    snapshot = AsyncMock(return_value=[item])
+    snapshot = AsyncMock(return_value=[])
     claim = AsyncMock(side_effect=[True, False])
     monkeypatch.setattr('channels.consumer.aclose_old_connections', AsyncMock())
     monkeypatch.setattr('channels.generic.websocket.aclose_old_connections', AsyncMock())
@@ -150,13 +151,14 @@ async def test_feed_only_offers_live_activations_to_connected_tabs(settings, mon
         for tab in (first, second):
             assert (await tab.connect())[0]
             await tab.send_json_to({'type': 'subscribe', 'token': token})
-            assert await tab.receive_json_from() == {'type': 'snapshot', 'event': event_id, 'items': [item]}
+            assert await tab.receive_json_from() == {'type': 'snapshot', 'event': event_id, 'items': []}
             await tab.send_json_to(claim_message)
             assert await tab.receive_nothing()
         claim.assert_not_awaited()
+        snapshot.return_value = [item]
         await get_channel_layer().group_send(group(event_id), {
             'type': 'announcements.changed', 'event_id': event_id, 'activation': item_id,
-            'changed_at': now().timestamp(),
+            'deadline': (now() + timedelta(seconds=30)).timestamp(),
         })
         for tab in (first, second):
             assert (await tab.receive_json_from())['activation'] == item_id
@@ -165,6 +167,21 @@ async def test_feed_only_offers_live_activations_to_connected_tabs(settings, mon
         await second.send_json_to(claim_message)
         assert await second.receive_nothing()
         assert claim.await_count == 2
+        late = make_tab()
+        try:
+            assert (await late.connect())[0]
+            await late.send_json_to({'type': 'subscribe', 'token': token})
+            assert (await late.receive_json_from())['items'] == [item]
+            await get_channel_layer().group_send(group(event_id), {
+                'type': 'announcements.changed', 'event_id': event_id, 'activation': item_id,
+                'deadline': (now() + timedelta(seconds=30)).timestamp(),
+            })
+            assert (await late.receive_json_from())['activation'] is None
+            await late.send_json_to(claim_message)
+            assert await late.receive_nothing()
+            assert claim.await_count == 2
+        finally:
+            await late.disconnect()
     finally:
         await first.disconnect()
         await second.disconnect()
@@ -205,7 +222,8 @@ def test_claim_checks_account_and_ticket_then_deduplicates(event, user, settings
     }}
     event.settings.set('announcements_enabled', True)
     item = event.announcements.create(text='Venue change', state=Announcement.States.ACTIVE)
-    args = (event.pk, str(item.pk), user.pk)
+    deadline = (now() + timedelta(seconds=30)).timestamp()
+    args = (event.pk, str(item.pk), user.pk, deadline)
     assert not claim_notification(*args)
     with scope(event=event, organizer=event.organizer):
         product = Product.objects.create(event=event, name='Ticket', default_price=25, admission=True)
@@ -218,12 +236,13 @@ def test_claim_checks_account_and_ticket_then_deduplicates(event, user, settings
         assert not claim_notification(*args)
         user.notifications_send = True
         user.save(update_fields=['notifications_send'])
+        assert not claim_notification(*args[:3], now().timestamp() - 1)
         assert claim_notification(*args)
         assert not claim_notification(*args)
         ticket.canceled = True
         ticket.save(update_fields=['canceled'])
         second = event.announcements.create(text='Another announcement', state=Announcement.States.ACTIVE)
-        assert not claim_notification(event.pk, str(second.pk), user.pk)
+        assert not claim_notification(event.pk, str(second.pk), user.pk, deadline)
 
 
 def test_public_mount_uses_custom_origin_and_can_be_reused_by_plugins(event, settings):
@@ -240,3 +259,31 @@ def test_public_mount_uses_custom_origin_and_can_be_reused_by_plugins(event, set
     assert 'event-announcements.js' in html
     token = html.split('data-subscription="', 1)[1].split('"', 1)[0]
     assert signing.loads(token, salt=SUBSCRIPTION_SALT) == [str(event.pk), 'event.example', None]
+
+
+@pytest.mark.django_db(transaction=True, available_apps=['eventyay.base'])
+def test_concurrent_notification_claims_have_one_winner(event, settings):
+    (user,) = User.objects.bulk_create([User(email='concurrent-claim@example.test')])
+    settings.CACHES = {'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'announcement-concurrent-claim',
+    }}
+    event.settings.set('announcements_enabled', True)
+    item = event.announcements.create(text='Venue change', state=Announcement.States.ACTIVE)
+    deadline = (now() + timedelta(seconds=30)).timestamp()
+    barrier = Barrier(2)
+
+    def check_ticket(*args):
+        barrier.wait(timeout=5)
+        return True
+
+    def claim():
+        try:
+            return claim_notification(event.pk, str(item.pk), user.pk, deadline)
+        finally:
+            connection.close()
+
+    with patch('eventyay.base.services.event_announcements.has_ticket', side_effect=check_ticket):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            claims = [pool.submit(claim) for _ in range(2)]
+            assert sorted(result.result(timeout=10) for result in claims) == [False, True]

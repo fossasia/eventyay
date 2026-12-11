@@ -1,34 +1,39 @@
 {% extends "eventyay_common/event/base.html" %}
 {% load i18n bootstrap3 %}
 {% block content %}
-    <h1>{% translate "Announcements" %}</h1>
-    <p><a href="{% url 'eventyay_common:event.announcements' organizer=request.organizer.slug event=request.event.slug %}">{% translate "Create a new announcement" %}</a></p>
-    <ul>
-        {% for announcement in items %}
-            <li>
-                <a href="{% url 'eventyay_common:event.announcement' organizer=request.organizer.slug event=request.event.slug pk=announcement.pk %}">{{ announcement.text|truncatechars:100 }}</a>
-                {% if announcement.state == 'active' and not announcement.is_visible %}{% translate "Expired" %}
-                {% elif announcement.state == 'active' %}{% translate "Active" %}
-                {% elif announcement.state == 'archived' %}{% translate "Archived" %}
-                {% else %}{% translate "Draft" %}{% endif %}
-                {{ announcement.show_until|default_if_none:"" }}
-            </li>
-        {% endfor %}
-    </ul>
-    <form method="post">
-        {% csrf_token %}
-        {% if not item or item.state == 'draft' %}
-            {% bootstrap_form form %}
-            <p>{{ request.event.timezone }}</p>
-            <button class="btn btn-primary" name="action" value="save">{% translate "Save draft" %}</button>
-        {% endif %}
-        {% if item %}
-            {% if item.state == 'draft' %}
-                <button class="btn btn-default" name="action" value="active">{% translate "Activate" %}</button>
-            {% elif item.state == 'active' %}
-                <button class="btn btn-default" name="action" value="archived">{% translate "Archive" %}</button>
-            {% endif %}
-            <button class="btn btn-default" name="action" value="clone">{% translate "Clone" %}</button>
-        {% endif %}
-    </form>
+  <h1>{% translate "Announcements" %}</h1>
+  <p><a href="{% url 'eventyay_common:event.announcements' organizer=request.organizer.slug event=request.event.slug %}">{% translate "Create a new announcement" %}</a></p>
+  <ul>
+    {% for announcement in items %}
+      <li>
+        <a href="{% url 'eventyay_common:event.announcement' organizer=request.organizer.slug event=request.event.slug pk=announcement.pk %}">{{ announcement.text|truncatechars:100 }}</a>
+        {% if announcement.state == 'active' and not announcement.is_visible %}{% translate "Expired" %}
+        {% elif announcement.state == 'active' %}{% translate "Active" %}
+        {% elif announcement.state == 'archived' %}{% translate "Archived" %}
+        {% else %}{% translate "Draft" %}{% endif %}
+        {{ announcement.show_until|default_if_none:"" }}
+      </li>
+    {% endfor %}
+  </ul>
+  {% if item and item.state != 'draft' %}
+    <div class="panel panel-default">
+      <div class="panel-body">{{ item.text|linebreaksbr }}</div>
+    </div>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    {% if not item or item.state == 'draft' %}
+      {% bootstrap_form form %}
+      <p>{{ request.event.timezone }}</p>
+      <button class="btn btn-primary" name="action" value="save">{% translate "Save draft" %}</button>
+    {% endif %}
+    {% if item %}
+      {% if item.state == 'draft' %}
+        <button class="btn btn-default" name="action" value="active">{% translate "Activate" %}</button>
+      {% elif item.state == 'active' %}
+        <button class="btn btn-default" name="action" value="archived">{% translate "Archive" %}</button>
+      {% endif %}
+      <button class="btn btn-default" name="action" value="clone">{% translate "Clone" %}</button>
+    {% endif %}
+  </form>
 {% endblock %}

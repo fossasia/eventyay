@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.cache import cache
@@ -6,11 +9,14 @@ from django.db.models import Q
 from django.utils.crypto import salted_hmac
 from django.utils.timezone import now
 from django_scopes import scope
+from redis.exceptions import RedisError
 
 from eventyay.base.models import Announcement, Event, Order, OrderPosition, User
 
 
 SUBSCRIPTION_SALT = 'event-announcement-subscription'
+OFFER_SECONDS = 30
+MAX_SUBSCRIPTIONS = 50
 
 
 def session_binding(session_key):
@@ -34,18 +40,21 @@ def group(event_id):
 
 
 def publish(event_id, activation=None):
-    changed_at = now().timestamp()
-    transaction.on_commit(
-        lambda: async_to_sync(get_channel_layer().group_send)(
-            group(event_id), {
-                'type': 'announcements.changed',
-                'event_id': event_id,
-                'activation': activation,
-                'changed_at': changed_at,
-            }
-        ),
-        robust=True,
-    )
+    async def send_change():
+        channel_layer = get_channel_layer()
+        message = {
+            'type': 'announcements.changed',
+            'event_id': event_id,
+            'activation': activation,
+            'deadline': time.time() + OFFER_SECONDS if activation else None,
+        }
+        try:
+            await channel_layer.group_send(group(event_id), message)
+        except RedisError:
+            await asyncio.sleep(0.2)
+            await channel_layer.group_send(group(event_id), message)
+
+    transaction.on_commit(async_to_sync(send_change), robust=True)
 
 
 def active_announcements(event):
@@ -87,12 +96,14 @@ def transition(event, pk, target):
         publish(event.pk, str(item.pk) if item.is_visible else None)
 
 
-def claim_notification(event_id, item_id, user_id):
+def claim_notification(event_id, item_id, user_id, deadline, *, preview=False):
     user = User.objects.filter(pk=user_id, notifications_send=True).first()
     event = Event.objects.select_related('organizer').filter(pk=event_id).first()
-    if not user or not event or not event.live or not enabled(event) or not has_ticket(event, user):
+    if not user or not event or (not event.live and not preview) or not enabled(event) or not has_ticket(event, user):
         return False
     with scope(event=event, organizer=event.organizer):
         if not active_announcements(event).filter(pk=item_id).exclude(dismissed_by=user).exists():
             return False
+    if time.time() >= deadline:
+        return False
     return cache.add(f'announcement-delivery:{user_id}:{event_id}:{item_id}', True, timeout=60)

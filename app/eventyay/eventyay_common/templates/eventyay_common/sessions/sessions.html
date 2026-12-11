@@ -9,6 +9,7 @@
 {% block title %}{% translate "My sessions" %}{% endblock %}
 
 {% block custom_header %}
+    <script type="module" src="{% static 'common/js/event-announcements.js' %}" data-announcement-viewer="{{ request.user.pk|default_if_none:'' }}"></script>
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
 {% endblock %}
@@ -74,7 +75,7 @@
                         <a href="{% url 'presale:event.index' event=submission.event.slug organizer=submission.event.organizer.slug %}">
                             {{ submission.event.name }}
                         </a>
-                        {% load event_announcements %}{% event_announcements submission.event %}
+                        {% load event_announcements %}{% event_announcements submission.event False %}
                     </td>
                     <td data-label="{% translate 'Status' %}">
                         {% if submission.state == "accepted" %}

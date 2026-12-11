@@ -8,6 +8,7 @@
 {% block title %}{% trans "My orders" %}{% endblock %}
 
 {% block custom_header %}
+    <script type="module" src="{% static 'common/js/event-announcements.js' %}" data-announcement-viewer="{{ request.user.pk|default_if_none:'' }}"></script>
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
     <script type="module" src="{% static 'eventyay-common/js/orders-filter.js' %}"></script>
@@ -80,7 +81,7 @@
                         </td>
                         <td data-label="{{ _('Event') }}">
                             <a href="{% eventurl order.event 'presale:event.index' %}">{{ order.event.name }}</a>
-                        {% load event_announcements %}{% event_announcements order.event %}
+                        {% load event_announcements %}{% event_announcements order.event False %}
                         </td>
                         <td data-label="{{ _('Order Date') }}">{{ order.datetime|date:"SHORT_DATETIME_FORMAT" }}</td>
                         <td data-label="{{ _('Order total') }}">

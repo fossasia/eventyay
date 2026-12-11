@@ -1,10 +1,25 @@
 import {canNotify, createDesktopNotification} from './desktop-notifications.js'
 
-const storageKey = 'dismissedAnnouncements'
+const account = document.querySelector('[data-announcement-account]')?.dataset.announcementAccount
+    ?? document.querySelector('[data-announcement-viewer]')?.dataset.announcementViewer
+const storageKey = account ? `dismissedAnnouncements:${account}` : 'dismissedAnnouncements'
 const mounts = new Map()
-let socket
-let retry = 1000
-let reconnectTimer
+const connections = new Set()
+const pendingKey = account ? `pendingAnnouncementDismissals:${account}` : 'pendingAnnouncementDismissals'
+let pending = {}
+try {
+    pending = JSON.parse(localStorage.getItem(pendingKey)) || {}
+} catch (error) {
+    console.debug('Could not load pending announcement dismissals', error)
+}
+
+function savePending() {
+    try {
+        localStorage.setItem(pendingKey, JSON.stringify(pending))
+    } catch (error) {
+        console.debug('Could not store pending announcement dismissals', error)
+    }
+}
 
 function readDismissals() {
     try {
@@ -17,7 +32,7 @@ function readDismissals() {
 
 const dismissals = readDismissals()
 
-function send(message) {
+function send(socket, message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
 }
 
@@ -49,7 +64,11 @@ function render(eventId) {
                 } catch (error) {
                     console.debug('Could not store announcement dismissal', error)
                 }
-                send({type: 'dismiss', event: eventId, id: item.id})
+                if (account) {
+                    pending[item.id] = eventId
+                    savePending()
+                    send(event.connection.socket, {type: 'dismiss', event: eventId, id: item.id})
+                }
                 banner.remove()
                 render(eventId)
                 element.querySelector('button')?.focus()
@@ -64,36 +83,38 @@ function render(eventId) {
     }
 }
 
-for (const element of document.querySelectorAll('[data-event-announcements]')) {
-    const {eventAnnouncements: id, subscription} = element.dataset
-    if (!mounts.has(id)) mounts.set(id, {subscription, elements: [], items: []})
-    mounts.get(id).elements.push(element)
-}
-
 window.addEventListener('storage', event => {
     if (event.key !== storageKey) return
     for (const id of readDismissals()) dismissals.add(id)
     for (const id of mounts.keys()) render(id)
 })
 
-function connect() {
+function connect(connection) {
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    socket = new WebSocket(`${scheme}//${location.host}/ws/announcements/`)
+    const socket = connection.socket = new WebSocket(`${scheme}//${location.host}/ws/announcements/`)
     socket.addEventListener('open', () => {
-        retry = 1000
-        for (const {subscription} of mounts.values()) send({type: 'subscribe', token: subscription})
+        connection.retry = 1000
+        for (const eventId of connection.events) {
+            send(socket, {type: 'subscribe', token: mounts.get(eventId).subscription})
+        }
+        for (const [id, eventId] of Object.entries(pending)) {
+            if (connection.events.has(eventId)) send(socket, {type: 'dismiss', event: eventId, id})
+        }
     })
     socket.addEventListener('message', ({data}) => {
         try {
             const message = JSON.parse(data)
             const event = mounts.get(message.event)
-            if (!event) return
+            if (event?.connection !== connection || connection.socket !== socket) return
             if (message.type === 'snapshot') {
                 event.items = message.items
                 render(message.event)
                 if (message.activation && canNotify() && !dismissals.has(message.activation)) {
-                    send({type: 'claim', event: message.event, id: message.activation})
+                    send(socket, {type: 'claim', event: message.event, id: message.activation})
                 }
+            } else if (message.type === 'dismissed') {
+                delete pending[message.id]
+                savePending()
             } else if (message.type === 'notify') {
                 const item = event.items.find(item => item.id === message.id)
                 if (!item || !active(item) || dismissals.has(item.id)) return
@@ -109,22 +130,49 @@ function connect() {
             console.error('Could not process event announcement', error)
         }
     })
-    const connection = socket
-    connection.addEventListener('close', () => {
-        if (socket !== connection) return
-        reconnectTimer = setTimeout(connect, retry + Math.random() * 500)
-        retry = Math.min(30000, retry * 2)
+    socket.addEventListener('close', () => {
+        if (!connections.has(connection) || connection.socket !== socket) return
+        connection.timer = setTimeout(() => connect(connection), connection.retry + Math.random() * 500)
+        connection.retry = Math.min(30000, connection.retry * 2)
     })
 }
 
-if (mounts.size) {
-    window.addEventListener('pagehide', () => {
-        clearTimeout(reconnectTimer)
-        socket?.close()
-        socket = null
-    })
-    window.addEventListener('pageshow', event => {
-        if (event.persisted && !socket) connect()
-    })
-    connect()
+function disconnect() {
+    for (const connection of connections) {
+        clearTimeout(connection.timer)
+        connection.socket?.close()
+    }
+    connections.clear()
 }
+
+function reconcile() {
+    disconnect()
+    for (const event of mounts.values()) clearTimeout(event.timer)
+    const previous = new Map(mounts)
+    mounts.clear()
+    const elements = document.querySelectorAll('[data-event-announcements]')
+    for (const element of elements) {
+        const {eventAnnouncements: id, subscription} = element.dataset
+        if (!mounts.has(id)) mounts.set(id, {subscription, elements: [], items: previous.get(id)?.items || []})
+        mounts.get(id).elements.push(element)
+    }
+    let connection
+    const limit = Number(elements[0]?.dataset.subscriptionLimit)
+    for (const [id, event] of mounts) {
+        if (!connection || connection.events.size >= limit) {
+            connection = {events: new Set(), retry: 1000}
+            connections.add(connection)
+        }
+        connection.events.add(id)
+        event.connection = connection
+        render(id)
+    }
+    for (const batch of connections) connect(batch)
+}
+
+document.addEventListener('eventyay:ajax-results-replaced', reconcile)
+window.addEventListener('pagehide', disconnect)
+window.addEventListener('pageshow', event => {
+    if (event.persisted) reconcile()
+})
+reconcile()

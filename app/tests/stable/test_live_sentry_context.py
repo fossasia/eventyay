@@ -110,7 +110,8 @@ def in_memory_channel_layer(settings):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_connections_keep_their_own_event_context(sentry_transport, in_memory_channel_layer):
+async def test_concurrent_connections_keep_their_own_event_context(sentry_transport, in_memory_channel_layer, settings):
+    settings.ALLOWED_HOSTS = ['testserver']
     events = {'first': MagicMock(id=101, pk=101), 'second': MagicMock(id=202, pk=202)}
 
     async def ping(last_ping, user):
@@ -130,8 +131,9 @@ async def test_concurrent_connections_keep_their_own_event_context(sentry_transp
         patch('eventyay.features.live.consumers.log_event'),
         patch.object(MainConsumer, 'disconnect', new=AsyncMock()),
     ):
-        first = WebsocketCommunicator(application, '/ws/event/first/')
-        second = WebsocketCommunicator(application, '/ws/event/second/')
+        headers = [(b'origin', b'https://testserver')]
+        first = WebsocketCommunicator(application, '/ws/event/first/', headers=headers)
+        second = WebsocketCommunicator(application, '/ws/event/second/', headers=headers)
         connected = await asyncio.gather(first.connect(), second.connect())
         assert [result[0] for result in connected] == [True, True]
 

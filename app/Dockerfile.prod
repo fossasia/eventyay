@@ -67,6 +67,7 @@ WORKDIR /app
 
 # Copy webapp source files for frontend compilation
 COPY eventyay/webapp ./eventyay/webapp
+COPY eventyay/static/common/js/desktop-notifications.js ./eventyay/static/common/js/desktop-notifications.js
 
 # Build schedule-editor, schedule, and video SPAs into /app/compiled-frontend
 RUN npm ci --prefix=./eventyay/webapp/schedule-editor && \

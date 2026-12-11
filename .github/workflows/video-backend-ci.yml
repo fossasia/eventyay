@@ -5,6 +5,9 @@ on:
     branches: [dev]
     paths:
       - "app/eventyay/webapp/video/**"
+      - "app/eventyay/static/common/js/event-announcements.js"
+      - "app/eventyay/static/common/js/desktop-notifications.js"
+      - "app/Dockerfile.prod"
       - "app/**.py"
       - "app/**/**.py"
       - "app/pyproject.toml"
@@ -80,6 +83,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test announcements
+        run: npm run test:announcements
 
       - name: Build video
         run: npm run build

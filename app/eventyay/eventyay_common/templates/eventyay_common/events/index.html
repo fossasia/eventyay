@@ -8,6 +8,7 @@
 {% block title %}{% trans "Events management" %}{% endblock %}
 
 {% block custom_header %}
+    <script type="module" src="{% static 'common/js/event-announcements.js' %}" data-announcement-viewer="{{ request.user.pk|default_if_none:'' }}"></script>
     <link rel="stylesheet" href="{% static 'eventyay-common/css/events_overview.css' %}">
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
@@ -155,7 +156,7 @@
                                 <a href="{% eventurl e 'presale:event.index' %}" class="public-url" target="_blank" rel="noopener noreferrer" data-toggle="tooltip" title="{% trans 'Public URL' %}"><span class="fa fa-external-link public-url-icon"></span></a>
                             </div>
                         </div>
-                        {% load event_announcements %}{% event_announcements e %}
+                        {% load event_announcements %}{% event_announcements e False %}
                     </td>
                     <td data-label="{% trans 'Organizer' %}">{{ e.organizer }}</td>
                     

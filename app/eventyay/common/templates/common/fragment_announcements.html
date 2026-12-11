@@ -1,12 +1,16 @@
 {% load i18n static presale_locale %}
 {% if announcement_event %}
-    <link rel="stylesheet" href="{% static 'common/css/event-announcements.css' %}">
-    <section data-event-announcements="{{ announcement_event.pk }}"
-             data-subscription="{{ announcement_subscription }}"
-             data-event-name="{{ announcement_event.name|event_localize }}"
-             data-event-url="{{ announcement_url }}"
-             data-heading="{% translate 'Announcement' %}"
-             data-dismiss="{% translate 'Dismiss announcement' %}"
-             aria-label="{% translate 'Announcements' %}" aria-live="polite"></section>
+  <link rel="stylesheet" href="{% static 'common/css/event-announcements.css' %}">
+  <section data-event-announcements="{{ announcement_event.pk }}"
+      data-announcement-account="{{ announcement_account }}"
+      data-subscription-limit="{{ announcement_subscription_limit }}"
+      data-subscription="{{ announcement_subscription }}"
+      data-event-name="{{ announcement_event.name|event_localize }}"
+      data-event-url="{{ announcement_url }}"
+      data-heading="{% translate 'Announcement' %}"
+      data-dismiss="{% translate 'Dismiss announcement' %}"
+      aria-label="{% translate 'Announcements' %}" aria-live="polite"></section>
+  {% if announcement_load_initializer %}
     <script type="module" src="{% static 'common/js/event-announcements.js' %}"></script>
+  {% endif %}
 {% endif %}

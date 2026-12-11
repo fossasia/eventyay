@@ -32,7 +32,7 @@ class AnnouncementModule(BaseModule):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
             await self.consumer.send_error(code="auth.denied")
             return
 
@@ -60,7 +60,7 @@ class AnnouncementModule(BaseModule):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
             await self.consumer.send_error(code="auth.denied")
             return
 
@@ -89,7 +89,7 @@ class AnnouncementModule(BaseModule):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.scope["user"]):
+        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
             await self.consumer.send_error(code="auth.denied")
             return
 

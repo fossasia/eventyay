@@ -122,6 +122,17 @@ def _event_api_nav_item(request: HttpRequest, event: Event, url) -> Optional[Men
     }
 
 
+def add_announcements_navigation(nav, request, event):
+    url = request.resolver_match
+    if enabled(event) and can_manage(event, request.user, request):
+        nav.append({
+            'label': _('Announcements'),
+            'url': reverse('eventyay_common:event.announcements', kwargs={'event': event.slug, 'organizer': event.organizer.slug}),
+            'active': url.url_name in ('event.announcements', 'event.announcement'),
+            'icon': 'bullhorn',
+        })
+
+
 def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[MenuItem]:
     """Generate flat navigation items for a meetup event."""
     url = request.resolver_match
@@ -254,6 +265,7 @@ def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[Menu
             }
         )
 
+    add_announcements_navigation(nav, request, event)
     return nav
 
 
@@ -355,13 +367,7 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
             }
         )
 
-    if enabled(event) and can_manage(event, request.user, request):
-        nav.append({
-            'label': _('Announcements'),
-            'url': reverse('eventyay_common:event.announcements', kwargs={'event': event.slug, 'organizer': event.organizer.slug}),
-            'active': url.url_name in ('event.announcements', 'event.announcement'),
-            'icon': 'bullhorn',
-        })
+    add_announcements_navigation(nav, request, event)
 
     plugin_responses = nav_event_common.send(event, request=request)
     plugin_nav_items = []

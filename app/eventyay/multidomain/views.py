@@ -29,6 +29,7 @@ from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
+from eventyay.base.services.event_announcements import enabled as announcements_enabled
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
 from eventyay.common.gzip import gzip_if_accepted
@@ -228,8 +229,8 @@ class VideoSPAView(View):
                     'chat_rooms': False,
                     'kiosks': False,
                     'direct_messaging': False,
-                    'announcements': False,
                     **(cfg.get('live_features') or {}),
+                    'announcements': announcements_enabled(event),
                 },
                 'externalAuthUrl': getattr(event, 'external_auth_url', None),
                 'locale': event.locale,
