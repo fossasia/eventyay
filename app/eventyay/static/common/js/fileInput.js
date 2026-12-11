@@ -71,6 +71,7 @@ const wrapFileInput = (input) => {
     if (input.dataset.eventyayFileWrapper === 'disabled') return
     if (input.closest('.fileinput-button')) return
     if (input.closest('.btn')) return
+    if (input.closest('.slides-input-widget')) return
 
     input.dataset.eventyayFileWrapped = 'true'
 
