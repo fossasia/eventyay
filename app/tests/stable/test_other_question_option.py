@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.sessions.backends.db import SessionStore
+from django.template.loader import render_to_string
 from django.test import override_settings
+from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 from openpyxl import load_workbook
@@ -41,6 +43,7 @@ from eventyay.base.models import (
 from eventyay.base.views.mixins import BaseQuestionsViewMixin
 from eventyay.common.utils.language import get_current_event_language, set_current_event_language
 from eventyay.orga.forms.submission import is_unanswered_speaker_question_value
+from eventyay.plugins.checkinlists.exporters import CSVCheckinList
 from eventyay.submission.exporters import SubmissionQuestionData
 from eventyay.submission.forms.question import TalkQuestionsForm
 
@@ -67,10 +70,12 @@ def test_ticket_radio_other_saves_and_can_be_replaced(event):
         widget = BeautifulSoup(str(initial[name]), 'html.parser')
         other = widget.select_one('.other-choice')
         assert other.find('input', attrs={'name': name, 'value': field.marker})
-        assert other.find('input', attrs={'name': f'{name}_other'})
+        assert len(widget.select('input[type="radio"][required]')) == 2
+        assert not other.find('input', attrs={'name': f'{name}_other'}).has_attr('required')
         assert widget.select_one('[data-clear-other-choice]') is None
         question.required = False
         optional_widget = BeautifulSoup(str(BaseQuestionsForm(**kwargs)[name]), 'html.parser')
+        assert optional_widget.select_one('input[required]') is None
         assert optional_widget.select_one('[data-clear-other-choice]')['type'] == 'button'
         question.required = True
         invalid_form = BaseQuestionsForm(data={name: field.marker, f'{name}_other': '   '}, **kwargs)
@@ -126,7 +131,8 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
         finally:
             set_current_event_language(previous_language)
         marker = field.field.marker
-        form = TalkQuestionsForm(data={name: [str(option.pk), marker], f'{name}_other': 'HDMI adapter'}, **kwargs)
+        text = '**HDMI adapter**'
+        form = TalkQuestionsForm(data={name: [str(option.pk), marker], f'{name}_other': text}, **kwargs)
         assert form.is_valid(), form.errors
         request = rf.post('/')
         request.event = event
@@ -145,12 +151,14 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
         new_talk = restored.save()
         answer = new_talk.answers.get()
         assert list(answer.options.all()) == [option]
-        assert answer.answer_string == 'Projector, HDMI adapter'
-        assert TalkAnswerSerializer(answer).data['other_answer'] == 'HDMI adapter'
+        assert answer.answer_string == f'Projector, {text}'
+        assert TalkAnswerSerializer(answer).data['other_answer'] == text
         assert TalkQuestionsForm(event=event, submission=new_talk)[name].value() == (
-            [option.pk, marker], 'HDMI adapter',
+            [option.pk, marker], text,
         )
-        assert SubmissionQuestionData(event).get_data()[1][0]['answer'] == 'Projector, HDMI adapter'
+        assert SubmissionQuestionData(event).get_data()[1][0]['answer'] == f'Projector, {text}'
+        rendered = render_to_string('common/question_answer.html', {'answer': answer})
+        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == f'Projector, {text}'
 
 
 @pytest.mark.django_db
@@ -263,10 +271,14 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
         answer.options.clear()
         answer.answer = answer.other_answer = '\x01=1+1'
         answer.save(update_fields=['answer', 'other_answer'])
-        _, _, xlsx_content = OrderListExporter(event).render(
-            {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}
-        )
-        rows = list(load_workbook(io.BytesIO(xlsx_content), read_only=True)['Order positions'].rows)
+        with io.BytesIO() as output:
+            OrderListExporter(event).render(
+                {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}, output_file=output,
+            )
+            output.seek(0)
+            workbook = load_workbook(output, read_only=True)
+            rows = list(workbook['Order positions'].rows)
+            workbook.close()
         header = 'Materials' if group_multiple_choice else 'Materials – Other response'
         column = [cell.value for cell in rows[0]].index(header)
         assert rows[1][column].data_type == 's'
@@ -277,6 +289,36 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
         )
         csv_rows = list(csv.DictReader(io.StringIO(csv_content.decode('utf-8-sig'))))
         assert csv_rows[0][header] == "'=1+1"
+
+
+@pytest.mark.django_db
+def test_checkin_list_exports_other_answer_as_text(event):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Workshop', default_price=10)
+        question = Question.objects.create(
+            event=event, question='Materials', type=Question.TYPE_CHOICE_MULTIPLE, allow_other=True,
+        )
+        question.products.add(product)
+        order = Order.objects.create(
+            event=event, email='buyer@example.test', status=Order.STATUS_PAID,
+            datetime=now(), expires=now() + timedelta(days=1), total=10,
+        )
+        position = OrderPosition.objects.create(order=order, product=product, price=10)
+        position.answers.create(question=question, answer='\x01=1+1', other_answer='\x01=1+1')
+        checkin_list = event.checkin_lists.create(name='Main entrance', all_products=True)
+        exporter = CSVCheckinList(event)
+        options = {'list': checkin_list.pk, 'questions': [question.pk], 'columns': ['order_code'], 'sort': 'code'}
+
+        _, _, content = exporter.render({**options, '_format': 'default'})
+        assert list(csv.DictReader(io.StringIO(content.decode('utf-8-sig'))))[0]['Materials'] == "'=1+1"
+        with io.BytesIO() as output:
+            exporter.render({**options, '_format': 'xlsx'}, output_file=output)
+            output.seek(0)
+            workbook = load_workbook(output, read_only=True)
+            _, row = list(workbook.active.rows)
+            workbook.close()
+        assert row[1].data_type == 's'
+        assert row[1].value == "'=1+1"
 
 
 @pytest.mark.django_db
@@ -324,6 +366,44 @@ def test_order_edit_saves_and_logs_other_answer(authenticated_client, user, even
         assert position.answers.get().other_answer == 'Jain'
         log = order.all_logentries().get(action_type='eventyay.event.order.modified')
         assert log.parsed_data['data'][0][f'question_{question.pk}'] == {'options': [], 'other_answer': 'Jain'}
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_organizer_order_edit_saves_logs_and_displays_other_as_text(organizer_client, user, event):
+    with scope(event=event, organizer=event.organizer):
+        event.tickets_published = True
+        event.save(update_fields=['tickets_published'])
+        product = Product.objects.create(event=event, name='Workshop', default_price=10)
+        question = Question.objects.create(
+            event=event, question='Meal', type=Question.TYPE_CHOICE_MULTIPLE, allow_other=True, required=True,
+        )
+        question.products.add(product)
+        order = Order.objects.create(
+            event=event, email=user.email, status=Order.STATUS_PAID,
+            datetime=now(), expires=now() + timedelta(days=1), total=10,
+        )
+        position = OrderPosition.objects.create(order=order, product=product, price=10)
+        route = {'organizer': event.organizer.slug, 'event': event.slug, 'code': order.code}
+        name = f'{position.pk}-question_{question.pk}'
+        text = '**Jain**'
+        response = organizer_client.post(reverse('control:event.order.info', kwargs=route), {
+            name: '__other__', f'{name}_other': text,
+        })
+        assert response.status_code == 302, response.context
+        assert position.answers.get().other_answer == text
+        log = order.all_logentries().get(action_type='eventyay.event.order.modified')
+        assert log.parsed_data['data'][0][f'question_{question.pk}'] == {'options': [], 'other_answer': text}
+
+        for url in (
+            reverse('control:event.order', kwargs=route),
+            f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/',
+        ):
+            response = organizer_client.get(url)
+            assert response.status_code == 200
+            page = BeautifulSoup(response.content, 'html.parser')
+            label = next(label for label in page.find_all('dt') if label.get_text(strip=True) == 'Meal')
+            assert label.find_next_sibling('dd').get_text(strip=True) == text
 
 
 @pytest.mark.django_db

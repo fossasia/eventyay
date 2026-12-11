@@ -44,21 +44,15 @@ from eventyay.base.models import (
 from eventyay.base.models.orders import OrderFee, OrderPayment, OrderRefund
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.base.settings import PERSON_NAME_SCHEMES
-from eventyay.common.exporter import neutralize_csv_formula
 
 from ...control.forms.filter import get_all_payment_providers
 from ...helpers import GroupConcat
 from ...helpers.iter import chunked_iterable
-from ..exporter import ListExporter, MultiSheetListExporter, excel_safe
+from ..exporter import ListExporter, MultiSheetListExporter, sanitize_other_export_value
 from ..signals import (
     register_data_exporters,
     register_multievent_data_exporters,
 )
-
-
-def sanitize_other_export_value(value: str) -> str:
-    """Strip illegal spreadsheet control characters before neutralizing formulas."""
-    return neutralize_csv_formula(excel_safe(value))
 
 
 class OrderListExporter(MultiSheetListExporter):

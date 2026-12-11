@@ -164,8 +164,12 @@ answers                               list of objects            Answers to user
 ├ question                            integer                    Internal ID of the answered question
 ├ answer                              string                     Text representation of the answer (URL if answer is a file)
 ├ question_identifier                 string                     The question's ``identifier`` field
-├ options                             list of integers           Internal IDs of selected option(s)s (only for choice types)
-└ option_identifiers                  list of strings            The ``identifier`` fields of the selected option(s)s
+├ options                             list of integers           Internal IDs of selected options (choice types only).
+                                                                 Can be empty when ``other_answer`` is set.
+├ option_identifiers                  list of strings            The ``identifier`` fields of the selected options
+└ other_answer                        string                     Custom text for ``C`` or ``M`` questions with
+                                                                 ``allow_other`` enabled and ``ask_during_checkin``
+                                                                 disabled. Omitted from responses when empty.
 seat                                  objects                    The assigned seat. Can be ``null``.
 ├ id                                  integer                    Internal ID of the seat instance
 ├ name                                string                     Human-readable seat name
@@ -1679,7 +1683,8 @@ Manipulating individual positions
 
    * ``answers``: If specified, you will need to provide **all** answers for this order position.
      Validation is handled the same way as when creating orders through the API. You are therefore
-     expected to provide ``question``, ``answer``, and possibly ``options``. ``question_identifier``
+     expected to provide ``question``, ``answer``, and, for choice questions, ``options`` or
+     ``other_answer``. ``question_identifier``
      and ``option_identifiers`` will be ignored.
 
    **Example request**:

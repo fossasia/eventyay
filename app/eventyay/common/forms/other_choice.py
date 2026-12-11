@@ -60,8 +60,8 @@ class OtherChoiceWidget(forms.MultiWidget):
         return tuple(super().value_from_datadict(data, files, name))
 
     def use_required_attribute(self, initial):
-        # The text is required only when Other is selected.
-        return False
+        # get_context() keeps required on the choices and drops it from the text input.
+        return self.widgets[0].use_required_attribute(initial)
 
     def get_context(self, name, value, attrs):
         context = super().get_context(name, value, attrs)

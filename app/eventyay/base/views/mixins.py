@@ -3,6 +3,7 @@ from collections import OrderedDict
 from decimal import Decimal
 
 from django import forms
+from django.core.files import File
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError
 from django.db.models import Prefetch, QuerySet
@@ -29,6 +30,14 @@ from eventyay.base.services.system_questions import (
 from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField
 from eventyay.helpers.image_optimize import optimize_question_image
 from eventyay.presale.signals import contact_form_fields_overrides
+
+
+def loggable_value(value):
+    if isinstance(value, File):
+        return value.name
+    if isinstance(value, OtherChoice):
+        return value.serialize()
+    return value
 
 
 class BaseQuestionsViewMixin:

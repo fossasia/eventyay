@@ -15,6 +15,7 @@ from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, KNOWN_TYPES
 
 from eventyay.base.models import Event
+from eventyay.common.exporter import neutralize_csv_formula
 
 
 def excel_safe(val):
@@ -25,6 +26,11 @@ def excel_safe(val):
         val = re.sub(ILLEGAL_CHARACTERS_RE, '', val)
 
     return val
+
+
+def sanitize_other_export_value(value: str) -> str:
+    """Strip illegal spreadsheet control characters before neutralizing formulas."""
+    return neutralize_csv_formula(excel_safe(value))
 
 
 #: The groups of the event export page, in the order they are shown. An exporter picks one with its

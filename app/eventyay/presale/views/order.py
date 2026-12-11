@@ -15,7 +15,6 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.core.files import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
@@ -80,9 +79,8 @@ from eventyay.base.signals import (
     register_ticket_outputs,
 )
 from eventyay.base.templatetags.money import money_filter
-from eventyay.base.views.mixins import OrderQuestionsViewMixin
+from eventyay.base.views.mixins import OrderQuestionsViewMixin, loggable_value
 from eventyay.base.views.tasks import AsyncAction
-from eventyay.common.forms.other_choice import OtherChoice
 from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.helpers.safedownload import check_token
@@ -1001,17 +999,10 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     return self.get(request, *args, **kwargs)
         if hasattr(self.invoice_form, 'save'):
             self.invoice_form.save()
-        changes = []
-        for form in self.forms:
-            row = {}
-            for key in form.changed_data:
-                value = form.cleaned_data.get(key)
-                if isinstance(value, File):
-                    value = value.name
-                elif isinstance(value, OtherChoice):
-                    value = value.serialize()
-                row[key] = value
-            changes.append(row)
+        changes = [
+            {key: loggable_value(form.cleaned_data.get(key)) for key in form.changed_data}
+            for form in self.forms
+        ]
         self.order.log_action(
             'eventyay.event.order.modified',
             {'invoice_data': self.invoice_form.cleaned_data, 'data': changes},

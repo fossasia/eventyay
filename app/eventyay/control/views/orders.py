@@ -16,7 +16,6 @@ import vat_moss_lite.id
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.core.files import File
 from django.db import DatabaseError, transaction
 from django.db.models import (
     Count,
@@ -136,7 +135,7 @@ from eventyay.base.signals import (
 )
 from eventyay.base.templatetags.money import money_filter
 from eventyay.base.templatetags.rich_text import compile_email_body
-from eventyay.base.views.mixins import OrderQuestionsViewMixin
+from eventyay.base.views.mixins import OrderQuestionsViewMixin, loggable_value
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.forms.filter import (
     EventOrderExpertFilterForm,
@@ -2469,14 +2468,7 @@ class OrderModifyInformation(OrderQuestionsViewMixin, OrderView):
                 'data': [
                     dict(
                         position=f.orderpos.pk,
-                        **{
-                            k: (
-                                f.cleaned_data.get(k).name
-                                if isinstance(f.cleaned_data.get(k), File)
-                                else f.cleaned_data.get(k)
-                            )
-                            for k in f.changed_data
-                        },
+                        **{k: loggable_value(f.cleaned_data.get(k)) for k in f.changed_data},
                     )
                     for f in self.forms
                 ],
