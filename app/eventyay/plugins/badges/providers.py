@@ -1,7 +1,9 @@
 from django.utils.translation import gettext_lazy as _
 
-from eventyay.base.models import OrderPosition
+from eventyay.base.models import Order, OrderPosition
 from eventyay.base.ticketoutput import BaseTicketOutput
+
+from .utils import position_has_printable_badge
 
 
 class BadgeOutputProvider(BaseTicketOutput):
@@ -14,12 +16,21 @@ class BadgeOutputProvider(BaseTicketOutput):
     def is_enabled(self) -> bool:
         if 'eventyay.plugins.badges' not in self.event.plugins:
             return False
-        # Cache on the event instance so list serializers do not re-query per position.
-        cached = getattr(self.event, '_badge_layouts_exist', None)
-        if cached is None:
-            cached = self.event.badge_layouts.exists()
-            setattr(self.event, '_badge_layouts_exist', cached)
-        return cached
+        return bool(self.settings.get('_enabled', default=False, as_type=bool))
+
+    def is_available_for_order(self, order: Order) -> bool:
+        if not self.is_enabled:
+            return False
+        return any(position_has_printable_badge(order.event, pos) for pos in order.positions_with_tickets)
+
+    def is_available_for_position(self, position: OrderPosition) -> bool:
+        if not self.is_enabled or not position.generate_ticket:
+            return False
+        return position_has_printable_badge(position.order.event, position)
+
+    @property
+    def preview_allowed(self) -> bool:
+        return self.event.badge_layouts.filter(default=True).count() == 1
 
     def generate(self, op: OrderPosition, layout=None) -> tuple[str, str, bytes]:
         try:
@@ -49,13 +60,20 @@ class BadgeOutputProvider(BaseTicketOutput):
                 )
             )
 
-            # Filter positions that should generate tickets
-            valid_positions = [op for op in positions if op.generate_ticket]
+            # Filter positions that should generate tickets and have a printable badge layout
+            valid_positions = [
+                op for op in positions if op.generate_ticket and position_has_printable_badge(order.event, op)
+            ]
 
             if not valid_positions:
                 raise Exception('No badges to generate')
 
-            pdf_buffer = render_pdf(order.event, valid_positions, OPTIONS['one'])
+            pdf_buffer = render_pdf(
+                order.event,
+                valid_positions,
+                OPTIONS['one'],
+                raise_on_ambiguous_default=False,
+            )
             if pdf_buffer is None:
                 raise Exception('Failed to generate PDF')
 
