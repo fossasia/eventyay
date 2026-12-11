@@ -71,7 +71,9 @@ def test_send_orga_mail_uses_team_recipients_not_event_email(event, team, user):
         assert queued_mail_cls.call_count == 1
         kwargs = queued_mail_cls.call_args.kwargs
         assert kwargs['to'] == user.email
+        assert kwargs['subject'] == 'Hi Withdrawn talk'
         assert 'Withdrawn talk' in kwargs['text']
+        assert kwargs['subject'] != 'News from your content system'
         instance.save.assert_called_once()
         instance.send.assert_called_once()
 
@@ -172,6 +174,18 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
         assert queued.is_system_notice is True
         assert queued.template.role == MailTemplateRoles.EVENT_CREATED
         assert 'News from your content system' not in queued.subject
+
+
+@pytest.mark.django_db
+def test_create_orga_mails_derives_subject_from_first_line(event, team, user):
+    event.email = None
+    event.save(update_fields=['email'])
+
+    mails = event.create_orga_mails('Notice about {title}', title='Queued proposal')
+    assert len(mails) == 1
+    assert mails[0].subject == 'Notice about Queued proposal'
+    assert mails[0].is_system_notice is True
+    assert 'News from your content system' not in mails[0].subject
 
 
 @pytest.mark.django_db

@@ -57,6 +57,23 @@ def test_withdraw_creates_orga_notice_for_each_state(event, team, user, client, 
 
 
 @pytest.mark.django_db
+def test_accepted_withdraw_includes_session_link_without_schedule_paragraph(event, team, user, client):
+    orga_user = User.objects.create_user(email='orga-links@example.com', password='secret', fullname='Orga')
+    with scope(event=event):
+        team.members.add(orga_user)
+        team.members.remove(user)
+    submission = _submission(event, user, state=SubmissionStates.ACCEPTED, title='Link check talk')
+
+    client.force_login(user)
+    mail.outbox.clear()
+    client.post(submission.urls.withdraw)
+
+    body = [m for m in mail.outbox if 'orga-links@example.com' in m.to][0].body
+    assert submission.orga_urls.edit.full() in body
+    assert 'If this session was in the public schedule' not in body
+
+
+@pytest.mark.django_db
 def test_withdraw_orga_mail_uses_edited_template(event, team, user, client):
     orga_user = User.objects.create_user(email='orga-edit@example.com', password='secret', fullname='Orga')
     with scope(event=event):

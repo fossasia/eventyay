@@ -2473,15 +2473,14 @@ class Event(
                 mails.append(mail_obj)
         return mails
 
-    def create_orga_mails(self, text, stats=False, **kwargs):
+    def create_orga_mails(self, text, stats=False, subject=None, **kwargs):
         """Persist unsent organizer notices; does not deliver.
 
         Legacy free-text notices. Prefer :meth:`create_orga_notice_mails` with a
         :class:`~eventyay.base.models.mail.MailTemplate` role.
 
-        Callers that must keep the notice across a state change (e.g. accepted
-        withdraw) should create these rows in the same transaction, then call
-        :meth:`deliver_orga_mails` after commit.
+        When ``subject`` is omitted, the first non-empty line of the formatted
+        body is used (trimmed to 200 characters).
         """
         from eventyay.base.models import QueuedMail
 
@@ -2507,13 +2506,26 @@ class Event(
             except (ValueError, KeyError, IndexError):
                 formatted_text = str(text)
 
-            subject = _('News from your content system')
+            if subject is not None:
+                try:
+                    mail_subject = str(subject).format_map(SafeDict(context))
+                except (ValueError, KeyError, IndexError):
+                    mail_subject = str(subject)
+            else:
+                first_line = next(
+                    (line.strip() for line in formatted_text.splitlines() if line.strip()),
+                    '',
+                )
+                mail_subject = first_line or _('Organizer notice')
+            if len(mail_subject) > 200:
+                mail_subject = f'{mail_subject[:198]}…'
+
             scheduled_at = now()
             mails = []
             for recipient in recipients:
                 mail = QueuedMail(
                     event=self,
-                    subject=subject,
+                    subject=mail_subject,
                     text=formatted_text,
                     to=recipient,
                     locale=self.locale,
@@ -2541,8 +2553,8 @@ class Event(
                         mail.to,
                     )
 
-    def send_orga_mail(self, text, stats=False, **kwargs):
-        mails = self.create_orga_mails(text, stats=stats, **kwargs)
+    def send_orga_mail(self, text, stats=False, subject=None, **kwargs):
+        mails = self.create_orga_mails(text, stats=stats, subject=subject, **kwargs)
         if mails:
             self.deliver_orga_mails(mails)
         return mails
