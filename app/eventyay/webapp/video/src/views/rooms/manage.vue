@@ -4,7 +4,7 @@
 		.manage-room-title(v-if="room")
 			span.room-name {{ room.name }}
 			router-link.btn-room-settings(
-				v-if="hasPermission('room:update')",
+				v-if="hasPermission('room:update') || isAdminMode",
 				:to="{name: 'admin:rooms:item', params: {roomId: room.id}}",
 				:aria-label="$t('Edit Settings')"
 			)
@@ -27,6 +27,24 @@
 				.player-viewport
 					#room-manage-player.room-manage-stage
 						media-source-placeholder
+				.stream-info-panel.loungemesh-info(v-if="isLoungeMeshRoom")
+					.stream-meta-bar
+						.loungemesh-identity
+							svg.loungemesh-mark(viewBox="0 0 48 48", width="36", height="36", fill="none", aria-hidden="true")
+								defs
+									linearGradient#lm-manage-brand-grad(x1="8", y1="8", x2="40", y2="40", gradientUnits="userSpaceOnUse")
+										stop(stop-color="#4f6ef7")
+										stop(offset="1", stop-color="#7b93ff")
+								rect(x="4", y="4", width="40", height="40", rx="12", fill="url(#lm-manage-brand-grad)")
+								circle(cx="18", cy="22", r="7", fill="#fff", opacity="0.95")
+								circle(cx="30", cy="22", r="7", fill="#fff", opacity="0.75")
+								path(d="M12 34c4 3 8 4 12 4s8-1 12-4", stroke="#fff", stroke-width="2.5", stroke-linecap="round", opacity="0.9")
+							.loungemesh-copy
+								.loungemesh-name {{ $t('LoungeMesh') }}
+								.loungemesh-desc {{ $t('Spatial proximity networking and workshop lounge powered by LoungeMesh.') }}
+						a.btn-stream-link(v-if="roomAttendeeUrl", :href="roomAttendeeUrl", target="_blank", rel="noopener noreferrer")
+							i.mdi.mdi-account-eye-outline
+							span {{ $t('Attendee View') }}
 				.stream-info-panel(v-if="isLivestreamRoom")
 					.stream-meta-bar
 						.source-badge(:class="`badge-${livestreamInfo.type}`")
@@ -93,14 +111,14 @@
 							router-link.btn-schedule-link(v-if="hasPermission('room:update')", :to="{name: 'admin:rooms:item', params: {roomId: room.id}}")
 								i.mdi.mdi-plus
 								span {{ $t('Configure Stream & Schedule') }}
-		panel.stage-tools(v-if="!isServerStreamRoom && !isEmbeddedSuiteRoom && ($features.enabled('schedule-control') || modules['poll'] || modules['question'])")
+		panel.stage-tools(v-if="showOrganizerStageTools")
 			.split-section.section-polls(v-if="modules['poll']")
 				.header
 					h3 {{ $t('Polls') }}
 					.actions
 						bunt-button#btn-create-poll(@click="showCreatePollPrompt") {{ $t('Create Poll') }}
 						bunt-icon-button(@click="showUrlPopup('poll', $event)", :aria-label="$t('Presentation Link')") presentation
-				.room-schedule-section(v-if="$features.enabled('schedule-control')")
+				.room-schedule-section(v-if="showScheduleAutoCompute")
 					.schedule-toggle-header
 						.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
 							i.mdi.mdi-calendar-clock-outline
@@ -122,7 +140,7 @@
 								bunt-icon-button(@click="toggle", :aria-label="$t('More actions')") dots-vertical
 							template(#menu)
 								.archive-all(@click="requestArchiveAll") {{ $t('Archive All') }}
-				.room-schedule-section(v-if="$features.enabled('schedule-control') && !modules['poll']")
+				.room-schedule-section(v-if="showScheduleAutoCompute && !modules['poll']")
 					.schedule-toggle-header
 						.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
 							i.mdi.mdi-calendar-clock-outline
@@ -134,7 +152,7 @@
 								:aria-label="$t('Room schedule auto-compute')"
 							)
 				questions(:module="modules['question']")
-			.room-schedule-section(v-if="$features.enabled('schedule-control') && !modules['poll'] && !modules['question']")
+			.room-schedule-section(v-if="showScheduleAutoCompute && !modules['poll'] && !modules['question']")
 				.schedule-toggle-header
 					.header-left(@click="scheduleComputeSession = !scheduleComputeSession", role="button", tabindex="0", @keydown.enter.space.prevent="scheduleComputeSession = !scheduleComputeSession")
 						i.mdi.mdi-calendar-clock-outline
@@ -145,7 +163,7 @@
 							v-model="scheduleComputeSession",
 							:aria-label="$t('Room schedule auto-compute')"
 						)
-		panel.chat(v-if="!isServerStreamRoom && !isEmbeddedSuiteRoom && modules['chat.native']")
+		panel.chat(v-if="showOrganizerChat")
 			.header.chat-manage-header
 				h3 {{ $t('Chat') }}
 				.actions
@@ -365,10 +383,24 @@ export default {
 	},
 	computed: {
 		...mapState(['world', 'token']),
-		...mapGetters(['hasPermission']),
+		...mapGetters(['hasPermission', 'isAdminMode']),
 		...mapGetters('schedule', ['sessions', 'sessionsScheduledNow']),
 		isEmbeddedSuiteRoom() {
 			return hasEmbeddedSuite(this.modules)
+		},
+		isLoungeMeshRoom() {
+			return Boolean(this.modules?.['call.loungemesh'])
+		},
+		showScheduleAutoCompute() {
+			return this.$features.enabled('schedule-control')
+		},
+		showOrganizerStageTools() {
+			if (this.isServerStreamRoom || this.isEmbeddedSuiteRoom) return false
+			return this.showScheduleAutoCompute || Boolean(this.modules?.poll || this.modules?.question)
+		},
+		showOrganizerChat() {
+			if (this.isServerStreamRoom || this.isEmbeddedSuiteRoom) return false
+			return Boolean(this.modules?.['chat.native'])
 		},
 		canModerateChat() {
 			return this.hasPermission('room:chat.moderate') || this.hasPermission('world:moderate')
@@ -429,7 +461,6 @@ export default {
 				this.modules['call.bigbluebutton'] ||
 				this.modules['call.jitsi'] ||
 				this.modules['call.janus'] ||
-				this.modules['call.loungemesh'] ||
 				this.modules['call.zoom'] ||
 				null
 			)
@@ -761,28 +792,6 @@ export default {
 					description: this.$t('Restrict chat to moderators only'),
 					value: cfg.disable_chat ? this.$t('Moderators Only') : this.$t('All Attendees'),
 					enabled: !cfg.disable_chat
-				})
-			} else if (this.modules['call.loungemesh']) {
-				list.push({
-					key: 'enable_spatial_chat',
-					label: this.$t('Spatial Audio & Chat'),
-					description: this.$t('Directional audio and proximity-based chat'),
-					value: cfg.enable_spatial_chat !== false ? this.$t('Enabled') : this.$t('Disabled'),
-					enabled: cfg.enable_spatial_chat !== false
-				})
-				list.push({
-					key: 'enable_notes',
-					label: this.$t('Collaborative Notes'),
-					description: this.$t('Shared real-time notepad for tables'),
-					value: cfg.enable_notes !== false ? this.$t('Enabled') : this.$t('Disabled'),
-					enabled: cfg.enable_notes !== false
-				})
-				list.push({
-					key: 'enable_whiteboard',
-					label: this.$t('Interactive Whiteboard'),
-					description: this.$t('Shared whiteboard and drawing canvas'),
-					value: cfg.enable_whiteboard !== false ? this.$t('Enabled') : this.$t('Disabled'),
-					enabled: cfg.enable_whiteboard !== false
 				})
 			} else if (this.modules['call.zoom']) {
 				list.push({
@@ -1265,6 +1274,53 @@ export default {
 					+below('l')
 						aspect-ratio: 16 / 9
 						height: auto
+
+		.stream-info-panel.loungemesh-info
+			.stream-meta-bar
+				align-items: center
+				margin-bottom: 0
+			.loungemesh-identity
+				display: flex
+				align-items: center
+				gap: 12px
+				min-width: 0
+			.loungemesh-mark
+				width: 36px
+				height: 36px
+				flex: none
+				display: block
+			.loungemesh-copy
+				display: flex
+				flex-direction: column
+				gap: 2px
+				min-width: 0
+			.loungemesh-name
+				font-size: 14px
+				font-weight: 700
+				line-height: 1.2
+				color: #1e293b
+			.loungemesh-desc
+				font-size: 12px
+				font-weight: 500
+				line-height: 1.35
+				color: #64748b
+			.btn-stream-link
+				flex: none
+				display: inline-flex
+				align-items: center
+				gap: 6px
+				padding: 5px 12px
+				border-radius: 6px
+				font-size: 12px
+				font-weight: 600
+				background: #f8fafc
+				color: #334155
+				border: 1px solid #cbd5e1
+				text-decoration: none
+				&:hover
+					background: #f1f5f9
+					color: #0f172a
+					border-color: #94a3b8
 
 		.stream-info-panel
 			display: flex
