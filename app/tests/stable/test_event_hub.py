@@ -12,7 +12,18 @@ from django.utils.timezone import now
 from django_scopes import scope
 from redis.exceptions import ConnectionError
 
-from eventyay.base.models import Event, Order, QueuedMail, Submission, SubmissionStates, SubmissionType
+from eventyay.base.models import (
+    Event,
+    Order,
+    OrderPosition,
+    Product,
+    Question,
+    QuestionAnswer,
+    QueuedMail,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+)
 from eventyay.cfp.views.user import MailListView
 from eventyay.common.templatetags.nav_tags import event_hub_items
 from eventyay.presale.event_orders import event_orders_url
@@ -179,6 +190,34 @@ def test_closed_shop_allows_only_verified_buyer_history(
 
     authenticated_client.logout()
     assert authenticated_client.get(url).status_code == blocked_status
+
+
+def test_uploaded_answer_link_is_only_available_when_sales_are_open(authenticated_client, event, user, verified_buyer):
+    order = make_order(event, user.email, 'HUB01')
+    with scope(event=event, organizer=event.organizer):
+        product = Product.objects.create(event=event, name='Ticket', default_price=order.total)
+        question = Question.objects.create(event=event, question='Proof of eligibility', type=Question.TYPE_FILE)
+        question.products.add(product)
+        position = OrderPosition.objects.create(order=order, product=product, price=order.total)
+        answer = QuestionAnswer.objects.create(
+            question=question, orderposition=position, file='uploads/key.badge-proof.pdf',
+        )
+        download_link = answer.frontend_file_url
+
+    url = detail_url(event, order)
+    event.tickets_published = False
+    event.save(update_fields=['tickets_published'])
+    history = authenticated_client.get(url)
+    assert history.status_code == 200
+    assert b'badge-proof.pdf' in history.content
+    assert download_link.encode() not in history.content
+
+    event.tickets_published = True
+    event.save(update_fields=['tickets_published'])
+    detail = authenticated_client.get(url)
+    assert detail.status_code == 200
+    assert b'badge-proof.pdf' in detail.content
+    assert (download_link + '?token=').encode() in detail.content
 
 
 def test_order_pages_keep_their_boundary_when_an_order_is_added(authenticated_client, event, user, verified_buyer):

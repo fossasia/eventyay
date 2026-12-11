@@ -437,12 +437,15 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
             context = {
                 'event': request.event,
                 'order': self.order,
-                'cart': self.get_cart(answers=True, queryset=self.order.positions.all(), order=self.order),
+                'cart': self.get_cart(answers=True, queryset=self.order_cart_positions(), order=self.order),
             }
             if len(buyer_order_preview(request, request.event)) > 1:
                 context['event_orders_url'] = event_orders_url(request.event)
             return self.render_to_response(context)
         return super().get(request, *args, **kwargs)
+
+    def order_cart_positions(self):
+        return self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule')
 
     @cached_property
     def download_buttons(self):
@@ -473,7 +476,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         ctx['cart'] = self.get_cart(
             answers=True,
             downloads=ctx['can_download'],
-            queryset=self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule'),
+            queryset=self.order_cart_positions(),
             order=self.order,
         )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
