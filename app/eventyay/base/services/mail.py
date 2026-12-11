@@ -579,7 +579,14 @@ def mail_send_task(
 
         if require_current_order_email:
             # Recheck after the email filters and just before handing the message to the transport.
-            if not event or not order or order.is_anonymized or list(email.to) != [order.email] or email.bcc or email.cc:
+            if (
+                not event
+                or not order
+                or order.is_anonymized
+                or list(email.to) != [order.email]
+                or email.bcc
+                or email.cc
+            ):
                 return False
             with scope(organizer=event.organizer, event=event):
                 if not event.orders.filter(pk=order.pk, email=order.email, is_anonymized=False).exists():
