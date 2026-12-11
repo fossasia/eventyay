@@ -78,7 +78,7 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
     def get_base_queryset(self):
         return (
             self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
-            .filter(sent__isnull=True, is_draft=self.lists_drafts)
+            .filter(sent__isnull=True, is_draft=self.lists_drafts, is_system_notice=False)
             .order_by('-id')
         )
 
@@ -120,7 +120,7 @@ class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, L
     def get_queryset(self):
         qs = (
             self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
-            .filter(sent__isnull=False)
+            .filter(sent__isnull=False, is_system_notice=False)
             .order_by('-sent')
         )
         qs = self.filter_queryset(qs)

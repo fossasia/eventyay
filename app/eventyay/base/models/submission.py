@@ -665,19 +665,17 @@ class Submission(GenerateCode, PretalxModel):
             template.text = template_text
             template.save()
         if self.event.mail_settings['mail_on_new_submission']:
-            for admin_email in self.event.get_orga_notification_emails():
-                self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION_INTERNAL).to_mail(
-                    user=admin_email,
-                    event=self.event,
-                    context_kwargs={
-                        'user': person,
-                        'submission': self,
-                    },
-                    context={'orga_url': self.orga_urls.base.full()},
-                    skip_queue=True,
-                    commit=False,
-                    locale=self.event.locale,
-                )
+            orga_mails = self.event.create_orga_notice_mails(
+                MailTemplateRoles.NEW_SUBMISSION_INTERNAL,
+                context_kwargs={
+                    'user': person,
+                    'submission': self,
+                },
+                submission=self,
+                extra_context={'orga_url': self.orga_urls.base.full()},
+            )
+            if orga_mails:
+                self.event.deliver_orga_mails(orga_mails)
 
     def make_submitted(
         self,
