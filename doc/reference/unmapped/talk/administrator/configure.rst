@@ -23,8 +23,42 @@ This page explains the options grouped by configuration file sections. You’ll
 find the environment variable next to their corresponding settings.  A config
 file looks like this:
 
-.. literalinclude:: ../../../app/eventyay.cfg
-   :language: ini
+.. code-block:: ini
+
+   [eventyay]
+   instance_name=eventyay
+   url=https://eventyay.example.com
+   currency=USD
+   trust_x_forwarded_for=on
+   trust_x_forwarded_proto=on
+
+   [urls]
+   static=/static/
+   media=/media/
+
+   [locale]
+   default=en
+   timezone=UTC
+
+   [mail]
+   from=info@example.com
+   host=mail.example.com
+   port=587
+   user=info@example.com
+   password=CHANGEME
+   tls=True
+   ssl=False
+
+   [redis]
+   location=redis://localhost/0
+   sessions=true
+
+   [celery]
+   backend=redis://localhost/1
+   broker=redis://localhost/2
+
+   [django]
+   secret=CHANGEME
 
 The configuration format is the INI file format as understood by `Python`_.
 It’s worth mentioning that you can use any of ``yes``/``no``, ``on``/``off``,
