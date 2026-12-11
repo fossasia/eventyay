@@ -896,8 +896,8 @@ const markFormEdited = (event) => {
     // Trusted events only: scripted writes are not user edits.
     if (!event.isTrusted) return
     userEditedForms.add(event.currentTarget)
-    // A new edit replaces the outcome of an older, unfinished save.
-    pendingBaselines.delete(event.currentTarget)
+    // Do not touch pendingBaselines: an unfinished save may still fail, and
+    // then its rollback baseline is the only record of what was really saved.
 }
 
 // Make sure the main form doesn't have unsaved changes before leaving
@@ -930,6 +930,8 @@ const initFormChanges = (form) => {
     form.addEventListener('submit', (event) => markFormSubmitted(form, event))
     // An async save that fails keeps the old values unsaved.
     form.addEventListener('eventyay:asynctask-failed', () => restoreAfterFailedSubmit(form))
+    // A save that went through no longer needs its rollback baseline.
+    form.addEventListener('eventyay:asynctask-succeeded', () => pendingBaselines.delete(form))
     form.addEventListener('reset', () => {
         userEditedForms.delete(form)
         pendingBaselines.delete(form)

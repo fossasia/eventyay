@@ -17,6 +17,14 @@ function _notify_unsaved_changes_failed() {
     }
 }
 
+// The save went through, so the form's old values are no longer a rollback target.
+function _notify_unsaved_changes_succeeded() {
+    "use strict";
+    if (async_task_form && async_task_form.isConnected) {
+        async_task_form.dispatchEvent(new CustomEvent('eventyay:asynctask-succeeded'));
+    }
+}
+
 function _restore_async_old_url_once() {
     "use strict";
     if (async_task_restored) {
@@ -54,6 +62,9 @@ function async_task_check() {
 function async_task_check_callback(data, jqXHR, status) {
     "use strict";
     if (data.ready && data.redirect) {
+        if (data.success) {
+            _notify_unsaved_changes_succeeded();
+        }
         waitingDialog.hide();
         ajaxErrDialog.hide();
         if (async_task_is_download && data.success) {
@@ -150,6 +161,9 @@ function async_task_callback(data, jqXHR, status) {
     $("body").data('ajaxing', false);
     ajaxErrDialog.hide();
     if (data.redirect) {
+        if (data.success) {
+            _notify_unsaved_changes_succeeded();
+        }
         waitingDialog.hide();
         if (async_task_is_download && data.success) {
             _restore_async_old_url_once();

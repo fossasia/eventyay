@@ -12,6 +12,8 @@ on:
       - ".github/actions/**"
       - ".github/workflows/approval-labels*.yml"
       - ".github/workflows/github-scripts-tests.yml"
+      - "app/eventyay/static/common/js/formTools.js"
+      - "app/eventyay/static/pretixbase/js/asynctask.js"
   push:
     branches: [dev, main]
     paths:
@@ -19,6 +21,8 @@ on:
       - ".github/actions/**"
       - ".github/workflows/approval-labels*.yml"
       - ".github/workflows/github-scripts-tests.yml"
+      - "app/eventyay/static/common/js/formTools.js"
+      - "app/eventyay/static/pretixbase/js/asynctask.js"
 
 permissions:
   contents: read
