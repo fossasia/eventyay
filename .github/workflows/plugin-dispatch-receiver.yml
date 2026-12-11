@@ -4,6 +4,9 @@ on:
   repository_dispatch:
     types: [plugin_updated]
 
+permissions:
+  actions: write
+
 jobs:
   dispatch-handler:
     runs-on: ubuntu-latest
