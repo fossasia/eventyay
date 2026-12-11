@@ -10,6 +10,7 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.signals import process_scheduled_emails
 from eventyay.event.services import task_periodic_event_services
@@ -167,7 +168,10 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
     event = event.__class__.objects.get(pk=event.pk)
     assert event.settings.sent_mail_event_created
     with scope(event=event):
-        assert QueuedMail.objects.filter(event=event, to='orga@example.com', sent__isnull=False).exists()
+        queued = QueuedMail.objects.get(event=event, to='orga@example.com', sent__isnull=False)
+        assert queued.is_system_notice is True
+        assert queued.template.role == MailTemplateRoles.EVENT_CREATED
+        assert 'News from your content system' not in queued.subject
 
 
 @pytest.mark.django_db

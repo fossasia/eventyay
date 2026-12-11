@@ -190,7 +190,12 @@ class OutboxSend(ActionConfirmMixin, OutboxList):
     def queryset(self):
         pks = self.request.GET.get('pks') or ''
         if pks:
-            return self.request.event.queued_mails.filter(sent__isnull=True, is_draft=False, pk__in=pks.split(','))
+            return self.request.event.queued_mails.filter(
+                sent__isnull=True,
+                is_draft=False,
+                is_system_notice=False,
+                pk__in=pks.split(','),
+            )
         return self.get_queryset()
 
     def post(self, request, *args, **kwargs):

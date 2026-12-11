@@ -110,6 +110,15 @@ def test_withdraw_schedule_paragraph_only_when_published(event, team, user, room
 
 
 @pytest.mark.django_db
+def test_lifecycle_orga_notice_uses_template_subject(event, team, user):
+    mails = event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
+    assert mails
+    assert mails[0].is_system_notice is True
+    assert 'News from your content system' not in mails[0].subject
+    assert mails[0].template.role == MailTemplateRoles.EVENT_CREATED
+
+
+@pytest.mark.django_db
 def test_system_notices_hidden_from_sent_and_outbox_lists(event, team, user):
     event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
     with scope(event=event):

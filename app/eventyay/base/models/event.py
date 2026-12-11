@@ -3740,7 +3740,9 @@ class Event(
 
         :class:`~eventyay.base.models.mail.QueuedMail` objects.
         """
-        return self.queued_mails.filter(sent__isnull=True, is_draft=False).count()
+        return self.queued_mails.filter(
+            sent__isnull=True, is_draft=False, is_system_notice=False
+        ).count()
 
 
 class EventExtraLink(OrderedModel, PretalxModel):
