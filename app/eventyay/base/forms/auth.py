@@ -265,8 +265,9 @@ class PasswordForgotForm(TurnstileValidationMixin, forms.Form):
 
 class ReauthForm(forms.Form):
     error_messages = {
-        # The email address is fixed on this form, so a failed attempt always means a wrong password
-        'invalid_login': _('The password you entered was invalid, please try again.'),
+        'invalid_login': _('This combination of credentials is not known to our system.'),
+        # The email address is fixed on this form, so with a password field a failed attempt means a wrong password
+        'invalid_password': _('The password you entered was invalid, please try again.'),
         'inactive': _('This account is inactive.'),
         'spam': SPAM_ACCOUNT_ERROR,
     }
@@ -290,7 +291,8 @@ class ReauthForm(forms.Form):
         self.cleaned_data['email'] = self.user.email
         user_cache = self.backend.form_authenticate(self.request, self.cleaned_data)
         if user_cache != self.user:
-            raise forms.ValidationError(self.error_messages['invalid_login'], code='invalid_login')
+            code = 'invalid_password' if 'password' in self.fields else 'invalid_login'
+            raise forms.ValidationError(self.error_messages[code], code=code)
         else:
             self.confirm_login_allowed(user_cache)
 

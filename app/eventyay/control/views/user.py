@@ -119,9 +119,6 @@ class ReauthView(TemplateView):
             return redirect(reverse('control:index'))
         else:
             log_event('core', 'auth.login', OUTCOME_FAILURE, error_code='2fa_failed', user_id=getattr(request.user, 'pk', None))
-            if not self.form.errors:
-                # The form already shows its own error inside the card, so only add a message when it has none
-                messages.error(request, _('The password you entered was invalid, please try again.'))
             return self.get(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
