@@ -31,6 +31,7 @@ from eventyay.common.session_video import (
 )
 from eventyay.common.forms.fields import ColorField
 from eventyay.common.forms.mixins import I18nHelpText, JsonSubfieldMixin, ReadOnlyFlag
+from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -556,6 +557,14 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         d = super().clean()
         if d.get('variant') not in TalkQuestion.OTHER_OPTION_TYPES:
             d['allow_other'] = False
+        else:
+            allow_other_error = validate_allow_other_setting(
+                allow_other=d.get('allow_other'),
+                choice_kind=d.get('variant'),
+                supported_kinds=TalkQuestion.OTHER_OPTION_TYPES,
+            )
+            if allow_other_error:
+                self.add_error('allow_other', allow_other_error)
         deadline = d.get('deadline')
         question_required = d.get('question_required')
         if (not deadline) and (question_required == TalkQuestionRequired.AFTER_DEADLINE):
