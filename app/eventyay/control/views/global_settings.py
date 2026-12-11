@@ -1,7 +1,6 @@
 import json
 import logging
 import secrets
-import smtplib
 
 from django.conf import settings
 from django.contrib import messages
@@ -20,6 +19,7 @@ from python_http_client.exceptions import HTTPError
 
 from eventyay.api.models import OAuthApplication
 from eventyay.base.email import CustomSMTPBackend, SendGridEmail
+from eventyay.base.gmail.errors import GmailDailyLimitError, GmailPermanentError, GmailTemporaryError
 from eventyay.base.models import Event, GlobalPluginConfig, LogEntry, Organizer, OrderPayment, OrderRefund
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.plugins import get_all_plugins
@@ -389,48 +389,23 @@ class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
                     'Please verify these fields and try again.'
                 ),
             )
-        except HTTPError as e:
+        except HTTPError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='sendgrid')
-            logger.exception('Admin SendGrid test failed')
+            return self._respond(request, 'error', _('SendGrid test email failed to connect or send.'))
+        except ImportError:
+            log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='gmail_missing_deps', backend='gmail')
+            return self._respond(request, 'error', _('The Gmail test could not run because dependencies are missing.'))
+        except GmailTemporaryError:
             return self._respond(
                 request,
-                'error',
-                _('SendGrid test email failed to connect or send. HTTP Error: %(err)s') % {'err': e},
+                'warning',
+                _('Gmail test email is temporarily delayed. Please try again later.'),
             )
-        except ImportError as e:
-            log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='gmail_missing_deps', backend='gmail')
-            logger.exception('Admin Gmail test failed because dependencies are missing')
-            return self._respond(request, 'error', str(e))
-        except Exception as e:
-            from eventyay.base.gmail.errors import (
-                GmailDailyLimitError,
-                GmailPermanentError,
-                GmailRateLimitError,
-                GmailTemporaryError,
-            )
-
-            if isinstance(e, (GmailRateLimitError, GmailTemporaryError)):
-                return self._respond(
-                    request,
-                    'warning',
-                    _('Gmail test email is temporarily delayed because of rate limits: %(err)s') % {'err': e},
-                )
-            elif isinstance(e, (GmailDailyLimitError, GmailPermanentError)):
-                return self._respond(
-                    request,
-                    'error',
-                    _('Gmail test email could not be sent: %(err)s') % {'err': e},
-                )
-            elif isinstance(e, (smtplib.SMTPException, OSError)):
-                log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
-                logger.exception('Admin SMTP test failed')
-                return self._respond(
-                    request,
-                    'error',
-                    _('Test email failed to connect or send: %(err)s') % {'err': e},
-                )
-            else:
-                raise
+        except (GmailDailyLimitError, GmailPermanentError):
+            return self._respond(request, 'error', _('Gmail test email could not be sent.'))
+        except OSError:
+            log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
+            return self._respond(request, 'error', _('Test email failed to connect or send.'))
 
         recipients_str = ', '.join(recipients)
         logger.info('Admin test email sent to %d recipient(s)', len(recipients))

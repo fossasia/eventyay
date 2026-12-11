@@ -226,6 +226,12 @@ class TestGlobalSettingsEmail:
         assert response.status_code == 302
         assert response['Location'].endswith('#tab-email')
 
+        response = admin_client.post(url, {'test_email': 'test@example.com'}, HTTP_ACCEPT='application/json')
+        assert response.json() == {
+            'status': 'error',
+            'message': 'Test email failed to connect or send.',
+        }
+
 
 @pytest.mark.django_db
 class TestAdminDashboardConfigLinks:
