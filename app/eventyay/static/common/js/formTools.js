@@ -665,6 +665,41 @@ const isVisible = (element) => {
     return !element.hidden && !element.classList.contains("d-none") && !element.style.display === "none"
 }
 
+/*
+ * Choices.js hides already-selected choices of a multi-select in the plain
+ * dropdown, but not while searching: its search-result rendering ignores the
+ * `selected` flag, so typing "foo" lists items that are already chosen.
+ *
+ * Two parts:
+ *  1. Drop selected choices from the search results, so they stay hidden.
+ *  2. Re-run the active search when an item is removed (the "x" on a chip),
+ *     so it reappears right away instead of only after the next keystroke.
+ *     (After adding an item Choices clears the input and ends the search
+ *     itself, so nothing needs refreshing there.)
+ *
+ * This relies on the private `_searcher`, `_isSearching`, `_currentValue` and
+ * `_searchChoices` of the vendored Choices.js (pinned in static/vendored), and
+ * quietly does nothing if they are missing after an upgrade.
+ */
+const hideSelectedChoicesInSearch = (instance) => {
+    const searcher = instance._searcher
+    if (!searcher || typeof searcher.search !== "function") return
+    const originalSearch = searcher.search.bind(searcher)
+    searcher.search = (query) =>
+        originalSearch(query)
+            .filter((result) => !result.item.selected)
+            .map((result, index) => ({ ...result, rank: index + 1 }))
+
+    if (typeof instance._searchChoices !== "function") return
+    instance.passedElement.element.addEventListener("removeItem", () => {
+        const query = instance.input.value
+        if (!instance._isSearching || !query) return
+        // _searchChoices() skips queries equal to the last one; force a re-run.
+        instance._currentValue = ""
+        instance._searchChoices(query)
+    })
+}
+
 const initSelect = (element) => {
     const removeItemButton =
         !element.readonly && (!element.required || element.multiple)
@@ -741,6 +776,9 @@ const initSelect = (element) => {
     }
     const instance = new Choices(element, choicesOptions)
     element.choices = instance
+    if (element.multiple) {
+        hideSelectedChoicesInSearch(instance)
+    }
     element.removeAttribute("hidden")
     // placeholderValue turns the empty <option> into a normal list item; drop it so
     // the placeholder text is only shown in the closed control, not as a choice.
