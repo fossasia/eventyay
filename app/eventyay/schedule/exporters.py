@@ -18,10 +18,11 @@ from i18nfield.utils import I18nJSONEncoder
 from eventyay.agenda.export_resources import frab_public_resource_attachments, frab_public_resource_links
 from eventyay import __version__
 from eventyay.base.models.profile import SpeakerProfile
-from eventyay.base.models.submission import Submission
+from eventyay.base.models.submission import Submission, load_speaker_event_names
 from eventyay.common.exporter import BaseExporter
 from eventyay.common.urls import get_base_url
 from eventyay.common.utils.language import localize_event_text
+from eventyay.talk_rules.agenda import public_talk_visibility_q
 
 
 if TYPE_CHECKING:
@@ -80,7 +81,10 @@ class ScheduleData(BaseExporter):
         event = self.event
         schedule = self.schedule
 
-        base_qs = schedule.talks.all() if self.with_accepted else schedule.talks.filter(is_visible=True)
+        if self.with_accepted:
+            base_qs = schedule.talks.all()
+        else:
+            base_qs = schedule.talks.filter(public_talk_visibility_q(event))
         if getattr(self, 'featured_only', False):
             base_qs = filter_featured_public_talk_slots(base_qs)
         talks = (
@@ -101,6 +105,16 @@ class ScheduleData(BaseExporter):
             .order_by('start')
             .exclude(submission__state='deleted')
         )
+        talks = list(talks)
+        # Load every speaker's event name at once instead of once per session.
+        submissions = [talk.submission for talk in talks if talk.submission]
+        names = load_speaker_event_names(
+            event, {speaker.pk for submission in submissions for speaker in submission.speakers.all()}
+        )
+        for submission in submissions:
+            submission.__dict__['speaker_event_names'] = {
+                speaker.pk: names[speaker.pk] for speaker in submission.speakers.all() if speaker.pk in names
+            }
         data = {
             current_date.date(): {
                 'index': index + 1,
@@ -341,15 +355,16 @@ class FrabJsonExporter(ScheduleData):
 
     def serialize_talk(self, talk, room):
         persons = []
+        include_avatar = self.event.cfp.request_avatar and self.event.cfp.public_avatar
         for person in talk.submission.speakers.all():
             profile = self.get_speaker_profile(person)
             persons.append(
                 {
                     'code': person.code,
-                    'name': person.get_display_name(),
-                    'avatar': person.get_avatar_url(self.event) or None,
+                    'name': profile.get_display_name(),
+                    'avatar': (profile.get_photo_url() or None) if include_avatar else None,
                     'biography': localize_event_text(profile.biography),
-                    'public_name': person.get_display_name(),  # deprecated
+                    'public_name': profile.get_display_name(),  # deprecated
                     'guid': person.guid,
                     'url': profile.urls.public.full(),
                 }

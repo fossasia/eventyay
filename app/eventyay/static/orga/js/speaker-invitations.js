@@ -1,3 +1,5 @@
+import { ensureAlertCloseButton, setAlertMessageText } from "../../common/js/dismissAlert.js"
+
 const SECTION_SELECTOR = "[data-speakers-section]"
 const FORM_SELECTOR = "[data-add-speaker-form]"
 const SUBMIT_SELECTOR = "[data-add-speaker-submit]"
@@ -18,12 +20,15 @@ const showFeedback = (section, message, isError) => {
     let alert = section.querySelector(".speaker-invitation-feedback")
     if (!alert) {
         alert = document.createElement("div")
-        alert.className = "speaker-invitation-feedback alert"
+        alert.className = "speaker-invitation-feedback alert alert-dismissible"
         section.prepend(alert)
     }
+    alert.classList.add("alert", "alert-dismissible")
     alert.classList.toggle("alert-danger", !!isError)
     alert.classList.toggle("alert-success", !isError)
-    alert.textContent = message
+    alert.setAttribute("role", isError ? "alert" : "status")
+    setAlertMessageText(alert, message)
+    ensureAlertCloseButton(alert)
 }
 
 const showFieldErrors = (form, errors) => {

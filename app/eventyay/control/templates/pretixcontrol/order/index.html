@@ -677,7 +677,7 @@
                                                 {% endif %}
                                             </td>
                                             <td>
-                                                {{ p.payment_provider.verbose_name }}
+                                                {{ p.payment_provider.verbose_name|default:p.provider }}
                                                 {% if p.state == "pending" or p.state == "created" %}
                                                     <a href="{% url "control:event.order.payments.cancel" event=request.event.slug organizer=request.event.organizer.slug code=order.code payment=p.pk %}"
                                                             class="btn btn-delete btn-danger btn-xs" data-toggle="tooltip"
@@ -766,7 +766,7 @@
                                                 <td class="order-datetime" data-datetime="{{ r.execution_date.isoformat }}">{{ r.execution_date|date:"SHORT_DATETIME_FORMAT" }} <span class="text-muted tz-indicator-inline"></span></td>
                                                 <td>{{ r.get_source_display }}</td>
                                                 <td>
-                                                    {{ r.payment_provider.verbose_name }}
+                                                    {{ r.payment_provider.verbose_name|default:r.provider }}
                                                 </td>
                                                 <td>
                                                     {% if r.payment %}

@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.management import call_command
+from django.db import transaction
 from django.dispatch import receiver
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -26,8 +27,12 @@ def clean_cart_positions(sender, **kwargs):
 @receiver(signal=periodic_task)
 @scopes_disabled()
 def clean_cached_files(sender, **kwargs):
-    for cf in CachedFile.objects.filter(expires__isnull=False, expires__lt=now()):
-        cf.delete()
+    expired = CachedFile.objects.filter(expires__lt=now())
+    for file_id in expired.values_list('pk', flat=True).iterator():
+        with transaction.atomic():
+            cached_file = expired.select_for_update().filter(pk=file_id).first()
+            if cached_file is not None:
+                cached_file.delete()
 
 
 @receiver(signal=periodic_task)

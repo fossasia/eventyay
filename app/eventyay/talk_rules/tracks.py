@@ -1,19 +1,27 @@
 """Track-scoped access helpers for organiser teams."""
 
 from django.db.models import Q
+from django_scopes import scope
 
 
-def applicable_talk_teams(event, user, *, reviewers_only=False):
-    """Return teams that grant talk access to *user* for *event*."""
+def applicable_talk_teams(event, user, *, reviewers_only=False, prefetch_tracks=True):
+    """Return teams that grant talk access to *user* for *event*.
+
+    ``prefetch_tracks`` loads track limits. Callers that only need the team
+    list can leave it off so the query does not require an event scope.
+    """
     if not user or user.is_anonymous:
         return []
 
-    teams = event.teams.filter(members__in=[user]).prefetch_related('limit_tracks')
+    teams = event.teams.filter(members__in=[user])
+    if prefetch_tracks:
+        teams = teams.prefetch_related('limit_tracks')
     if reviewers_only:
         teams = teams.filter(is_reviewer=True)
     else:
         teams = teams.filter(Q(is_reviewer=True) | Q(can_change_submissions=True))
-    return [team for team in teams if team.permission_for_event(event)]
+    # ``event.teams`` already limits this to the organizer and this event.
+    return list(teams)
 
 
 def get_allowed_tracks(event, user, *, reviewers_only=False):
@@ -26,7 +34,7 @@ def get_allowed_tracks(event, user, *, reviewers_only=False):
     """
     if not user or user.is_anonymous:
         return None
-    if getattr(user, 'is_administrator', False):
+    if getattr(user, 'admin_mode_active', False):
         return None
 
     teams = applicable_talk_teams(event, user, reviewers_only=reviewers_only)
@@ -40,6 +48,17 @@ def get_allowed_tracks(event, user, *, reviewers_only=False):
 
     team_pks = [team.pk for team in teams]
     return set(Track.objects.filter(event=event, team__pk__in=team_pks).distinct())
+
+
+def apply_team_track_limit(queryset, event, team, *, track_field='track'):
+    """Restrict *queryset* to the tracks a team may access (used for team API tokens)."""
+    from eventyay.base.models import Track
+
+    with scope(event=event):
+        if not team.limit_tracks.exists():
+            return queryset
+        allowed = Track.objects.filter(event=event, team__pk=team.pk)
+        return queryset.filter(**{f'{track_field}__in': allowed})
 
 
 def user_has_track_limits(event, user, *, reviewers_only=False):

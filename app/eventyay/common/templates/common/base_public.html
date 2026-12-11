@@ -98,6 +98,7 @@
         {% endcompress %}
         {# Keep tiptapLoader outside the compress block so document.currentScript keeps data-tiptap-* attributes (see common/js/tiptapLoader.js). #}
         <script type="module" src="{% static 'common/js/tiptapLoader.js' %}" data-tiptap-js="{% static 'editor/editor.js' %}" data-tiptap-css="{% static 'editor/editor.css' %}"></script>
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
         <meta id="eventyay-file-input-i18n" data-choose-file="{% translate 'Choose file' %}">
         {% block scripts %}{% endblock scripts %}
         {% block custom_header %}{% endblock custom_header %}
@@ -279,9 +280,7 @@
                     {% endif %}
                 {% endblock event_banner_top %}
                 {% block alerts %}
-                    {% if messages %}
-                        {% for message in messages %}<div class="alert {{ message.tags }}">{{ message }}</div>{% endfor %}
-                    {% endif %}
+                    {% include 'common/includes/flash_messages.html' %}
                 {% endblock alerts %}
                 <main>
                     {% block content %}{% endblock content %}

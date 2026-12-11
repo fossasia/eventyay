@@ -4,7 +4,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getErrorMessage } from './index.js'
+import moment from 'moment-timezone'
+import { getCanSelfSignup, getErrorMessage, hasShiftStarted } from './index.js'
 
 function errorResponse (body, contentType, status = 400) {
 	return new Response(body, { status, headers: { 'Content-Type': contentType } })
@@ -34,4 +35,36 @@ test('does not show server errors or long plain-text bodies', async () => {
 	assert.equal(await getErrorMessage(errorResponse('x'.repeat(301), 'text/plain')), '')
 	assert.equal(await getErrorMessage(errorResponse(JSON.stringify({ detail: 'x'.repeat(301) }), 'application/json')), '')
 	assert.equal(await getErrorMessage(undefined), '')
+})
+
+test('getCanSelfSignup defaults to true and respects explicit false', () => {
+	assert.equal(getCanSelfSignup(null), true)
+	assert.equal(getCanSelfSignup(undefined), true)
+	assert.equal(getCanSelfSignup({}), true)
+	assert.equal(getCanSelfSignup({ schedule: {} }), true)
+	assert.equal(getCanSelfSignup({ schedule: { can_self_signup: true } }), true)
+	assert.equal(getCanSelfSignup({ can_self_signup: true }), true)
+
+	assert.equal(getCanSelfSignup({ schedule: { can_self_signup: false } }), false)
+	assert.equal(getCanSelfSignup({ can_self_signup: false }), false)
+	assert.equal(getCanSelfSignup({ value: { schedule: { can_self_signup: false } } }), false)
+	assert.equal(getCanSelfSignup({ value: { can_self_signup: false } }), false)
+})
+
+test('hasShiftStarted is true once the start time is reached', () => {
+	const now = moment('2030-05-01T10:00:00Z')
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T10:01:00Z') }, now), false)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T10:00:00Z') }, now), true)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T09:00:00Z') }, now), true)
+	assert.equal(hasShiftStarted({ start: null }, now), false)
+	assert.equal(hasShiftStarted({ start: moment('2030-05-01T09:00:00Z') }, null), false)
+})
+
+test('getCanSelfSignup turns false once the close time passes', () => {
+	const closesAt = '2030-05-01T10:00:00+00:00'
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }, moment('2030-05-01T09:59:00Z')), true)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }, moment('2030-05-01T10:00:00Z')), false)
+	assert.equal(getCanSelfSignup({ schedule: { can_self_signup: true, self_signup_closes_at: closesAt } }, moment('2030-05-01T11:00:00Z')), false)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: null }, moment('2030-05-01T11:00:00Z')), true)
+	assert.equal(getCanSelfSignup({ can_self_signup: true, self_signup_closes_at: closesAt }), true)
 })

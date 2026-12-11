@@ -2,12 +2,14 @@
 .c-admin-interpretation
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
+		organiser-module-nav
 	bunt-progress-circular(size="huge", v-if="!isReady")
 	.unauthorized-notice(v-else-if="!hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
 	.unauthorized-notice(v-else-if="!isPluginEnabled")
 		p {{ $t('The interpretation plugin is not enabled for this event.') }}
-	iframe(v-else, ref="iframe", :src="iframeUrl", class="interpretation-iframe")
+	.interpretation-frame-wrap(v-else)
+		iframe(ref="iframe", :src="iframeUrl", class="interpretation-iframe", @load="onIframeLoad")
 </template>
 
 <script setup>
@@ -15,6 +17,7 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import { interpretationRouting } from 'lib/interpretation-api'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const route = useRoute()
 const store = useStore()
@@ -47,12 +50,89 @@ const iframeUrl = computed(() => {
 		if (queryStr) {
 			url += url.includes('?') ? `&${queryStr}` : `?${queryStr}`
 		}
-		if (route.hash) {
-			url += route.hash
-		}
 	}
 	return url
 })
+
+const MOBILE_IFRAME_CSS = `
+@media (max-width: 992px) {
+  html body .interpretation-content,
+  html body .tab-content,
+  html body .container,
+  html body .container-fluid {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    padding-left: 12px;
+    padding-right: 12px;
+    overflow-x: hidden;
+  }
+  html body .interpretation-service-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  html body .interpretation-service-icon {
+    margin-right: 0;
+  }
+  html body .interpretation-service-info {
+    min-width: 0;
+    max-width: 100%;
+  }
+  html body .interpretation-service-title {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  html body .interpretation-service-actions {
+    margin-left: 0;
+    min-width: 0;
+    width: 100%;
+  }
+  html body .interpretation-service-actions .btn {
+    width: 100%;
+  }
+  html body .search-container,
+  html body .rooms-search-bar {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  html body .interpretation-rooms-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  html body .rooms-filters {
+    flex-wrap: wrap;
+  }
+  html body .table-responsive,
+  html body table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+`
+
+function onIframeLoad() {
+	const frame = iframe.value
+	if (!frame) return
+	try {
+		const doc = frame.contentDocument
+		if (!doc?.head) return
+		if (doc.getElementById('eventyay-interpretation-mobile')) return
+		const style = doc.createElement('style')
+		style.id = 'eventyay-interpretation-mobile'
+		style.textContent = MOBILE_IFRAME_CSS
+		doc.head.appendChild(style)
+	} catch (error) {
+		console.warn('Could not inject interpretation mobile styles', error)
+	}
+}
 </script>
 
 <style scoped>
@@ -60,12 +140,41 @@ const iframeUrl = computed(() => {
 	display: flex;
 	flex-direction: column;
 	width: 100%;
+	min-width: 0;
 	height: 100%;
+	background-color: #ffffff;
+	overflow: hidden;
+}
+.c-admin-interpretation :deep(.ui-page-header) {
+	padding: 12px 44px 16px 44px;
+	margin-bottom: 8px;
+	min-height: 44px;
+	background-color: #ffffff;
+}
+@media (max-width: 992px) {
+	.c-admin-interpretation :deep(.ui-page-header) {
+		padding: 12px 16px 12px 16px;
+		margin-bottom: 4px;
+	}
+}
+.unauthorized-notice {
+	padding: 24px 15px;
+	color: #64748b;
+}
+.interpretation-frame-wrap {
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
+	width: 100%;
+	overflow: hidden;
+	padding-top: 8px;
+	box-sizing: border-box;
 }
 .interpretation-iframe {
 	width: 100%;
 	height: 100%;
-	flex: 1;
 	border: none;
+	background-color: #ffffff;
+	display: block;
 }
 </style>

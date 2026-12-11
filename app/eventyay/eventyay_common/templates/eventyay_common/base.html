@@ -22,6 +22,7 @@
             <link rel="stylesheet" type="text/css" href="{% static "pretixcontrol/css/advanced-filter.css" %}" />
             <link rel="stylesheet" type="text/css" href="{% static 'common/css/_event_nav.css' %}" />
             <link rel="stylesheet" type="text/css" href="{% static 'common/css/_component_nav_mobile.css' %}" />
+            <link rel="stylesheet" type="text/css" href="{% static 'common/css/_drag_handle.css' %}" />
             <link rel="stylesheet" href="{% static 'eventyay-common/css/dashboard.css' %}">
 
             <link rel="stylesheet" href="{% static 'eventyay-common/css/settings.css' %}" />
@@ -98,6 +99,7 @@
             <script type="module" src="{% static 'eventyay-common/js/language-grid.js' %}"></script>
             <script type="module" src="{% static 'eventyay-common/js/image-preview-dialog.js' %}"></script>
 		{% endcompress %}
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
         {{ html_head|safe }}
 
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -216,7 +218,6 @@
                     {{ 'popover-profile'|json_script:"popover_toggle" }}
                     {{ base_path|json_script:"base_path" }}
                     {{ staff_session|json_script:"is_admin_mode" }}
-                    {{ talk_hostname|json_script:"talk_hostname_url" }}
                     {% include "common/fragment_profile_dropdown.html" %}
                 </ul>
                 <div class="navbar-default sidebar hidden-print" role="navigation">
@@ -352,13 +353,7 @@
                 <div class="container-fluid">
                     {% signal "eventyay.control.signals.html_page_start" request %}
                     <span id="organizer-messages"></span>
-                    {% if messages %}
-                        {% for message in messages %}
-                            <div class="alert {{ message.tags }}">
-                                {{ message|linebreaksbr }}
-                            </div>
-                        {% endfor %}
-                    {% endif %}
+                    {% include 'common/includes/flash_messages.html' with flash_linebreaks=True %}
                     {% if complain_testmode_orders %}
                         <div class="alert alert-warning">
                             {% blocktrans trimmed %}

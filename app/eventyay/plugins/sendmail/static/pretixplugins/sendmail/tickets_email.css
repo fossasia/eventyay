@@ -51,6 +51,8 @@
 }
 
 .mail-composer .composer-filters .select2-container--bootstrap .select2-selection--multiple {
+  align-items: center;
+  display: flex;
   height: auto;
   max-height: none;
   min-height: var(--composer-control-height);
@@ -59,16 +61,51 @@
 }
 
 .mail-composer .composer-filters .select2-container--bootstrap .select2-selection--multiple .select2-selection__rendered {
+  align-items: center;
+  align-content: center;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-height: inherit;
   padding: 0;
+  width: 100%;
+}
+
+.mail-composer .composer-filters .select2-selection--multiple .select2-selection__placeholder {
+  display: block;
+  flex: 1 0 100%;
+  float: none;
+  margin: 0;
+  overflow: visible;
+  width: 100%;
+  white-space: nowrap;
 }
 
 .mail-composer .composer-filters .select2-container--bootstrap .select2-selection--multiple .select2-search--inline .select2-search__field {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  height: 28px;
+  line-height: 28px;
   margin-top: 0;
-  min-height: calc(var(--composer-control-height) - 6px);
-  padding: 4px 0;
+  min-height: 0;
+  min-width: 25px;
+  outline: none;
+  padding: 0 4px;
+}
+
+.mail-composer .composer-filters .select2-selection__choice {
+  align-items: center;
+  display: inline-flex;
+  line-height: 24px;
+  margin-bottom: 2px;
+  margin-top: 2px;
+}
+
+.mail-composer .composer-filters .select2-selection__choice__remove {
+  align-self: center;
+  line-height: 1;
 }
 
 .mail-composer .composer-filters .select2-container--bootstrap.select2-container--focus .select2-selection,
@@ -101,7 +138,28 @@ body > .select2-container.mail-composer-dropdown .select2-dropdown--above {
 body > .select2-container.mail-composer-dropdown .select2-results__option {
   border-radius: 0;
   font-size: var(--composer-font-size, 14px);
-  padding: 8px 12px;
+  padding: 7px 12px;
+}
+
+.attendee-result,
+.attendee-result__primary,
+.attendee-result__secondary {
+  display: block;
+}
+
+.attendee-result__primary {
+  font-weight: 600;
+}
+
+.attendee-result__secondary {
+  color: var(--color-grey, #767676);
+  font-size: var(--composer-small-font-size, 13px);
+  margin-top: 2px;
+}
+
+.select2-results__option--highlighted .attendee-result__secondary {
+  color: inherit;
+  opacity: .85;
 }
 
 .mail-composer .col-md-9 > .eventyay-file-pick-wrapper label {

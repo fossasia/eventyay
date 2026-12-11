@@ -19,6 +19,17 @@ from .views.event import EventCreatedFor
 
 logger = logging.getLogger(__name__)
 
+# Event pages served under /control/ that use the unified layout with the Home, Tickets, Talks and Video navigation.
+COMMON_LAYOUT_CONTROL_URL_NAMES = frozenset(
+    {
+        'event.anonymize',
+        'event.retention',
+        'event.orders.invoice_downloads',
+        'event.shredder.start',
+        'event.shredder.download',
+    }
+)
+
 
 def contextprocessor(request: HttpRequest):
     if not hasattr(request, '_eventyay_common_default_context'):
@@ -35,6 +46,7 @@ def _default_context(request: HttpRequest):
     if not (
         request.path.startswith(f'{get_script_prefix()}common')
         or request.path.startswith(f'{get_script_prefix()}social')
+        or (url.namespace == 'control' and url.url_name in COMMON_LAYOUT_CONTROL_URL_NAMES)
     ):
         return {}
     ctx = {
@@ -42,7 +54,6 @@ def _default_context(request: HttpRequest):
         'settings': settings,
         'django_settings': settings,
         'DEBUG': settings.DEBUG,
-        'talk_hostname': settings.TALK_HOSTNAME,
     }
 
     gs = GlobalSettingsObject()
@@ -70,6 +81,7 @@ def _default_context(request: HttpRequest):
         return ctx
 
     from django.urls import reverse
+
     ctx['talk_edit_url'] = reverse(
         'orga:event.dashboard',
         kwargs={'organizer': event.organizer.slug, 'event': event.slug},

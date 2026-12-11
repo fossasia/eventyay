@@ -44,7 +44,7 @@ from eventyay.base.services.orders import (
     send_download_reminders,
     send_expiry_warnings,
 )
-from eventyay.plugins.banktransfer.payment import BankTransfer
+from eventyay.base.payment import ManualPayment
 from tests.testutils.scope import classscope
 from tests.tickets.testdummy.signals import FoobazSalesChannel
 
@@ -3529,7 +3529,7 @@ def test_giftcard_multiple(event):
         email='dummy@example.org',
         positions=[cp1],
         now_dt=now(),
-        payment_provider=BankTransfer(event),
+        payment_provider=ManualPayment(event),
         locale='de',
         gift_cards=[gc1.pk, gc2.pk],
     )[0]
@@ -3562,20 +3562,20 @@ def test_giftcard_partial(event):
         email='dummy@example.org',
         positions=[cp1],
         now_dt=now(),
-        payment_provider=BankTransfer(event),
+        payment_provider=ManualPayment(event),
         locale='de',
         gift_cards=[gc1.pk],
     )[0]
     assert order.payments.count() == 2
     assert order.payments.get(info__icontains=gc1.pk).amount == Decimal('12.00')
-    assert order.payments.get(provider='banktransfer').amount == Decimal('11.00')
+    assert order.payments.get(provider='manual').amount == Decimal('11.00')
     assert gc1.value == 0
 
 
 @pytest.mark.django_db
 def test_giftcard_payment_fee(event):
-    event.settings.set('payment_banktransfer__fee_percent', Decimal('10.00'))
-    event.settings.set('payment_banktransfer__fee_reverse_calc', False)
+    event.settings.set('payment_manual__fee_percent', Decimal('10.00'))
+    event.settings.set('payment_manual__fee_reverse_calc', False)
     ticket = Item.objects.create(
         event=event,
         name='Early-bird ticket',
@@ -3596,13 +3596,13 @@ def test_giftcard_payment_fee(event):
         email='dummy@example.org',
         positions=[cp1],
         now_dt=now(),
-        payment_provider=BankTransfer(event),
+        payment_provider=ManualPayment(event),
         locale='de',
         gift_cards=[gc1.pk],
     )[0]
     assert order.payments.count() == 2
     assert order.payments.get(info__icontains=gc1.pk).amount == Decimal('12.00')
-    assert order.payments.get(provider='banktransfer').amount == Decimal('12.10')
+    assert order.payments.get(provider='manual').amount == Decimal('12.10')
     assert order.fees.get().value == Decimal('1.10')
     assert gc1.value == 0
 
@@ -3630,7 +3630,7 @@ def test_giftcard_invalid_currency(event):
             email='dummy@example.org',
             positions=[cp1],
             now_dt=now(),
-            payment_provider=BankTransfer(event),
+            payment_provider=ManualPayment(event),
             locale='de',
             gift_cards=[gc1.pk],
         )[0]
@@ -3660,7 +3660,7 @@ def test_giftcard_invalid_organizer(event):
             email='dummy@example.org',
             positions=[cp1],
             now_dt=now(),
-            payment_provider=BankTransfer(event),
+            payment_provider=ManualPayment(event),
             locale='de',
             gift_cards=[gc1.pk],
         )[0]
@@ -3689,7 +3689,7 @@ def test_giftcard_test_mode_invalid(event):
             email='dummy@example.org',
             positions=[cp1],
             now_dt=now(),
-            payment_provider=BankTransfer(event),
+            payment_provider=ManualPayment(event),
             locale='de',
             gift_cards=[gc1.pk],
         )[0]
@@ -3720,7 +3720,7 @@ def test_giftcard_test_mode_event(event):
             email='dummy@example.org',
             positions=[cp1],
             now_dt=now(),
-            payment_provider=BankTransfer(event),
+            payment_provider=ManualPayment(event),
             locale='de',
             gift_cards=[gc1.pk],
         )[0]
@@ -3750,7 +3750,7 @@ def test_giftcard_swap(event):
             email='dummy@example.org',
             positions=[cp1],
             now_dt=now(),
-            payment_provider=BankTransfer(event),
+            payment_provider=ManualPayment(event),
             locale='de',
             gift_cards=[gc1.pk],
         )[0]
@@ -3779,7 +3779,7 @@ def test_issue_when_paid_and_changed(event):
         email='dummy@example.org',
         positions=[cp1],
         now_dt=now(),
-        payment_provider=BankTransfer(event),
+        payment_provider=ManualPayment(event),
         locale='de',
         gift_cards=[],
     )[0]

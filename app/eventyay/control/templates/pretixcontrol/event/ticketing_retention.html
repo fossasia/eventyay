@@ -1,0 +1,60 @@
+{% extends 'eventyay_common/event/base.html' %}
+{% load i18n bootstrap3 tz %}
+{% block title %}{% trans 'Data retention' %}{% endblock %}
+{% block content %}
+    {% trans "Data retention" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+    <div class="row">
+        <div class="col-xs-12">
+            <p class="lead">{% trans 'Automatic anonymization removes personal information from orders, tickets and invoices after the event. Tax rules may require you to download and keep complete invoices.' %}</p>
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-eraser" aria-hidden="true"></span> {% trans "Anonymize now" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.orders.invoice_downloads' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-download" aria-hidden="true"></span> {% trans "Download invoices" %}</a>
+    </div>
+
+            {% if policy_locked %}
+                <div class="panel panel-default">
+                    <div class="panel-heading"><h2 class="panel-title">{% trans 'Anonymization status' %}</h2></div>
+                    <div class="panel-body">
+                        <p>{% trans 'An anonymization run has already started for this event.' %}</p>
+                        <a class="btn btn-default" href="{% url 'control:event.anonymize' organizer=request.organizer.slug event=request.event.slug %}">{% trans 'View anonymization status' %}</a>
+                    </div>
+                </div>
+            {% else %}
+                <div class="panel panel-default">
+                    <div class="panel-heading"><h2 class="panel-title">{% trans 'Automatic anonymization' %}</h2></div>
+                    <div class="panel-body">
+                        {% if due %}
+                            {% timezone request.event.settings.timezone %}
+                                <div class="alert alert-info">{% blocktrans trimmed with date=due|date:'DATETIME_FORMAT' %}Anonymization is scheduled for {{ date }}.{% endblocktrans %}</div>
+                            {% endtimezone %}
+                        {% endif %}
+                        <form method="post" class="form-horizontal">
+                            {% csrf_token %}
+                            {% bootstrap_form form layout='horizontal' %}
+                            <button class="btn btn-primary btn-save" name="action" value="save">{% trans 'Save' %}</button>
+                        </form>
+                    </div>
+                </div>
+                {% if can_postpone %}
+                    <div class="panel panel-default" id="postpone">
+                        <div class="panel-heading"><h2 class="panel-title">{% trans 'Postpone anonymization' %}</h2></div>
+                        <div class="panel-body">
+                            {% if remaining_days != None %}
+                                <p>{% blocktrans trimmed count days=remaining_days %}You can postpone by up to {{ days }} more day.{% plural %}You can postpone by up to {{ days }} more days.{% endblocktrans %}</p>
+                            {% endif %}
+                            <form method="post" class="form-horizontal">
+                                {% csrf_token %}
+                                {% bootstrap_form postpone_form layout='horizontal' %}
+                                <button class="btn btn-default" name="action" value="postpone">{% trans 'Postpone' %}</button>
+                            </form>
+                        </div>
+                    </div>
+                {% elif due %}
+                    <p class="text-muted" id="postpone">{% trans 'Postponement is unavailable for this schedule.' %}</p>
+                {% endif %}
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

@@ -1,0 +1,105 @@
+{% extends 'eventyay_common/event/base.html' %}
+{% load i18n %}
+{% load bootstrap3 %}
+{% block title %}{% trans "Anonymize ticketing data" %}{% endblock %}
+{% block content %}
+    {% trans "Anonymize ticketing data" as header_title %}
+    {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="eventyay_common/event/component_link.html" %}
+    <div class="row"><div class="col-xs-12">
+    <div class="btn-toolbar" style="margin-bottom: 20px;">
+        <a class="btn btn-default" href="{% url 'eventyay_common:event.update' organizer=request.organizer.slug event=request.event.slug %}#danger-zone-tab"><span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans "Back to the danger zone" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.retention' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-clock-o" aria-hidden="true"></span> {% trans "Automatic anonymization settings" %}</a>
+        <a class="btn btn-default" href="{% url 'control:event.orders.invoice_downloads' organizer=request.organizer.slug event=request.event.slug %}"><span class="fa fa-download" aria-hidden="true"></span> {% trans "Download invoices" %}</a>
+    </div>
+    {% if run %}
+        <div class="panel panel-default">
+            <div class="panel-heading"><h2 class="panel-title">{% trans "Anonymization status" %}</h2></div>
+            <div class="panel-body">
+                {% if run.restored_at %}
+                    <p class="text-success">
+                        {% blocktrans trimmed with date=run.restored_at|date:'SHORT_DATETIME_FORMAT' %}
+                            The original ticketing data was restored on {{ date }}.
+                        {% endblocktrans %}
+                    </p>
+                {% elif running or finished %}
+                    <p>
+                        {% trans "Ticketing data anonymization is in progress. Personal details are removed from the system immediately, while internal backups are retained for a limited period before being permanently anonymized." %}
+                    </p>
+                {% else %}
+                    <p class="text-danger">
+                        <span class="fa fa-exclamation-triangle" aria-hidden="true"></span>
+                        {% trans "The last run stopped before it finished. You can start it again; orders that are already anonymized are skipped." %}
+                    </p>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+    {% if not finished and not running %}
+        {% if not waiting_period_over %}
+            <div class="alert alert-info">
+                {% if available_from %}
+                    {% blocktrans trimmed with date=available_from|date:"SHORT_DATETIME_FORMAT" %}
+                        Ticketing data can only be anonymized after the event is over and a waiting period has passed.
+                        This event can be anonymized from {{ date }}.
+                    {% endblocktrans %}
+                {% else %}
+                    {% trans "This event has no end date yet, so its ticketing data cannot be anonymized." %}
+                {% endif %}
+            </div>
+        {% else %}
+            <p>
+                {% blocktrans trimmed %}
+                    This replaces the names, email addresses, phone numbers and addresses of buyers and attendees with
+                    anonymous placeholders. Orders, totals, payments, check-ins and answers to questions are kept, but
+                    they can no longer be linked to a person.
+                {% endblocktrans %}
+            </p>
+            <ul>
+                <li>{% blocktrans trimmed count counter=remaining_order_count %}{{ counter }} order{% plural %}{{ counter }} orders{% endblocktrans %}</li>
+                <li>{% blocktrans trimmed count counter=position_count %}{{ counter }} attendee{% plural %}{{ counter }} attendees{% endblocktrans %}</li>
+                <li>{% blocktrans trimmed count counter=invoice_count %}{{ counter }} invoice{% plural %}{{ counter }} invoices{% endblocktrans %}</li>
+            </ul>
+            <div class="alert alert-warning">
+                <strong>{% trans "Tax law" %}</strong><br>
+                {% blocktrans trimmed %}
+                    Anonymizing removes buyer and attendee identity from orders and invoices. Tax law in your country
+                    may require you to keep complete invoices for several years. Download them first. You are
+                    responsible for meeting these requirements.
+                {% endblocktrans %}
+            </div>
+            {% if export_form %}
+                <form action="{% url 'control:event.anonymize.export' event=request.event.slug organizer=request.organizer.slug %}"
+                      method="post" data-asynctask data-asynctask-download data-asynctask-long>
+                    {% csrf_token %}
+                    <fieldset>
+                        <legend>{% trans "Download ticketing data" %}</legend>
+                        <p>{% trans "Choose the data to include in the ZIP archive. Keep the archive private." %}</p>
+                        {% bootstrap_field export_form.categories show_label=False %}
+                    </fieldset>
+                    <div class="form-group">
+                        <button type="submit" class="btn btn-default">
+                            <span class="fa fa-download" aria-hidden="true"></span> {% trans "Download selected data" %}
+                        </button>
+                    </div>
+                </form>
+            {% endif %}
+            <form action="" method="post">
+                {% csrf_token %}
+                {% bootstrap_form_errors form layout="inline" %}
+                {% bootstrap_field form.invoices_downloaded layout="inline" %}
+                <p>
+                    {% blocktrans trimmed with name=request.event.name %}
+                        To confirm you really want this, please type out the event's name ("{{ name }}") here:
+                    {% endblocktrans %}
+                </p>
+                {% bootstrap_field form.name layout="inline" %}
+                <div class="form-group submit-group">
+                    <button type="submit" class="btn btn-danger btn-save">
+                        {% if run %}{% trans "Resume anonymization" %}{% else %}{% trans "Anonymize ticketing data" %}{% endif %}
+                    </button>
+                </div>
+            </form>
+        {% endif %}
+    {% endif %}
+    </div></div>
+{% endblock %}

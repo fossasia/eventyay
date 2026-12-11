@@ -23,6 +23,8 @@ from redis.backoff import ExponentialBackoff
 from rich import print
 
 from eventyay import __version__
+from eventyay.config.sentry import SENTRY_DATA_COLLECTION as SENTRY_DATA_COLLECTION
+from eventyay.config.sentry import initialize_sentry
 from eventyay.consts import DEFAULT_PLUGINS, SizeKey
 
 
@@ -72,6 +74,7 @@ IS_TESTING = active_environment == RunningEnvironment.TESTING
 IS_PRODUCTION = active_environment == RunningEnvironment.PRODUCTION
 
 DEFAULT_AUTH_BACKENDS = ('eventyay.base.auth.NativeAuthBackend',)
+DEFAULT_EXCLUDED_PLUGINS = ('eventyay_paypal', 'eventyay_bitpay')
 
 
 class BaseSettings(_BaseSettings):
@@ -126,13 +129,12 @@ class BaseSettings(_BaseSettings):
     # or you will get "DisallowedHost" error.
     site_url: HttpUrl = 'http://localhost:8000'
     short_url: HttpUrl = 'http://localhost:8000'
-    talk_hostname: str = 'http://localhost:8000'
     sentry_dsn: str = ''
     instance_name: str = 'eventyay'
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
-    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=tuple)]
+    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
@@ -1133,6 +1135,7 @@ HAS_CELERY = True
 CELERY_BROKER_URL = 'memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 1)
 CELERY_RESULT_BACKEND = 'cache+memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 2)
 CELERY_TASK_ALWAYS_EAGER = True if DOCS_BUILD else conf.celery_always_eager
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_DEFAULT_QUEUE = 'default'
@@ -1161,6 +1164,9 @@ CELERY_TASK_ROUTES = {
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
+    'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
+    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.ticketing_retention.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},
@@ -1216,6 +1222,9 @@ COMPRESS_PRECOMPILERS = (
 # We have one Vue 2 app to be built by Django-Compressor, so we need to enable compression.
 COMPRESS_ENABLED = True
 COMPRESS_OFFLINE = conf.compress_offline_required
+COMPRESS_OFFLINE_CONTEXT = {
+    'basetpl': 'pretixcontrol/base.html',
+}
 COMPRESS_CSS_FILTERS = (
     # CssAbsoluteFilter is incredibly slow, especially when dealing with our _flags.scss
     # However, we don't need it if we consequently use the static() function in Sass
@@ -1254,7 +1263,7 @@ SESSION_COOKIE_NAME = 'eventyay_session'
 LANGUAGE_COOKIE_NAME = 'eventyay_language'
 CSRF_COOKIE_NAME = 'eventyay_csrftoken'
 # TODO: After merging eventyay-xxx componenents, we may not need this.
-CSRF_TRUSTED_ORIGINS = ['http://localhost:1337', 'http://next.eventyay.com:1337', 'https://next.eventyay.com']
+CSRF_TRUSTED_ORIGINS = ['https://eventyay.com']
 SESSION_COOKIE_HTTPONLY = True
 # TODO: Remove. We always use Nginx or we are even behind CloudFlare,
 # so trusting X-Forwarded-For is a must, if we want to get real client IP.
@@ -1536,10 +1545,6 @@ BOOTSTRAP3 = {
     },
 }
 
-# TODO: The value is an URL (https://...) but the name is "hostname". Rename it.
-# Also, after merging eventyay-xxx components, we may not need this.
-TALK_HOSTNAME = conf.talk_hostname
-
 # TODO: Remove, why we have to get this information from settings?
 EVENTYAY_VERSION = __version__
 
@@ -1552,21 +1557,11 @@ EVENTYAY_ENVIRONMENT = os.getenv('EVENTYAY_ENVIRONMENT', 'unknown')
 SENTRY_DSN = conf.sentry_dsn
 SENTRY_ENABLED = bool(SENTRY_DSN)
 if SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-
-    from django.core.exceptions import PermissionDenied
-    from django.http import Http404
-
-    sentry_sdk.init(
+    initialize_sentry(
         dsn=SENTRY_DSN,
-        integrations=[CeleryIntegration(), DjangoIntegration()],
-        send_default_pii=False,
         debug=DEBUG,
         release=EVENTYAY_COMMIT if EVENTYAY_COMMIT != 'unknown' else None,
         environment=active_environment.value,
-        ignore_errors=[Http404, PermissionDenied],
     )
 
 # Multifactor authentication configuration

@@ -1,6 +1,7 @@
 import logging
 from collections import OrderedDict, defaultdict
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import dateutil.parser
 import nh3
@@ -20,6 +21,7 @@ from django.db.models.functions import Coalesce, NullIf
 from django.template.defaultfilters import truncatechars, truncatechars_html
 from django.urls import reverse
 from django.utils.formats import date_format
+from django.utils.html import conditional_escape
 from django.utils.timezone import is_aware, make_aware
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, pgettext
@@ -56,6 +58,7 @@ TRUNCATE_STEP_LENGTH = 50
 class CheckInListMixin(BaseExporter):
     @property
     def _fields(self):
+        """Return configurable form fields shared by check-in list exporters."""
         name_scheme = PERSON_NAME_SCHEMES[self.event.settings.name_scheme]
         d = OrderedDict(
             [
@@ -136,6 +139,7 @@ class CheckInListMixin(BaseExporter):
                             ('email', _('E-mail')),
                             ('phone', _('Phone number')),
                             ('company', _('Company')),
+                            ('job_title', _('Job title')),
                             ('voucher', _('Voucher code')),
                             ('order_date', _('Order date')),
                             ('requires_attention', _('Requires special attention')),
@@ -146,7 +150,7 @@ class CheckInListMixin(BaseExporter):
                         ],
                         initial=[
                             'order_code', 'attendee_name', 'product', 'price',
-                            'auto_checked_in', 'status', 'email', 'phone', 'company', 'voucher',
+                            'auto_checked_in', 'status', 'email', 'phone', 'company', 'job_title', 'voucher',
                             'order_date', 'requires_attention', 'comment', 'seat', 'address',
                             'timestamp'
                         ],
@@ -315,6 +319,9 @@ class PDFCheckinList(ReportlabExportMixin, CheckInListMixin, BaseExporter):
     name = 'overview'
     identifier = 'checkinlistpdf'
     verbose_name = gettext_lazy('Check-in list (PDF)')
+    category = 'checkin'
+    description = gettext_lazy('The same, printable.')
+    file_type = 'PDF'
 
     @property
     def export_form_fields(self):
@@ -333,6 +340,7 @@ class PDFCheckinList(ReportlabExportMixin, CheckInListMixin, BaseExporter):
         return pagesizes.landscape(pagesizes.A4)
 
     def get_story(self, doc, form_data):
+        """Build the ReportLab flowable story for the check-in list PDF."""
         if 'list' not in form_data or not form_data['list']:
             # Return empty story instead of None
             return [Paragraph("No check-in list selected.", self.get_style())]
@@ -376,6 +384,7 @@ class PDFCheckinList(ReportlabExportMixin, CheckInListMixin, BaseExporter):
             'email': 0.2,
             'phone': 0.15,
             'company': 0.15,
+            'job_title': 0.15,
             'voucher': 0.1,
             'order_date': 0.15,
             'comment': 0.2,
@@ -397,6 +406,7 @@ class PDFCheckinList(ReportlabExportMixin, CheckInListMixin, BaseExporter):
             'email': _('E-mail'),
             'phone': _('Phone'),
             'company': _('Company'),
+            'job_title': _('Job title'),
             'voucher': _('Voucher'),
             'order_date': _('Order date'),
             'comment': _('Comment'),
@@ -560,6 +570,9 @@ class PDFCheckinList(ReportlabExportMixin, CheckInListMixin, BaseExporter):
                     row.append(Paragraph(str(op.order.phone) if op.order.phone else '', rowstyle))
                 elif c == 'company':
                     row.append(Paragraph(op.company or iac, rowstyle))
+                elif c == 'job_title':
+                    job_title = op.job_title or (op.addon_to.job_title or '' if op.addon_to else '')
+                    row.append(Paragraph(conditional_escape(job_title), rowstyle))
                 elif c == 'voucher':
                     row.append(Paragraph(op.voucher.code if op.voucher else '', rowstyle))
                 elif c == 'order_date':
@@ -625,6 +638,8 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
     name = 'overview'
     identifier = 'checkinlist'
     verbose_name = gettext_lazy('Check-in list')
+    category = 'checkin'
+    description = gettext_lazy('Attendees of one check-in list, to tick off by hand.')
 
     @property
     def additional_form_fields(self):
@@ -651,6 +666,7 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
         *,
         checkin=None,
     ):
+        """Build a single CSV/XLSX export row for an order position."""
         columns = form_data.get('columns')
         if not columns:
             columns = [c[0] for c in self._fields['columns'].choices]
@@ -737,6 +753,9 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
 
         if 'company' in columns:
             row.append(op.company or ia.company)
+        if 'job_title' in columns:
+            job_title = op.job_title or (op.addon_to.job_title or '' if op.addon_to else '')
+            row.append(job_title)
         if 'voucher' in columns:
             row.append(op.voucher.code if op.voucher else '')
         if 'order_date' in columns:
@@ -775,6 +794,7 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
         return row
 
     def iterate_list(self, form_data):
+        """Yield header and attendee rows for the check-in list export."""
         cl = self.event.checkin_lists.get(pk=form_data['list'])
 
         questions = list(Question.objects.filter(event=self.event, id__in=form_data['questions']))
@@ -827,6 +847,8 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
 
         if 'company' in columns:
             headers.append(_('Company'))
+        if 'job_title' in columns:
+            headers.append(_('Job title'))
         if 'voucher' in columns:
             headers.append(_('Voucher code'))
         if 'order_date' in columns:
@@ -904,7 +926,9 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
 class CheckinLogList(ListExporter):
     name = 'checkinlog'
     identifier = 'checkinlog'
-    verbose_name = gettext_lazy('Check-in log (all successful scans)')
+    verbose_name = gettext_lazy('Check-in log')
+    category = 'checkin'
+    description = gettext_lazy('Every successful scan with time and device.')
 
     @property
     def additional_form_fields(self):
@@ -946,15 +970,21 @@ class CheckinLogList(ListExporter):
             'list',
             'device',
         ).order_by('datetime', 'pk')
+        tz = (
+            ZoneInfo(self.event.settings.timezone)
+            if getattr(self.event, 'settings', None) and self.event.settings.timezone
+            else self.event.tz
+        )
         for ci in qs.iterator():
             try:
                 ia = ci.position.order.invoice_address
             except InvoiceAddress.DoesNotExist:
                 ia = InvoiceAddress()
 
+            ci_datetime = ci.datetime.astimezone(tz) if ci.datetime else None
             yield [
-                date_format(ci.datetime, 'SHORT_DATE_FORMAT'),
-                date_format(ci.datetime, 'TIME_FORMAT'),
+                date_format(ci_datetime, 'SHORT_DATE_FORMAT') if ci_datetime else '',
+                date_format(ci_datetime, 'TIME_FORMAT') if ci_datetime else '',
                 str(ci.list),
                 ci.get_type_display(),
                 ci.position.order.code,

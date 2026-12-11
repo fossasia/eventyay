@@ -366,13 +366,34 @@
     display: flex;
     align-items: flex-start;
     gap: 0.35rem;
+    padding-left: 0;
     margin-bottom: 0.35rem;
     font-weight: 600;
   }
 
+  html.rtl #page-wrapper .reldatetime .radio > label {
+    padding-right: 0;
+  }
+
   #page-wrapper .reldatetime .radio > label input[type="radio"] {
+    position: static;
     flex: 0 0 auto;
-    margin-top: 0.2rem;
+    margin: 0.2rem 0 0 0;
+  }
+
+  #page-wrapper .reldatetime .reldatetime-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.5rem;
+    width: 100%;
+    margin-top: 0.35rem;
+  }
+
+  #page-wrapper .reldatetime .reldatetime-inline-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem 0.5rem;
   }
 
   #page-wrapper .reldatetime .radio input[type="text"],
@@ -385,6 +406,30 @@
     width: 100%;
     max-width: 100%;
     margin: 0.35rem 0 0;
+  }
+
+  #page-wrapper .reldatetime .radio .reldatetime-controls input[type="number"] {
+    width: 80px;
+    max-width: 80px;
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+
+  #page-wrapper .reldatetime .radio .reldatetime-controls input.timepickerfield {
+    width: 110px;
+    max-width: 110px;
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+
+  #page-wrapper .reldatetime .radio .reldatetime-controls select {
+    flex: 1 1 160px;
+    width: auto;
+    margin-top: 0;
+  }
+
+  #page-wrapper .reldatetime .radio .reldatetime-controls input.datetimepicker {
+    margin-top: 0;
   }
 
   #page-wrapper .reldatetime .splitdatetimerow {

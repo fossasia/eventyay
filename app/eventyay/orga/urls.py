@@ -13,6 +13,7 @@ from eventyay.orga.views import (
     schedule,
     speaker,
     submission,
+    submission_bulk,
     typeahead,
 )
 
@@ -227,6 +228,16 @@ urlpatterns = [
                     name='submissions.apply_pending.bulk',
                 ),
                 path(
+                    'submissions/bulk/',
+                    submission_bulk.SubmissionBulkStart.as_view(),
+                    name='submissions.bulk',
+                ),
+                path(
+                    'submissions/bulk/confirm/',
+                    submission_bulk.SubmissionBulkConfirm.as_view(),
+                    name='submissions.bulk.confirm',
+                ),
+                path(
                     'submissions/feedback/',
                     submission.AllFeedbacksList.as_view(),
                     name='submissions.feedback',
@@ -419,6 +430,11 @@ urlpatterns = [
                                 speaker.SpeakerToggleFeatured.as_view(),
                                 name='speakers.featured',
                             ),
+                            path(
+                                'voucher/cancel',
+                                speaker.SpeakerVoucherCancelView.as_view(),
+                                name='speakers.voucher.cancel',
+                            ),
                         ]
                     ),
                 ),
@@ -472,6 +488,11 @@ urlpatterns = [
                     'schedule/toggle',
                     schedule.ScheduleToggleView.as_view(),
                     name='schedule.toggle',
+                ),
+                path(
+                    'schedule/toggle-accepted',
+                    schedule.ScheduleToggleAcceptedView.as_view(),
+                    name='schedule.toggle_accepted',
                 ),
                 path(
                     'schedule/resend_mails',

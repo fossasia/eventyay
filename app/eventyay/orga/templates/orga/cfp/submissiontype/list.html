@@ -39,49 +39,19 @@
             <thead>
                 <tr>
                     <th>
-                        {% if request.GET.sort == 'name' %}
-                            <a href="{% querystring sort='-name' %}">{% translate 'Session type' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% elif request.GET.sort == '-name' %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Session type' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% else %}
-                            <a href="{% querystring sort='name' %}">{% translate 'Session type' %}</a>
-                            <a href="{% querystring sort='name' %}" class="text-muted" aria-label="{% translate 'Sort (a-z)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (a-z)' %}"></i></a>
-                            <a href="{% querystring sort='-name' %}" class="text-muted" aria-label="{% translate 'Sort (z-a)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (z-a)' %}"></i></a>
-                        {% endif %}
+                        {% translate 'Session type' %}
+                        {% include 'orga/includes/sort_link.html' with key='name' icon='up' label=_('Sort by session type (a-z)') %}
+                        {% include 'orga/includes/sort_link.html' with key='-name' icon='down' label=_('Sort by session type (z-a)') %}
                     </th>
                     <th class="numeric">
-                        {% if request.GET.sort == '-proposals' %}
-                            <a href="{% querystring sort='proposals' %}">{% translate 'Proposals' %}</a>
-                            <a href="{% querystring sort='-proposals' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='proposals' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% elif request.GET.sort == 'proposals' %}
-                            <a href="{% querystring sort='-proposals' %}">{% translate 'Proposals' %}</a>
-                            <a href="{% querystring sort='-proposals' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='proposals' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% else %}
-                            <a href="{% querystring sort='-proposals' %}">{% translate 'Proposals' %}</a>
-                            <a href="{% querystring sort='-proposals' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='proposals' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% endif %}
+                        {% translate 'Proposals' %}
+                        {% include 'orga/includes/sort_link.html' with key='-proposals' icon='down' label=_('Sort by proposals (high to low)') %}
+                        {% include 'orga/includes/sort_link.html' with key='proposals' icon='up' label=_('Sort by proposals (low to high)') %}
                     </th>
                     <th class="numeric">
-                        {% if request.GET.sort == '-default_duration' %}
-                            <a href="{% querystring sort='default_duration' %}">{% translate 'Default duration' %}</a>
-                            <a href="{% querystring sort='-default_duration' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted descending (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% elif request.GET.sort == 'default_duration' %}
-                            <a href="{% querystring sort='-default_duration' %}">{% translate 'Default duration' %}</a>
-                            <a href="{% querystring sort='-default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='default_duration' %}" class="text-primary font-weight-bold" aria-label="{% translate 'Sorted ascending (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% else %}
-                            <a href="{% querystring sort='-default_duration' %}">{% translate 'Default duration' %}</a>
-                            <a href="{% querystring sort='-default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (high-low)' %}"><i class="fa fa-caret-down" title="{% translate 'Sort (high-low)' %}"></i></a>
-                            <a href="{% querystring sort='default_duration' %}" class="text-muted" aria-label="{% translate 'Sort (low-high)' %}"><i class="fa fa-caret-up" title="{% translate 'Sort (low-high)' %}"></i></a>
-                        {% endif %}
+                        {% translate 'Default duration' %}
+                        {% include 'orga/includes/sort_link.html' with key='-default_duration' icon='down' label=_('Sort by default duration (high to low)') %}
+                        {% include 'orga/includes/sort_link.html' with key='default_duration' icon='up' label=_('Sort by default duration (low to high)') %}
                     </th>
                     <th></th>
                 </tr>

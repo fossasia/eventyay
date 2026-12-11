@@ -1,8 +1,13 @@
 {% extends "pretixcontrol/event/base.html" %}
 {% load i18n %}
 {% load bootstrap3 %}
+{% load static %}
 {% block title %}
     {% trans "Refund order" %}
+{% endblock %}
+{% block custom_header %}
+    {{ block.super }}
+    <script type="module" src="{% static 'pretixcontrol/js/refund-start.js' %}"></script>
 {% endblock %}
 {% block content %}
     <h1>
@@ -14,8 +19,10 @@
             {% endblocktrans %}
         </a>
     </h1>
-    <form method="post" href="">
-        {% bootstrap_form_errors form %}
+    <form method="post" href=""
+          data-partial-amount-id="{{ form.partial_amount.id_for_label }}"
+          data-mode-name="{{ form.prefix }}-mode">
+        {% bootstrap_form_errors form error_types='all' %}
         <fieldset class="form-inline form-order-change">
             <legend>{% trans "How much do you want to refund?" %}</legend>
             <div class="radio">

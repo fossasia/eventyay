@@ -2,203 +2,335 @@
 {% load i18n %}
 {% load bootstrap3 %}
 {% load money %}
+{% load static %}
 {% block title %}
     {% trans "Refund order" %}
+{% endblock %}
+{% block custom_header %}
+    {{ block.super }}
+    <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/refund-choose.css' %}" />
+    <script type="module" src="{% static 'pretixcontrol/js/refund-choose.js' %}"></script>
 {% endblock %}
 {% block content %}
     <h1>
         {% trans "Refund order" %}
         <a class="btn btn-link btn-lg"
-                href="{% url "control:event.order" event=request.event.slug organizer=request.event.organizer.slug code=order.code %}">
+                href="{% url 'control:event.order' event=request.event.slug organizer=request.event.organizer.slug code=order.code %}">
             {% blocktrans trimmed with order=order.code %}
                 Back to order {{ order }}
             {% endblocktrans %}
         </a>
     </h1>
-    <form method="post" href=""
-    >
+    <form method="post" action="" id="refund-choose-form" class="refund-choose-form"
+            data-target-amount="{{ refund_amount|floatformat:start_form.fields.partial_amount.decimal_places }}"
+            data-decimal-places="{{ start_form.fields.partial_amount.decimal_places }}"
+            data-currency="{{ request.event.currency }}"
+            data-label-matched="{% trans 'Matches refund total' %}"
+            data-label-remaining="{% trans 'Remaining:' %}"
+            data-label-excess="{% trans 'Over-allocated by:' %}"
+            data-label-none="{% trans 'Select a refund method below' %}">
         {% csrf_token %}
-        <fieldset class="form-inline form-refund-choose">
-            <legend>{% trans "How should the refund be sent?" %}</legend>
-            <p>
+        <fieldset class="form-refund-choose">
+            <legend>{% trans "Choose how to refund" %}</legend>
+            <p class="text-muted">
                 {% blocktrans trimmed %}
-                    Any payments that you selected for automatical refunds will be immediately communicate the refund
-                    request to the respective payment provider. Manual refunds will be created as pending refunds, you
-                    can then later mark them as done once you actually transferred the money back to the customer.
+                    Select a refund method below. Automatic provider refunds are sent immediately; manual refunds are
+                    saved as pending until you mark them as done.
                 {% endblocktrans %}
             </p>
 
-            <h4>{% trans "Refund to original payment method" %}</h4>
-            <div class="table-responsive">
-                <table class="table table-condensed">
-                    <thead>
-                    <tr>
-                        <th>{% trans "Payment" %}</th>
-                        <th>{% trans "Payment details" %}</th>
-                        <th>{% trans "Amount not refunded" %}</th>
-                        <th class="text-right flip refund-amount">{% trans "Refund amount" %}</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    {% for p in payments %}
-                        <tr>
-                            <td>{{ p.full_id }}<br/>{{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }}<br/>{{ p.payment_provider.verbose_name }}</td>
-                            <td class="payment-details">{{ p.html_info|default_if_none:""|safe }}</td>
-                            <td>{{ p.available_amount|money:request.event.currency }}</td>
-                            <td class="text-right flip refund-amount">
-                                {% if p.partial_refund_possible %}
-                                    <div class="input-group">
-                                        <input type="text" name="refund-{{ p.pk }}"
-                                                {% if p.propose_refund %}
-                                                    value="{{ p.propose_refund|floatformat:2 }}"
-                                                {% else %}
-                                                    placeholder="{{ p.propose_refund|floatformat:2 }}"
-                                                {% endif %}
-                                                title="" class="form-control">
-                                        <span class="input-group-addon">
-                                            {{ request.event.currency }}
-                                        </span>
-                                    </div>
-                                {% elif p.full_refund_possible %}
-                                    <label class="checkbox">
-                                        <input type="checkbox" name="refund-{{ p.pk }}"
-                                                value="{{ p.amount|floatformat:2 }}"
-                                                {% if p.propose_refund == p.amount %}checked{% endif %}>
-                                        {% trans "Full amount" %} ({{ p.amount|money:request.event.currency }})
-                                    </label>
-                                {% else %}
-                                    <em class="text-muted">{% trans "This payment method does not support automatic refunds." %}</em>
-                                {% endif %}
-                            </td>
-                        </tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
+            <div class="refund-summary-bar" aria-live="polite">
+                <div class="refund-summary-main">
+                    <span class="refund-summary-total">
+                        {% trans "Refund total:" %} {{ refund_amount|money:request.event.currency }}
+                    </span>
+                    <span class="refund-summary-allocation" id="refund-summary-allocation"></span>
+                    <span class="refund-status-pill" id="refund-summary-status"></span>
+                </div>
+                {% if show_split_refund %}
+                    <label class="refund-split-toggle" for="refund-split-toggle">
+                        <input type="checkbox" id="refund-split-toggle">
+                        {% trans "Split refund across multiple methods" %}
+                    </label>
+                {% endif %}
             </div>
 
-            <h4>{% trans "Refund to a different payment method" %}</h4>
-            <div class="table-responsive">
-                <table class="table table-condensed">
-                    <thead>
-                    <tr>
-                        <th>{% trans "Payment method" %}</th>
-                        <th>{% trans "Recipient / options" %}</th>
-                        <th class="text-right flip refund-amount">{% trans "Refund amount" %}</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    {% for prov, form in new_refunds %}
-                        <tr>
-                            <td>
-                                <strong>
-                                    {{ prov.verbose_name }}
-                                </strong>
-                            </td>
-                            <td>
-                                {{ form|safe }}
-                            </td>
-                            <td class="text-right flip refund-amount">
-                                <div class="input-group">
-                                    <input type="text" name="newrefund-{{ prov }}"
-                                            placeholder="{{ 0|floatformat:2 }}"
-                                            title="" class="form-control">
-                                    <span class="input-group-addon">
-                                        {{ request.event.currency }}
-                                    </span>
+            {% if payments %}
+                <div class="refund-section-heading">{% trans "Refund to original payment method" %}</div>
+                <div class="refund-options-list">
+                    {% for p in payments %}
+                        {% if p.refund_selectable %}
+                            <div class="refund-option-card{% if p.propose_refund %} is-selected{% endif %}"
+                                    data-refund-option="payment-{{ p.pk }}"
+                                    data-max-amount="{{ p.available_amount|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                    data-option-label="{{ p.payment_provider.verbose_name|default:p.provider }} ({{ p.full_id }})">
+                                <div class="refund-option-main">
+                                    <div class="refund-radio-wrap">
+                                        <input type="radio" name="refund_method_choice"
+                                                id="refund-choice-payment-{{ p.pk }}"
+                                                value="payment-{{ p.pk }}"
+                                                class="refund-method-radio"
+                                                {% if p.propose_refund %}checked{% endif %}>
+                                    </div>
+                                    <div class="refund-option-body">
+                                        <div class="refund-option-header">
+                                            <label class="refund-option-title" for="refund-choice-payment-{{ p.pk }}">
+                                                {{ p.payment_provider.verbose_name|default:p.provider }}
+                                            </label>
+                                            <span class="refund-selected-badge">{% trans "Selected" %}</span>
+                                        </div>
+                                        <div class="refund-option-meta">
+                                            {{ p.full_id }} · {{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }} ·
+                                            {% trans "Available:" %} {{ p.available_amount|money:request.event.currency }}
+                                        </div>
+                                        {% if p.html_info %}
+                                            <div class="payment-details">{{ p.html_info|default_if_none:""|safe }}</div>
+                                        {% endif %}
+                                    </div>
                                 </div>
-                            </td>
-                        </tr>
+                                <div class="refund-option-amount">
+                                    {% if p.partial_refund_possible %}
+                                        <div class="input-group">
+                                            <input type="text" name="refund-{{ p.pk }}"
+                                                    data-refund-amount-input
+                                                    {% if p.propose_refund %}
+                                                        value="{{ p.propose_refund|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                                    {% else %}
+                                                        placeholder="{{ 0|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                                    {% endif %}
+                                                    aria-label="{% trans 'Refund amount' %}"
+                                                    class="form-control">
+                                            <span class="input-group-addon">{{ request.event.currency }}</span>
+                                        </div>
+                                    {% else %}
+                                        <label class="checkbox">
+                                            <input type="checkbox" name="refund-{{ p.pk }}"
+                                                    data-refund-full-checkbox
+                                                    value="{{ p.amount|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                                    {% if p.propose_refund == p.amount %}checked{% endif %}>
+                                            {% trans "Full amount" %} ({{ p.amount|money:request.event.currency }})
+                                        </label>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        {% else %}
+                            <div class="refund-option-card is-disabled">
+                                <div class="refund-option-main">
+                                    <div class="refund-option-body">
+                                        <div class="refund-option-header">
+                                            <span class="refund-option-title">{{ p.payment_provider.verbose_name|default:p.provider }}</span>
+                                        </div>
+                                        <div class="refund-option-meta">
+                                            {{ p.full_id }} · {{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }} ·
+                                            {{ p.available_amount|money:request.event.currency }}
+                                        </div>
+                                        <em class="text-muted">{{ p.refund_unavailable_reason }}</em>
+                                    </div>
+                                </div>
+                            </div>
+                        {% endif %}
                     {% endfor %}
-                    <tr>
-                        <td><strong>{% trans "Transfer to other order" %}</strong></td>
-                        <td>
-                            <input type="text" name="order-offsetting" placeholder="{% trans "Order code" %}"
-                                    value="" title="" class="form-control">
-                        </td>
-                        <td class="text-right flip refund-amount">
+                </div>
+            {% endif %}
+
+            <div class="refund-section-heading">{% trans "Refund to another method" %}</div>
+            <div class="refund-options-list">
+                {% for prov, form in new_refunds %}
+                    <div class="refund-option-card"
+                            data-refund-option="newrefund-{{ prov }}"
+                            data-option-label="{{ prov.verbose_name }}">
+                        <div class="refund-option-main">
+                            <div class="refund-radio-wrap">
+                                <input type="radio" name="refund_method_choice"
+                                        id="refund-choice-newrefund-{{ prov }}"
+                                        value="newrefund-{{ prov }}"
+                                        class="refund-method-radio">
+                            </div>
+                            <div class="refund-option-body">
+                                <div class="refund-option-header">
+                                    <label class="refund-option-title" for="refund-choice-newrefund-{{ prov }}">
+                                        {{ prov.verbose_name }}
+                                    </label>
+                                    <span class="refund-selected-badge">{% trans "Selected" %}</span>
+                                </div>
+                                <div class="refund-option-controls">{{ form|safe }}</div>
+                            </div>
+                        </div>
+                        <div class="refund-option-amount">
                             <div class="input-group">
-                                <input type="text" name="refund-offsetting"
-                                        title="" class="form-control" placeholder="{{ 0|floatformat:2 }}">
-                                <span class="input-group-addon">
-                                    {{ request.event.currency }}
-                                </span>
+                                <input type="text" name="newrefund-{{ prov }}"
+                                        data-refund-amount-input
+                                        placeholder="{{ 0|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                        aria-label="{% trans 'Refund amount' %}"
+                                        class="form-control">
+                                <span class="input-group-addon">{{ request.event.currency }}</span>
                             </div>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td>
-                            <strong>{% trans "Create a new gift card" %}</strong>
-                        </td>
-                        <td>
-                            <div class="text-muted">
-                                {% trans "The gift card can be used to buy tickets for all events of this organizer." %}
+                        </div>
+                    </div>
+                {% endfor %}
+
+                {% if allow_giftcard %}
+                    <div class="refund-option-card{% if giftcard_proposal %} is-selected{% endif %}"
+                            data-refund-option="giftcard"
+                            data-option-label="{% trans 'Create a new gift card' %}">
+                        <div class="refund-option-main">
+                            <div class="refund-radio-wrap">
+                                <input type="radio" name="refund_method_choice"
+                                        id="refund-choice-giftcard"
+                                        value="giftcard"
+                                        class="refund-method-radio"
+                                        {% if giftcard_proposal %}checked{% endif %}>
                             </div>
-                        </td>
-                        <td class="text-right flip refund-amount">
+                            <div class="refund-option-body">
+                                <div class="refund-option-header">
+                                    <label class="refund-option-title" for="refund-choice-giftcard">
+                                        {% trans "Create a new gift card" %}
+                                    </label>
+                                    <span class="refund-selected-badge">{% trans "Selected" %}</span>
+                                </div>
+                                <div class="refund-option-meta">
+                                    {% trans "The gift card can be used to buy tickets for all events of this organizer." %}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="refund-option-amount">
                             <div class="input-group">
                                 <input type="text" name="refund-new-giftcard"
-                                        title="" class="form-control"
+                                        data-refund-amount-input
+                                        aria-label="{% trans 'Refund amount' %}"
+                                        class="form-control"
                                         {% if giftcard_proposal %}
-                                            value="{{ giftcard_proposal|floatformat:2 }}"
+                                            value="{{ giftcard_proposal|floatformat:start_form.fields.partial_amount.decimal_places }}"
                                         {% else %}
-                                            placeholder="{{ giftcard_proposal|floatformat:2 }}"
-                                        {% endif %}
-                                >
-                                <span class="input-group-addon">
-                                    {{ request.event.currency }}
-                                </span>
+                                            placeholder="{{ 0|floatformat:start_form.fields.partial_amount.decimal_places }}"
+                                        {% endif %}>
+                                <span class="input-group-addon">{{ request.event.currency }}</span>
                             </div>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><strong>{% trans "Manual refund" %}</strong></td>
-                        <td>
-                            <label class="radio no-bold">
-                                <input type="radio" name="manual_state" value="created" checked>
-                                {% trans "Keep transfer as to do" %}
-                            </label><br>
-                            <label class="radio no-bold">
-                                <input type="radio" name="manual_state" value="done">
-                                {% trans "Mark refund as done" %}
-                            </label>
-                        </td>
+                        </div>
+                    </div>
+                {% endif %}
 
-                        <td class="text-right flip refund-amount">
+                {% if allow_manual %}
+                    <div class="refund-option-card{% if remainder %} is-selected{% endif %}"
+                            data-refund-option="manual"
+                            data-option-label="{% trans 'Manual refund' %}">
+                        <div class="refund-option-main">
+                            <div class="refund-radio-wrap">
+                                <input type="radio" name="refund_method_choice"
+                                        id="refund-choice-manual"
+                                        value="manual"
+                                        class="refund-method-radio"
+                                        {% if remainder %}checked{% endif %}>
+                            </div>
+                            <div class="refund-option-body">
+                                <div class="refund-option-header">
+                                    <label class="refund-option-title" for="refund-choice-manual">
+                                        {% trans "Manual refund" %}
+                                    </label>
+                                    <span class="refund-selected-badge">{% trans "Selected" %}</span>
+                                </div>
+                                <div class="refund-option-controls">
+                                    <label class="radio no-bold">
+                                        <input type="radio" name="manual_state" value="created" checked>
+                                        {% trans "Keep transfer as to do" %}
+                                    </label>
+                                    <label class="radio no-bold">
+                                        <input type="radio" name="manual_state" value="done">
+                                        {% trans "Mark refund as done" %}
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="refund-option-amount">
                             <div class="input-group">
                                 <input type="text" name="refund-manual"
+                                        data-refund-amount-input
                                         {% if remainder %}
-                                            value="{{ remainder|floatformat:2 }}"
+                                            value="{{ remainder|floatformat:start_form.fields.partial_amount.decimal_places }}"
                                         {% else %}
-                                            placeholder="{{ remainder|floatformat:2 }}"
+                                            placeholder="{{ 0|floatformat:start_form.fields.partial_amount.decimal_places }}"
                                         {% endif %}
-                                        title="" class="form-control">
-                                <span class="input-group-addon">
-                                            {{ request.event.currency }}
-                                        </span>
+                                        aria-label="{% trans 'Refund amount' %}"
+                                        class="form-control">
+                                <span class="input-group-addon">{{ request.event.currency }}</span>
                             </div>
-                        </td>
-                    </tr>
-                    </tbody>
-                </table>
+                        </div>
+                    </div>
+
+                    <div class="refund-option-card"
+                            data-refund-option="offsetting"
+                            data-option-label="{% trans 'Transfer to other order' %}">
+                        <div class="refund-option-main">
+                            <div class="refund-radio-wrap">
+                                <input type="radio" name="refund_method_choice"
+                                        id="refund-choice-offsetting"
+                                        value="offsetting"
+                                        class="refund-method-radio">
+                            </div>
+                            <div class="refund-option-body">
+                                <div class="refund-option-header">
+                                    <label class="refund-option-title" for="refund-choice-offsetting">
+                                        {% trans "Transfer to other order" %}
+                                    </label>
+                                    <span class="refund-selected-badge">{% trans "Selected" %}</span>
+                                </div>
+                                <div class="refund-option-controls">
+                                    <input type="text" name="order-offsetting" placeholder="{% trans 'Order code' %}"
+                                            value="" aria-label="{% trans 'Target order code' %}" class="form-control">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="refund-option-amount">
+                            <div class="input-group">
+                                <input type="text" name="refund-offsetting"
+                                        data-refund-amount-input
+                                        aria-label="{% trans 'Refund amount' %}"
+                                        class="form-control"
+                                        placeholder="{{ 0|floatformat:start_form.fields.partial_amount.decimal_places }}">
+                                <span class="input-group-addon">{{ request.event.currency }}</span>
+                            </div>
+                        </div>
+                    </div>
+                {% endif %}
             </div>
         </fieldset>
-        <p>&nbsp;</p>
 
-        <input type="hidden" name="start-action" value="{{ start_form.cleaned_data.action }}">
-        <input type="hidden" name="start-mode" value="{{ start_form.cleaned_data.mode }}">
-        <input type="hidden" name="start-partial_amount" value="{{ partial_amount }}">
+        <div class="refund-details-panel">
+            <input type="hidden" name="refund_revision" value="{{ refund_revision }}">
+            <input type="hidden" name="start-action" value="{{ start_form.cleaned_data.action }}">
+            <input type="hidden" name="start-mode" value="{{ start_form.cleaned_data.mode }}">
+            <input type="hidden" name="start-partial_amount" value="{{ partial_amount }}">
 
-        <div class="form-group">
-            <label class="control-label" for="id_comment">{% trans "Refund reason" %}</label>
-            <input type="text" name="comment" class="form-control" title="{% trans "May be shown to the end user or used e.g. as part of a payment reference." %}" id="id_comment"
-                    value="{{ comment|default:"" }}">
-            <div class="help-block">{% trans "May be shown to the end user or used e.g. as part of a payment reference." %}</div>
+            <div class="form-group">
+                <label class="control-label" for="id_comment">{% trans "Refund reason" %}</label>
+                <input type="text" name="comment" class="form-control"
+                        title="{% trans 'May be shown to the end user or used e.g. as part of a payment reference.' %}"
+                        id="id_comment"
+                        value="{{ comment|default:'' }}">
+                <div class="help-block">{% trans "May be shown to the end user or used e.g. as part of a payment reference." %}</div>
+            </div>
+
+            <div class="form-group">
+                <label class="control-label" for="refund-internal-note">{% trans "Internal refund note" %}</label>
+                <textarea class="form-control" name="internal_note" id="refund-internal-note" rows="2"></textarea>
+                <div class="help-block">{% trans "Visible only in the order history for staff; never sent to the attendee." %}</div>
+            </div>
+
+            {% if order.email %}
+                <div class="refund-notify-checkbox">
+                    <label for="id_notify_attendee">
+                        <input type="checkbox" name="notify_attendee" id="id_notify_attendee">
+                        {% trans "Email the attendee a refund status update" %}
+                    </label>
+                </div>
+            {% endif %}
         </div>
 
+        <p>&nbsp;</p>
         <div class="row checkout-button-row">
             <div class="col-md-4">
                 <a class="btn btn-block btn-delete btn-default btn-lg"
-                        href="{% url "control:event.order" event=request.event.slug organizer=request.event.organizer.slug code=order.code %}">
+                        href="{% url 'control:event.order' event=request.event.slug organizer=request.event.organizer.slug code=order.code %}">
                     {% trans "Cancel" %}
                 </a>
             </div>

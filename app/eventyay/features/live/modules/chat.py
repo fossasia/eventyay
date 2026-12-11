@@ -6,7 +6,8 @@ from contextlib import suppress
 import asgiref
 import emoji
 from channels.db import database_sync_to_async
-from sentry_sdk import configure_scope
+from django_scopes import scope
+from sentry_sdk import set_extra
 
 from eventyay.core.permissions import Permission
 from eventyay.base.services.chat import (
@@ -27,7 +28,7 @@ from eventyay.features.live.decorators import (
 from eventyay.eventyay_common.utils import encode_email as _encode_email
 from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.base import BaseModule
-from eventyay.features.live.tasks import send_chat_webhook
+from eventyay.features.live.tasks import room_webhook_meta, send_chat_webhook
 from eventyay.storage.tasks import retrieve_preview_information
 
 _CENTRALAUTH_CACHE_TTL = 3600  # 1 hour — renames are rare
@@ -198,7 +199,7 @@ class ChatModule(BaseModule):
 
     async def _dispatch_chat_webhook(self, event_data, message_type="text", reaction=None, reaction_delete=False):
         """Dispatch a webhook POST if the channel's room has a webhook configured."""
-        if not self.channel or not self.channel.room:
+        if not self.channel or not self.channel.room_id:
             return
         if message_type not in self._WEBHOOK_MESSAGE_TYPES:
             return
@@ -207,6 +208,8 @@ class ChatModule(BaseModule):
         if not webhook_url or not hmac_secret:
             return
 
+        with scope(event=self.consumer.event):
+            room = await database_sync_to_async(lambda: self.channel.room)()
         sender = self.consumer.user
         sender_id = str(sender.id)  # always the acting user (reactor or author)
         centralauth_id, centralauth_username = await database_sync_to_async(_get_centralauth_info)(sender)
@@ -222,7 +225,7 @@ class ChatModule(BaseModule):
             "message_type": message_type,
             "profile_img": None,
             "user_language": getattr(sender, "locale", None),
-            "meta": {},
+            "meta": {"room": room_webhook_meta(room)},
         }
         if message_type == "emoji":
             payload["meta"]["target_message_id"] = event_data.get("event_id")
@@ -881,8 +884,7 @@ class ChatModule(BaseModule):
 
     async def dispatch_command(self, content):
         self.channel_id = content[2].get("channel")
-        with configure_scope() as scope:
-            scope.set_extra("last_channel", str(self.channel_id))
+        set_extra("last_channel", str(self.channel_id))
         return await super().dispatch_command(content)
 
     async def dispatch_disconnect(self, close_code):

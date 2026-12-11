@@ -46,12 +46,12 @@
 // - show controls based on mouse move time
 // - backdrop controls with black for contrast on white
 // - add blocking backdrop on level chooser
-import { mapGetters, mapState } from 'vuex'
+import { mapState } from 'vuex'
 import Hls from 'hls.js'
 import mux from 'mux-embed'
 import config from 'config'
 import theme from 'theme'
-import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS } from 'lib/stage-streams'
+import { getStagePlaybackMode, PLAYBACK_MODE_SCHEDULE_DRIVEN, STREAM_TYPE_HLS, shouldAutoStartStream } from 'lib/stage-streams'
 import {logOperational} from 'lib/operationalLog'
 
 const RETRY_INTERVAL = 5000
@@ -126,7 +126,6 @@ export default {
 	},
 	computed: {
 		...mapState(['streamingRoom']),
-		...mapGetters(['autoplay']),
 		hasActiveInterpretation() {
 			if (!this.room?.id) return false
 			return Boolean(this.$store.state.interpretationStreamsByRoom?.[this.room.id]?.url)
@@ -173,8 +172,7 @@ export default {
 			return this.module.config.alternatives?.length > 0
 		},
 		streamAutoStart() {
-			const currentStream = this.room?.currentStream
-			return (currentStream ? currentStream.config?.autoStart : this.module?.config?.autoStart) !== false
+			return shouldAutoStartStream(this.module?.config, this.room?.currentStream)
 		}
 	},
 	watch: {
@@ -188,7 +186,7 @@ export default {
 				if (newId !== oldId || newUrl !== oldUrl) {
 					if (newStream && newStream.stream_type === STREAM_TYPE_HLS) {
 						this.offline = false
-						const shouldAutoStart = Boolean(this.autoplay && (newStream.config?.autoStart !== false))
+						const shouldAutoStart = shouldAutoStartStream(this.module?.config, newStream)
 						this.playing = shouldAutoStart
 						this.playbackRequested = shouldAutoStart
 					}
@@ -202,7 +200,7 @@ export default {
 		}
 	},
 	created() {
-		const shouldAutoStart = Boolean(this.autoplay && this.streamAutoStart)
+		const shouldAutoStart = this.streamAutoStart
 		this.playing = shouldAutoStart
 		this.playbackRequested = shouldAutoStart
 		if (localStorage[`livestream.native.alternative:${this.room.id}`]) {
@@ -574,6 +572,11 @@ export default {
 		flex: auto
 		min-height: 0
 		height: 100%	/* required by Safari */
+		video
+			width: 100%
+			height: 100%
+			object-fit: contain
+			background-color: $clr-black
 	.controls
 		position: absolute
 		top: 0
@@ -806,10 +809,11 @@ export default {
 		display: flex
 		justify-content: center
 		align-items: center
-		background-color: $clr-blue-grey-200
+		background-color: $clr-black
 		overflow: hidden
 		.offline-message
 			font-size: 36px
+			color: $clr-primary-text-dark
 		.offline-image
 			height: 100%
 			width: 100%

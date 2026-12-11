@@ -1,9 +1,10 @@
 import asyncio
 import ipaddress
-import logging
+import json
 import secrets
 import socket
 import time
+from copy import deepcopy
 from datetime import timedelta
 from urllib.parse import urljoin, urlparse
 
@@ -14,10 +15,12 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.timezone import now
+from django_scopes import scope
 from requests import RequestException
-from sentry_sdk import add_breadcrumb, configure_scope
+from sentry_sdk import add_breadcrumb, set_extra
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
+from eventyay.base.models.chat import Channel
 from eventyay.base.models.room import AnonymousInvite, RoomConfigSerializer
 from eventyay.base.services.event import (
     create_room,
@@ -74,8 +77,63 @@ from eventyay.features.live.decorators import (
 )
 from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.base import BaseModule
+from eventyay.features.live.tasks import (
+    WEBHOOK_TIMEOUT,
+    build_system_message,
+    deliver_chat_webhook,
+    sign_webhook_body,
+)
+from eventyay.storage.external import (
+    normalize_url,
+    read_limited,
+    resolve_public_addresses,
+    send_pinned,
+)
 
-logger = logging.getLogger(__name__)
+INVALID_CHALLENGE_JSON = object()
+MAX_CHALLENGE_RESPONSE_BYTES = 64 * 1024
+
+
+def read_challenge_response(resp):
+    if resp.status_code != 200:
+        return resp.status_code, None
+    try:
+        if isinstance(resp, http_requests.Response):
+            body = read_limited(resp, MAX_CHALLENGE_RESPONSE_BYTES)
+            if body is None:
+                return resp.status_code, INVALID_CHALLENGE_JSON
+            return resp.status_code, json.loads(body)
+        return resp.status_code, resp.json()
+    except (ValueError, UnicodeDecodeError):
+        return resp.status_code, INVALID_CHALLENGE_JSON
+
+
+def send_challenge_request(url, challenge_token, signature, addresses):
+    if settings.DEBUG:
+        resp = http_requests.get(
+            url,
+            params={"challenge": challenge_token},
+            headers={"X-Eventyay-Signature": signature},
+            timeout=WEBHOOK_TIMEOUT,
+            allow_redirects=False,
+        )
+        return read_challenge_response(resp)
+    with http_requests.Session() as session:
+        # Environment proxies would connect by hostname and bypass the pinned address.
+        session.trust_env = False
+        request = session.prepare_request(
+            http_requests.Request(
+                "GET",
+                url,
+                params={"challenge": challenge_token},
+                headers={"X-Eventyay-Signature": signature},
+            )
+        )
+        resp = send_pinned(session, request, addresses, WEBHOOK_TIMEOUT)
+        try:
+            return read_challenge_response(resp)
+        finally:
+            resp.close()
 
 is_room_visible_for_attendee_async = asgiref.sync.sync_to_async(
     is_room_visible_for_attendee, thread_sensitive=True
@@ -140,30 +198,42 @@ class RoomModule(BaseModule):
         When module_config is updated, verify any new webhook URLs via
         challenge-response before allowing them to be saved.
         """
-        old_urls = {}
-        for m in old_module_config:
-            cfg = m.get("config", {})
-            url = cfg.get("webhook_url")
-            if url:
-                old_urls[m["type"]] = url
+        old_webhooks = {}
+        if isinstance(old_module_config, list):
+            for module in old_module_config:
+                if not isinstance(module, dict):
+                    continue
+                module_type = module.get("type")
+                config = module.get("config")
+                if isinstance(module_type, str) and isinstance(config, dict) and config.get("webhook_url"):
+                    old_webhooks[module_type] = (config["webhook_url"], config.get("webhook_hmac_secret"))
 
-        for m in new_module_config:
-            cfg = m.get("config", {})
-            url = cfg.get("webhook_url")
-            secret = cfg.get("webhook_hmac_secret")
-            if secret and not url:
-                cfg.pop("webhook_hmac_secret", None)
-                secret = None
+        for module in new_module_config:
+            if (
+                not isinstance(module, dict)
+                or not isinstance(module.get("type"), str)
+                or not isinstance(module.get("config", {}), dict)
+            ):
+                raise ConsumerException("config.invalid", "Invalid room module configuration.")
+            config = module.get("config", {})
+            url = config.get("webhook_url")
+            secret = config.get("webhook_hmac_secret")
             if not url:
+                config.pop("webhook_hmac_secret", None)
                 continue
-            # Always validate secret when URL is set (not just on URL change)
-            if not secret:
+            if secret is None or secret == "":
                 raise ConsumerException(
                     "webhook.missing_secret",
                     "webhook_hmac_secret is required when webhook_url is set.",
                 )
-            # Validate URL structure
-            parsed = urlparse(url)
+            if not isinstance(secret, str):
+                raise ConsumerException("webhook.invalid_secret", "Webhook HMAC secret must be a string.")
+            if not isinstance(url, str):
+                raise ConsumerException("webhook.invalid_url", "Webhook URL must be a string.")
+            try:
+                parsed = urlparse(url)
+            except ValueError:
+                raise ConsumerException("webhook.invalid_url", "Invalid webhook URL.") from None
             scheme = (parsed.scheme or "").lower()
             if scheme not in ("https", "http"):
                 raise ConsumerException(
@@ -180,46 +250,65 @@ class RoomModule(BaseModule):
                     "webhook.invalid_url",
                     "Webhook URL must not contain fragments or credentials.",
                 )
+            normalized_url = url
+            addresses = ()
             # Block private/localhost targets (SSRF protection), skip in DEBUG
             if not settings.DEBUG:
-                is_private = await asgiref.sync.sync_to_async(
-                    self._is_private_url
-                )(url)
-                if is_private:
+                normalized_url = normalize_url(url)
+                addresses = (
+                    await asgiref.sync.sync_to_async(
+                        resolve_public_addresses, thread_sensitive=False
+                    )(normalized_url)
+                    if normalized_url
+                    else ()
+                )
+                if not addresses:
                     raise ConsumerException(
                         "webhook.invalid_url",
                         "Webhook URL must not point to a private network address.",
                     )
-            # Only run challenge verification if the URL is new or changed
-            if old_urls.get(m["type"]) == url:
+            # Only run challenge verification if the URL or the secret is new or changed
+            if old_webhooks.get(module["type"]) == (url, secret):
                 continue
-            # Challenge verification
+            # Challenge verification. The token is signed with the secret, so a
+            # receiver that checks the signature can reject a wrong secret now
+            # instead of rejecting every chat message later.
             challenge_token = secrets.token_urlsafe(32)
             try:
-                resp = await asgiref.sync.sync_to_async(http_requests.get)(
-                    url,
-                    params={"challenge": challenge_token},
-                    timeout=5,
-                    allow_redirects=False,
-                )
+                signature = sign_webhook_body(challenge_token, secret)
+            except UnicodeEncodeError:
+                raise ConsumerException("webhook.invalid_secret", "Invalid webhook HMAC secret.") from None
+            try:
+                status_code, data = await asgiref.sync.sync_to_async(
+                    send_challenge_request, thread_sensitive=False
+                )(normalized_url, challenge_token, signature, addresses)
             except RequestException:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "Could not reach webhook URL for challenge verification.",
                 )
-            if resp.status_code != 200:
+            if status_code == 403:
                 raise ConsumerException(
                     "webhook.verification_failed",
-                    f"Webhook challenge returned HTTP {resp.status_code}.",
+                    "The webhook receiver rejected the challenge signature (HTTP 403). Check the HMAC secret.",
                 )
-            try:
-                data = resp.json()
-            except ValueError:
+            if status_code == 404:
+                raise ConsumerException(
+                    "webhook.verification_failed",
+                    "The webhook receiver returned HTTP 404. "
+                    "Check the URL, or whether the receiver's channel is active.",
+                )
+            if status_code != 200:
+                raise ConsumerException(
+                    "webhook.verification_failed",
+                    f"Webhook challenge returned HTTP {status_code}.",
+                )
+            if data is INVALID_CHALLENGE_JSON:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "Webhook challenge response is not valid JSON.",
                 )
-            if data.get("challenge") != challenge_token:
+            if not isinstance(data, dict) or data.get("challenge") != challenge_token:
                 raise ConsumerException(
                     "webhook.verification_failed",
                     "Webhook challenge token mismatch.",
@@ -323,8 +412,7 @@ class RoomModule(BaseModule):
                 message=f"Entered room {self.room.pk} ({self.room.name})",
                 level="info",
             )
-            with configure_scope() as scope:
-                scope.set_extra("last_room", str(self.room.pk))
+            set_extra("last_room", str(self.room.pk))
 
     async def _leave_room(self, room):
         januscall = self.consumer.components.get("januscall")
@@ -650,7 +738,6 @@ class RoomModule(BaseModule):
             Permission.ROOM_JITSI_MODERATE,
             Permission.ROOM_JANUSCALL_MODERATE,
             Permission.ROOM_BBB_MODERATE,
-            Permission.ROOM_LOUNGEMESH_MODERATE,
         ]
     )
     async def config_get(self, body):
@@ -686,7 +773,6 @@ class RoomModule(BaseModule):
             Permission.ROOM_JITSI_MODERATE,
             Permission.ROOM_JANUSCALL_MODERATE,
             Permission.ROOM_BBB_MODERATE,
-            Permission.ROOM_LOUNGEMESH_MODERATE,
         ]
     )
     async def config_patch(self, body):
@@ -729,6 +815,9 @@ class RoomModule(BaseModule):
                     message=decision.message or 'Your plan does not include this video feature.',
                 )
                 return
+            if full_edit:
+                # Compare submitted webhook credentials against the latest saved config.
+                await self.room.refresh_from_db_if_outdated()
         newly_added_server_modules = newly_added_server_backed_room_modules(
             self.room.module_config,
             body.get("module_config"),
@@ -769,33 +858,15 @@ class RoomModule(BaseModule):
             validate_room_config_patch
         )(self.room, body, sanitize_interaction_modules=full_edit)
         if validated_data is not None:
+            # Restricted patches restore every non-moderated module from the stored config.
+            if full_edit and "module_config" in update_fields:
+                # Keep the cached room intact until the candidate passes verification.
+                module_config = deepcopy(validated_data["module_config"])
+                await self._verify_webhook_challenges(old.get("module_config"), module_config)
+                validated_data["module_config"] = module_config
+
             for field in update_fields:
                 setattr(self.room, field, validated_data[field])
-
-            # Validate webhook URL via challenge verification when module_config changes
-            # Restricted patches restore every non-moderated module from the stored config,
-            # so webhooks cannot have changed and need no re-verification.
-            if full_edit and "module_config" in update_fields:
-                try:
-                    await self._verify_webhook_challenges(
-                        old.get("module_config") or [],
-                        self.room.module_config or [],
-                    )
-                except ConsumerException:
-                    raise
-                except Exception:
-                    log_event(
-                        'video',
-                        'connection.webhook',
-                        OUTCOME_FAILURE,
-                        error_code='verification_error',
-                        event_id=getattr(self.consumer.event, 'pk', None),
-                    )
-                    logger.exception("Webhook challenge verification failed")
-                    await self.consumer.send_error(
-                        code="webhook.verification_failed"
-                    )
-                    return
 
             # When module_config is updated, ensure open-viewer rooms have participant: [] so
             # implicit participant-role permissions (chat, questions, polls, BBB/join, etc.) work.
@@ -828,11 +899,72 @@ class RoomModule(BaseModule):
                 new = await database_sync_to_async(serialize_room_config)(self.room)
             if not full_edit:
                 new = strip_webhook_secrets(new)
+            if hasattr(self.consumer, "room_cache"):
+                self.consumer.room_cache.pop(str(self.room.pk), None)
+                self.consumer.room_cache.pop(self.room.pk, None)
             await self.consumer.send_success(new)
             await notify_event_change(self.consumer.event.id)
         else:
             log_event('video', 'room.config', OUTCOME_FAILURE, error_code='invalid', event_id=getattr(self.consumer.event, 'pk', None))
             await self.consumer.send_error(code="config.invalid")
+
+    @command("webhook.test")
+    @room_action(permission_required=[Permission.ROOM_UPDATE, Permission.EVENT_UPDATE])
+    async def webhook_test(self, body):
+        """Send a ``test`` system message to the room's saved chat webhook and report the HTTP status."""
+        await self.room.refresh_from_db_if_outdated()
+        modules = self.room.module_config
+        if not isinstance(modules, list):
+            modules = []
+        chat_config = next(
+            (
+                m.get("config")
+                for m in modules
+                if isinstance(m, dict) and m.get("type") == "chat.native"
+            ),
+            None,
+        )
+        if not isinstance(chat_config, dict):
+            chat_config = {}
+        webhook_url = chat_config.get("webhook_url")
+        hmac_secret = chat_config.get("webhook_hmac_secret")
+        if not (
+            isinstance(webhook_url, str)
+            and webhook_url
+            and isinstance(hmac_secret, str)
+            and hmac_secret
+        ):
+            await self.consumer.send_error(
+                code="webhook.not_configured",
+                message="Save a webhook URL and HMAC secret for this room first.",
+            )
+            return
+        if not settings.DEBUG and await asgiref.sync.sync_to_async(
+            self._is_private_url, thread_sensitive=False
+        )(webhook_url):
+            await self.consumer.send_error(
+                code="webhook.invalid_url",
+                message="Webhook URL must not point to a private network address.",
+            )
+            return
+        channel_id = await database_sync_to_async(self._chat_channel_id)()
+        payload = build_system_message(
+            self.room,
+            "test",
+            f"Test event from Eventyay room {self.room.name}",
+            channel_id=channel_id,
+        )
+        status = await asgiref.sync.sync_to_async(
+            deliver_chat_webhook, thread_sensitive=False
+        )(payload, webhook_url, hmac_secret)
+        await self.consumer.send_success(
+            {"status": status, "ok": status is not None and 200 <= status <= 299}
+        )
+
+    def _chat_channel_id(self):
+        with scope(event=self.consumer.event):
+            channel = Channel.objects.filter(event_id=self.room.event_id, room=self.room).only("id").first()
+        return channel.id if channel else None
 
     @command("config.reorder")
     @require_event_permission(Permission.ROOM_UPDATE)

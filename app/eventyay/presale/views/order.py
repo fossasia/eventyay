@@ -7,6 +7,7 @@ import os
 import re
 from collections import OrderedDict
 from decimal import Decimal
+from functools import partial
 from urllib.parse import urlparse, urlunparse
 
 import jwt
@@ -55,6 +56,7 @@ from eventyay.base.models.orders import (
 )
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import PaymentException
+from eventyay.base.services.anonymize import lock_order_for_identity_edit
 from eventyay.base.services.checkin import CheckInError, perform_checkin
 from eventyay.base.services.invoices import (
     generate_cancellation,
@@ -464,9 +466,10 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
                 ctx['last_payment'] = lp
 
                 pp = lp.payment_provider
-                ctx['last_payment_info'] = pp.payment_pending_render(self.request, ctx['last_payment'])
+                if pp:
+                    ctx['last_payment_info'] = pp.payment_pending_render(self.request, lp)
 
-                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not lp.abort_pending_allowed:
                     ctx['can_pay'] = False
 
             ctx['can_pay'] = ctx['can_pay'] and self.order._can_be_paid() is True
@@ -562,6 +565,7 @@ class OrderPaymentStart(OrderProtectedActionMixin, EventViewMixin, OrderDetailMi
         if (
             self.order.status not in (Order.STATUS_PENDING, Order.STATUS_EXPIRED)
             or self.payment.state != OrderPayment.PAYMENT_STATE_CREATED
+            or not self.payment.payment_provider
             or not self.payment.payment_provider.is_enabled
             or self.order._can_be_paid() is not True
         ):
@@ -638,7 +642,8 @@ class OrderPaymentConfirm(OrderProtectedActionMixin, EventViewMixin, OrderDetail
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -712,7 +717,8 @@ class OrderPaymentComplete(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -767,8 +773,7 @@ class OrderPayChangeMethod(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             return redirect(self.get_order_url())
 
         if self.open_payment:
-            pp = self.open_payment.payment_provider
-            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not self.open_payment.abort_pending_allowed:
                 messages.error(request, _('A payment is currently pending for this order.'))
                 return redirect(self.get_order_url())
 
@@ -972,7 +977,11 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                 override[k].pop('initial', None)
         return override_sets
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
+        if lock_order_for_identity_edit(self.order).is_anonymized:
+            raise Http404(_('Unknown order code or not authorized to access this order.'))
+
         failed = not self.save() or not self.invoice_form.is_valid()
         if failed:
             messages.error(
@@ -1030,7 +1039,9 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     self.order.log_action('eventyay.event.order.invoice.reissued', data={'invoice': inv.pk})
                     messages.success(self.request, _('The invoice has been reissued.'))
 
-        invalidate_cache.apply_async(kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+        transaction.on_commit(
+            partial(invalidate_cache.apply_async, kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+        )
         CachedTicket.objects.filter(order_position__order=self.order).delete()
         CachedCombinedTicket.objects.filter(order=self.order).delete()
         return redirect(self.get_order_url())
@@ -1123,8 +1134,8 @@ class OrderPositionCancelDo(OrderProtectedActionMixin, OrderPositionCancelMixin,
             messages.error(request, _('Please select at least one ticket to cancel.'))
             return redirect(self.get_cancel_positions_url())
 
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         comment = gettext('Canceled by customer (partial)')
@@ -1226,8 +1237,8 @@ class OrderCancelDo(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin,
             else:
                 messages.error(request, _('You chose an invalid cancellation fee.'))
                 return redirect(self.get_order_url())
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         if self.request.event.settings.cancel_allow_user_paid_require_approval:

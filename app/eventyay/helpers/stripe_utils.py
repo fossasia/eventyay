@@ -12,6 +12,19 @@ from eventyay.base.settings import GlobalSettingsObject
 logger = logging.getLogger(__name__)
 
 
+def stripe_object_to_dict(obj) -> dict:
+    """Return a Stripe API object as a dict that supports dict methods such as ``.get()``.
+
+    Before stripe-python 15, ``StripeObject`` subclassed ``dict`` and is returned as is.
+    From 15 on it no longer does, and ``to_dict()`` converts it recursively.
+    """
+    if obj is None:
+        return {}
+    if isinstance(obj, dict):
+        return obj
+    return obj.to_dict()
+
+
 def get_stripe_webhook_secret_key() -> str:
     """
     Retrieve the Stripe webhook secret key.
@@ -98,7 +111,15 @@ def handle_stripe_errors(operation_name: str):
             except stripe.error.InvalidRequestError as e:
                 log_event('plugins', 'connection.stripe', OUTCOME_FAILURE, error_code='invalid_request', backend='stripe')
                 logger.error('Invalid request error during %s: %s', operation_name, e)
-                raise ValidationError('Invalid request.')
+                if getattr(e, 'code', None) == 'resource_missing':
+                    raise ValidationError(
+                        'Your saved billing profile or payment method could not be found in Stripe. '
+                        'Please contact support to reset your billing profile.'
+                    )
+                raise ValidationError(
+                    'The payment provider could not process this request. '
+                    'Please check your billing details in the General tab or contact support.'
+                )
             except stripe.error.SignatureVerificationError as e:
                 log_event('plugins', 'connection.stripe', OUTCOME_FAILURE, error_code='signature_error', backend='stripe')
                 logger.error('Signature verification failed during %s: %s', operation_name, e)
@@ -131,8 +152,10 @@ def create_setup_intent(customer_id: str) -> str:
     stripe.api_key = get_stripe_secret_key()
     stripe_setup_intent = stripe.SetupIntent.create(
         customer=customer_id,
-        payment_method_types=['card'],
         usage='off_session',
+        # The billing page and off-session charges expect a card. ``payment_method_types``
+        # is rejected from Stripe API 2026-09-30 on; this allowlist works on old and new versions.
+        allowed_payment_method_types=['card'],
     )
     logger.info('Created a successful setup intent.')
     billing_settings_updated = OrganizerBillingModel.objects.filter(stripe_customer_id=customer_id).update(

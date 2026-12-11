@@ -17,6 +17,8 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Event, Order, Submission, User
 from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
 from eventyay.eventyay_common.permissions import (
+    managed_event_entry_url,
+    review_only_event_ids,
     user_has_talk_dashboard_access,
     user_has_ticket_dashboard_access,
     user_has_video_dashboard_access,
@@ -299,13 +301,10 @@ def _video_module_action(event: Event, request: HttpRequest) -> dict[str, Any]:
     )
 
 
-def build_managed_event_card(event: Event, request: HttpRequest) -> dict[str, Any]:
+def build_managed_event_card(event: Event, request: HttpRequest, *, review_only: bool) -> dict[str, Any]:
     with scope(event=event):
         card = _base_event_card(event)
-        card['url'] = reverse(
-            'eventyay_common:event.index',
-            kwargs={'organizer': event.organizer.slug, 'event': event.slug},
-        )
+        card['url'] = managed_event_entry_url(event, review_only=review_only)
         card['module_actions'] = [
             _ticket_module_action(event, request),
             _talk_module_action(event, request),
@@ -318,7 +317,8 @@ def build_managed_event_cards(
     request: HttpRequest, qs: QuerySet[Event], limit: int = MANAGED_EVENTS_LIMIT
 ) -> list[dict[str, Any]]:
     events = list(qs.prefetch_related('_settings_objects', 'cfp').select_related('organizer')[:limit])
-    return [build_managed_event_card(event, request) for event in events]
+    review_only_ids = review_only_event_ids(request.user, events, request)
+    return [build_managed_event_card(event, request, review_only=event.pk in review_only_ids) for event in events]
 
 
 def build_create_actions(request: HttpRequest) -> list[dict[str, Any]]:

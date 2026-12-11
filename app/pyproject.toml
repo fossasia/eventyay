@@ -84,7 +84,7 @@ dependencies = [
     "django-localflavor>=5.1",
     "django-markup>=1.9.1",
     "django-multifactor>=0.9.3",
-    "django-oauth-toolkit>=3.3.0",
+    "django-oauth-toolkit>=3.4.2",
     "django-otp>=1.7.0",
     "django-pdb>=0.6.2",
     "django-phonenumber-field>=8.5.0",
@@ -99,9 +99,7 @@ dependencies = [
     "elementpath>=5.1.4",
     "emoji>=2.15.0",
     "et-xmlfile>=2.0.0",
-    "eventyay-paypal",
     "eventyay-stripe",
-    "eventyay-bitpay",
     "eventyay-socialmedia",
     "exhibition",
     "eventyay-teamshifts",
@@ -135,7 +133,6 @@ dependencies = [
     "maxminddb>=3.0.0",
     "more-itertools>=11.1.0",
     "msgspec>=0.21.1",
-    "mt-940>=5.0.0",
     "nh3>=0.3.6",
     "oauthlib>=3.2.2",
     "openpyxl>=3.1.5",
@@ -190,8 +187,7 @@ dependencies = [
     "google-api-python-client>=2.160.0",
     "google-auth-httplib2>=0.2.0",
     "google-auth-oauthlib>=1.2.0",
-    "sentry-sdk>=2.68.0",
-    "sepaxml>=2.7.0",
+    "sentry-sdk>=3.0.1",
     "service-identity>=26.1.0",
     "sortedcontainers>=2.4.0",
     "soupsieve>=2.9.2",
@@ -258,7 +254,6 @@ test = [
     "freezegun>=1.5.5",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
-    "pytest-cache>=1.0",
     "pytest-cov>=7.1.0",
     "pytest-django>=4.14.0",
     "pytest-env>=1.7.0",
@@ -303,6 +298,7 @@ asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "ignore::PendingDeprecationWarning",
+    "error::celery.exceptions.CDeprecationWarning",
 ]
 
 [tool.pytest_env]
@@ -316,9 +312,7 @@ environments = [
 ]
 
 [tool.uv.sources]
-eventyay-paypal = { git = "https://github.com/fossasia/eventyay-paypal.git", branch = "main" }
 eventyay-stripe = { git = "https://github.com/fossasia/eventyay-stripe.git", branch = "main" }
-eventyay-bitpay = { git = "https://github.com/fossasia/eventyay-bitpay.git", branch = "main" }
 eventyay-socialmedia = { git = "https://github.com/fossasia/eventyay-socialmedia.git", branch = "main" }
 exhibition = { git = "https://github.com/fossasia/eventyay-exhibition.git", branch = "main" }
 eventyay-teamshifts = { git = "https://github.com/fossasia/eventyay-teamshifts.git", branch = "main" }

@@ -7,6 +7,14 @@
     const scriptEl = document.currentScript;
     const businessRedirectUrl = scriptEl && scriptEl.getAttribute('data-business-redirect-url');
     const ticketingRedirectUrl = scriptEl && scriptEl.getAttribute('data-ticketing-redirect-url');
+    function replaceSettingsLocation(url, hash) {
+        if (!url || !URL.canParse(url, location.href)) return;
+        const target = new URL(url, location.href);
+        if (!['http:', 'https:'].includes(target.protocol) || target.origin !== location.origin) return;
+        target.hash = hash;
+        location.replace(target.href);
+    }
+
     if (location.hash) {
         const businessTabs = [
             '#tab-organizer_billing', '#tab-organizer_billing-open',
@@ -14,7 +22,7 @@
             '#tab-billing_validation', '#tab-billing_validation-open',
         ];
         if (businessRedirectUrl && businessTabs.indexOf(location.hash) !== -1) {
-            window.location.replace(businessRedirectUrl + location.hash);
+            replaceSettingsLocation(businessRedirectUrl, location.hash);
         }
 
         const ticketingTabs = [
@@ -24,7 +32,7 @@
         ];
         if (ticketingRedirectUrl && ticketingTabs.indexOf(location.hash) !== -1) {
             const targetHash = location.hash.replace(/_/g, '-');
-            window.location.replace(ticketingRedirectUrl + targetHash);
+            replaceSettingsLocation(ticketingRedirectUrl, targetHash);
         }
     }
 }

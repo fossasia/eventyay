@@ -99,10 +99,12 @@
                 // POST to the dedicated remove endpoint which clears every
                 // content key for this locale across all tabs, then updates page_locales.
                 const removeUrl = switcher.getAttribute('data-remove-url');
-                if (!removeUrl) return;
+                if (!removeUrl || !URL.canParse(removeUrl, window.location.href)) return;
+                const removeTarget = new URL(removeUrl, window.location.href);
+                if (!['http:', 'https:'].includes(removeTarget.protocol) || removeTarget.origin !== window.location.origin) return;
                 const form2 = document.createElement('form');
                 form2.method = 'post';
-                form2.action = removeUrl;
+                form2.action = removeTarget.href;
                 const csrf = document.querySelector('[name=csrfmiddlewaretoken]');
                 if (csrf) form2.appendChild(csrf.cloneNode());
                 const inp = document.createElement('input');

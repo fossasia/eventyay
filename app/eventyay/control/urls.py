@@ -21,6 +21,7 @@ from eventyay.control.views import (
     search,
     shredder,
     subevents,
+    ticketing_retention,
     typeahead,
     user,
     users,
@@ -185,6 +186,12 @@ urlpatterns = [
                 url(r'^logs/$', event.EventLog.as_view(), name='event.log'),
                 url(r'^live/$', event.EventLive.as_view(), name='event.live'),
                 url(r'^delete/$', event.EventDelete.as_view(), name='event.delete'),
+                url(r'^anonymize/$', event.EventAnonymize.as_view(), name='event.anonymize'),
+                url(
+                    r'^anonymize/export/$',
+                    event.EventAnonymizationExport.as_view(),
+                    name='event.anonymize.export',
+                ),
                 url(r'^requiredactions/$', event.EventActions.as_view(), name='event.requiredactions'),
                 url(
                     r'^requiredactions/(?P<id>\d+)/discard$',
@@ -194,6 +201,9 @@ urlpatterns = [
                 url(r'^comment/$', event.EventComment.as_view(), name='event.comment'),
                 url(r'^quickstart/$', event.QuickSetupView.as_view(), name='event.quick'),
                 url(r'^settings/$', event.EventUpdate.as_view(), name='event.settings'),
+                url(
+                    r'^settings/data-retention/$', ticketing_retention.EventRetention.as_view(), name='event.retention'
+                ),
                 url(
                     r'^settings/plugins$',
                     RedirectView.as_view(
@@ -543,6 +553,7 @@ urlpatterns = [
                     orderimport.ProcessView.as_view(),
                     name='event.orders.import.process',
                 ),
+                url(r'^orders/invoice-downloads/$', orders.InvoiceDownloadsView.as_view(), name='event.orders.invoice_downloads'),
                 url(r'^orders/export/$', orders.ExportView.as_view(), name='event.orders.export'),
                 url(r'^orders/export/do$', orders.ExportDoView.as_view(), name='event.orders.export.do'),
                 url(r'^orders/refunds/$', orders.RefundList.as_view(), name='event.orders.refunds'),
