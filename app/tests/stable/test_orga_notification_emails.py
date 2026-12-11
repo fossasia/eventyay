@@ -59,27 +59,20 @@ def test_orga_notification_emails_ignore_legacy_event_email(event, organizer):
 
 
 @pytest.mark.django_db
-def test_send_orga_mail_uses_team_recipients_not_event_email(event, team, user):
+def test_create_orga_notice_mails_uses_team_recipients_not_event_email(event, team, user):
     event.email = None
     event.save(update_fields=['email'])
 
-    with patch('eventyay.base.models.QueuedMail') as queued_mail_cls:
-        instance = MagicMock()
-        queued_mail_cls.return_value = instance
-        event.send_orga_mail('Hi {title}', title='Withdrawn talk')
-
-        assert queued_mail_cls.call_count == 1
-        kwargs = queued_mail_cls.call_args.kwargs
-        assert kwargs['to'] == user.email
-        assert kwargs['subject'] == 'Hi Withdrawn talk'
-        assert 'Withdrawn talk' in kwargs['text']
-        assert kwargs['subject'] != 'News from your content system'
-        instance.save.assert_called_once()
-        instance.send.assert_called_once()
+    mails = event.create_orga_notice_mails(MailTemplateRoles.EVENT_CREATED)
+    assert len(mails) == 1
+    assert mails[0].to == user.email
+    assert mails[0].is_system_notice is True
+    assert mails[0].template.role == MailTemplateRoles.EVENT_CREATED
+    assert 'News from your content system' not in mails[0].subject
 
 
 @pytest.mark.django_db
-def test_send_orga_mail_continues_after_recipient_failure(event, team, user):
+def test_send_orga_notice_delivers_to_all_team_recipients(event, team, user):
     other = User.objects.create_user(
         email='other-orga@example.com',
         password='testpass123',
@@ -97,18 +90,18 @@ def test_send_orga_mail_continues_after_recipient_failure(event, team, user):
         if len(sends) == 1:
             raise SendMailException('boom')
 
-    with patch('eventyay.base.models.QueuedMail') as queued_mail_cls:
-        instance = MagicMock()
-        instance.send.side_effect = send_side_effect
-        queued_mail_cls.return_value = instance
-        event.send_orga_mail('Hi')
-        assert queued_mail_cls.call_count == 2
-        assert instance.save.call_count == 2
-        assert instance.send.call_count == 2
+    mail1 = MagicMock(pk=1, to=user.email)
+    mail2 = MagicMock(pk=2, to=other.email)
+    mail1.send.side_effect = send_side_effect
+    mail2.send = MagicMock()
+
+    event.deliver_orga_mails([mail1, mail2])
+    mail1.send.assert_called_once()
+    mail2.send.assert_called_once()
 
 
 @pytest.mark.django_db
-def test_send_orga_mail_persists_when_broker_rejects(event, team, user):
+def test_send_orga_notice_persists_when_broker_rejects(event, team, user):
     event.email = None
     event.save(update_fields=['email'])
 
@@ -119,14 +112,15 @@ def test_send_orga_mail_persists_when_broker_rejects(event, team, user):
             side_effect=OSError('broker down'),
         ) as apply_async,
     ):
-        event.send_orga_mail('Hi durable')
+        event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
         apply_async.assert_called_once()
 
     with scope(event=event):
         mail = QueuedMail.objects.get(event=event, to=user.email)
         assert mail.sent is None
         assert mail.scheduled_at is not None
-        assert 'Hi durable' in mail.text
+        assert mail.template.role == MailTemplateRoles.EVENT_CREATED
+        assert mail.is_system_notice is True
 
     with patch('eventyay.common.mail.mail_send_task.apply_async') as apply_async:
         process_scheduled_emails(sender=None)
@@ -177,20 +171,8 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
 
 
 @pytest.mark.django_db
-def test_create_orga_mails_derives_subject_from_first_line(event, team, user):
-    event.email = None
-    event.save(update_fields=['email'])
-
-    mails = event.create_orga_mails('Notice about {title}', title='Queued proposal')
-    assert len(mails) == 1
-    assert mails[0].subject == 'Notice about Queued proposal'
-    assert mails[0].is_system_notice is True
-    assert 'News from your content system' not in mails[0].subject
-
-
-@pytest.mark.django_db
 def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
-    event.send_orga_mail('System notice')
+    event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
 
     with scope(event=event):
@@ -206,7 +188,7 @@ def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
 
 
 @pytest.mark.django_db
-def test_send_orga_mail_skips_when_no_recipients(event, organizer):
+def test_send_orga_notice_skips_when_no_recipients(event, organizer):
     event.email = 'legacy@example.com'
     event.save(update_fields=['email'])
     Team.objects.filter(organizer=organizer).delete()
@@ -215,7 +197,8 @@ def test_send_orga_mail_skips_when_no_recipients(event, organizer):
     organizer.settings.set('contact_mail', '')
 
     with patch('eventyay.base.models.QueuedMail') as queued_mail_cls:
-        event.send_orga_mail('Should not send')
+        mails = event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
+        assert mails == []
         queued_mail_cls.assert_not_called()
 
 
@@ -252,7 +235,12 @@ def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, 
     with scope(event=event):
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.WITHDRAWN
-        assert QueuedMail.objects.filter(event=event, to=user.email, sent__isnull=True).exists()
+        assert QueuedMail.objects.filter(
+            event=event,
+            to=user.email,
+            template__role=MailTemplateRoles.SUBMISSION_WITHDRAWN,
+            sent__isnull=True,
+        ).exists()
 
 
 @pytest.mark.django_db
@@ -272,7 +260,7 @@ def test_rejected_withdraw_attempt_does_not_notify(event, team, user, client):
     url = f'/{event.organizer.slug}/{event.slug}/me/submissions/{submission.code}/withdraw'
 
     with (
-        patch('eventyay.base.models.event.Event.create_orga_mails') as create_mock,
+        patch('eventyay.base.models.event.Event.create_orga_notice_mails') as create_mock,
         patch('eventyay.base.models.event.Event.deliver_orga_mails') as deliver_mock,
     ):
         response = client.post(url)
@@ -302,7 +290,7 @@ def test_withdraw_of_already_withdrawn_does_not_renotify(event, team, user, clie
     url = f'/{event.organizer.slug}/{event.slug}/me/submissions/{submission.code}/withdraw'
 
     with (
-        patch('eventyay.base.models.event.Event.create_orga_mails') as create_mock,
+        patch('eventyay.base.models.event.Event.create_orga_notice_mails') as create_mock,
         patch('eventyay.base.models.event.Event.deliver_orga_mails') as deliver_mock,
     ):
         # Permission may fail for withdrawn; either way no accepted→withdraw notice.

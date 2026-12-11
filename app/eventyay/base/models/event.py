@@ -2473,69 +2473,6 @@ class Event(
                 mails.append(mail_obj)
         return mails
 
-    def create_orga_mails(self, text, stats=False, subject=None, **kwargs):
-        """Persist unsent organizer notices; does not deliver.
-
-        Legacy free-text notices. Prefer :meth:`create_orga_notice_mails` with a
-        :class:`~eventyay.base.models.mail.MailTemplate` role.
-
-        When ``subject`` is omitted, the first non-empty line of the formatted
-        body is used (trimmed to 200 characters).
-        """
-        from eventyay.base.models import QueuedMail
-
-        class SafeDict(dict):
-            def __missing__(self, key):
-                return '{' + key + '}'
-
-        recipients = self.get_orga_notification_emails()
-        if not recipients:
-            return []
-
-        context = self._orga_notice_url_context()
-        with scope(event=self):
-            context['submission_count'] = self.submissions.all().count() if hasattr(self, 'submissions') else 0
-            if stats:
-                context.update(self._orga_notice_stats_context())
-        if kwargs:
-            context.update(kwargs)
-
-        with override(self.locale):
-            try:
-                formatted_text = str(text).format_map(SafeDict(context))
-            except (ValueError, KeyError, IndexError):
-                formatted_text = str(text)
-
-            if subject is not None:
-                try:
-                    mail_subject = str(subject).format_map(SafeDict(context))
-                except (ValueError, KeyError, IndexError):
-                    mail_subject = str(subject)
-            else:
-                first_line = next(
-                    (line.strip() for line in formatted_text.splitlines() if line.strip()),
-                    '',
-                )
-                mail_subject = first_line or _('Organizer notice')
-            if len(mail_subject) > 200:
-                mail_subject = f'{mail_subject[:198]}…'
-
-            scheduled_at = now()
-            mails = []
-            for recipient in recipients:
-                mail = QueuedMail(
-                    event=self,
-                    subject=mail_subject,
-                    text=formatted_text,
-                    to=recipient,
-                    locale=self.locale,
-                    scheduled_at=scheduled_at,
-                    is_system_notice=True,
-                )
-                mail.save()
-                mails.append(mail)
-            return mails
-
     def deliver_orga_mails(self, mails):
         """Deliver already-persisted organizer notices.
 
@@ -2552,12 +2489,6 @@ class Event(
                         mail.pk,
                         mail.to,
                     )
-
-    def send_orga_mail(self, text, stats=False, subject=None, **kwargs):
-        mails = self.create_orga_mails(text, stats=stats, subject=subject, **kwargs)
-        if mails:
-            self.deliver_orga_mails(mails)
-        return mails
 
     def send_orga_notice_from_template(self, role, *, context_kwargs=None, submission=None, stats=False, extra_context=None):
         mails = self.create_orga_notice_mails(
