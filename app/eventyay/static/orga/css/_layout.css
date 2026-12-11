@@ -2912,7 +2912,7 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 
   html.rtl aside.sidebar-uncollapsed {
-    transform: translateX(0);
+    transform: translateX(-100%);
   }
 
   fieldset .alert.col-md-9.offset-md-3 {
