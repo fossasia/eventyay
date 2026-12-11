@@ -24,7 +24,7 @@ class Element extends EventTarget {
     querySelector() { return null }
 }
 
-function openTab(storage, results = []) {
+function openTab(storage, results = [], {setItem = (key, value) => storage.set(key, value), logger = console} = {}) {
     const sockets = []
     const timers = []
     const browser = new EventTarget()
@@ -54,13 +54,13 @@ function openTab(storage, results = []) {
         }
     }
     runInNewContext(source.replace(/^import .*/, ''), {
-        document, window: browser, WebSocket: Socket, console,
+        document, window: browser, WebSocket: Socket, console: logger,
         location: {protocol: 'https:', host: 'event.example'},
         localStorage: {
             get length() { return storage.size },
             key: index => [...storage.keys()][index],
             getItem: key => storage.get(key) ?? null,
-            setItem: (key, value) => storage.set(key, value),
+            setItem,
             removeItem: key => storage.delete(key),
         },
         setTimeout: fn => timers.push(fn), clearTimeout: () => {}, canNotify: () => false,
@@ -96,6 +96,24 @@ test('filter replacement subscribes to new events in batches and replays offline
         {type: 'subscribe', token: 'three'},
         {type: 'dismiss', event: 'three', id: 'notice'},
     ])
+})
+
+test('legacy dismissals replay even when migration writes fail', () => {
+    const key = 'pendingAnnouncementDismissals:demo-account'
+    const legacy = JSON.stringify({first: 'one', second: 'one'})
+    const storage = new Map([[key, legacy], [key + ':third', 'one']])
+    const {sockets} = openTab(storage, [mount('one')], {
+        setItem: () => { throw new Error('Storage is full') },
+        logger: {debug() {}, error: console.error},
+    })
+    sockets[0].dispatchEvent(new Event('open'))
+    assert.deepEqual(sockets[0].messages.slice(1).map(message => message.id), ['first', 'second', 'third'])
+    assert.equal(storage.get(key), legacy)
+
+    const reloaded = openTab(storage, [mount('one')]).sockets[0]
+    reloaded.dispatchEvent(new Event('open'))
+    assert.deepEqual(reloaded.messages.slice(1).map(message => message.id), ['first', 'second', 'third'])
+    assert.equal(storage.has(key), false)
 })
 
 

@@ -628,16 +628,30 @@ async def test_config_patch_preserves_legacy_announcements_and_omitted_features(
 
 
 @pytest.mark.asyncio
-async def test_announcement_management_uses_bound_platform_session():
+async def test_announcement_management_reloads_platform_user_with_bound_session():
     consumer = MagicMock()
     consumer.session_key = 'bound-staff-session'
-    authorize = AsyncMock(return_value=True)
-    with patch('eventyay.features.live.modules.announcement.database_sync_to_async', return_value=authorize):
-        assert await AnnouncementModule(consumer).can_manage_announcements()
-    event, user, request = authorize.await_args.args
-    assert event is consumer.event
-    assert user is consumer.platform_user
-    assert request.session.session_key == consumer.session_key
+    allowed, revoked = MagicMock(), MagicMock()
+    module = AnnouncementModule(consumer)
+    with (
+        patch('eventyay.features.live.modules.announcement.User.objects.filter') as lookup,
+        patch('eventyay.features.live.modules.announcement.can_manage', side_effect=[True, False]) as authorize,
+        patch(
+            'eventyay.features.live.modules.announcement.database_sync_to_async',
+            side_effect=lambda fn: AsyncMock(side_effect=fn),
+        ),
+    ):
+        lookup.return_value.first.side_effect = [allowed, revoked]
+        assert await module.can_manage_announcements()
+        assert not await module.can_manage_announcements()
+
+    assert lookup.call_count == 2
+    lookup.assert_called_with(pk=consumer.platform_user.pk, is_active=True)
+    for call, user in zip(authorize.call_args_list, (allowed, revoked), strict=True):
+        event, checked_user, request = call.args
+        assert event is consumer.event
+        assert checked_user is user
+        assert request.session.session_key == consumer.session_key
 
 
 @pytest.mark.asyncio

@@ -30,13 +30,22 @@ function loadDismissals() {
 }
 
 function readPending() {
+    let legacy
     try {
-        const legacy = JSON.parse(localStorage.getItem(pendingKey)) || {}
-        for (const [id, eventId] of Object.entries(legacy)) localStorage.setItem(pendingPrefix + id, eventId)
-        if (Object.keys(legacy).length) localStorage.removeItem(pendingKey)
+        legacy = Object.entries(JSON.parse(localStorage.getItem(pendingKey)) || {})
+        for (const [id, eventId] of legacy) pending.set(id, eventId)
         for (const [id, eventId] of readRecords(pendingPrefix)) pending.set(id, eventId)
     } catch (error) {
         console.debug('Could not load pending announcement dismissals', error)
+        return
+    }
+    if (legacy.length) {
+        try {
+            for (const [id] of legacy) localStorage.setItem(pendingPrefix + id, pending.get(id))
+            localStorage.removeItem(pendingKey)
+        } catch (error) {
+            console.debug('Could not migrate pending announcement dismissals', error)
+        }
     }
 }
 

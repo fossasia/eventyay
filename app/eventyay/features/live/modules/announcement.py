@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 
+from eventyay.base.models import User
 from eventyay.base.services.announcement import (
     create_announcement,
     get_announcement,
@@ -20,6 +21,12 @@ from eventyay.features.live.modules.base import BaseModule
 announcements_enabled_async = sync_to_async(is_announcements_enabled)
 
 
+def can_manage_platform_announcements(event, user_id, session_key):
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    request = SimpleNamespace(session=SimpleNamespace(session_key=session_key)) if session_key else None
+    return user is not None and can_manage(event, user, request)
+
+
 class AnnouncementModule(BaseModule):
     prefix = "announcement"
 
@@ -28,10 +35,9 @@ class AnnouncementModule(BaseModule):
         if not consumer.user:
             return False
         if consumer.platform_user is not None:
-            request = None
-            if consumer.session_key:
-                request = SimpleNamespace(session=SimpleNamespace(session_key=consumer.session_key))
-            return await database_sync_to_async(can_manage)(consumer.event, consumer.platform_user, request)
+            return await database_sync_to_async(can_manage_platform_announcements)(
+                consumer.event, consumer.platform_user.pk, consumer.session_key,
+            )
         return consumer.is_organizer is True and await consumer.event.has_permission_async(
             user=consumer.user, permission=Permission.EVENT_ANNOUNCE,
         )
