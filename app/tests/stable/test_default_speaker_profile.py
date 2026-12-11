@@ -558,11 +558,13 @@ def test_save_as_default_checkbox_not_exposed_on_orga_form_or_cfp_editor(user_wi
     with scope(event=event):
         orga_form = SpeakerProfileForm(event=event, user=user_with_defaults, allow_no_email=True)
         assert 'save_as_default' not in orga_form.fields
+        assert 'use_default_profile_photo' not in orga_form.fields
 
         editor_steps = CfPFlow(event).get_editor_config()
     profile_step = next(step for step in editor_steps if step['identifier'] == 'profile')
     editor_field_keys = {field['key'] for field in profile_step['fields']}
     assert 'save_as_default' not in editor_field_keys
+    assert 'use_default_profile_photo' not in editor_field_keys
 
 
 @pytest.mark.django_db
@@ -604,6 +606,108 @@ def test_cfp_profile_view_prefills_and_honors_save_as_default_checkbox(
     assert user_with_defaults.default_biography == '<p>Updated via profile view</p>'
     assert user_with_defaults.default_job_title == 'Lead Architect'
     assert user_with_defaults.default_organization == 'Eventyay'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
+    authenticated_client, user_with_defaults, event, other_event, profile_for, monkeypatch
+):
+    open_cfp(event)
+    profile = profile_for(user_with_defaults, event)
+    other_profile = profile_for(user_with_defaults, other_event)
+    other_photo_name = other_profile.photo.name
+    account_photo_name = user_with_defaults.profile_picture.name
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+
+    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    base_data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Speaker bio</p>'}
+    response = authenticated_client.get(url)
+    doc = BeautifulSoup(response.content, 'lxml')
+    checkbox = doc.find('input', attrs={'name': 'use_default_profile_photo'})
+    assert checkbox is not None and not checkbox.has_attr('checked')
+    controls = doc.select_one('[data-event-photo-controls]')
+    assert controls.select_one('.eventyay-image-replace')
+    assert controls.select_one('.eventyay-image-delete')
+    assert doc.select_one('[data-default-photo-preview] img')['src'] == user_with_defaults.default_speaker_photo_url
+
+    # A custom upload replaces the event photo when the checkbox is off.
+    response = authenticated_client.post(
+        url, {**base_data, 'avatar': SimpleUploadedFile('custom.png', _png_bytes('red'), content_type='image/png')}
+    )
+    assert response.status_code == 302
+    profile.refresh_from_db()
+    custom_name = profile.photo.name
+    with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
+        assert image.read() != default.read()
+
+    # A checked selection wins over stale upload/delete data and does not rewrite the account photo.
+    response = authenticated_client.post(
+        url,
+        {
+            **base_data,
+            'use_default_profile_photo': 'on',
+            'save_as_default': 'on',
+            'avatar-clear': 'on',
+            'avatar': SimpleUploadedFile('ignored.png', _png_bytes('blue'), content_type='image/png'),
+        },
+    )
+    assert response.status_code == 302
+    profile.refresh_from_db()
+    user_with_defaults.refresh_from_db()
+    assert profile.photo.name not in (account_photo_name, custom_name)
+    assert user_with_defaults.profile_picture.name == account_photo_name
+    with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
+        assert image.read() == default.read()
+
+    # Delete affects the event copy only.
+    response = authenticated_client.post(url, {**base_data, 'avatar-clear': 'on'})
+    assert response.status_code == 302
+    profile.refresh_from_db()
+    other_profile.refresh_from_db()
+    assert not profile.photo
+    assert other_profile.photo.name == other_photo_name
+    assert default_storage.exists(account_photo_name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
+    authenticated_client, user_with_defaults, event, profile_for, monkeypatch
+):
+    submission_type = open_cfp(event)
+    with scope(event=event):
+        event.cfp.fields['avatar']['visibility'] = 'required'
+        event.cfp.fields['avatar_source']['visibility'] = 'required'
+        event.cfp.save(update_fields=['fields'])
+    profile = profile_for(user_with_defaults, event)
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo=None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+
+    url = start_wizard_submission(authenticated_client, event, submission_type, 'Talk with the default photo')
+    doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')
+    assert doc.find('input', attrs={'name': 'use_default_profile_photo'})
+    response = authenticated_client.post(
+        url,
+        {
+            'fullname': 'Ana Speaker',
+            'biography': '<p>Speaker bio</p>',
+            'avatar_source': 'The speaker',
+            'use_default_profile_photo': 'on',
+            'action': 'submit',
+        },
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    with scope(event=event):
+        assert Submission.objects.filter(event=event, title='Talk with the default photo').exists()
+    profile.refresh_from_db()
+    assert profile.photo.name and profile.photo.name != user_with_defaults.profile_picture.name
+    assert profile.photo_source == 'The speaker'
+    with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
+        assert image.read() == default.read()
 
 
 @pytest.mark.django_db
@@ -722,8 +826,9 @@ def test_rollback_keeps_default_photo_copy_used_by_committed_account(user_with_d
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('use_account_photo', [False, True], ids=['copy-to-account', 'copy-to-event'])
 def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
-    authenticated_client, user_with_defaults, event, monkeypatch
+    authenticated_client, user_with_defaults, event, monkeypatch, use_account_photo
 ):
     submission_type = open_cfp(event)
     original_name = user_with_defaults.profile_picture.name
@@ -742,15 +847,22 @@ def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
     monkeypatch.setattr(Submission, 'send_initial_mails', fail_mails)
 
     profile_url = start_wizard_submission(authenticated_client, event, submission_type, 'Rolled back talk')
+    photo_selection = (
+        {'use_default_profile_photo': 'on'}
+        if use_account_photo
+        else {
+            'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy'), content_type='image/png'),
+            'save_as_default': 'on',
+        }
+    )
     with pytest.raises(RuntimeError, match='mail step failed'):
         authenticated_client.post(
             profile_url,
             {
                 'fullname': 'Ana Speaker',
                 'biography': '<p>Bio</p>',
-                'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy'), content_type='image/png'),
-                'save_as_default': 'on',
                 'action': 'submit',
+                **photo_selection,
             },
         )
 

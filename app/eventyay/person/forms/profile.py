@@ -148,6 +148,7 @@ class SpeakerProfileForm(
         self.allow_save_as_default = kwargs.pop('allow_save_as_default', False)
         self.warning_messages = []
         self._pending_default_photo_rollback = None
+        self.pending_event_photo_copy = None
         # Orga Speakers → Add speaker only. Never enable on public/CFP forms.
         self.allow_no_email = kwargs.pop('allow_no_email', False)
         if self.allow_no_email and self.user and self.user.email:
@@ -302,6 +303,21 @@ class SpeakerProfileForm(
         self.order_fields_by_config('speaker')
 
         if self.allow_save_as_default and not read_only:
+            if 'avatar' in self.fields and self.user:
+                self.fields['use_default_profile_photo'] = forms.BooleanField(
+                    label=_('Use default profile photo'),
+                    help_text=_('Copy your account photo to this event when you save.'),
+                    required=False,
+                    widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+                )
+                if self.default_photo_selected:
+                    self.files = self.files.copy()
+                    self.files.pop(self.add_prefix('avatar'), None)
+                    self.data = self.data.copy()
+                    self.data.pop(self.fields['avatar'].widget.clear_checkbox_name(self.add_prefix('avatar')), None)
+                    for field in ('avatar_source', 'avatar_license'):
+                        if field in self.fields and not self.fields[field].required:
+                            self.data.pop(self.add_prefix(field), None)
             self.fields['save_as_default'] = forms.BooleanField(
                 label=_('Save these as my default profile'),
                 help_text=_(
@@ -355,6 +371,13 @@ class SpeakerProfileForm(
         if self.instance.pk:
             return self.instance.get_photo_url()
         return self.user.default_speaker_photo_url
+
+    @property
+    def default_photo_selected(self):
+        field = self.fields.get('use_default_profile_photo')
+        return bool(
+            field and self.is_bound and field.to_python(self.data.get(self.add_prefix('use_default_profile_photo')))
+        )
 
     @cached_property
     def user_fields(self):
@@ -460,7 +483,19 @@ class SpeakerProfileForm(
             self.add_error('email', forms.ValidationError(_('This field is required.')))
 
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
-        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar'):
+        use_default_photo = data.get('use_default_profile_photo', False)
+        if use_default_photo:
+            source = self.user.default_speaker_photo
+            try:
+                available = source and source.storage.exists(source.name)
+            except (OSError, SuspiciousFileOperation):
+                logging.getLogger(__name__).exception('Could not check the default profile photo')
+                available = False
+            if not available:
+                self.add_error('use_default_profile_photo', _('Your account profile photo is unavailable.'))
+        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not (
+            use_default_photo or data.get('avatar')
+        ):
             self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
         return data
 
@@ -497,10 +532,10 @@ class SpeakerProfileForm(
                 # done(). Update their profile instead of adding a second one.
                 construct_instance(self, existing, fields=self._meta.fields, exclude=self._meta.exclude)
                 self.instance = existing
-        photo_changed = self.save_profile_fields()
         self.instance.event = self.event
         self.instance.user = self.user
         self.speaker = self.user
+        photo_changed = self.save_profile_fields()
         commit = kwargs.get('commit', True)
         if self.instance.pk and commit:
             # Write only what this form edits. A form opened earlier must not undo
@@ -521,12 +556,24 @@ class SpeakerProfileForm(
         return result
 
     def rollback_default_photo(self):
-        """Undo the default photo copy once the transaction that saved it has rolled back.
+        """Undo photo copies once the transaction that saved them has rolled back.
 
         Call this only after that transaction has ended. The copy is kept when the
-        committed account row still uses it, e.g. when a post-commit callback failed
+        committed row still uses it, e.g. when a post-commit callback failed
         after the row was saved.
         """
+        event_copy = self.pending_event_photo_copy
+        self.pending_event_photo_copy = None
+        if event_copy:
+            storage, name = event_copy
+            try:
+                with scope(event=self.event):
+                    used = SpeakerProfile.objects.filter(pk=self.instance.pk, photo=name).exists()
+                if not used:
+                    storage.delete(name)
+            except (DatabaseError, OSError):
+                logging.getLogger(__name__).warning('Could not clean up copied event photo %s', name, exc_info=True)
+
         pending = self._pending_default_photo_rollback
         if not pending:
             return
@@ -601,7 +648,7 @@ class SpeakerProfileForm(
             self.user.profile_picture_thumbnail_tiny.name if self.user.profile_picture_thumbnail_tiny else None
         )
         previous_photo_cleared = self.user.default_photo_cleared
-        if 'avatar' in self.fields:
+        if 'avatar' in self.fields and not self.cleaned_data.get('use_default_profile_photo'):
             if self.instance.has_own_photo:
                 try:
                     copied = copy_image_file(self.instance.photo, self.user.profile_picture)
@@ -682,6 +729,8 @@ class SpeakerProfileForm(
         ]
         if photo_changed:
             fields += SPEAKER_PHOTO_FIELDS
+            if self.cleaned_data.get('use_default_profile_photo'):
+                fields.extend(field for field in ('photo_source', 'photo_license') if field not in fields)
         return [*fields, 'updated']
 
     def save_account_fields(self, *, name_only=False):
@@ -706,7 +755,11 @@ class SpeakerProfileForm(
         for field, profile_field in self.PROFILE_FIELDS.items():
             if field == 'avatar' or field not in self.fields or field not in self.user_fields:
                 continue
+            if self.cleaned_data.get('use_default_profile_photo') and field in ('avatar_source', 'avatar_license'):
+                continue
             setattr(profile, profile_field, self.cleaned_data.get(field))
+        if self.cleaned_data.get('use_default_profile_photo'):
+            return self.copy_default_photo_to_event()
         if 'avatar' not in self.fields or 'avatar' not in self.changed_data:
             return False
         value = self.cleaned_data.get('avatar')
@@ -719,6 +772,29 @@ class SpeakerProfileForm(
             return False
         profile.photo_thumbnail = None
         profile.photo_thumbnail_tiny = None
+        return True
+
+    def copy_default_photo_to_event(self):
+        source = self.user.default_speaker_photo
+        profile = self.instance
+        try:
+            copied = bool(source) and copy_image_file(source, profile.photo)
+        except (OSError, SuspiciousFileOperation):
+            logging.getLogger(__name__).exception('Could not copy the account photo to the event profile')
+            copied = False
+        if not copied:
+            self.warning_messages.append(_('The default profile photo could not be copied. Please try again.'))
+            return False
+        self.pending_event_photo_copy = (profile.photo.storage, profile.photo.name)
+        profile.photo_thumbnail = None
+        profile.photo_thumbnail_tiny = None
+        legacy_avatar = source.field.name == 'avatar'
+        profile.photo_source = self.cleaned_data.get('avatar_source') or (
+            self.user.avatar_source if legacy_avatar else ''
+        )
+        profile.photo_license = self.cleaned_data.get('avatar_license') or (
+            self.user.avatar_license if legacy_avatar else ''
+        )
         return True
 
     class Meta:
