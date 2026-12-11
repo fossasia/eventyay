@@ -515,3 +515,15 @@ def test_edit_page_keeps_the_offset_of_a_saved_time(organizer_client, enabled_ev
     content = organizer_client.get(edit_url).content.decode()
     assert 'value="2027-10-31T02:20"' in content
     assert 'name="show_until_offset" value="60"' in content
+
+
+@pytest.mark.django_db
+def test_offset_past_the_end_of_the_date_range_falls_back_to_event_time(organizer_client, enabled_event):
+    # With offset -60 the instant would be in year 10000, which Python cannot represent.
+    enabled_event.settings.timezone = 'UTC'
+    response = organizer_client.post(
+        url(enabled_event, 'event.announcements.add'),
+        {'text': 'Far future', 'show_until': '9999-12-31T23:59', 'show_until_offset': '-60'},
+    )
+    assert response.status_code == 302
+    assert enabled_event.announcements.get().show_until == dt.datetime(9999, 12, 31, 23, 59, tzinfo=dt.UTC)

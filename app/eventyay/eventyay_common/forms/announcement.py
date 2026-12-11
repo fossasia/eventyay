@@ -29,7 +29,12 @@ class ShowUntilField(forms.DateTimeField):
                 naive = None
             if naive is not None:
                 aware = naive.replace(tzinfo=dt.timezone(dt.timedelta(minutes=self.offset_minutes)))
-                if localtime(aware).replace(tzinfo=None) == naive:
+                try:
+                    matches = localtime(aware).replace(tzinfo=None) == naive
+                except OverflowError:
+                    # Dates at the very end of the range; leave them to the standard validation.
+                    matches = False
+                if matches:
                     return aware
         return super().to_python(value)
 
