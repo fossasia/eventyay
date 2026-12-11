@@ -1,5 +1,5 @@
 import rules
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db.models import BooleanField, Case, Count, Exists, OuterRef, Q, Subquery, Value, When
 from django_scopes import scope
 
 from eventyay.talk_rules.tracks import apply_team_track_limit, apply_track_limit, get_allowed_tracks
@@ -365,6 +365,30 @@ def has_reviewer_access(user, obj):
         return False
 
     return teams.filter(Q(limit_tracks__isnull=True) | Q(limit_tracks=obj.track)).exists()
+
+
+def annotate_reviewer_access(queryset, event, user):
+    """Apply has_reviewer_access in bulk to submissions annotated with is_assigned."""
+    with scope(event=event):
+        phase = event.active_review_phase
+        if not phase:
+            return queryset.annotate(reviewer_has_access=Value(False, output_field=BooleanField()))
+
+        allowed = get_allowed_tracks(event, user, reviewers_only=True)
+        assigned = Q(is_assigned=True)
+        if allowed is not None:
+            assigned &= Q(track_id__in=[track.pk for track in allowed])
+
+        access = assigned
+        if phase.proposal_visibility == 'all':
+            teams = _reviewer_teams_for_event(user, event).filter(
+                Q(limit_tracks__isnull=True) | Q(limit_tracks=OuterRef('track_id'))
+            )
+            access |= Q(is_assigned=False) & Q(Exists(teams))
+
+        return queryset.annotate(
+            reviewer_has_access=Case(When(access, then=True), default=False, output_field=BooleanField())
+        )
 
 
 def questions_for_user(request, event, user):
