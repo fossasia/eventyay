@@ -9154,6 +9154,21 @@ msgstr ""
 msgid "Hidden field"
 msgstr "Gizli alan"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"Bu alan ve giriş alanı, herkese açık bilet mağazasında müşterilere görünmez. "
+"Bu özellik dahili kullanım içindir. Yalnızca kontrol paneline giriş yapmış "
+"personel üyeleri bu alanı görebilir ve doldurabilir. Amaç, müşterinin "
+"görmesine gerek olmayan bilgilerin (dahili koltuk ataması, VIP durumu veya "
+"dahili notlar gibi) dahili not olarak alınması veya takip edilmesidir."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Yanıtı faturaların üzerine yazdır"

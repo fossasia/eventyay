@@ -8984,6 +8984,21 @@ msgstr "എല്ലാ ചോദ്യം തരങ്ങൾക്കും എ
 msgid "Hidden field"
 msgstr "മറഞ്ഞ ഫീൽഡ്"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"ഈ ഫീൽഡും അതിന്റെ ഇൻപുട്ട് ഫീൽഡും പൊതു ടിക്കറ്റ് ഷോപ്പിൽ ഉപഭോക്താക്കൾക്ക് ദൃശ്യമല്ല. ഈ സവിശേഷത "
+"ആന്തരിക ഉപയോഗത്തിനാണ്. നിയന്ത്രണ പാനലിൽ ലോഗിൻ ചെയ്തിരിക്കുന്ന സ്റ്റാഫ് അംഗങ്ങൾക്ക് മാത്രമേ ഈ "
+"ഫീൽഡ് കാണാനും പൂരിപ്പിക്കാനും കഴിയൂ. ഉപഭോക്താവ് കാണേണ്ടതില്ലാത്ത ആന്തരിക സീറ്റ് നിയോഗം, VIP നില, "
+"അല്ലെങ്കിൽ ആന്തരിക കുറിപ്പുകൾ പോലുള്ള വിവരങ്ങൾ കുറിക്കാൻ അല്ലെങ്കിൽ പിന്തുടരാൻ ഇത് "
+"ഉദ്ദേശിച്ചിരിക്കുന്നു."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "ഇൻവോയിസുകളിൽ ഉത്തരം അച്ചടിക്കുക"

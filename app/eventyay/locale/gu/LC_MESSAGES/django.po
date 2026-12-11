@@ -8930,6 +8930,20 @@ msgstr "બધા પ્રશ્ન પ્રકારો માટે તમ�
 msgid "Hidden field"
 msgstr "છુપાયેલ ક્ષેત્ર"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"આ ક્ષેત્ર અને તેનું ઇનપુટ ક્ષેત્ર જાહેર ટિકિટ દુકાનમાં ગ્રાહકોને દેખાતા નથી. આ સુવિધા આંતરિક "
+"ઉપયોગ માટે છે. માત્ર કંટ્રોલ પેનલમાં લૉગ ઇન કરેલા સ્ટાફ સભ્યો જ આ ક્ષેત્ર જોઈ અને ભરી શકે "
+"છે. હેતુ આંતરિક નોંધો લેવા અથવા એવી માહિતી ટ્રૅક કરવા માટે છે જે ગ્રાહકને જોવાની જરૂર નથી, "
+"જેમ કે આંતરિક સીટ ફાળવણી, VIP સ્થિતિ, અથવા આંતરિક નોંધો."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "ઇન્વૉઇસ પર જવાબ છાપો"

@@ -8885,6 +8885,20 @@ msgstr "모든 체크인 앱과 모든 질문 유형에서 지원되지 않습�
 msgid "Hidden field"
 msgstr "숨김 필드"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"이 필드와 입력란은 공개 티켓샵에서 고객에게 보이지 않습니다. 이 기능은 내부 "
+"사용을 위한 것입니다. 관리자 패널에 로그인한 직원만 이 필드를 보고 작성할 수 "
+"있습니다. 내부 좌석 배정, VIP 상태, 내부 메모 등 고객이 볼 필요가 없는 "
+"정보의 기록이나 추적을 위한 목적입니다."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "청구서에 답변 인쇄"

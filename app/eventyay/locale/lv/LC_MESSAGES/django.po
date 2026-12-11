@@ -9057,6 +9057,22 @@ msgstr "Neatbalsta visas reģistrēšanās lietotnes visiem jautājumu veidiem."
 msgid "Hidden field"
 msgstr "Slēpts lauks"
 
+#: eventyay/base/models/product.py:1365
+msgid ""
+"This field and its input field are invisible to customers in the public "
+"ticket shop. This feature is intended for internal use. Only staff members "
+"logged into the control panel can see and fill out this field. The purpose "
+"is for internal note taking or tracking information that the customer does "
+"not need to see, such as internal seat assignment, VIP status, or internal "
+"notes."
+msgstr ""
+"Šis lauks un tā ievades lauks klientiem nav redzams publiskajā biļešu "
+"veikalā. Šī funkcija paredzēta iekšējai lietošanai. To var redzēt un "
+"aizpildīt tikai darbinieki, kas ir pieteikušies vadības panelī. Tas "
+"paredzēts iekšējām piezīmēm vai informācijas uzskaitei, ko klientam nav "
+"jāredz, piemēram, iekšējai sēdvietu piešķiršanai, VIP statusam vai iekšējām "
+"piezīmēm."
+
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Drukāt atbildi uz rēķiniem"
