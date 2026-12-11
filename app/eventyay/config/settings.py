@@ -1157,12 +1157,19 @@ CELERY_TASK_TRACK_STARTED = True
 # This ensures logger output remains visible as configured and is not swallowed by Celery.
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_WORKER_REDIRECT_STDOUTS = False
+# Explicit Celery 6.0-compatible connection and worker-loss semantics:
+# - Retry broker connections during worker startup explicitly instead of relying on broker_connection_retry.
+# - Cancel in-flight acks_late tasks on broker connection loss (default in Celery 6.0).
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS = True
 CELERY_TASK_ROUTES = {
     'eventyay.base.services.notifications.*': {'queue': 'notifications'},
     'eventyay.api.webhooks.*': {'queue': 'notifications'},
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
+    'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
+    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},

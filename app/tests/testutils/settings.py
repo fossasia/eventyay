@@ -42,7 +42,6 @@ PRETIX_AUTH_BACKENDS = [
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 # Disable celery
-CELERY_ALWAYS_EAGER = True
 HAS_CELERY = False
 CELERY_BROKER_URL = None
 CELERY_RESULT_BACKEND = None
