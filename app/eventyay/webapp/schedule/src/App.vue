@@ -62,7 +62,7 @@
 			@print-fullscreen-change="isPrintingFullscreen = $event",
 			@print-state-change="onPrintStateChange($event)",
 			@goToNow="goToNow")
-		bunt-progress-circular(v-if="dayLoading", size="huge")
+		bunt-progress-circular(v-if="dayLoading && !isPrinting", size="huge")
 		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode && currentDay",
 			:sessions="gridDisplaySessions",
 			:rooms="rooms",

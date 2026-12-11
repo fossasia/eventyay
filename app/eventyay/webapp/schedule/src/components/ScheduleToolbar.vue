@@ -945,7 +945,11 @@ export default {
 			}
 			this.$emit('print-state-change', true)
 			if (this.preparePrint) {
-				await this.preparePrint()
+				try {
+					await this.preparePrint()
+				} catch (error) {
+					console.error('Failed to prepare schedule for printing:', error)
+				}
 			}
 			window.print()
 		},

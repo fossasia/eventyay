@@ -318,12 +318,13 @@ export default {
 				const sliceGroups = []
 				let currentGroupSlices = []
 				for (const slice of activeDaySlices) {
-					if (slice.gap) {
+					const isEmptyGap = slice.gap && !slice.hasBreak && !slice.hasStart
+					if (isEmptyGap) {
 						currentGroupSlices.push({ ...slice, gap: false, isBlockEnd: true })
 						sliceGroups.push({ slices: currentGroupSlices, gapSlice: slice })
 						currentGroupSlices = []
 					} else {
-						currentGroupSlices.push(slice)
+						currentGroupSlices.push(slice.gap ? { ...slice, gap: false } : slice)
 					}
 				}
 				if (currentGroupSlices.length) {
