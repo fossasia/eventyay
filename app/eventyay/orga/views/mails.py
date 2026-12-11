@@ -832,7 +832,7 @@ class ComposeSessionMailRecipients(EventPermissionRequired, View):
             recipient = recipients.setdefault(
                 user.pk,
                 {
-                    'name': event_names.get(user.pk) or user.get_display_name(),
+                    'name': str(event_names.get(user.pk) or user.get_display_name() or ''),
                     'email': user.email or '',
                     'submissions': [],
                     'directly_selected': False,

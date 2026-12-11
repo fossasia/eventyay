@@ -186,8 +186,11 @@ class DraftRemindersForm(MailTemplateForm):
         if recipients is None:
             recipients = self.get_recipients()
         template = self.instance
-        users = [user for _submission, user in recipients]
-        with preloaded_speaker_names(speaker_names_for(self.event, users)):
+        people = []
+        for submission, user in recipients:
+            people.append(user)
+            people.extend(submission.speakers.all())
+        with preloaded_speaker_names(speaker_names_for(self.event, people)):
             for submission, user in recipients:
                 template.to_mail(
                     user=user,
@@ -659,7 +662,13 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
 
         mails_by_user = defaultdict(list)
         contexts = self.get_recipients()
-        event_names = speaker_names_for(self.event, (context['user'] for context in contexts))
+        people = []
+        for context in contexts:
+            people.append(context['user'])
+            submission = context.get('submission')
+            if submission is not None:
+                people.extend(submission.speakers.all())
+        event_names = speaker_names_for(self.event, people)
         with preloaded_speaker_names(event_names):
             for context in contexts:
                 with suppress(SendMailException):  # This happens when there are template errors

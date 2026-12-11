@@ -99,6 +99,31 @@ def test_mail_name_without_event_does_not_render_a_blank_fullname_as_none(fullna
     assert get_mail_context(user=user)['name'] == 'recipient@example.org'
 
 
+@pytest.mark.django_db
+def test_whitespace_account_name_uses_the_email(user):
+    user.fullname = '   '
+    user.save(update_fields=['fullname'])
+    assert get_mail_context(user=user)['name'] == user.email
+
+
+@pytest.mark.django_db
+def test_blank_newest_profile_does_not_keep_an_older_event_name(event, user):
+    with scope(event=event):
+        user.fullname = 'Ana Account'
+        user.save(update_fields=['fullname'])
+        SpeakerProfile.objects.create(event=event, user=user, display_name='Old Stage Name')
+        SpeakerProfile.objects.create(event=event, user=user, display_name='   ')
+        assert get_mail_context(event=event, user=user)['name'] == 'Ana Account'
+
+
+@pytest.mark.django_db
+def test_newest_named_profile_is_the_event_name(event, user):
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=user, display_name='Old Stage Name')
+        SpeakerProfile.objects.create(event=event, user=user, display_name='New Stage Name')
+        assert get_mail_context(event=event, user=user)['name'] == 'New Stage Name'
+
+
 def test_preloaded_speaker_names_are_reused_for_each_recipient():
     event = object()
     first = SimpleNamespace(pk=1, fullname='Account One')

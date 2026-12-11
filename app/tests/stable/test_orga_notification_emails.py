@@ -240,6 +240,7 @@ def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, 
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.WITHDRAWN
         notice = QueuedMail.objects.filter(event=event, text__contains='withdrawn by', sent__isnull=True).get()
+        assert notice.to == user.email
         assert 'withdrawn by Ana at B' in notice.text
         assert 'Ana Account' not in notice.text
 

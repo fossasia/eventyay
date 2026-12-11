@@ -98,18 +98,31 @@ def get_all_reviews(submission):
 
 
 def account_name(user) -> str:
-    """Account name for mail, never None.
+    """Account name for mail, never None and never blank whitespace.
 
-    A blank ``fullname`` falls back to ``get_display_name()`` so ``{name}``
-    does not render as the text ``None``.
+    A blank ``fullname`` falls back to ``get_display_name()``. A real user
+    whose display name is that same whitespace then falls back to ``str(user)``,
+    which is the email or another account identity.
     """
     fullname = getattr(user, 'fullname', None)
     if isinstance(fullname, str) and fullname.strip():
-        return fullname
+        return fullname.strip()
     get_display_name = getattr(user, 'get_display_name', None)
     if callable(get_display_name):
-        return get_display_name() or ''
-    return ''
+        display = get_display_name() or ''
+        if isinstance(display, str) and display.strip():
+            return display.strip()
+    rendered = str(user).strip() if user is not None else ''
+    if not rendered or rendered.lower() == 'none':
+        return ''
+    if isinstance(fullname, str) and rendered == fullname.strip():
+        return ''
+    return rendered
+
+
+def current_preloaded_speaker_names():
+    """Event-name map for the bulk send in progress, or ``None``."""
+    return _preloaded_speaker_names.get()
 
 
 _preloaded_speaker_names: ContextVar[dict | None] = ContextVar('preloaded_speaker_names', default=None)

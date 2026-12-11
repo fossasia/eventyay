@@ -168,7 +168,8 @@ def load_speaker_event_names(event, user_ids) -> dict:
 
     Users without an event name are left out. Removed profiles map to a
     placeholder, so callers never fall back to the account name for them.
-    When several profiles exist for one user, the newest row wins.
+    When several profiles exist for one user, the newest row wins. A newest
+    row with no name is left out.
     """
     user_ids = list(user_ids)
     if not user_ids:
@@ -181,11 +182,20 @@ def load_speaker_event_names(event, user_ids) -> dict:
             .order_by('pk')
             .values_list('user_id', 'display_name', 'removed_at')
         )
-        return {
-            user_id: str(REMOVED_SPEAKER_NAME) if removed_at else display_name
-            for user_id, display_name, removed_at in rows
-            if removed_at or display_name
-        }
+        # The last row for a user is the newest. A blank newest name is omitted
+        # so callers fall back to the account name instead of an older profile.
+        # The removed-speaker label stays lazy until the mail is rendered in
+        # the recipient's language.
+        newest = {}
+        for user_id, display_name, removed_at in rows:
+            newest[user_id] = (display_name, removed_at)
+        names = {}
+        for user_id, (display_name, removed_at) in newest.items():
+            if removed_at:
+                names[user_id] = REMOVED_SPEAKER_NAME
+            elif isinstance(display_name, str) and display_name.strip():
+                names[user_id] = display_name.strip()
+        return names
 
 
 class Submission(GenerateCode, PretalxModel):
@@ -947,15 +957,26 @@ class Submission(GenerateCode, PretalxModel):
             return []
         return self.current_slots
 
-    @cached_property
+    @property
     def speaker_event_names(self) -> dict:
         """Each speaker's name for this event, keyed by user id.
 
         Speakers without an event name are left out. Removed profiles map to
-        a placeholder. Exports fill this for many submissions at once with
-        :func:`load_speaker_event_names`.
+        a placeholder. A bulk send can preload the map; otherwise one query
+        is cached on this submission.
         """
-        return load_speaker_event_names(self.event, [speaker.pk for speaker in self.speakers.all()])
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            return {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+        cached = self.__dict__.get('_speaker_event_name_cache')
+        if cached is None:
+            cached = load_speaker_event_names(self.event, speaker_ids)
+            self.__dict__['_speaker_event_name_cache'] = cached
+        return cached
 
     def speaker_event_name(self, speaker, *, account_fallback=True) -> str:
         """The speaker's name for this event.
@@ -968,14 +989,15 @@ class Submission(GenerateCode, PretalxModel):
             return name
         return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
 
-    @cached_property
+    @property
     def display_speaker_names(self):
         """Helper method for a consistent speaker name display.
 
         Uses each speaker's name for this event, falling back to the account name.
+        The removed-speaker label is translated when this string is built.
         """
         names = (self.speaker_event_name(speaker) for speaker in self.speakers.all())
-        return ', '.join(name for name in names if name)
+        return ', '.join(str(name) for name in names if name)
 
     @property
     def display_title(self):
