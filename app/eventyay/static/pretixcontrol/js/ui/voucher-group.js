@@ -7,6 +7,33 @@ function gettextSafe(msgid) {
     return msgid;
 }
 
+function buildVoucherPreview(data) {
+    if (!data.has_changes || typeof data.update_label !== 'string') return null;
+
+    const stats = document.createElement('div');
+    stats.className = 'confirm-dialog-stats';
+    const rows = [
+        [data.update_count, data.update_label, 'success', 'fa-check-circle'],
+        [data.skip_count, data.skip_label, 'warning', 'fa-exclamation-triangle'],
+    ];
+    for (const [count, label, level, iconClass] of rows) {
+        if (!label) continue;
+
+        const row = document.createElement('div');
+        row.className = `confirm-stat confirm-stat--${level}`;
+        const icon = document.createElement('i');
+        icon.className = `fa ${iconClass} text-${level}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        const total = document.createElement('strong');
+        total.textContent = count;
+        text.append(total, ' ', label);
+        row.append(icon, ' ', text);
+        stats.appendChild(row);
+    }
+    return stats;
+}
+
 function initVoucherGroupForm() {
     const form = document.querySelector(formSelector);
     if (!form) {
@@ -81,12 +108,11 @@ function initVoucherGroupForm() {
             const cancelLabel = form.dataset.cancelLabel || gettextSafe('Cancel');
 
             let confirmed = false;
-            const message = data.html_message || data.message;
             if (typeof window.showConfirmDialog === 'function') {
                 confirmed = await window.showConfirmDialog({
                     title: title,
-                    message: message,
-                    isHtml: Boolean(data.html_message),
+                    message: data.message,
+                    content: buildVoucherPreview(data),
                     confirmLabel: confirmLabel,
                     cancelLabel: cancelLabel,
                     confirmClass: 'btn-primary',
