@@ -3005,7 +3005,7 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 
   aside.sidebar.sidebar-motion.sidebar-uncollapsed {
-    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition-delay: 0s;
   }
 }
 

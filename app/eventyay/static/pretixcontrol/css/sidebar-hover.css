@@ -17,7 +17,7 @@
     transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.2s;
   }
   body.sidebar-motion:not(.sidebar-minimized) .sidebar {
-    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition-delay: 0s;
   }
 }
 
@@ -66,32 +66,18 @@
   min-width: 0;
 }
 
-/* The peek opens over the page, raised and with a shadow. */
-@media (min-width: 768px) {
-  body.sidebar-minimized .sidebar:focus-within {
-    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
-    z-index: 1020;
-  }
-  html.rtl body.sidebar-minimized .sidebar:focus-within {
-    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
-  }
-}
-
-@media (min-width: 768px) and (hover: hover) {
-  body.sidebar-minimized .sidebar:hover {
-    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
-    z-index: 1020;
-  }
-  html.rtl body.sidebar-minimized .sidebar:hover {
-    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
-  }
-}
-
-/* Base styles and :focus-within */
+/* Base styles and :focus-within. The peek opens over the page, raised
+   and with a shadow. */
 body.sidebar-minimized .sidebar:focus-within {
   width: 250px;
   overflow-y: auto;
   overflow-x: hidden;
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+  z-index: 1020;
+}
+
+html.rtl body.sidebar-minimized .sidebar:focus-within {
+  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
 }
 
 body.sidebar-minimized .sidebar:focus-within .nav > li > a .sidebar-text {
@@ -157,6 +143,12 @@ body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicato
     width: 250px;
     overflow-y: auto;
     overflow-x: hidden;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 1020;
+  }
+
+  html.rtl body.sidebar-minimized .sidebar:hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 
   body.sidebar-minimized .sidebar:hover .nav > li > a .sidebar-text {

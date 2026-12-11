@@ -69,7 +69,12 @@ def test_talks_peek_has_video_shadow_and_no_width_hold(video):
 
 def test_talks_phone_drawer_slides_instead_of_toggling_display(video):
     css = TALKS_CSS.read_text()
-    assert f'transform {video["easing"]}' in rule_body(css, 'aside.sidebar.sidebar-motion.sidebar-uncollapsed')
+    motion = css[css.index('@media (max-width: 768px) and (prefers-reduced-motion') :]
+    closing = rule_body(motion, 'aside.sidebar.sidebar-motion')
+    assert f'transform {video["easing"]}' in closing
+    assert 'visibility 0s linear 0.2s' in closing
+    # Opening shows the drawer at once instead of after the slide.
+    assert 'transition-delay: 0s;' in rule_body(motion, 'aside.sidebar.sidebar-motion.sidebar-uncollapsed')
     assert 'transform: translateX(0);' in rule_body(css, 'aside.sidebar-uncollapsed')
 
 
@@ -98,10 +103,11 @@ def test_tickets_closed_phone_drawer_leaves_the_tab_order(video):
     phone = css[css.index('@media (max-width: 767px) {') :]
     assert 'visibility: hidden;' in rule_body(phone, 'body.sidebar-minimized .sidebar')
     motion = css[css.index('@media (max-width: 767px) and (prefers-reduced-motion') :]
-    assert 'visibility 0s linear 0.2s' in rule_body(motion, 'body.sidebar-motion .sidebar')
-    opening = rule_body(motion, 'body.sidebar-motion:not(.sidebar-minimized) .sidebar')
-    assert f'transform {video["easing"]}' in opening
-    assert 'visibility' not in opening
+    closing = rule_body(motion, 'body.sidebar-motion .sidebar')
+    assert f'transform {video["easing"]}' in closing
+    assert 'visibility 0s linear 0.2s' in closing
+    # Opening shows the drawer at once instead of after the slide.
+    assert 'transition-delay: 0s;' in rule_body(motion, 'body.sidebar-motion:not(.sidebar-minimized) .sidebar')
 
 
 @pytest.mark.parametrize('base', ['pretixcontrol/base.html', 'eventyay_common/base.html'])
