@@ -265,6 +265,10 @@ class User(
     :type timezone: str
     """
 
+    delete_replaced_files_on_commit = frozenset(
+        ('profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny')
+    )
+
     class ModerationState(models.TextChoices):
         NONE = ""
         SILENCED = "silenced"

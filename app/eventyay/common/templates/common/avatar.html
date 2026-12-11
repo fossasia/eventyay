@@ -12,14 +12,16 @@
     <div class="avatar-form-fields col-md-9">
         {% if form.use_default_profile_photo %}
             {% if form.user.default_speaker_photo or form.use_default_profile_photo.value %}
-                <div class='form-check mb-2'>
+                <div class='form-check mb-0'>
                     {{ form.use_default_profile_photo }}
-                    {{ form.use_default_profile_photo.label_tag }}
-                    <div class='form-text' id='{{ form.use_default_profile_photo.auto_id }}_helptext'>
-                        {{ form.use_default_profile_photo.help_text }}
-                    </div>
-                    {{ form.use_default_profile_photo.errors }}
+                    <label class='form-check-label' for='{{ form.use_default_profile_photo.id_for_label }}'>
+                        {{ form.use_default_profile_photo.label }}
+                    </label>
                 </div>
+                <small class='form-text text-muted mb-2' id='{{ form.use_default_profile_photo.auto_id }}_helptext'>
+                    {{ form.use_default_profile_photo.help_text }}
+                </small>
+                {{ form.use_default_profile_photo.errors }}
             {% endif %}
         {% endif %}
         <fieldset data-event-photo-controls>

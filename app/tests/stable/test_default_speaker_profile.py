@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -208,28 +208,45 @@ def test_account_settings_detects_defaults_changed_while_form_was_open(authentic
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_account_picture_replacement_clears_thumbnails_before_processing(
-    authenticated_client, user_with_defaults, monkeypatch
+@pytest.mark.parametrize('action', ['replace', 'clear', 'rollback'])
+def test_account_picture_cleanup_does_not_need_a_worker(
+    authenticated_client, user_with_defaults, monkeypatch, django_capture_on_commit_callbacks, action
 ):
-    set_account_thumbnails(user_with_defaults)
+    monkeypatch.setattr(User, '_set_cache_version_sync', lambda self: None)
     monkeypatch.setattr(User, 'queue_profile_picture_processing', lambda self: None)
+    monkeypatch.setattr('eventyay.common.tasks.task_cleanup_file.apply_async', lambda **kwargs: None)
     old_photo_name = user_with_defaults.profile_picture.name
-    response = authenticated_client.post(
-        reverse('eventyay_common:account.general'),
-        {
-            'fullname': 'Ana Speaker',
-            'locale': 'en',
-            'timezone': 'UTC',
-            'profile_picture': SimpleUploadedFile('updated.png', _png_bytes('yellow'), content_type='image/png'),
-        },
-    )
+    old_thumbnails = set_account_thumbnails(user_with_defaults)
+    old_files = [old_photo_name, *old_thumbnails]
+    data = {'fullname': 'Ana Speaker', 'locale': 'en', 'timezone': 'UTC'}
+    if action == 'replace':
+        data['profile_picture'] = SimpleUploadedFile('updated.png', _png_bytes('yellow'), content_type='image/png')
+    else:
+        data['clear_profile_picture'] = 'on'
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with transaction.atomic():
+            response = authenticated_client.post(reverse('eventyay_common:account.general'), data)
+            assert all(default_storage.exists(name) for name in old_files)
+            if action == 'rollback':
+                transaction.set_rollback(True)
     assert response.status_code == 302
 
     user_with_defaults.refresh_from_db()
-    assert user_with_defaults.profile_picture.name != old_photo_name
+    if action == 'rollback':
+        assert user_with_defaults.profile_picture.name == old_photo_name
+        assert all(default_storage.exists(name) for name in old_files)
+        return
+
+    assert not any(default_storage.exists(name) for name in old_files)
     assert not user_with_defaults.profile_picture_thumbnail
     assert not user_with_defaults.profile_picture_thumbnail_tiny
     assert user_with_defaults.default_job_title == 'Staff Engineer'
+    if action == 'replace':
+        assert user_with_defaults.profile_picture.name != old_photo_name
+        assert default_storage.exists(user_with_defaults.profile_picture.name)
+    else:
+        assert not user_with_defaults.profile_picture
 
 
 @pytest.mark.django_db
@@ -626,6 +643,11 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     doc = BeautifulSoup(response.content, 'lxml')
     checkbox = doc.find('input', attrs={'name': 'use_default_profile_photo'})
     assert checkbox is not None and not checkbox.has_attr('checked')
+    label = doc.find('label', attrs={'for': checkbox['id']})
+    assert label.get_text(strip=True) == 'Use default profile photo'
+    help_text = doc.find(id=checkbox['aria-describedby'])
+    assert help_text == checkbox.parent.find_next_sibling('small')
+    assert help_text.get_text(strip=True) == 'Copy your account photo to this event when you save.'
     controls = doc.select_one('[data-event-photo-controls]')
     assert controls.select_one('.eventyay-image-replace')
     assert controls.select_one('.eventyay-image-delete')
