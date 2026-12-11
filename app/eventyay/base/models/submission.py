@@ -970,8 +970,16 @@ class Submission(GenerateCode, PretalxModel):
 
         preloaded = current_preloaded_speaker_names()
         if preloaded is not None:
-            speaker_ids = [speaker.pk for speaker in self.speakers.all()]
-            return {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+            # Keep this beside the instance cache. A mail preload must not
+            # replace the map the schedule export stored for later pages.
+            token = id(preloaded)
+            cached_view = self.__dict__.get('_preloaded_speaker_name_view')
+            if cached_view is None or cached_view[0] != token:
+                speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+                filtered = {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+                cached_view = (token, filtered)
+                self.__dict__['_preloaded_speaker_name_view'] = cached_view
+            return cached_view[1]
         # Schedule export seeds this cache for the whole grid. The previous
         # cached_property stored the same map under ``speaker_event_names``.
         cached = self.__dict__.get('_speaker_event_name_cache')
@@ -989,7 +997,14 @@ class Submission(GenerateCode, PretalxModel):
         Falls back to the account's display name, or with
         ``account_fallback=False`` to the account name only, never the email.
         """
-        name = self.speaker_event_names.get(speaker.pk)
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            name = preloaded.get(speaker.pk)
+        else:
+            name = self.speaker_event_names.get(speaker.pk)
         if name is not None:
             return name
         return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
