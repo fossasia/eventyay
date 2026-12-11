@@ -193,7 +193,7 @@ def reconcile_bulk_refund_items(items: Sequence[OrderRefundBatchItem]) -> None:
         item.pk: item
         for item in OrderRefundBatchItem.objects.select_for_update(of=OF_SELF)
         .filter(pk__in=[item.pk for item in items])
-        .only('status', 'refunded_amount', 'refund_ids')
+        .only('status', 'message', 'refunded_amount', 'refund_ids')
         .order_by('pk')
     }
     ids_by_item = [(item, item_refund_ids(locked_items[item.pk])) for item in items if item.pk in locked_items]
@@ -205,6 +205,7 @@ def reconcile_bulk_refund_items(items: Sequence[OrderRefundBatchItem]) -> None:
     for item, ids in ids_by_item:
         locked = locked_items[item.pk]
         item.status = locked.status
+        item.message = locked.message
         item.refunded_amount = locked.refunded_amount
         if item.status in (OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING):
             continue
@@ -444,7 +445,10 @@ def abort_interrupted_item(
     """
     canceled: list[OrderRefund] = []
     with transaction.atomic():
-        if preserve_settled and refunds_cover_item(item, list(order.refunds.filter(pk__in=item_refund_ids(item)))):
+        if preserve_settled and refunds_cover_item(
+            item, list(order.refunds.filter(pk__in=item_refund_ids(item))),
+            allow_pending_manual=item.batch.manual_state == 'created',
+        ):
             return
         for refund in unattempted:
             if OrderRefund.objects.filter(pk=refund.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
@@ -610,11 +614,21 @@ def execute_item_refunds(
     return finalize_item(event, batch, item, user, error_messages=error_messages, status_notes=status_notes)
 
 
-def refunds_cover_item(item: OrderRefundBatchItem, refunds: Sequence[OrderRefund]) -> bool:
+def refunds_cover_item(
+    item: OrderRefundBatchItem, refunds: Sequence[OrderRefund], *, allow_pending_manual: bool,
+) -> bool:
     return (
         len(refunds) == len(item_refund_ids(item))
         and bool(refunds)
-        and all(refund.state in (OrderRefund.REFUND_STATE_DONE, OrderRefund.REFUND_STATE_TRANSIT) for refund in refunds)
+        and all(
+            refund.state in (OrderRefund.REFUND_STATE_DONE, OrderRefund.REFUND_STATE_TRANSIT)
+            or (
+                allow_pending_manual
+                and refund.provider == 'manual'
+                and refund.state == OrderRefund.REFUND_STATE_CREATED
+            )
+            for refund in refunds
+        )
         and sum(refund.amount for refund in refunds) == item.requested_amount
     )
 
@@ -652,7 +666,9 @@ def finalize_item(
         ]
         any_success = bool(successful_refunds)
         any_failed = len(successful_refunds) != len(item_refund_ids(item)) or not any_success
-        if recovering and not refunds_cover_item(item, successful_refunds):
+        if recovering and not refunds_cover_item(
+            item, successful_refunds, allow_pending_manual=batch.manual_state == 'created',
+        ):
             return item
         if (
             any_success
@@ -692,7 +708,7 @@ def finalize_item(
             final_message = ' '.join(status_notes) or str(_('Refund completed.'))
         else:
             final_status = OrderRefundBatchItem.STATUS_PENDING
-            final_message = ' '.join(status_notes)
+            final_message = ' '.join(status_notes) or str(_('Refunds are pending.'))
 
         item.status = final_status
         item.refunded_amount = refunded_total
@@ -713,6 +729,8 @@ def finalize_item(
         try:
             locked_order.refresh_from_db(fields=['email', 'is_anonymized', 'locale'])
             send_attendee_refund_notification(locked_order, successful_refunds, user=user)
+        except Order.DoesNotExist:
+            return item
         except (SendMailException, DatabaseError, *_BROKER_PUBLISH_ERRORS):
             logger.exception('Could not queue the bulk refund notification for order %s', locked_order.code)
             item.message = f'{item.message} {_("The refund notification could not be queued.")}'.strip()

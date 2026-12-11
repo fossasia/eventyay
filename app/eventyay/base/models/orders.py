@@ -1201,7 +1201,6 @@ class Order(LockModel, LoggedModel):
                          position and the attendee email will be used if available.
         """
         from eventyay.base.services.mail import (
-            SendMailException,
             TolerantDict,
             _stringify_mail_context,
             mail,
@@ -1221,32 +1220,33 @@ class Order(LockModel, LoggedModel):
             if is_anonymized_email(recipient):
                 return
 
-            try:
+            if require_current_order_email:
+                self.log_action('eventyay.event.order.email.refund_queued', user=user, auth=auth)
+            else:
                 email_content = render_mail(template, context)
                 # mail() formats the subject itself, so only the logged copy is rendered here.
                 logged_subject = escape_stray_braces(str(subject)).format_map(
                     TolerantDict(_stringify_mail_context(context))
                 )
-                mail(
-                    recipient,
-                    subject,
-                    template,
-                    context,
-                    self.event,
-                    self.locale,
-                    self,
-                    headers=headers,
-                    sender=sender,
-                    invoices=invoices,
-                    attach_tickets=attach_tickets,
-                    position=position,
-                    auto_email=auto_email,
-                    attach_ical=attach_ical,
-                    require_current_order_email=require_current_order_email,
-                )
-            except SendMailException:
-                raise
-            else:
+
+            mail(
+                recipient,
+                subject,
+                template,
+                context,
+                self.event,
+                self.locale,
+                self,
+                headers=headers,
+                sender=sender,
+                invoices=invoices,
+                attach_tickets=attach_tickets,
+                position=position,
+                auto_email=auto_email,
+                attach_ical=attach_ical,
+                require_current_order_email=require_current_order_email,
+            )
+            if not require_current_order_email:
                 self.log_action(
                     log_entry_type,
                     user=user,

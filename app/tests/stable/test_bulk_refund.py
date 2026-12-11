@@ -7,6 +7,7 @@ from django.core import mail
 from django.db import DatabaseError, connection
 from django.utils.translation import get_language, override
 from django_scopes import scope
+from i18nfield.strings import LazyI18nString
 from kombu.exceptions import OperationalError as KombuOperationalError
 
 from eventyay.base.models import (
@@ -919,15 +920,22 @@ def test_payment_refund_api_respects_bulk_order_reservations(organizer_client, e
 
     execute = bulk_refunds.execute_refund
 
-    def execute_with_competing_api(*args):
+    def execute_with_competing_api(event, batch, order, refund, user):
         if before_credit:
+            refund.refresh_from_db()
+            assert refund.state == OrderRefund.REFUND_STATE_CREATED
+            assert not refund.has_gift_card_credit()
             assert_api_rejected()
-        return execute(*args)
+        return execute(event, batch, order, refund, user)
 
     with patch.object(bulk_refunds, 'execute_refund', side_effect=execute_with_competing_api):
         run_batch(event, user, [order.code], 'api-limit', refund_method=OrderRefundBatch.METHOD_GIFTCARD)
 
     if not before_credit:
+        with scope(event=event, organizer=event.organizer):
+            refund = order.refunds.get()
+            assert refund.state == OrderRefund.REFUND_STATE_DONE
+            assert refund.has_gift_card_credit()
         assert_api_rejected()
     with scope(event=event, organizer=event.organizer):
         assert order.refunds.count() == 1
@@ -954,29 +962,60 @@ def test_notification_broker_failure_does_not_stop_the_batch(event, user):
 ])
 def test_code_bearing_refund_mail_checks_the_recipient_at_delivery(event, email, anonymized, delivered):
     order = create_paid_order(event, code='MAIL03', amount='10.00', email='old@example.com')
-    with scope(event=event, organizer=event.organizer):
+    with (
+        scope(event=event, organizer=event.organizer),
+        patch.object(mail_send_task, 'si', wraps=mail_send_task.si) as signature,
+        patch('eventyay.base.services.mail.chain'),
+    ):
+        order.send_mail('Refund update', LazyI18nString('Gift card code'), require_current_order_email=True)
+        payload = signature.call_args.kwargs
+        assert payload['require_current_order_email'] is True
         Order.objects.filter(pk=order.pk).update(email=email, is_anonymized=anonymized)
+
     mail.outbox.clear()
-    mail_send_task(
-        to=['old@example.com'], subject='Refund update', body='Gift card code', html=None,
-        sender='orders@example.com', event=event.pk, order=order.pk, require_current_order_email=True,
-    )
+    mail_send_task(**payload)
     assert bool(mail.outbox) is delivered
+    with scope(event=event, organizer=event.organizer):
+        logs = list(order.all_logentries().order_by('pk').values_list('action_type', 'data'))
+    assert [action for action, _ in logs] == [
+        'eventyay.event.order.email.refund_queued',
+        'eventyay.event.order.email.refund_sent' if delivered else 'eventyay.event.order.email.refund_suppressed',
+    ]
+    assert all('Gift card code' not in (data or '') for _, data in logs)
 
 
-def test_retry_finishes_order_action_without_issuing_a_second_gift_card(event, user):
-    enable_refund_methods(event, 'giftcard')
-    order = create_paid_order(event, code='ACT001', amount='20.00')
+def test_ordinary_order_mail_uses_legacy_task_signature(event):
+    order = create_paid_order(event, code='MAIL04', amount='10.00', email='attendee@example.com')
+    with (
+        scope(event=event, organizer=event.organizer),
+        patch.object(mail_send_task, 'si', wraps=mail_send_task.si) as signature,
+        patch('eventyay.base.services.mail.chain'),
+    ):
+        order.send_mail('Order update', LazyI18nString('Order details'))
+    assert 'require_current_order_email' not in signature.call_args.kwargs
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_retry_finishes_order_action_without_issuing_a_second_gift_card(event, user, split):
+    enable_refund_methods(event, 'giftcard', 'manual', original=True)
+    if split:
+        order = create_split_paid_order(event, code='ACT001', card_secret='ACTCARD1')
+        method = OrderRefundBatch.METHOD_AUTO
+        status = OrderRefundBatchItem.STATUS_PENDING
+    else:
+        order = create_paid_order(event, code='ACT001', amount='20.00')
+        method = OrderRefundBatch.METHOD_GIFTCARD
+        status = OrderRefundBatchItem.STATUS_SUCCEEDED
     batch, _ = create_bulk_refund_batch(
         event=event, order_codes=[order.code], idempotency_key='retry-action',
-        mode=OrderRefundBatch.MODE_FULL, refund_method=OrderRefundBatch.METHOD_GIFTCARD,
+        mode=OrderRefundBatch.MODE_FULL, refund_method=method, manual_fallback=split,
         order_action=OrderRefundBatch.ACTION_MARK_REFUNDED, user=user, enqueue=False,
     )
 
     save_item = OrderRefundBatchItem.save
 
     def interrupt_after_order_action(item, *args, **kwargs):
-        if item.status == OrderRefundBatchItem.STATUS_SUCCEEDED:
+        if item.status == status:
             raise RuntimeError('interrupted before the item checkpoint')
         return save_item(item, *args, **kwargs)
 
@@ -986,7 +1025,7 @@ def test_retry_finishes_order_action_without_issuing_a_second_gift_card(event, u
     with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         assert order.status == Order.STATUS_PAID
-        assert order.refunds.get().state == OrderRefund.REFUND_STATE_DONE
+        assert order.refunds.get(provider='giftcard').state == OrderRefund.REFUND_STATE_DONE
     assert items_by_code(event, batch)[order.code].status == OrderRefundBatchItem.STATUS_PROCESSING
 
     process_bulk_refund_batch(event.pk, str(batch.pk))
@@ -994,5 +1033,52 @@ def test_retry_finishes_order_action_without_issuing_a_second_gift_card(event, u
     with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         assert order.status == Order.STATUS_CANCELED
-        assert order.refunds.get().gift_card_transactions.count() == 1
-    assert items_by_code(event, batch)[order.code].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+        assert order.refunds.get(provider='giftcard').gift_card_transactions.count() == 1
+        if split:
+            manual = order.refunds.get(provider='manual')
+            assert manual.state == OrderRefund.REFUND_STATE_CREATED
+            assert manual.amount == Decimal('10.00')
+    assert items_by_code(event, batch)[order.code].status == status
+
+
+
+def test_reconcile_copies_failure_message_from_locked_item(event, user):
+    order = create_unpaid_order(event, code='MSG001')
+    batch, _ = create_bulk_refund_batch(
+        event=event, order_codes=[order.code], idempotency_key='reconcile-message',
+        mode=OrderRefundBatch.MODE_FULL, refund_method=OrderRefundBatch.METHOD_MANUAL,
+        user=user, enqueue=False,
+    )
+    with scope(event=event, organizer=event.organizer):
+        stale_item = batch.items.get()
+        assert not stale_item.message
+        batch.items.update(status=OrderRefundBatchItem.STATUS_FAILED, message='The provider declined the refund.')
+        reconcile_bulk_refund_items([stale_item])
+    assert stale_item.status == OrderRefundBatchItem.STATUS_FAILED
+    assert stale_item.message == 'The provider declined the refund.'
+
+
+def test_test_order_deleted_before_notification_does_not_stop_batch(event, user):
+    enable_refund_methods(event, 'manual')
+    deleted = create_paid_order(event, code='DELML1', amount='10.00', email='deleted@example.com')
+    remaining = create_paid_order(event, code='DELML2', amount='20.00', email='remaining@example.com')
+    with scope(event=event, organizer=event.organizer):
+        deleted.testmode = True
+        deleted.save(update_fields=['testmode'])
+
+    refresh = Order.refresh_from_db
+
+    def delete_before_notification(order, *args, **kwargs):
+        if order.pk == deleted.pk and kwargs.get('fields') == ['email', 'is_anonymized', 'locale']:
+            Order.objects.get(pk=order.pk).gracefully_delete()
+        return refresh(order, *args, **kwargs)
+
+    mail.outbox.clear()
+    with patch.object(Order, 'refresh_from_db', delete_before_notification):
+        batch = run_batch(
+            event, user, [deleted.code, remaining.code], 'deleted-before-notify',
+            refund_method=OrderRefundBatch.METHOD_MANUAL, manual_state='done', notify_attendee=True,
+        )
+    assert batch.status == OrderRefundBatch.STATUS_COMPLETED
+    assert items_by_code(event, batch)[remaining.code].status == OrderRefundBatchItem.STATUS_SUCCEEDED
+    assert [message.to for message in mail.outbox] == [['remaining@example.com']]

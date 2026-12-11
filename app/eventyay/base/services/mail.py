@@ -339,11 +339,11 @@ def mail(
             position=position.pk if position else None,
             attach_tickets=attach_tickets,
             attach_ical=attach_ical,
-            require_current_order_email=require_current_order_email,
             user=user.pk if user else None,
             attach_cached_files=[(cf.id if isinstance(cf, CachedFile) else cf) for cf in attach_cached_files]
             if attach_cached_files
             else [],
+            **({'require_current_order_email': True} if require_current_order_email else {}),
         )
 
         if invoices:
@@ -442,9 +442,9 @@ def mail_send_task(
     addressed_to, blind_copied = to, bcc
     to = without_anonymized_emails(to)
     bcc = without_anonymized_emails(bcc) if bcc is not None else None
-    if addressed_to and not to:
+    if not require_current_order_email and addressed_to and not to:
         return False
-    if blind_copied and not to and not bcc:
+    if not require_current_order_email and blind_copied and not to and not bcc:
         return False
     email = CustomEmail(subject, body, sender, to=to, bcc=bcc, headers=headers)
     if html is not None:
@@ -578,22 +578,23 @@ def mail_send_task(
             email.attach(attach_file_name, attach_file_content, 'application/pdf')
 
         if require_current_order_email:
-            # Recheck after the email filters and just before handing the message to the transport.
-            if (
-                not event
-                or not order
-                or order.is_anonymized
-                or list(email.to) != [order.email]
-                or email.bcc
-                or email.cc
-            ):
+            if not event or not order:
                 return False
+            # Recheck after the email filters and just before handing the message to the transport.
             with scope(organizer=event.organizer, event=event):
-                if not event.orders.filter(pk=order.pk, email=order.email, is_anonymized=False).exists():
-                    return False
+                recipient_is_current = (
+                    len(to) == 1
+                    and list(email.to) == to
+                    and not email.bcc
+                    and not email.cc
+                    and event.orders.filter(pk=order.pk, email=to[0], is_anonymized=False).exists()
+                )
+            if not recipient_is_current:
+                order.log_action('eventyay.event.order.email.refund_suppressed')
+                return False
 
         try:
-            backend.send_messages([email])
+            sent_count = backend.send_messages([email])
             log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.id if event else None, order_id=order.pk if order else None, mail_type='order' if order else 'transactional')
         except (
             GmailRateLimitError,
@@ -740,6 +741,9 @@ def mail_send_task(
                 )
             logger.exception('Error sending email')
             raise SendMailException(f'Failed to send an email to {to}.')
+
+        if require_current_order_email and sent_count:
+            order.log_action('eventyay.event.order.email.refund_sent')
 
 
 def mail_send(*args, **kwargs):
