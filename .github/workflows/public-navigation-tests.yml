@@ -1,0 +1,26 @@
+name: Public navigation tests
+
+on:
+  pull_request:
+    paths:
+      - 'app/eventyay/static/common/js/**'
+      - 'app/eventyay/static/common/css/_public_nav.css'
+      - 'app/eventyay/common/templates/common/base_public.html'
+      - 'app/eventyay/common/templates/common/fragment_nav.html'
+      - 'app/tests/js/**'
+      - '.github/workflows/public-navigation-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test app/tests/js/*.test.mjs

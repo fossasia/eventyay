@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from i18nfield.strings import LazyI18nString
 
 from eventyay.common.permissions import user_has_cfp_submissions
-from eventyay.presale.event_orders import buyer_order_preview, event_orders_url
+from eventyay.presale.event_orders import allows_public_order_history, buyer_order_preview, event_orders_url
 from eventyay.presale.utils import can_access_ticket_shop
 from eventyay.talk_rules.agenda import is_wip_agenda_url
 
@@ -26,7 +26,9 @@ def event_hub_items(context, event):
     match = request.resolver_match
     view_name = match.view_name if match else ''
     items = []
-    if event.user_can_view_tickets(request.user, request=request) and can_access_ticket_shop(request):
+    if allows_public_order_history(event) or (
+        event.user_can_view_tickets(request.user, request=request) and can_access_ticket_shop(request)
+    ):
         orders = buyer_order_preview(request, event)
         if orders:
             items.append({

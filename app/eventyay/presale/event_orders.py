@@ -33,6 +33,10 @@ def buyer_order_preview(request: HttpRequest, event: Event) -> list[Order]:
     return request.event_hub_order_preview[event.pk]
 
 
+def allows_public_order_history(event: Event) -> bool:
+    return event.is_public and not event.private_testmode_tickets_enabled and not event.testmode
+
+
 def event_orders_url(event: Event, order: Order | None = None) -> str:
     if order is not None:
         return eventreverse(event, 'presale:event.order', kwargs={'order': order.code, 'secret': order.secret})

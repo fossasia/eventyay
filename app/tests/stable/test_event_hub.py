@@ -1,20 +1,40 @@
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
+from redis.exceptions import ConnectionError
 
 from eventyay.base.models import Event, Order, QueuedMail, Submission, SubmissionStates, SubmissionType
 from eventyay.cfp.views.user import MailListView
 from eventyay.common.templatetags.nav_tags import event_hub_items
 from eventyay.presale.event_orders import event_orders_url
+from eventyay.presale.utils import can_access_ticket_shop
 
 
 pytestmark = pytest.mark.django_db
+
+
+def test_ticket_shop_session_load_handles_backend_errors_only(monkeypatch):
+    request = SimpleNamespace(
+        event=SimpleNamespace(live=False, pk=1),
+        user=AnonymousUser(),
+        session={'eventyay_event_access_1': 'parent'},
+    )
+    store = Mock()
+    monkeypatch.setattr('eventyay.presale.utils.SessionStore', Mock(return_value=store))
+    store.load.side_effect = ConnectionError('Session cache unavailable')
+    assert not can_access_ticket_shop(request)
+    store.load.side_effect = TypeError('Unexpected programming error')
+    with pytest.raises(TypeError, match='Unexpected programming error'):
+        can_access_ticket_shop(request)
 
 
 @pytest.fixture
@@ -38,6 +58,7 @@ def other_event(event):
 
 def hub_items(rf, event, user, *, export=False):
     request = rf.get('/')
+    SessionMiddleware(lambda request: None).process_request(request)
     request.user = user
     request.event = event
     request.organizer = event.organizer
@@ -85,6 +106,8 @@ def test_buyer_links_follow_ticket_visibility(rf, event, user, verified_buyer):
     make_order(event, user.email, 'HUB02', Order.STATUS_PENDING)
     assert [item['url'] for item in hub_items(rf, event, user)] == [event_orders_url(event)]
     event.tickets_published = False
+    assert [item['url'] for item in hub_items(rf, event, user)] == [event_orders_url(event)]
+    event.private_testmode = True
     assert not hub_items(rf, event, user)
 
 
@@ -129,6 +152,33 @@ def test_unverified_buyer_cannot_discover_orders(authenticated_client, rf, event
     make_order(event, user.email, 'HUB01')
     assert not hub_items(rf, event, user)
     assert authenticated_client.get(event_orders_url(event)).status_code == 404
+
+
+@pytest.mark.parametrize('live,tickets_published,blocked_status', [(True, False, 403), (False, True, 404)])
+def test_closed_shop_allows_only_verified_buyer_history(
+    authenticated_client, event, user, verified_buyer, live, tickets_published, blocked_status,
+):
+    event.live = live
+    event.tickets_published = tickets_published
+    event.save(update_fields=['live', 'tickets_published'])
+    order = make_order(event, user.email, 'HUB01')
+    other_order = make_order(event, 'other@example.net', 'HUB02')
+    url = detail_url(event, order)
+    detail = authenticated_client.get(url)
+    assert detail.status_code == 200
+    assert 'You can still view your order details here.' in detail.content.decode()
+    assert detail['Cache-Control'].find('no-store') != -1
+    assert authenticated_client.get(url.replace(order.secret, 'invalidsecret')).status_code == 404
+    assert authenticated_client.get(detail_url(event, other_order)).status_code == blocked_status
+    assert authenticated_client.get(f'{url}cancel').status_code == blocked_status
+    assert authenticated_client.post(url).status_code == blocked_status
+    assert authenticated_client.get(event_orders_url(event)).url == url
+
+    make_order(event, user.email, 'HUB03')
+    assert authenticated_client.get(event_orders_url(event)).status_code == 200
+
+    authenticated_client.logout()
+    assert authenticated_client.get(url).status_code == blocked_status
 
 
 def test_order_pages_keep_their_boundary_when_an_order_is_added(authenticated_client, event, user, verified_buyer):

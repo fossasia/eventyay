@@ -5,6 +5,7 @@ from urllib.parse import urljoin
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError
 from django.http import Http404, HttpRequest
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -12,6 +13,7 @@ from django.urls import resolve
 from django.utils.translation import gettext_lazy as _
 from django.views.defaults import permission_denied
 from django_scopes import scope
+from redis.exceptions import RedisError
 
 from eventyay.base.middleware import LocaleMiddleware
 from eventyay.base.models import Event, GlobalPluginConfig, Organizer
@@ -19,6 +21,7 @@ from eventyay.multidomain.urlreverse import (
     get_event_domain,
     get_organizer_domain,
 )
+from eventyay.presale.event_orders import allows_public_order_history, buyer_order_preview, buyer_orders
 from eventyay.presale.signals import (
     process_request,
     process_response,
@@ -41,7 +44,7 @@ def can_access_ticket_shop(request: HttpRequest) -> bool:
         sparent = SessionStore(parent_session_key)
         try:
             parentdata = sparent.load()
-        except Exception as exc:
+        except (DatabaseError, RedisError) as exc:
             logger.debug(
                 'Failed to load parent session for event access check',
                 extra={'event': request.event.pk, 'parent_session_key': parent_session_key},
@@ -127,13 +130,26 @@ def _detect_event(request, require_live=True, require_plugin=None):
         if hasattr(request, 'event'):
             LocaleMiddleware(NotImplementedError).process_request(request)
 
-            if require_live and url.url_name != 'event.auth' and not can_access_ticket_shop(request):
+            shop_accessible = not require_live or url.url_name == 'event.auth' or can_access_ticket_shop(request)
+            tickets_visible = request.event.user_can_view_tickets(request.user, request=request)
+            request.read_only_order_history = False
+            if (
+                (not shop_accessible or not tickets_visible)
+                and request.method in ('GET', 'HEAD')
+                and url.url_name in ('event.order', 'event.order.list')
+                and allows_public_order_history(request.event)
+            ):
+                if url.url_name == 'event.order':
+                    request.read_only_order_history = buyer_orders(request, request.event).filter(
+                        code=url.kwargs['order'],
+                    ).exists()
+                else:
+                    request.read_only_order_history = bool(buyer_order_preview(request, request.event))
+
+            if not shop_accessible and not request.read_only_order_history:
                 raise Http404(_('The selected ticket shop is currently not available.'))
 
-            if not request.event.user_can_view_tickets(
-                request.user,
-                request=request,
-            ):
+            if not tickets_visible and not request.read_only_order_history:
                 blocked_prefixes = (
                     'event.cart',
                     'event.checkout',

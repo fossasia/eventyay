@@ -433,6 +433,15 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         self.kwargs = kwargs
         if not self.order:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
+        if getattr(request, 'read_only_order_history', False):
+            context = {
+                'event': request.event,
+                'order': self.order,
+                'cart': self.get_cart(answers=True, queryset=self.order.positions.all(), order=self.order),
+            }
+            if len(buyer_order_preview(request, request.event)) > 1:
+                context['event_orders_url'] = event_orders_url(request.event)
+            return self.render_to_response(context)
         return super().get(request, *args, **kwargs)
 
     @cached_property
