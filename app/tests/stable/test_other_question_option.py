@@ -158,15 +158,36 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
             [option.pk, marker], text,
         )
         assert SubmissionQuestionData(event).get_data()[1][0]['answer'] == f'Projector, {text}'
-        option.answer = 'Presentation screen'
-        option.save(update_fields=['answer'])
-        rendered = render_to_string('common/question_answer.html', {'answer': answer})
-        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == f'Presentation screen, {text}'
+
+        # Deleting a selected option must not remove it from rendered existing answers,
+        # and predefined labels keep rich_text formatting while custom Other text stays escaped.
+        slides = question.options.create(answer='[Slides](https://example.com)')
+        answer.options.add(slides)
+        answer.answer = f'Projector, [Slides](https://example.com), {text}'
+        answer.save(update_fields=['answer'])
+        option.delete()
+        rendered = BeautifulSoup(render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser')
+        link = rendered.find('a')
+        assert link is not None and link.get_text(strip=True) == 'Slides'
+        assert rendered.find('strong') is None
+        assert rendered.get_text(strip=True) == f'Projector, Slides, {text}'
 
         answer.other_answer = ''
-        answer.answer = 'Projector'
-        rendered = render_to_string('common/question_answer.html', {'answer': answer})
-        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == 'Presentation screen'
+        answer.answer = 'Projector, [Slides](https://example.com)'
+        rendered_no_other = BeautifulSoup(
+            render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser',
+        )
+        link_no_other = rendered_no_other.find('a')
+        assert link_no_other is not None and link_no_other.get_text(strip=True) == 'Slides'
+        assert rendered_no_other.get_text(strip=True) == 'Projector, Slides'
+
+        answer.other_answer = text
+        answer.answer = text
+        rendered_other_only = BeautifulSoup(
+            render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser',
+        )
+        assert rendered_other_only.find('strong') is None
+        assert rendered_other_only.get_text(strip=True) == text
 
 
 @pytest.mark.django_db
@@ -277,26 +298,27 @@ def test_ticket_checkbox_export_includes_other_after_disabling(event, group_mult
             assert row[headers.index('Materials – Other response')] == 'Large print'
 
         answer.options.clear()
-        answer.answer = answer.other_answer = '\x01=1+1'
-        answer.save(update_fields=['answer', 'other_answer'])
-        with io.BytesIO() as output:
-            OrderListExporter(event).render(
-                {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}, output_file=output,
-            )
-            output.seek(0)
-            workbook = load_workbook(output, read_only=True)
-            rows = list(workbook['Order positions'].rows)
-            workbook.close()
-        header = 'Materials' if group_multiple_choice else 'Materials – Other response'
-        column = [cell.value for cell in rows[0]].index(header)
-        assert rows[1][column].data_type == 's'
-        assert rows[1][column].value == "'=1+1"
+        for raw_value, expected in (('\x01=1+1', "'=1+1"), ('-5', '-5')):
+            answer.answer = answer.other_answer = raw_value
+            answer.save(update_fields=['answer', 'other_answer'])
+            with io.BytesIO() as output:
+                OrderListExporter(event).render(
+                    {'_format': 'xlsx', 'group_multiple_choice': group_multiple_choice}, output_file=output,
+                )
+                output.seek(0)
+                workbook = load_workbook(output, read_only=True)
+                rows = list(workbook['Order positions'].rows)
+                workbook.close()
+            header = 'Materials' if group_multiple_choice else 'Materials – Other response'
+            column = [cell.value for cell in rows[0]].index(header)
+            assert rows[1][column].data_type == 's'
+            assert rows[1][column].value == expected
 
-        _, _, csv_content = OrderListExporter(event).render(
-            {'_format': 'positions:default', 'group_multiple_choice': group_multiple_choice}
-        )
-        csv_rows = list(csv.DictReader(io.StringIO(csv_content.decode('utf-8-sig'))))
-        assert csv_rows[0][header] == "'=1+1"
+            _, _, csv_content = OrderListExporter(event).render(
+                {'_format': 'positions:default', 'group_multiple_choice': group_multiple_choice}
+            )
+            csv_rows = list(csv.DictReader(io.StringIO(csv_content.decode('utf-8-sig'))))
+            assert csv_rows[0][header] == expected
 
 
 @pytest.mark.django_db
@@ -312,21 +334,24 @@ def test_checkin_list_exports_other_answer_as_text(event):
             datetime=now(), expires=now() + timedelta(days=1), total=10,
         )
         position = OrderPosition.objects.create(order=order, product=product, price=10)
-        position.answers.create(question=question, answer='\x01=1+1', other_answer='\x01=1+1')
+        answer = position.answers.create(question=question, answer='\x01=1+1', other_answer='\x01=1+1')
         checkin_list = event.checkin_lists.create(name='Main entrance', all_products=True)
         exporter = CSVCheckinList(event)
         options = {'list': checkin_list.pk, 'questions': [question.pk], 'columns': ['order_code'], 'sort': 'code'}
 
-        _, _, content = exporter.render({**options, '_format': 'default'})
-        assert list(csv.DictReader(io.StringIO(content.decode('utf-8-sig'))))[0]['Materials'] == "'=1+1"
-        with io.BytesIO() as output:
-            exporter.render({**options, '_format': 'xlsx'}, output_file=output)
-            output.seek(0)
-            workbook = load_workbook(output, read_only=True)
-            _, row = list(workbook.active.rows)
-            workbook.close()
-        assert row[1].data_type == 's'
-        assert row[1].value == "'=1+1"
+        for raw_value, expected in (('\x01=1+1', "'=1+1"), ('-5', '-5')):
+            answer.answer = answer.other_answer = raw_value
+            answer.save(update_fields=['answer', 'other_answer'])
+            _, _, content = exporter.render({**options, '_format': 'default'})
+            assert list(csv.DictReader(io.StringIO(content.decode('utf-8-sig'))))[0]['Materials'] == expected
+            with io.BytesIO() as output:
+                exporter.render({**options, '_format': 'xlsx'}, output_file=output)
+                output.seek(0)
+                workbook = load_workbook(output, read_only=True)
+                _, row = list(workbook.active.rows)
+                workbook.close()
+            assert row[1].data_type == 's'
+            assert row[1].value == expected
 
 
 @pytest.mark.django_db

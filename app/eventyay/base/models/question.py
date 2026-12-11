@@ -580,6 +580,21 @@ class Answer(PretalxModel):
                 return self.answer
 
     @property
+    def stored_options_text(self):
+        """Return stored predefined option labels separate from ``other_answer``."""
+        stored = self.answer or ''
+        if not self.other_answer:
+            return stored
+        if not stored:
+            return ', '.join(str(option.answer) for option in self.options.all())
+        if stored == self.other_answer:
+            return ''
+        suffix = f', {self.other_answer}'
+        if stored.endswith(suffix):
+            return stored[: -len(suffix)]
+        return stored
+
+    @property
     def is_answered(self):
         return bool(self.answer_string)
 

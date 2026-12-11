@@ -21,9 +21,9 @@
 {% elif answer.question.variant == "tel" %}
     {{ answer.answer|phone_format }}
 {% elif answer.other_answer %}
-    {{ answer.answer_string|linebreaksbr }}
+    {% rich_text_with_plain_suffix answer.stored_options_text answer.other_answer %}
 {% elif answer %}
-    {{ answer.answer_string|default:answer.answer|rich_text }}
+    {{ answer.answer|default:answer.answer_string|rich_text }}
 {% else %}
     {% translate "No response" %}
 {% endif %}
