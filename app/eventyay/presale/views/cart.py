@@ -646,12 +646,15 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         return context
 
     def dispatch(self, request, *args, **kwargs):
-        from eventyay.base.services.cart import error_messages
+        from eventyay.base.services.cart import error_messages, voucher_code_too_long
 
         err = None
         v = request.GET.get('voucher')
 
-        if v:
+        if v and voucher_code_too_long(v.strip()):
+            # Oversized input can never match a voucher or gift card; skip the database lookups.
+            err = error_messages['voucher_invalid']
+        elif v:
             v = v.strip()
             try:
                 self.voucher = Voucher.objects.get(code__iexact=v, event=request.event)
