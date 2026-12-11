@@ -1,11 +1,11 @@
 /* Base styles and :focus-within */
-@media (min-width: 768px) {
+@media (min-width: 769px) {
   body.sidebar-minimized .sidebar {
     overflow-x: hidden;
   }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 769px) {
   body.sidebar-minimized .sidebar:focus-within {
     width: 250px;
     z-index: 160;
@@ -73,7 +73,7 @@ body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicato
 }
 
 /* :hover styles gated behind @media (hover: hover) */
-@media (min-width: 768px) and (hover: hover) {
+@media (min-width: 769px) and (hover: hover) {
   body.sidebar-minimized .sidebar:hover {
     width: 250px;
     z-index: 160;
