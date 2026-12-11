@@ -95,7 +95,6 @@ from .roomquestion import RoomQuestion
 from .systemlog import SystemLog
 
 
-TALK_HOSTNAME = settings.TALK_HOSTNAME
 logger = logging.getLogger(__name__)
 
 
