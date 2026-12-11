@@ -35,7 +35,9 @@ def redirect_to_url(to, permanent=False):
     return redirect_class(to)
 
 
-def redirect_to_local_url(target: str, *, permanent: bool = False) -> HttpResponseRedirect | HttpResponsePermanentRedirect:
+def redirect_to_local_url(
+    target: str, *, permanent: bool = False
+) -> HttpResponseRedirect | HttpResponsePermanentRedirect:
     if (
         not target.startswith('/')
         or target.startswith('//')

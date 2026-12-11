@@ -1,4 +1,5 @@
 import pytest
+from django.urls import resolve, reverse
 
 from eventyay.helpers.http import redirect_to_local_url
 
@@ -17,3 +18,14 @@ def test_local_redirect_falls_back_to_root_for_nonlocal_targets(target):
 
     assert response.status_code == 302
     assert response.url == '/'
+
+
+def test_legacy_talk_api_redirect_preserves_subpath_and_query(rf):
+    url = reverse('api-v1:event_talks_redirect', kwargs={'event': 'conference', 'subpath': 'ABC123/speakers/'})
+
+    match = resolve(url)
+    request = rf.get(f'{url}?expand=speakers&language=de')
+    response = match.func(request, **match.kwargs)
+
+    assert response.status_code == 301
+    assert response.url == '/api/v1/events/conference/submissions/ABC123/speakers/?expand=speakers&language=de'

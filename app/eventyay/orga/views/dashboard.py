@@ -13,8 +13,22 @@ from django.views.generic import TemplateView
 from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models import Review, Submission, SubmissionStates
+from eventyay.base.models.event import Event
+from eventyay.base.models.log import LogEntry
+from eventyay.base.models.organizer import Organizer
+from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
+from eventyay.common.permissions import is_admin_mode_active
+from eventyay.common.text.phrases import phrases
+from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
+from eventyay.event.stages import get_stages
+from eventyay.helpers.http import redirect_to_local_url
+from eventyay.orga.views.submission import SubmissionStatsMixin
+from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
+
+
 def legacy_orga_event_redirect(request, event):
-    from eventyay.base.models import Event
     with scopes_disabled():
         events = Event.objects.filter(slug__iexact=event)
         if events.count() == 1:
@@ -35,21 +49,6 @@ def legacy_orga_event_redirect(request, event):
                     url += '?' + request.META['QUERY_STRING']
                 return redirect(url, permanent=True)
         raise Http404()
-
-from eventyay.helpers.http import redirect_to_local_url
-from eventyay.base.models import Review, Submission, SubmissionStates
-from eventyay.base.models.profile import SpeakerProfile
-from eventyay.base.models.event import Event
-from eventyay.base.models.log import LogEntry
-from eventyay.base.models.organizer import Organizer
-from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
-from eventyay.common.text.phrases import phrases
-from eventyay.common.permissions import is_admin_mode_active
-from django.db.models.functions import Trim
-from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
-from eventyay.event.stages import get_stages
-from eventyay.orga.views.submission import SubmissionStatsMixin
-from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
 
 
 def start_redirect_view(request):

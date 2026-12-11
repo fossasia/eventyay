@@ -1106,5 +1106,5 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
             data={'field': self.kwargs['field']},
         )
         messages.success(self.request, phrases.base.saved)
-        return redirect(self.request.path)
+        return redirect_to_local_url(self.request.path)
 
