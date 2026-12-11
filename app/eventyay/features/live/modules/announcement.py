@@ -1,22 +1,20 @@
-import logging
+from types import SimpleNamespace
 
-from eventyay.core.permissions import Permission
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 
-from eventyay.base.services.event_announcements import can_manage
-from eventyay.base.services.event_announcements import enabled as is_announcements_enabled
 from eventyay.base.services.announcement import (
     create_announcement,
     get_announcement,
     get_announcements,
     update_announcement,
 )
+from eventyay.base.services.event_announcements import can_manage
+from eventyay.base.services.event_announcements import enabled as is_announcements_enabled
+from eventyay.core.permissions import Permission
 from eventyay.features.live.channels import GROUP_EVENT
-from eventyay.features.live.decorators import command, event, require_event_permission
+from eventyay.features.live.decorators import command, event
 from eventyay.features.live.modules.base import BaseModule
-
-logger = logging.getLogger(__name__)
 
 
 announcements_enabled_async = sync_to_async(is_announcements_enabled)
@@ -25,14 +23,26 @@ announcements_enabled_async = sync_to_async(is_announcements_enabled)
 class AnnouncementModule(BaseModule):
     prefix = "announcement"
 
+    async def can_manage_announcements(self):
+        consumer = self.consumer
+        if not consumer.user:
+            return False
+        if consumer.platform_user is not None:
+            request = None
+            if consumer.session_key:
+                request = SimpleNamespace(session=SimpleNamespace(session_key=consumer.session_key))
+            return await database_sync_to_async(can_manage)(consumer.event, consumer.platform_user, request)
+        return consumer.is_organizer is True and await consumer.event.has_permission_async(
+            user=consumer.user, permission=Permission.EVENT_ANNOUNCE,
+        )
+
     @command("create")
-    @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def create_announcement(self, body):
         if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
+        if not await self.can_manage_announcements():
             await self.consumer.send_error(code="auth.denied")
             return
 
@@ -54,13 +64,12 @@ class AnnouncementModule(BaseModule):
             )
 
     @command("update")
-    @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def update_announcement(self, body):
         if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
+        if not await self.can_manage_announcements():
             await self.consumer.send_error(code="auth.denied")
             return
 
@@ -83,24 +92,18 @@ class AnnouncementModule(BaseModule):
             )
 
     @command("list")
-    @require_event_permission(Permission.EVENT_ANNOUNCE)
     async def list_announcements(self, body):
         if not await announcements_enabled_async(self.consumer.event):
             await self.consumer.send_error(code="announcements.disabled")
             return
 
-        if not await database_sync_to_async(can_manage)(self.consumer.event, self.consumer.user):
+        if not await self.can_manage_announcements():
             await self.consumer.send_error(code="auth.denied")
             return
 
-        announcements = []
-        is_moderator = await self.consumer.event.has_permission_async(
-            user=self.consumer.user,
-            permission=Permission.EVENT_ANNOUNCE,
-        )
         announcements = await get_announcements(
             event=self.consumer.event.id,
-            moderator=is_moderator,
+            moderator=True,
         )
         await self.consumer.send_success(announcements)
 

@@ -6,31 +6,42 @@ const storageKey = account ? `dismissedAnnouncements:${account}` : 'dismissedAnn
 const mounts = new Map()
 const connections = new Set()
 const pendingKey = account ? `pendingAnnouncementDismissals:${account}` : 'pendingAnnouncementDismissals'
-let pending = {}
-try {
-    pending = JSON.parse(localStorage.getItem(pendingKey)) || {}
-} catch (error) {
-    console.debug('Could not load pending announcement dismissals', error)
-}
+const dismissalPrefix = storageKey + ':'
+const pendingPrefix = pendingKey + ':'
+const pending = new Map()
 
-function savePending() {
-    try {
-        localStorage.setItem(pendingKey, JSON.stringify(pending))
-    } catch (error) {
-        console.debug('Could not store pending announcement dismissals', error)
+function readRecords(prefix) {
+    const records = new Map()
+    for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index)
+        if (key?.startsWith(prefix)) records.set(key.slice(prefix.length), localStorage.getItem(key))
     }
+    return records
 }
 
-function readDismissals() {
+function loadDismissals() {
     try {
-        const data = JSON.parse(localStorage.getItem(storageKey))
-        return new Set(Array.isArray(data) ? data : [])
-    } catch {
+        const legacy = JSON.parse(localStorage.getItem(storageKey)) || []
+        return new Set([...legacy, ...readRecords(dismissalPrefix).keys()])
+    } catch (error) {
+        console.debug('Could not load announcement dismissals', error)
         return new Set()
     }
 }
 
-const dismissals = readDismissals()
+function readPending() {
+    try {
+        const legacy = JSON.parse(localStorage.getItem(pendingKey)) || {}
+        for (const [id, eventId] of Object.entries(legacy)) localStorage.setItem(pendingPrefix + id, eventId)
+        if (Object.keys(legacy).length) localStorage.removeItem(pendingKey)
+        for (const [id, eventId] of readRecords(pendingPrefix)) pending.set(id, eventId)
+    } catch (error) {
+        console.debug('Could not load pending announcement dismissals', error)
+    }
+}
+
+const dismissals = loadDismissals()
+if (account) readPending()
 
 function send(socket, message) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
@@ -59,16 +70,14 @@ function render(eventId) {
             close.textContent = '×'
             close.addEventListener('click', () => {
                 dismissals.add(item.id)
+                if (account) pending.set(item.id, eventId)
                 try {
-                    localStorage.setItem(storageKey, JSON.stringify([...readDismissals(), ...dismissals]))
+                    localStorage.setItem(dismissalPrefix + item.id, '1')
+                    if (account) localStorage.setItem(pendingPrefix + item.id, eventId)
                 } catch (error) {
                     console.debug('Could not store announcement dismissal', error)
                 }
-                if (account) {
-                    pending[item.id] = eventId
-                    savePending()
-                    send(event.connection.socket, {type: 'dismiss', event: eventId, id: item.id})
-                }
+                if (account) send(event.connection.socket, {type: 'dismiss', event: eventId, id: item.id})
                 banner.remove()
                 render(eventId)
                 element.querySelector('button')?.focus()
@@ -84,8 +93,18 @@ function render(eventId) {
 }
 
 window.addEventListener('storage', event => {
-    if (event.key !== storageKey) return
-    for (const id of readDismissals()) dismissals.add(id)
+    if (event.key === storageKey) {
+        for (const id of loadDismissals()) dismissals.add(id)
+    } else if (event.key?.startsWith(dismissalPrefix) && event.newValue !== null) {
+        dismissals.add(event.key.slice(dismissalPrefix.length))
+    } else if (event.key?.startsWith(pendingPrefix)) {
+        const id = event.key.slice(pendingPrefix.length)
+        if (event.newValue === null) pending.delete(id)
+        else pending.set(id, event.newValue)
+        return
+    } else {
+        return
+    }
     for (const id of mounts.keys()) render(id)
 })
 
@@ -97,7 +116,8 @@ function connect(connection) {
         for (const eventId of connection.events) {
             send(socket, {type: 'subscribe', token: mounts.get(eventId).subscription})
         }
-        for (const [id, eventId] of Object.entries(pending)) {
+        if (account) readPending()
+        for (const [id, eventId] of pending) {
             if (connection.events.has(eventId)) send(socket, {type: 'dismiss', event: eventId, id})
         }
     })
@@ -113,8 +133,8 @@ function connect(connection) {
                     send(socket, {type: 'claim', event: message.event, id: message.activation})
                 }
             } else if (message.type === 'dismissed') {
-                delete pending[message.id]
-                savePending()
+                pending.delete(message.id)
+                localStorage.removeItem(pendingPrefix + message.id)
             } else if (message.type === 'notify') {
                 const item = event.items.find(item => item.id === message.id)
                 if (!item || !active(item) || dismissals.has(item.id)) return

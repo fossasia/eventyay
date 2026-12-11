@@ -1,8 +1,10 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
 import pytest
 
+from eventyay.features.live.modules.announcement import AnnouncementModule
+from eventyay.features.live.modules.event import EventModule
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
 
 
@@ -609,10 +611,6 @@ def test_live_features_existing_saved_settings_preserved():
 @pytest.mark.asyncio
 @pytest.mark.django_db
 async def test_config_patch_preserves_legacy_announcements_and_omitted_features():
-    from unittest.mock import AsyncMock, MagicMock, patch
-
-    from eventyay.features.live.modules.event import EventModule
-
     consumer = MagicMock()
     consumer.event.config = {'live_features': {'announcements': True, 'kiosks': True, 'chat_rooms': True}}
     consumer.event.has_permission_async = AsyncMock(return_value=True)
@@ -627,3 +625,28 @@ async def test_config_patch_preserves_legacy_announcements_and_omitted_features(
         await EventModule(consumer).config_patch(update)
 
     assert consumer.event.config['live_features'] == {'announcements': True, 'kiosks': False, 'chat_rooms': True}
+
+
+@pytest.mark.asyncio
+async def test_announcement_management_uses_bound_platform_session():
+    consumer = MagicMock()
+    consumer.session_key = 'bound-staff-session'
+    authorize = AsyncMock(return_value=True)
+    with patch('eventyay.features.live.modules.announcement.database_sync_to_async', return_value=authorize):
+        assert await AnnouncementModule(consumer).can_manage_announcements()
+    event, user, request = authorize.await_args.args
+    assert event is consumer.event
+    assert user is consumer.platform_user
+    assert request.session.session_key == consumer.session_key
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('organizer', 'permission', 'allowed'), [(True, True, True), (True, False, False), (False, True, False)],
+)
+async def test_announcement_management_requires_organizer_token_and_permission(organizer, permission, allowed):
+    consumer = MagicMock(platform_user=None, is_organizer=organizer)
+    consumer.event.has_permission_async = AsyncMock(return_value=permission)
+    assert await AnnouncementModule(consumer).can_manage_announcements() is allowed
+    if not organizer:
+        consumer.event.has_permission_async.assert_not_awaited()
