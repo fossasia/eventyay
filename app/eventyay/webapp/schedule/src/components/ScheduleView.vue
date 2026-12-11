@@ -1,5 +1,5 @@
 <template lang="pug">
-.c-schedule-view(ref="scheduleRoot")
+.c-schedule-view(ref="scheduleRoot", :class="{ 'is-printing-fullscreen': isPrintingFullscreen }")
 	template(v-if="scheduleReady")
 		schedule-toolbar(
 			:version="resolvedMeta.version || ''",
@@ -43,7 +43,8 @@
 			@resetFilters="resetAllFilters",
 			@saveTimezone="saveTimezone",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
-			@setTimeDensityMinutes="setTimeDensityMinutes($event)")
+			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@print-fullscreen-change="isPrintingFullscreen = $event")
 		.schedule-content(ref="scrollParent")
 			grid-schedule-wrapper(v-if="showGrid && !sessionsMode",
 				ref="scheduleDisplay",
@@ -162,6 +163,7 @@ export default {
 			currentTimezone: initialTz,
 			userTimezone: userTz,
 			sessionsMode: this.linearOnly,
+			isPrintingFullscreen: false,
 			searchQuery: '',
 			recordingFilter: 'all',
 			timeDensityMinutes: (() => {
@@ -754,7 +756,8 @@ export default {
 	color: rgb(13, 15, 16)
 	--pretalx-clr-text: rgb(13, 15, 16)
 	overflow: hidden
-	&:fullscreen
+	&:fullscreen,
+	&.is-printing-fullscreen
 		background: #fff
 		padding: 0 8px
 		@media (max-width: 768px)
@@ -784,5 +787,17 @@ export default {
 		text-align: center
 		font-size: 16px
 		color: $clr-secondary-text-light
+
+@media print
+	.c-schedule-view
+		overflow: visible
+		height: auto
+		&:fullscreen,
+		&.is-printing-fullscreen
+			padding: 0
+		.schedule-content
+			overflow: visible
+			height: auto
+			flex: none
 
 </style>

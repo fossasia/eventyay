@@ -797,7 +797,6 @@ export default {
 			break-inside: avoid
 			page-break-inside: avoid
 			box-shadow: none !important
-			border: 1px solid #ccc !important
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact

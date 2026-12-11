@@ -1,5 +1,5 @@
 <template lang="pug">
-.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="isSpeakerView ? ['speaker-view'] : isTalkView ? ['talk-view'] : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? ['grid-schedule'] : ['list-schedule']")
+.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-printing-fullscreen': isPrintingFullscreen }]")
 	template(v-if="scheduleUnavailable")
 		.schedule-unavailable
 			.info-message {{ noScheduleMessage }}
@@ -56,8 +56,11 @@
 			@update:shareStarredSessions="updateShareStarredSessions",
 			@resetFilters="onlyFavs = false; resetAllFilters()",
 			@saveTimezone="saveTimezone",
+			:preparePrint="preparePrint",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@print-fullscreen-change="isPrintingFullscreen = $event",
+			@print-state-change="onPrintStateChange($event)",
 			@goToNow="goToNow")
 		bunt-progress-circular(v-if="dayLoading", size="huge")
 		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode && currentDay",
@@ -347,6 +350,8 @@ export default {
 			modalContent: null,
 			scheduleMeta: null,
 			sessionsMode: false,
+			isPrinting: false,
+			isPrintingFullscreen: false,
 			searchQuery: '',
 			featuredPage: 1,
 			featuredTotalCount: 0,
@@ -575,7 +580,7 @@ export default {
 		},
 		scheduleNeedsEveryDay () {
 			if (!this.schedule?.compact || this.isTalkView || this.isSpeakerView || this.isFeaturedPage) return false
-			return !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
+			return this.isPrinting || !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
 				|| this.hasActiveAttributeFilters || this.recordingFilter !== 'all'
 		},
 		isTodayActive () {
@@ -1554,6 +1559,19 @@ export default {
 				}
 			})
 		},
+		onPrintStateChange (active) {
+			this.isPrinting = Boolean(active)
+			if (this.isPrinting && this.schedule?.compact) {
+				this.syncCompactCoverage()
+			}
+		},
+		async preparePrint () {
+			this.isPrinting = true
+			if (this.schedule?.compact) {
+				await this.syncCompactCoverage()
+			}
+			await this.$nextTick()
+		},
 		fullscreenScroller () {
 			const root = this.$el
 			if (!root) return null
@@ -2177,8 +2195,12 @@ export default {
 	.pretalx-schedule
 		height: auto !important
 		overflow: visible !important
-		&:fullscreen
+		&:fullscreen,
+		&.is-printing-fullscreen
 			padding: 0
+			margin: 0
+			width: 100%
+			max-width: 100%
 		.days
 			position: static !important
 		.error-messages
@@ -2189,7 +2211,6 @@ export default {
 		break-inside: avoid
 		page-break-inside: avoid
 		box-shadow: none !important
-		border: 1px solid #ccc !important
 		-webkit-print-color-adjust: exact
 		print-color-adjust: exact
 		color-adjust: exact
@@ -2220,13 +2241,11 @@ export default {
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
-			&.gap::before,
-			.gap-dots
-				display: none
+		.timeline,
 		.timeline.gap
-			background: none !important
-			border-top: 1px solid #ccc !important
-			border-bottom: none !important
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
 		.c-linear-schedule-session .time-box,
 		.break .time-box
 			-webkit-print-color-adjust: exact
