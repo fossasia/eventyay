@@ -103,33 +103,31 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         return context
 
     def post(self, request, *args, **kwargs):
-        if self.profile_form.is_bound:
-            if self.profile_form.is_valid() and self.social_media_formset_is_valid():
-                committed = False
-                try:
-                    with transaction.atomic():
-                        self.profile_form.save()
-                        profile = self.request.user.profiles.get_or_create(event=self.request.event)[0]
-                        self.save_social_media_formset(profile)
-                        profile.log_action('eventyay.user.profile.update', person=request.user)
-                    committed = True
-                finally:
-                    if not committed:
-                        self.profile_form.rollback_default_photo()
-                if self.profile_form.has_changed() or (
-                    self.social_media_formset and self.social_media_formset.has_changed()
-                ):
-                    self.request.event.cache.set('rebuild_schedule_export', True, None)
-                if self.profile_form.warning_messages:
-                    for warning in self.profile_form.warning_messages:
-                        messages.warning(self.request, warning)
-                    return redirect(
-                        'cfp:event.user.view',
-                        organizer=self.request.event.organizer.slug,
-                        event=self.request.event.slug,
-                    )
-            else:
-                return super().get(request, *args, **kwargs)
+        if is_form_bound(request, 'profile'):
+            form = None
+            committed = False
+            try:
+                with transaction.atomic():
+                    form = self.profile_form
+                    if not form.is_valid() or not self.social_media_formset_is_valid():
+                        return super().get(request, *args, **kwargs)
+                    profile = form.save()
+                    self.save_social_media_formset(profile)
+                    profile.log_action('eventyay.user.profile.update', person=request.user)
+                committed = True
+            finally:
+                if not committed and form is not None:
+                    form.rollback_default_photo()
+            if form.has_changed() or (self.social_media_formset and self.social_media_formset.has_changed()):
+                self.request.event.cache.set('rebuild_schedule_export', True, None)
+            if form.warning_messages:
+                for warning in form.warning_messages:
+                    messages.warning(self.request, warning)
+                return redirect(
+                    'cfp:event.user.view',
+                    organizer=self.request.event.organizer.slug,
+                    event=self.request.event.slug,
+                )
         elif self.questions_form.is_bound and self.questions_form.is_valid():
             self.questions_form.save()
             if self.questions_form.has_changed():

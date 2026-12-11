@@ -218,6 +218,11 @@ def process_user_profile_picture(user_id):
 
         photo_name = user.profile_picture.name
         if not photo_name or is_svg_filename(photo_name):
+            if photo_name and (user.profile_picture_thumbnail or user.profile_picture_thumbnail_tiny):
+                User.objects.filter(pk=user.pk, profile_picture=photo_name).update(
+                    profile_picture_thumbnail=None,
+                    profile_picture_thumbnail_tiny=None,
+                )
             return
 
         for size in ('tiny', 'default'):

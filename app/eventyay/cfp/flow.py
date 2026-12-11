@@ -1042,7 +1042,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             warning_messages = getattr(form, 'warning_messages', None) or []
             for warning in filter(None, warning_messages):
                 messages.warning(self.request, warning)
-            form.hide_top_errors = True
+            form.hide_top_errors = not form.non_field_errors()
             return self.render(form=form, social_media_formset=formset)
         self.set_data(form.cleaned_data)
         if formset is not None:

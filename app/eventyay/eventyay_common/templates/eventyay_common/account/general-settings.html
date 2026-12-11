@@ -25,6 +25,7 @@
 <h1>{{ _('Account settings') }}</h1>
 <form action='' method='post' enctype='multipart/form-data' class='form-horizontal'>
     {% csrf_token %}
+    {{ form.speaker_defaults_snapshot }}
     {% bootstrap_form_errors form %}
     <fieldset>
         <legend>{{ _('General settings') }}</legend>

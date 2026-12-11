@@ -1333,8 +1333,8 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 if avatar_license:
                     profile.photo_license = avatar_license
                     profile_update_fields.append('photo_license')
-                # A new profile of an account with a photo copies that photo instead.
-                if not (profile_created and user.avatar):
+                # A new profile copies its default photo after commit.
+                if not (profile_created and profile.default_photo_source()[1]):
                     profile_update_fields += _set_external_avatar_url(profile, avatar_url)
             if clean_biography:
                 profile.biography = clean_biography

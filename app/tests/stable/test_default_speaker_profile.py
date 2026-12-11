@@ -16,7 +16,7 @@ from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 
-from eventyay.base.models import Event, SpeakerProfile, Submission, SubmissionType, User
+from eventyay.base.models import Event, LogEntry, SpeakerProfile, Submission, SubmissionType, User
 from eventyay.base.models.profile import copy_image_file
 from eventyay.cfp.flow import CfPFlow
 from eventyay.cfp.views.user import ProfileView
@@ -118,6 +118,13 @@ def start_wizard_submission(client, event, submission_type, title):
     return post_info['Location']
 
 
+def set_account_thumbnails(user):
+    for field in (user.profile_picture_thumbnail, user.profile_picture_thumbnail_tiny):
+        field.save('old.webp', ContentFile(_png_bytes()), save=False)
+    user.save(update_fields=['profile_picture_thumbnail', 'profile_picture_thumbnail_tiny'])
+    return [user.profile_picture_thumbnail.name, user.profile_picture_thumbnail_tiny.name]
+
+
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 def test_account_settings_saves_and_clears_default_speaker_profile(authenticated_client, user):
@@ -132,6 +139,7 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
         url,
         {
             'fullname': 'Ana Speaker',
+            'speaker_defaults_snapshot': doc.find(attrs={'name': 'speaker_defaults_snapshot'})['value'],
             'default_job_title': 'Principal Engineer',
             'default_organization': 'FOSSASIA',
             'default_biography': '<p>Writes open source tools.</p>',
@@ -145,11 +153,18 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     assert user.default_job_title == 'Principal Engineer'
     assert user.default_organization == 'FOSSASIA'
     assert user.default_biography == '<p>Writes open source tools.</p>'
+    log = LogEntry.objects.filter(user=user, action_type='eventyay.user.settings.changed').latest('pk')
+    assert log.parsed_data['default_biography'] is True
+    assert log.parsed_data['default_job_title'] is True
+    assert log.parsed_data['default_organization'] is True
+    assert 'speaker_defaults_snapshot' not in log.parsed_data
 
+    clear_snapshot = authenticated_client.get(url).context['form']['speaker_defaults_snapshot'].value()
     clear_response = authenticated_client.post(
         url,
         {
             'fullname': 'Ana Speaker',
+            'speaker_defaults_snapshot': clear_snapshot,
             'default_job_title': '',
             'default_organization': '',
             'default_biography': '<p></p>',
@@ -163,6 +178,58 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     assert not user.default_job_title
     assert not user.default_organization
     assert not user.default_biography
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_account_settings_detects_defaults_changed_while_form_was_open(authenticated_client, user_with_defaults):
+    url = reverse('eventyay_common:account.general')
+    old_form = authenticated_client.get(url).context['form']
+    User.objects.filter(pk=user_with_defaults.pk).update(default_job_title='Saved from the event')
+
+    response = authenticated_client.post(
+        url,
+        {
+            'fullname': 'Ana Speaker',
+            'locale': 'en',
+            'timezone': 'UTC',
+            'default_job_title': old_form['default_job_title'].value(),
+            'speaker_defaults_snapshot': old_form['speaker_defaults_snapshot'].value(),
+        },
+    )
+
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.default_job_title == 'Saved from the event'
+    assert 'Your speaker defaults changed while this form was open.' in response.context['form'].non_field_errors()[0]
+    refreshed_form = response.context['form']
+    assert refreshed_form['default_job_title'].value() == 'Saved from the event'
+    assert refreshed_form['speaker_defaults_snapshot'].value() != old_form['speaker_defaults_snapshot'].value()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_account_picture_replacement_clears_thumbnails_before_processing(
+    authenticated_client, user_with_defaults, monkeypatch
+):
+    set_account_thumbnails(user_with_defaults)
+    monkeypatch.setattr(User, 'queue_profile_picture_processing', lambda self: None)
+    old_photo_name = user_with_defaults.profile_picture.name
+    response = authenticated_client.post(
+        reverse('eventyay_common:account.general'),
+        {
+            'fullname': 'Ana Speaker',
+            'locale': 'en',
+            'timezone': 'UTC',
+            'profile_picture': SimpleUploadedFile('updated.png', _png_bytes('yellow'), content_type='image/png'),
+        },
+    )
+    assert response.status_code == 302
+
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name != old_photo_name
+    assert not user_with_defaults.profile_picture_thumbnail
+    assert not user_with_defaults.profile_picture_thumbnail_tiny
+    assert user_with_defaults.default_job_title == 'Staff Engineer'
 
 
 @pytest.mark.django_db
@@ -234,10 +301,13 @@ def test_changing_account_defaults_later_does_not_change_existing_event_profile(
     with profile.photo.open('rb') as fh:
         original_photo_bytes = fh.read()
 
+    url = reverse('eventyay_common:account.general')
+    snapshot = authenticated_client.get(url).context['form']['speaker_defaults_snapshot'].value()
     response = authenticated_client.post(
-        reverse('eventyay_common:account.general'),
+        url,
         {
             'fullname': 'Renamed Account',
+            'speaker_defaults_snapshot': snapshot,
             'default_job_title': 'New Title',
             'default_organization': 'New Org',
             'default_biography': '<p>New default bio</p>',
@@ -310,11 +380,13 @@ def test_editing_one_event_without_checkbox_leaves_defaults_and_other_event_unch
 
 @pytest.mark.django_db
 def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves_other_events(
-    user_with_defaults, event, other_event, third_event, profile_for
+    user_with_defaults, event, other_event, third_event, profile_for, django_capture_on_commit_callbacks, monkeypatch
 ):
+    monkeypatch.setattr('eventyay.base.models.cache.VersionedModel._set_cache_version_sync', lambda self: None)
     first = profile_for(user_with_defaults, event)
     second = profile_for(user_with_defaults, other_event)
     second_photo_name = second.photo.name
+    old_account_files = [user_with_defaults.profile_picture.name, *set_account_thumbnails(user_with_defaults)]
 
     with scope(event=event):
         form = SpeakerProfileForm(
@@ -332,7 +404,9 @@ def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves
             allow_save_as_default=True,
         )
         assert form.is_valid(), form.errors
-        form.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            form.save()
+            assert all(default_storage.exists(name) for name in old_account_files)
 
     first.refresh_from_db()
     second.refresh_from_db()
@@ -346,6 +420,7 @@ def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves
     assert user_with_defaults.profile_picture.name.startswith('profile_pictures/')
     assert user_with_defaults.profile_picture.name != first.photo.name
     assert default_storage.exists(user_with_defaults.profile_picture.name)
+    assert not any(default_storage.exists(name) for name in old_account_files)
     assert default_storage.exists(first.photo.name)
     with first.photo.open('rb') as event_fh, user_with_defaults.profile_picture.open('rb') as default_fh:
         assert event_fh.read() == default_fh.read()
@@ -369,11 +444,13 @@ def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves
 
 @pytest.mark.django_db
 def test_clearing_photo_with_checkbox_clears_default_profile_picture(
-    user_with_defaults, event, profile_for
+    user_with_defaults, event, profile_for, django_capture_on_commit_callbacks, monkeypatch
 ):
+    monkeypatch.setattr('eventyay.base.models.cache.VersionedModel._set_cache_version_sync', lambda self: None)
     profile = profile_for(user_with_defaults, event)
     assert profile.has_own_photo
     assert user_with_defaults.has_profile_picture
+    old_account_files = [user_with_defaults.profile_picture.name, *set_account_thumbnails(user_with_defaults)]
 
     with scope(event=event):
         form = SpeakerProfileForm(
@@ -389,12 +466,15 @@ def test_clearing_photo_with_checkbox_clears_default_profile_picture(
             allow_save_as_default=True,
         )
         assert form.is_valid(), form.errors
-        form.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            form.save()
+            assert all(default_storage.exists(name) for name in old_account_files)
 
     profile.refresh_from_db()
     user_with_defaults.refresh_from_db()
     assert not profile.photo
     assert not user_with_defaults.profile_picture
+    assert not any(default_storage.exists(name) for name in old_account_files)
 
 
 @pytest.mark.django_db
@@ -442,6 +522,35 @@ def test_removed_profile_is_never_refilled_from_defaults(
     assert form.avatar_preview_url == ''
     profile.refresh_from_db()
     assert not profile.photo
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_removed_speaker_cannot_restore_details_from_profile_page(
+    authenticated_client, user_with_defaults, event
+):
+    open_cfp(event)
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(user=user_with_defaults, event=event, removed_at=timezone.now())
+    response = authenticated_client.post(
+        reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug}),
+        {
+            'form': 'profile',
+            'fullname': 'Restored Name',
+            'biography': '<p>Restored details</p>',
+            'save_as_default': 'on',
+        },
+    )
+
+    assert response.status_code == 200
+    assert 'Your speaker profile was removed and can no longer be edited.' in response.content.decode()
+    profile.refresh_from_db()
+    user_with_defaults.refresh_from_db()
+    assert profile.removed_at
+    assert not profile.display_name
+    assert not profile.biography
+    assert user_with_defaults.fullname == 'Ana Speaker'
+    assert user_with_defaults.default_biography == '<p>Default speaker biography</p>'
 
 
 @pytest.mark.django_db
@@ -739,6 +848,25 @@ def test_save_as_default_and_account_settings_preserve_empty_display_names_on_ot
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+def test_organizer_account_settings_preserves_event_display_names(organizer_client, user_with_defaults, event):
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(user=user_with_defaults, event=event)
+        SpeakerProfile.objects.filter(pk=profile.pk).update(display_name='')
+
+    response = organizer_client.post(
+        reverse('orga:user.view'),
+        {'form': 'profile', 'fullname': 'New Account Name', 'locale': 'en'},
+    )
+
+    assert response.status_code == 302
+    profile.refresh_from_db()
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.fullname == 'New Account Name'
+    assert profile.display_name == 'Ana Speaker'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previous(
     authenticated_client, user_with_defaults, event, profile_for, monkeypatch, media_root
 ):
@@ -777,8 +905,9 @@ def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previou
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('storage_error', [False, True], ids=['missing-file', 'storage-error'])
 def test_save_default_profile_warns_when_photo_copy_fails_while_saving_text_defaults(
-    authenticated_client, user_with_defaults, event, profile_for, monkeypatch
+    authenticated_client, user_with_defaults, event, profile_for, monkeypatch, storage_error
 ):
     with scope(event=event):
         event.is_public = True
@@ -788,7 +917,12 @@ def test_save_default_profile_warns_when_photo_copy_fails_while_saving_text_defa
         SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
     profile_for(user_with_defaults, event)
     original_default_photo = user_with_defaults.profile_picture.name
-    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', lambda source, target: False)
+    def fail_copy(source, target):
+        if storage_error:
+            raise OSError('Photo storage is unavailable')
+        return False
+
+    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', fail_copy)
 
     url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     response = authenticated_client.post(
@@ -946,4 +1080,20 @@ def test_process_user_profile_picture_updates_thumbnails_conditionally_without_o
     assert not user.profile_picture_thumbnail_tiny
     assert default_storage.exists(newer_name)
     assert default_storage.exists(stale_name)
+
+
+@pytest.mark.django_db
+def test_process_user_profile_picture_clears_stale_thumbnails_for_svg(user):
+    set_account_thumbnails(user)
+    user.profile_picture.save(
+        'vector.svg',
+        ContentFile(b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>'),
+        save=True,
+    )
+    process_user_profile_picture(user.pk)
+
+    user.refresh_from_db()
+    assert user.profile_picture.name.endswith('.svg')
+    assert not user.profile_picture_thumbnail
+    assert not user.profile_picture_thumbnail_tiny
 

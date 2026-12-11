@@ -1,22 +1,22 @@
-from functools import partial
 import datetime as dt
 import logging
 import os
+from functools import partial
 
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django import forms
-from django.forms import Textarea
-from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
-from django.core.exceptions import ValidationError
+from django.core.exceptions import SuspiciousFileOperation, ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
-from django.db.models.functions import Trim
+from django.forms import Textarea
+from django.forms.models import construct_instance
 from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nModelForm
 
@@ -31,14 +31,12 @@ from eventyay.base.models.profile import (
 )
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
-from eventyay.common.templatetags.filesize import filesize
 from eventyay.common.forms.fields import (
     ImageField,
     NewPasswordConfirmationField,
     NewPasswordField,
     SizeFileField,
 )
-from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.common.forms.mixins import (
     ConfiguredFieldOrderMixin,
     I18nHelpText,
@@ -56,9 +54,11 @@ from eventyay.common.forms.widgets import (
     RichTextWidget,
 )
 from eventyay.common.language import language
+from eventyay.common.templatetags.filesize import filesize
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.consts import SizeKey
+from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 
 
@@ -440,6 +440,15 @@ class SpeakerProfileForm(
 
     def clean(self):
         data = super().clean()
+        if self.allow_save_as_default and self.instance.pk:
+            with scope(event=self.event):
+                profiles = SpeakerProfile.objects.filter(pk=self.instance.pk)
+                if transaction.get_connection().in_atomic_block:
+                    # Account settings lock the account before pinning event names.
+                    User.objects.select_for_update().values_list('pk', flat=True).get(pk=self.user.pk)
+                    profiles = profiles.select_for_update()
+                if profiles.values_list('removed_at', flat=True).first():
+                    raise ValidationError(_('Your speaker profile was removed and can no longer be edited.'))
         if (
             self.allow_no_email
             and not data.get('no_email')
@@ -456,6 +465,8 @@ class SpeakerProfileForm(
         return data
 
     def save(self, **kwargs):
+        if self.errors:
+            return super().save(**kwargs)
         self._user_was_preexisting = False
         if not self.user:
             email = self.cleaned_data.get('email')
@@ -480,6 +491,8 @@ class SpeakerProfileForm(
         if not self.instance.pk and self.user.pk:
             existing = self.user.profiles.filter(event=self.event).first()
             if existing:
+                if self.allow_save_as_default and existing.removed_at:
+                    raise ValidationError(_('Your speaker profile was removed and can no longer be edited.'))
                 # The user was set after the form was built, as in the CfP flow's
                 # done(). Update their profile instead of adding a second one.
                 construct_instance(self, existing, fields=self._meta.fields, exclude=self._meta.exclude)
@@ -590,7 +603,12 @@ class SpeakerProfileForm(
         previous_photo_cleared = self.user.default_photo_cleared
         if 'avatar' in self.fields:
             if self.instance.has_own_photo:
-                if copy_image_file(self.instance.photo, self.user.profile_picture):
+                try:
+                    copied = copy_image_file(self.instance.photo, self.user.profile_picture)
+                except (OSError, SuspiciousFileOperation):
+                    logging.getLogger(__name__).exception('Could not copy the event photo to account defaults')
+                    copied = False
+                if copied:
                     copied_photo_name = self.user.profile_picture.name
                     self.user.profile_picture_thumbnail = None
                     self.user.profile_picture_thumbnail_tiny = None
@@ -726,6 +744,17 @@ class SpeakerProfileForm(
 
 
 class OrgaProfileForm(forms.ModelForm):
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if commit:
+            with transaction.atomic():
+                previous_fullname = User.objects.select_for_update().values_list('fullname', flat=True).get(pk=user.pk)
+                if previous_fullname != user.fullname:
+                    preserve_profile_display_names(user, previous_fullname)
+                user.save(update_fields=self.Meta.fields)
+            self.save_m2m()
+        return user
+
     class Meta:
         model = User
         fields = ('fullname', 'locale')

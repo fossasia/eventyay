@@ -883,6 +883,33 @@ def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event,
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('use_profile_picture', [False, True], ids=['cleared-default', 'account-picture'])
+def test_speaker_import_uses_csv_photo_only_without_an_account_default(
+    event, user, monkeypatch, django_capture_on_commit_callbacks, use_profile_picture
+):
+    account = User.objects.create_user(email='photo-default@example.com', password='x', fullname='Account Name')
+    if use_profile_picture:
+        account.profile_picture.save('account.png', ContentFile(_png_bytes('blue')), save=True)
+    else:
+        account.default_photo_cleared = True
+        account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green')])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = _import_with_photo_url(event, user, account.email, 'Event Name', return_value=response)
+
+    assert result['errors'] == []
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=account, event=event)
+    assert profile.has_own_photo
+    with profile.photo.open('rb') as photo:
+        with Image.open(photo) as image:
+            assert image.getpixel((0, 0)) == ((0, 0, 255) if use_profile_picture else (0, 128, 0))
+
+
+@pytest.mark.django_db
 def test_failed_photo_import_does_not_change_another_events_speaker(event, other_event, user):
     with scopes_disabled():
         shared = User.objects.create_user(email='shared@example.com', password='x', fullname='Shared Speaker')
