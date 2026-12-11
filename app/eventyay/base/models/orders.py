@@ -8,7 +8,7 @@ import string
 import uuid
 from collections import Counter
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import partial
 from typing import Any, Dict, List, Union
 
@@ -806,7 +806,7 @@ class Order(LockModel, LoggedModel):
         providers = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).values_list('provider', flat=True)
         return [self.event.allows_refund(provider, original=True) for provider in providers]
 
-    def propose_auto_refunds(self, amount: Decimal, payments: list = None):
+    def propose_auto_refunds(self, amount: Decimal, payments: list = None, *, currency_precision: bool = False):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
@@ -815,13 +815,21 @@ class Order(LockModel, LoggedModel):
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')
                 p.available_amount = p.amount - p.refunded_amount
+                if currency_precision:
+                    quantum = Decimal(1).scaleb(-settings.CURRENCY_PLACES.get(self.event.currency, 2))
+                    p.available_amount = max(Decimal(0), p.available_amount.quantize(quantum, rounding=ROUND_DOWN))
+                    if not p.partial_refund_possible and p.available_amount != p.amount:
+                        p.full_refund_possible = False
             else:
                 p.full_refund_possible = False
                 p.partial_refund_possible = False
                 p.propose_refund = Decimal('0.00')
                 p.available_amount = Decimal('0.00')
 
-        unused_payments = set(p for p in payments if p.full_refund_possible or p.partial_refund_possible)
+        unused_payments = {
+            p for p in payments
+            if (p.full_refund_possible or p.partial_refund_possible) and (not currency_precision or p.available_amount > 0)
+        }
         to_refund = amount
         proposals = {}
 
@@ -1168,6 +1176,7 @@ class Order(LockModel, LoggedModel):
         position: 'OrderPosition' = None,
         auto_email=True,
         attach_ical=False,
+        require_current_order_email=False,
     ):
         """
         Sends an email to the user that placed this order. Basically, this method does two things:
@@ -1232,6 +1241,7 @@ class Order(LockModel, LoggedModel):
                     position=position,
                     auto_email=auto_email,
                     attach_ical=attach_ical,
+                    require_current_order_email=require_current_order_email,
                 )
             except SendMailException:
                 raise
@@ -2201,6 +2211,7 @@ class OrderRefund(models.Model):
     REFUND_SOURCE_BUYER = 'buyer'
     REFUND_SOURCE_ADMIN = 'admin'
     REFUND_SOURCE_EXTERNAL = 'external'
+    GIFT_CARD_PROVIDER_MANAGED = 'gift_card_provider_managed'
 
     REFUND_SOURCES = (
         (REFUND_SOURCE_ADMIN, pgettext_lazy('refund_source', 'Organizer')),
@@ -2262,9 +2273,11 @@ class OrderRefund(models.Model):
         return self.gift_card_transactions.filter(order_id=self.order_id, value=self.amount).exists()
 
     def can_mark_done_manually(self) -> bool:
-        return self.state in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT) and (
-            self.provider != 'giftcard' or self.has_gift_card_credit()
-        )
+        if self.state not in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT):
+            return False
+        info = self.info_data if self.provider == 'giftcard' else None
+        # An API-recorded transfer can be completed manually; a provider reservation needs an actual credit.
+        return not (isinstance(info, dict) and info.get(self.GIFT_CARD_PROVIDER_MANAGED) is True)
 
     @transaction.atomic
     def done(self, user=None, auth=None):

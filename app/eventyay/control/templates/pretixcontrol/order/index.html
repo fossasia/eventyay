@@ -786,11 +786,13 @@
                                                                 title="{% trans "Cancel transfer" %}">
                                                             <span class="fa fa-times"></span>
                                                         </a>
-                                                        <a href="{% url "control:event.order.refunds.done" event=request.event.slug organizer=request.event.organizer.slug code=order.code refund=r.pk %}"
-                                                                class="btn btn-primary btn-xs" data-toggle="tooltip"
-                                                                title="{% trans "Confirm as done" %}">
-                                                            <span class="fa fa-check"></span>
-                                                        </a>
+                                                        {% if r.can_mark_done_manually %}
+                                                            <a href="{% url "control:event.order.refunds.done" event=request.event.slug organizer=request.event.organizer.slug code=order.code refund=r.pk %}"
+                                                                    class="btn btn-primary btn-xs" data-toggle="tooltip"
+                                                                    title="{% trans "Confirm as done" %}">
+                                                                <span class="fa fa-check"></span>
+                                                            </a>
+                                                        {% endif %}
                                                     {% elif r.state == "external" %}
                                                         <a href="{% url "control:event.order.refunds.cancel" event=request.event.slug organizer=request.event.organizer.slug code=r.order.code refund=r.pk %}?next={{ request.get_full_path|urlencode }}"
                                                                 class="btn btn-default btn-xs" data-toggle="tooltip">

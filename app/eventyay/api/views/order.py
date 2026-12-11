@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.timezone import make_aware, now
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from PIL import Image
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -1606,10 +1606,12 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         else:
             mark_refunded = request.data.get('mark_canceled', False)
 
-        # Lock the payment while checking the refundable amount and creating the refund, so that
-        # concurrent requests cannot both pass the check and refund more than was paid.
-        with transaction.atomic():
-            payment = OrderPayment.objects.select_for_update().get(pk=payment.pk)
+        # Use the same order lock as bulk refunds before reserving any of its refundable balance.
+        with scope(organizer=request.event.organizer, event=request.event), transaction.atomic():
+            order = get_object_or_404(
+                request.event.orders.select_for_update(of=OF_SELF), pk=payment.order_id,
+            )
+            payment = get_object_or_404(order.payments.select_for_update(of=OF_SELF), pk=payment.pk)
 
             if payment.state != OrderPayment.PAYMENT_STATE_CONFIRMED:
                 return Response(
@@ -1621,7 +1623,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 return Response({'detail': 'Refund method unavailable.'}, status=status.HTTP_400_BAD_REQUEST)
             full_refund_possible = payment.payment_provider.payment_refund_supported(payment)
             partial_refund_possible = payment.payment_provider.payment_partial_refund_supported(payment)
-            available_amount = payment.amount - payment.refunded_amount
+            available_amount = min(payment.amount - payment.refunded_amount, order.payment_refund_sum)
 
             if amount <= 0:
                 return Response(
@@ -1643,19 +1645,21 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     {'amount': ['Full refund not available for this payment method.']},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            r = payment.order.refunds.create(
+            r = order.refunds.create(
                 payment=payment,
                 source=OrderRefund.REFUND_SOURCE_ADMIN,
                 state=OrderRefund.REFUND_STATE_CREATED,
                 amount=amount,
                 provider=payment.provider,
+                info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True} if payment.provider == 'giftcard' else {},
             )
 
         try:
             r.payment_provider.execute_refund(r)
         except PaymentException as e:
-            r.state = OrderRefund.REFUND_STATE_FAILED
-            r.save()
+            OrderRefund.objects.filter(pk=r.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+                state=OrderRefund.REFUND_STATE_FAILED
+            )
             return Response(
                 {'detail': 'External error: {}'.format(str(e))},
                 status=status.HTTP_400_BAD_REQUEST,
