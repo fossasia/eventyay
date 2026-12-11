@@ -129,7 +129,6 @@ class BaseSettings(_BaseSettings):
     # or you will get "DisallowedHost" error.
     site_url: HttpUrl = 'http://localhost:8000'
     short_url: HttpUrl = 'http://localhost:8000'
-    talk_hostname: str = 'http://localhost:8000'
     sentry_dsn: str = ''
     instance_name: str = 'eventyay'
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
@@ -1545,10 +1544,6 @@ BOOTSTRAP3 = {
         'checkout': 'eventyay.presale.forms.renderers.CheckoutFieldRenderer',
     },
 }
-
-# TODO: The value is an URL (https://...) but the name is "hostname". Rename it.
-# Also, after merging eventyay-xxx components, we may not need this.
-TALK_HOSTNAME = conf.talk_hostname
 
 # TODO: Remove, why we have to get this information from settings?
 EVENTYAY_VERSION = __version__
