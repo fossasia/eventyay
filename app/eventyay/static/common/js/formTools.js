@@ -753,13 +753,15 @@ const initSelect = (element) => {
         const originalSearch = instance._searcher.search.bind(instance._searcher)
         instance._searcher.search = (query) =>
             originalSearch(query).filter((result) => !result?.item?.selected)
-        element.addEventListener("addItem", () => {
+        const refreshActiveSearch = () => {
             if (instance._isSearching && instance._currentValue) {
                 const query = instance._currentValue
                 instance._currentValue = ""
                 instance._handleSearch(query)
             }
-        })
+        }
+        element.addEventListener("addItem", refreshActiveSearch)
+        element.addEventListener("removeItem", refreshActiveSearch)
     }
 }
 
