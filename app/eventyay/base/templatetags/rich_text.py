@@ -491,12 +491,14 @@ def rich_text_with_plain_suffix(rich_value: str, plain_suffix: str):
     if not rich_value:
         return plain_html
     rendered = str(render_markdown(rich_value, cleaner=CLEANER))
+    if not rendered.strip():
+        return plain_html
     if not plain_suffix:
         return mark_safe(rendered)
     unwrapped = _unwrap_single_paragraph(rendered)
     if unwrapped != rendered:
         return format_html('<p>{}, {}</p>', mark_safe(unwrapped), plain_html)
-    return format_html('{}, {}', mark_safe(rendered), plain_html)
+    return format_html('{}<p>{}</p>', mark_safe(rendered), plain_html)
 
 
 def _link_remote_images(html_body: str) -> str:

@@ -170,7 +170,7 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
         link = rendered.find('a')
         assert link is not None and link.get_text(strip=True) == 'Slides'
         assert rendered.find('strong') is None
-        assert rendered.get_text(strip=True) == f'Projector, Slides, {text}'
+        assert rendered.get_text().strip() == f'Projector, Slides, {text}'
 
         answer.other_answer = ''
         answer.answer = 'Projector, [Slides](https://example.com)'
@@ -179,7 +179,7 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
         )
         link_no_other = rendered_no_other.find('a')
         assert link_no_other is not None and link_no_other.get_text(strip=True) == 'Slides'
-        assert rendered_no_other.get_text(strip=True) == 'Projector, Slides'
+        assert rendered_no_other.get_text().strip() == 'Projector, Slides'
 
         answer.other_answer = text
         answer.answer = text
@@ -187,7 +187,20 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
             render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser',
         )
         assert rendered_other_only.find('strong') is None
-        assert rendered_other_only.get_text(strip=True) == text
+        assert rendered_other_only.get_text().strip() == text
+
+        answer.answer = f'- Bullet option, {text}'
+        rendered_block = BeautifulSoup(
+            render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser',
+        )
+        assert rendered_block.find('ul') is not None
+        assert rendered_block.find('p').get_text().strip() == text
+
+        answer.answer = f'<!-- stripped -->, {text}'
+        rendered_cleaned_empty = BeautifulSoup(
+            render_to_string('common/question_answer.html', {'answer': answer}), 'html.parser',
+        )
+        assert rendered_cleaned_empty.get_text().strip() == text
 
 
 @pytest.mark.django_db
