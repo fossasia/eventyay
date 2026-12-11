@@ -2679,8 +2679,17 @@ class OrderChangeManager:
         return pprov
 
 
+class CheckoutOrderTask(ProfiledEventTask):
+    def __call__(self, *args, **kwargs):
+        # Celery 5.4 can discard request headers in the base task's eager call.
+        account_id = (self.request.headers or {}).get(ORDER_ACCOUNT_ID_HEADER)
+        if account_id is not None:
+            kwargs['account_id'] = account_id
+        return super().__call__(*args, **kwargs)
+
+
 @app.task(
-    base=ProfiledEventTask,
+    base=CheckoutOrderTask,
     bind=True,
     max_retries=5,
     default_retry_delay=1,
@@ -2700,8 +2709,6 @@ def perform_order(
     shown_total=None,
     account_id: int | None = None,
 ):
-    # Accept both the original keyword from queued tasks and the header understood by newer workers.
-    account_id = (self.request.headers or {}).get(ORDER_ACCOUNT_ID_HEADER, account_id)
     with language(locale):
         try:
             try:
