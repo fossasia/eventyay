@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -5,11 +6,13 @@ from urllib.parse import urlsplit
 import pytest
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from bs4 import BeautifulSoup
+from django.db import transaction
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Event, Order, Organizer, Product, Quota, User
+from eventyay.base.services.orders import ORDER_ACCOUNT_ID_HEADER, OrderChangeManager, perform_order
 
 
 pytestmark = pytest.mark.django_db
@@ -60,7 +63,7 @@ def place_order(client, event_url, event):
     return order
 
 
-def test_signed_in_checkout_uses_account_email_with_editable_attendee_email(client, user, event, ticket):
+def test_signed_in_checkout_uses_account_email_with_editable_attendee_email(client, user, event, ticket, mocker):
     client.force_login(user)
     event_url, questions_url, fields = open_questions(client, event, ticket)
     assert fields.select_one('input[name=email][disabled]')['value'] == user.email
@@ -81,7 +84,10 @@ def test_signed_in_checkout_uses_account_email_with_editable_attendee_email(clie
     cart['contact_form_data']['email'] = 'stale@example.com'
     session.save()
 
+    enqueue = mocker.spy(perform_order, 'apply_async')
     order = place_order(client, event_url, event)
+    assert enqueue.call_args.kwargs['headers'] == {ORDER_ACCOUNT_ID_HEADER: user.pk}
+    assert 'account_id' not in enqueue.call_args.kwargs['kwargs']
     assert order.email == user.email
     with scope(event=event, organizer=event.organizer):
         assert order.positions.get().attendee_email == 'colleague@example.com'
@@ -93,15 +99,18 @@ def test_signed_in_checkout_uses_account_email_with_editable_attendee_email(clie
     assert client.post(
         reverse('eventyay_common:account.email'), {'email': new_email, 'action_primary': ''}, secure=True
     ).status_code == 302
+    client.logout()
     assert client.post(
         reverse('auth.login'), {'email': new_email, 'password': 'testpass123'}, secure=True
     ).status_code == 302
+    assert client.session['_auth_user_id'] == str(user.pk)
     response = client.get(f'{order_url}open/{order.email_confirm_hash()}/', secure=True, follow=True)
     assert response.status_code == 200
     assert response.request['PATH_INFO'] == order_url
     with scope(event=event, organizer=event.organizer):
         order.refresh_from_db()
         assert order.email == new_email
+        assert order.meta_info_data['contact_form_data']['email'] == new_email
         assert order.positions.get().attendee_email == 'colleague@example.com'
 
 
@@ -135,7 +144,9 @@ def test_guest_order_is_accessible_after_registering_with_same_email(client, eve
 
 
 @pytest.mark.parametrize('verified', (True, False))
-def test_primary_email_change_only_moves_orders_to_verified_address(client, event, user, settings, verified):
+def test_primary_email_change_only_moves_orders_to_verified_address(
+    client, event, user, settings, verified, mocker, django_capture_on_commit_callbacks,
+):
     settings.SITE_URL = 'https://testserver'
     settings.SITE_NETLOC = 'testserver'
     organizer = Organizer.objects.create(name='Other organizer', slug='other-organizer')
@@ -152,9 +163,15 @@ def test_primary_email_change_only_moves_orders_to_verified_address(client, even
             Order.objects.create(event=shop, email='other-buyer@example.com', total=Decimal('0.00'))
 
     client.force_login(user)
-    response = client.post(
-        reverse('eventyay_common:account.email'), {'email': new_email, 'action_primary': ''}, secure=True
-    )
+    webhook = mocker.patch('eventyay.api.webhooks.notify_webhooks.run')
+    notification = mocker.patch('eventyay.base.services.notifications.notify.run')
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(
+            reverse('eventyay_common:account.email'), {'email': new_email, 'action_primary': ''}, secure=True
+        )
+        webhook.assert_not_called()
+        notification.assert_not_called()
     assert response.status_code == 302
     assert urlsplit(response.url).path == reverse('eventyay_common:account.email')
     user.refresh_from_db()
@@ -163,3 +180,76 @@ def test_primary_email_change_only_moves_orders_to_verified_address(client, even
         with scope(event=shop, organizer=shop.organizer):
             expected_contact = new_email if verified else old_email.upper()
             assert set(shop.orders.values_list('email', flat=True)) == {expected_contact, 'other-buyer@example.com'}
+            order = shop.orders.get(email=expected_contact)
+            logs = order.all_logentries().filter(action_type='eventyay.event.order.contact.changed')
+            if verified:
+                log = logs.get()
+                assert log.user_id == user.pk
+                assert log.json_data == {'old_email': old_email.upper(), 'new_email': new_email}
+                webhook.assert_any_call(log.pk)
+                notification.assert_any_call(log.pk)
+            else:
+                assert not logs.exists()
+
+
+def test_price_change_preserves_new_order_contact_email(event, ticket, user):
+    old_email = user.email
+    new_email = 'new-primary@example.com'
+    with scope(event=event, organizer=event.organizer):
+        order = Order.objects.create(
+            event=event,
+            email=old_email,
+            total=Decimal('12.00'),
+            status=Order.STATUS_PENDING,
+            meta_info=json.dumps({'contact_form_data': {'email': old_email}}),
+        )
+        position = order.all_positions.create(product=ticket, price=order.total)
+        manager = OrderChangeManager(order, notify=False)
+        manager.change_price(position, Decimal('15.00'))
+        Order.objects.filter(pk=order.pk).update(
+            email=new_email, meta_info=json.dumps({'contact_form_data': {'email': new_email}}),
+        )
+
+        manager.commit(check_quotas=False)
+
+        order.refresh_from_db()
+        assert order.total == Decimal('15.00')
+        assert order.email == new_email
+        assert order.meta_info_data['contact_form_data']['email'] == new_email
+
+
+@pytest.mark.parametrize('from_header', (True, False))
+def test_order_task_accepts_account_id_from_header_or_queued_keyword(event, user, mocker, from_header):
+    create = mocker.patch('eventyay.base.services.orders._perform_order', return_value=42)
+    options = (
+        {'headers': {ORDER_ACCOUNT_ID_HEADER: user.pk}}
+        if from_header
+        else {'kwargs': {'account_id': user.pk}}
+    )
+    result = perform_order.apply(args=(event.pk, 'manual', []), **options)
+
+    assert result.get() == 42
+    assert create.call_args.kwargs['account_id'] == user.pk
+
+
+def test_add_account_email_sends_confirmation_outside_primary_change_transaction(client, user, settings, mocker):
+    settings.SITE_URL = 'https://testserver'
+    settings.SITE_NETLOC = 'testserver'
+    new_email = 'new-primary@example.com'
+    transaction_depth = len(transaction.get_connection().atomic_blocks)
+
+    def check_confirmation(*args, **kwargs):
+        assert len(transaction.get_connection().atomic_blocks) == transaction_depth
+        assert EmailAddress.objects.filter(user=user, email=new_email, verified=False).exists()
+
+    confirmation = mocker.patch(
+        'eventyay.eventyay_common.adapter.CustomAccountAdapter.send_confirmation_mail',
+        side_effect=check_confirmation,
+    )
+    client.force_login(user)
+    response = client.post(
+        reverse('eventyay_common:account.email'), {'email': new_email, 'action_add': ''}, secure=True
+    )
+
+    assert response.status_code == 302
+    confirmation.assert_called_once()

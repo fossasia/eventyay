@@ -102,6 +102,9 @@ from eventyay.helpers.models import modelcopy
 from eventyay.helpers.periodic import minimum_interval
 
 
+ORDER_ACCOUNT_ID_HEADER = 'eventyay_order_account_id'
+
+
 error_messages = {
     'unavailable': _('Some of the products you selected were no longer available. Please see below for details.'),
     'in_part': _(
@@ -2556,7 +2559,7 @@ class OrderChangeManager:
                 fee.delete()
 
         self.order.total = total + payment_fee
-        self.order.save()
+        self.order.save(update_fields=['total'])
 
     def _payment_fee_diff(self):
         total = self.order.total + self._totaldiff
@@ -2624,6 +2627,9 @@ class OrderChangeManager:
                 locked_order = lock_order_for_identity_edit(self.order)
                 if locked_order.is_anonymized and not self.order.is_anonymized:
                     raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
+                self.order.email = locked_order.email
+                self.order.meta_info = locked_order.meta_info
+                self.order.__dict__.pop('meta_info_data', None)
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
                 if check_quotas:
@@ -2694,6 +2700,8 @@ def perform_order(
     shown_total=None,
     account_id: int | None = None,
 ):
+    # Accept both the original keyword from queued tasks and the header understood by newer workers.
+    account_id = (self.request.headers or {}).get(ORDER_ACCOUNT_ID_HEADER, account_id)
     with language(locale):
         try:
             try:
