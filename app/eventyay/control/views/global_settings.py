@@ -391,9 +391,11 @@ class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
             )
         except HTTPError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='sendgrid')
+            logger.exception('Admin SendGrid test failed')
             return self._respond(request, 'error', _('SendGrid test email failed to connect or send.'))
         except ImportError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='gmail_missing_deps', backend='gmail')
+            logger.exception('Admin Gmail test failed because dependencies are missing')
             return self._respond(request, 'error', _('The Gmail test could not run because dependencies are missing.'))
         except GmailTemporaryError:
             return self._respond(
@@ -405,6 +407,7 @@ class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
             return self._respond(request, 'error', _('Gmail test email could not be sent.'))
         except OSError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
+            logger.exception('Admin SMTP test failed')
             return self._respond(request, 'error', _('Test email failed to connect or send.'))
 
         recipients_str = ', '.join(recipients)

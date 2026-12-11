@@ -206,7 +206,7 @@ class TestGlobalSettingsEmail:
         assert response.status_code == 302
         assert response['Location'].endswith('#tab-email')
 
-    def test_test_email_smtp_unreachable(self, admin_client, monkeypatch):
+    def test_test_email_smtp_unreachable(self, admin_client, monkeypatch, caplog):
         from django.urls import reverse
 
         from eventyay.base.settings import GlobalSettingsObject
@@ -227,6 +227,8 @@ class TestGlobalSettingsEmail:
         assert response['Location'].endswith('#tab-email')
 
         response = admin_client.post(url, {'test_email': 'test@example.com'}, HTTP_ACCEPT='application/json')
+        entry = next(record for record in caplog.records if record.getMessage() == 'Admin SMTP test failed')
+        assert entry.exc_info[0] is OSError
         assert response.json() == {
             'status': 'error',
             'message': 'Test email failed to connect or send.',

@@ -19,6 +19,7 @@ from .apps import PDFRenderer
 from .exporters import _open_layout_background
 from .models import BadgeLayout, BadgeProduct
 
+
 logger = logging.getLogger(__name__)
 
 
