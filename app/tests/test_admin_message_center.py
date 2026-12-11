@@ -8,7 +8,7 @@ from django.utils.timezone import now
 
 from eventyay.base.email import TEST_EMAIL_BODY
 from eventyay.base.i18n import LazyI18nString
-from eventyay.base.models import User
+from eventyay.base.models import Event, Organizer, User
 from eventyay.base.models.admin_mail import (
     AdminEmailQueue,
     AdminEmailQueueFilter,
@@ -602,12 +602,15 @@ def test_users_select2_rejects_non_staff(client, regular_user):
 
 
 @pytest.mark.django_db
-def test_compose_form_selectors_wait_for_three_characters():
+def test_compose_form_selector_search_lengths():
     form = AdminComposeForm()
     for name in ('selected_users', 'selected_events', 'selected_organisers'):
+        assert form.fields[name].widget.attrs['data-delay'] == 250
+    assert form.fields['selected_users'].widget.attrs['data-minimum-input-length'] == 3
+    for name in ('selected_events', 'selected_organisers'):
         attrs = form.fields[name].widget.attrs
-        assert attrs['data-minimum-input-length'] == 3
-        assert attrs['data-delay'] == 250
+        assert attrs['data-minimum-input-length'] == 1
+        assert attrs['data-select2-url'].endswith('?exact_short=1')
 
 
 @pytest.fixture
@@ -747,3 +750,113 @@ def test_send_still_validates_audience_filters(admin_client):
     response = admin_client.post('/admin/messages/compose/', data=data)
     assert 'event_date_from' in response.context['form'].errors
     assert not AdminEmailQueue.objects.exists()
+
+
+def _select2_ids(response):
+    assert response.status_code == 200
+    return {result['id'] for result in response.json()['results']}
+
+
+def _make_organizer(name, slug):
+    return Organizer.objects.create(name=name, slug=slug)
+
+
+def _make_event(organizer, name, slug):
+    return Event.objects.create(
+        organizer=organizer,
+        name=name,
+        slug=slug,
+        date_from=now(),
+        currency='EUR',
+        locale='en',
+    )
+
+
+@pytest.mark.django_db
+def test_organizer_select2_short_query_matches_exact_name_or_slug(client, admin_user):
+    _staff_login(client, admin_user)
+    short_name = _make_organizer('AB', 'first-org')
+    short_slug = _make_organizer('Some Organiser', 'ab')
+    _make_organizer('ABC Corp', 'abc-corp')
+
+    response = client.get(reverse('control:organizers.select2'), {'query': ' ab ', 'exact_short': '1'})
+    assert _select2_ids(response) == {short_name.pk, short_slug.pk}
+
+
+@pytest.mark.django_db
+def test_organizer_select2_long_query_still_matches_partially(client, admin_user):
+    _staff_login(client, admin_user)
+    corp = _make_organizer('ABC Corp', 'abc-corp')
+    _make_organizer('AB', 'first-org')
+
+    response = client.get(reverse('control:organizers.select2'), {'query': 'corp', 'exact_short': '1'})
+    assert _select2_ids(response) == {corp.pk}
+
+
+@pytest.mark.django_db
+def test_organizer_select2_short_query_without_flag_is_unchanged(client, admin_user):
+    _staff_login(client, admin_user)
+    short_name = _make_organizer('AB', 'first-org')
+    corp = _make_organizer('ABC Corp', 'abc-corp')
+
+    response = client.get(reverse('control:organizers.select2'), {'query': 'ab'})
+    assert _select2_ids(response) == {short_name.pk, corp.pk}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('url_name', ['control:organizers.select2', 'control:events.typeahead'])
+def test_exact_short_search_ignores_blank_queries(client, admin_user, url_name):
+    _staff_login(client, admin_user)
+    organizer = _make_organizer('AB', 'first-org')
+    _make_event(organizer, 'AI', 'ai')
+
+    for query in ('', '   '):
+        response = client.get(reverse(url_name), {'query': query, 'exact_short': '1'})
+        assert response.json() == {'results': [], 'pagination': {'more': False}}
+
+
+@pytest.mark.django_db
+def test_event_typeahead_short_query_matches_exact_name_in_any_language(client, admin_user):
+    _staff_login(client, admin_user)
+    organizer = _make_organizer('Organiser', 'organiser')
+    plain = _make_event(organizer, 'AI', 'first-event')
+    translated = _make_event(organizer, {'en': 'Artificial Intelligence', 'de': 'KI'}, 'second-event')
+    _make_event(organizer, 'AI Summit', 'third-event')
+
+    response = client.get(reverse('control:events.typeahead'), {'query': 'ai', 'exact_short': '1'})
+    assert _select2_ids(response) == {plain.pk}
+
+    response = client.get(reverse('control:events.typeahead'), {'query': 'ki', 'exact_short': '1'})
+    assert _select2_ids(response) == {translated.pk}
+
+
+@pytest.mark.django_db
+def test_event_typeahead_short_query_does_not_match_language_codes(client, admin_user):
+    _staff_login(client, admin_user)
+    organizer = _make_organizer('Organiser', 'organiser')
+    _make_event(organizer, {'en': 'Conference', 'de': 'Konferenz'}, 'conference')
+
+    for query in ('en', 'de'):
+        response = client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
+        assert _select2_ids(response) == set()
+
+
+@pytest.mark.django_db
+def test_event_typeahead_short_query_matches_slug_and_organiser(client, admin_user):
+    _staff_login(client, admin_user)
+    by_slug = _make_event(_make_organizer('Organiser', 'organiser'), 'Hackathon', 'hk')
+    by_organizer = _make_event(_make_organizer('HK', 'hong-kong'), 'Meetup', 'meetup')
+
+    response = client.get(reverse('control:events.typeahead'), {'query': 'HK', 'exact_short': '1'})
+    assert _select2_ids(response) == {by_slug.pk, by_organizer.pk}
+
+
+@pytest.mark.django_db
+def test_event_typeahead_long_query_still_matches_partially(client, admin_user):
+    _staff_login(client, admin_user)
+    organizer = _make_organizer('Organiser', 'organiser')
+    summit = _make_event(organizer, 'AI Summit', 'summit')
+    _make_event(organizer, 'AI', 'ai')
+
+    response = client.get(reverse('control:events.typeahead'), {'query': 'summ', 'exact_short': '1'})
+    assert _select2_ids(response) == {summit.pk}
