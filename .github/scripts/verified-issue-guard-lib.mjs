@@ -68,17 +68,16 @@ async function developmentReferences({ github, owner, repo, number }) {
   return numbers;
 }
 
-// "invalid" is a missing or deleted issue, or a pull request rather than an issue.
-async function classifyIssue({ github, owner, repo, number }) {
+async function isUnverifiedIssue({ github, owner, repo, number }) {
   let issue;
   try {
     ({ data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number }));
   } catch (err) {
-    if (err?.status === 404 || err?.status === 410) return 'invalid';
+    if (err?.status === 404 || err?.status === 410) return true;
     throw err;
   }
-  if (issue.pull_request) return 'invalid';
-  return issue.labels.some((label) => label.name === VERIFIED_LABEL) ? 'verified' : 'unverified';
+  if (issue.pull_request) return true;
+  return !issue.labels.some((label) => label.name === VERIFIED_LABEL);
 }
 
 async function collectLinkedIssues({ github, owner, repo, body, number }) {
@@ -88,37 +87,14 @@ async function collectLinkedIssues({ github, owner, repo, body, number }) {
   ]);
 }
 
-async function partitionIssues({ github, owner, repo, issueNumbers }) {
+async function filterUnverified({ github, owner, repo, issueNumbers }) {
   const unverified = [];
-  const invalid = [];
   for (const issueNumber of issueNumbers) {
-    const status = await classifyIssue({ github, owner, repo, number: issueNumber });
-    if (status === 'unverified') unverified.push(issueNumber);
-    else if (status === 'invalid') invalid.push(issueNumber);
+    if (await isUnverifiedIssue({ github, owner, repo, number: issueNumber })) {
+      unverified.push(issueNumber);
+    }
   }
-  return { unverified, invalid };
-}
-
-function formatIssueList(numbers) {
-  return numbers.map((n) => `#${n}`).join(', ');
-}
-
-function closureComment({ login, unverified, invalid }) {
-  const unverifiedList = formatIssueList(unverified);
-  const invalidList = formatIssueList(invalid);
-  let explanation;
-  let howToReopen;
-  if (invalid.length === 0) {
-    explanation = `This pull request is linked to ${unverifiedList}, which a maintainer has not verified yet, so we are closing it for now.`;
-    howToReopen = `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`;
-  } else if (unverified.length === 0) {
-    explanation = `This pull request is linked to ${invalidList}, which does not point to an issue in this repository, so we are closing it for now.`;
-    howToReopen = `Please link an issue that has the **${VERIFIED_LABEL}** label by adding "Fixes #<issue number>" to the description, and then reopen this pull request.`;
-  } else {
-    explanation = `This pull request is linked to ${unverifiedList}, which a maintainer has not verified yet, and to ${invalidList}, which does not point to an issue in this repository, so we are closing it for now.`;
-    howToReopen = `Link an issue that has the **${VERIFIED_LABEL}** label. If a link does not point to an issue, fix it in the description, and then reopen this pull request.`;
-  }
-  return [`Hi @${login}, thanks for your contribution!`, '', explanation, '', howToReopen].join('\n');
+  return unverified;
 }
 
 export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun = false }) {
@@ -131,9 +107,9 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   }
 
   const linked = await collectLinkedIssues({ github, owner, repo, body: pr.body, number });
-  const initial = await partitionIssues({ github, owner, repo, issueNumbers: linked });
+  const unverified = await filterUnverified({ github, owner, repo, issueNumbers: linked });
   const noLink = linked.size === 0;
-  if (!noLink && initial.unverified.length === 0 && initial.invalid.length === 0) {
+  if (!noLink && unverified.length === 0) {
     core.info(`#${number}: linked issue(s) are verified.`);
     return { closed: false, wouldClose: false };
   }
@@ -146,23 +122,20 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   }
 
   const currentLinked = await collectLinkedIssues({ github, owner, repo, body: current.body, number });
-  const flagged = [...initial.unverified, ...initial.invalid].filter((issueNumber) => currentLinked.has(issueNumber));
-  const finalIssues = await partitionIssues({ github, owner, repo, issueNumbers: flagged });
+  const finalUnverified = await filterUnverified({
+    github,
+    owner,
+    repo,
+    issueNumbers: unverified.filter((issueNumber) => currentLinked.has(issueNumber)),
+  });
   const finalNoLink = noLink && currentLinked.size === 0;
-  if (finalIssues.unverified.length === 0 && finalIssues.invalid.length === 0 && !finalNoLink) {
+  if (finalUnverified.length === 0 && !finalNoLink) {
     core.info(`#${number}: the link changed or the issue was verified during the check.`);
     return { closed: false, wouldClose: false };
   }
 
-  const reasonParts = [];
-  if (finalNoLink) reasonParts.push('no linked issue');
-  if (finalIssues.unverified.length > 0) {
-    reasonParts.push(`unverified linked issue(s) ${formatIssueList(finalIssues.unverified)}`);
-  }
-  if (finalIssues.invalid.length > 0) {
-    reasonParts.push(`invalid reference(s) ${formatIssueList(finalIssues.invalid)}`);
-  }
-  const reason = reasonParts.join('; ');
+  const list = finalUnverified.map((n) => `#${n}`).join(', ');
+  const reason = finalNoLink ? 'no linked issue' : `unverified linked issue(s) ${list}`;
   if (dryRun) {
     core.info(`#${number}: [dry-run] would ${finalNoLink ? 'close' : 'comment and close'}, ${reason}.`);
     return { closed: false, wouldClose: true };
@@ -173,7 +146,13 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
       owner,
       repo,
       issue_number: number,
-      body: closureComment({ login: pr.user.login, ...finalIssues }),
+      body: [
+        `Hi @${pr.user.login}, thanks for your contribution!`,
+        '',
+        `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
+        '',
+        `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
+      ].join('\n'),
     });
   }
 
