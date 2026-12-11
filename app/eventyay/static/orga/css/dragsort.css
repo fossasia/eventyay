@@ -15,7 +15,7 @@ tr[dragsort-id] {
     background-color: var(--color-grey-lighter);
   }
 }
-.dragging .dragsort-button {
+.dragging .dragsort-button:not(.dragsort-handle) {
   transform: translate(-9999px);
 }
 .dragsort-button:not(:disabled) {

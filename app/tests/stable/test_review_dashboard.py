@@ -1,0 +1,179 @@
+import pytest
+from django.urls import reverse
+from django_scopes import scope
+
+from eventyay.base.models import (
+    Answer,
+    Review,
+    Submission,
+    SubmissionStates,
+    TalkQuestionTarget,
+    TalkQuestionVariant,
+    Team,
+)
+from eventyay.talk_rules.submission import can_be_reviewed, has_reviewer_access
+
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def dashboard_event(event):
+    event.build_initial_data()
+    return event
+
+
+@pytest.fixture(params=['organizer', 'reviewer', 'track reviewer'])
+def dashboard_role(request, dashboard_event, user):
+    event = dashboard_event
+    organizer = request.param == 'organizer'
+    team = Team.objects.create(
+        organizer=event.organizer,
+        name=request.param,
+        all_events=True,
+        is_reviewer=not organizer,
+        can_change_submissions=organizer,
+    )
+    team.members.add(user)
+    with scope(event=event):
+        track = event.tracks.create(name='Main track')
+        if request.param == 'track reviewer':
+            team.limit_tracks.add(track)
+    return track
+
+
+def add_reviewed_proposals(event, user, track, option, start, stop):
+    with scope(event=event):
+        submission_type = event.cfp.default_type
+        proposals = Submission.objects.bulk_create(
+            [
+                Submission(
+                    event=event,
+                    code=f'Q{index:04}',
+                    title=f'Proposal {index}',
+                    submission_type=submission_type,
+                    track=track,
+                )
+                for index in range(start, stop)
+            ]
+        )
+        score = event.score_categories.first().scores.get(value=2)
+        reviews = Review.objects.bulk_create(
+            [Review(submission=proposal, user=user, score=2) for proposal in proposals]
+        )
+        Review.scores.through.objects.bulk_create(
+            [Review.scores.through(review=review, reviewscore=score) for review in reviews]
+        )
+        answers = Answer.objects.bulk_create(
+            [Answer(submission=proposal, question=option.question) for proposal in proposals]
+        )
+        Answer.options.through.objects.bulk_create(
+            [Answer.options.through(answer=answer, answeroption=option) for answer in answers]
+        )
+
+
+def dashboard_url(event):
+    return reverse('orga:reviews.dashboard', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+
+
+def test_dashboard_query_count_does_not_scale(
+    authenticated_client, dashboard_event, user, dashboard_role, django_assert_max_num_queries
+):
+    event = dashboard_event
+    with scope(event=event):
+        question = event.talkquestions.create(
+            question='Experience level', variant=TalkQuestionVariant.SELECT, target=TalkQuestionTarget.SUBMISSION
+        )
+        option = question.options.create(answer='Intermediate')
+
+    add_reviewed_proposals(event, user, dashboard_role, option, 0, 10)
+    with django_assert_max_num_queries(90) as initial_queries:
+        small = authenticated_client.get(dashboard_url(event), {'page_size': 100})
+    assert small.status_code == 200
+    assert len(small.context['submissions']) == 10
+
+    add_reviewed_proposals(event, user, dashboard_role, option, 10, 100)
+    with django_assert_max_num_queries(len(initial_queries) + 2):
+        large = authenticated_client.get(dashboard_url(event), {'page_size': 100})
+    assert large.status_code == 200
+    assert len(large.context['submissions']) == 100
+    assert large.content.count(b'Intermediate') >= 100
+
+
+@pytest.mark.parametrize(
+    ('visibility', 'can_review', 'editable'),
+    [
+        ('all', True, {'assigned', 'unassigned'}),
+        ('assigned', True, {'assigned'}),
+        ('all', False, set()),
+    ],
+)
+def test_dashboard_preserves_scores_and_review_access(
+    organizer_client, dashboard_event, user, visibility, can_review, editable
+):
+    event = dashboard_event
+    organizer_team = user.teams.get(organizer=event.organizer)
+    organizer_team.can_change_submissions = True
+    organizer_team.save(update_fields=['can_change_submissions'])
+    reviewers = Team.objects.create(organizer=event.organizer, name='Reviewers', all_events=True, is_reviewer=True)
+    reviewers.members.add(user)
+
+    with scope(event=event):
+        phase = event.active_review_phase
+        phase.proposal_visibility = visibility
+        phase.can_review = can_review
+        phase.save(update_fields=['proposal_visibility', 'can_review'])
+
+        track = event.tracks.create(name='Allowed track')
+        other_track = event.tracks.create(name='Other track')
+        reviewers.limit_tracks.add(track)
+        category = event.score_categories.create(name='Track score')
+        category.limit_tracks.add(track)
+        track_score = category.scores.create(label='Strong', value=3)
+        global_category = event.score_categories.first()
+        global_score = global_category.scores.get(value=2)
+
+        def proposal(code, track, state=SubmissionStates.SUBMITTED):
+            return event.submissions.create(
+                code=code, title=code, submission_type=event.cfp.default_type, track=track, state=state
+            )
+
+        assigned = proposal('assigned', track)
+        assigned.assigned_reviewers.add(user)
+        unassigned = proposal('unassigned', track)
+        outside = proposal('outside', other_track)
+        outside.assigned_reviewers.add(user)
+        untracked = proposal('untracked', None)
+        accepted = proposal('accepted', track, SubmissionStates.ACCEPTED)
+
+        review = Review.objects.create(submission=assigned, user=user)
+        review.scores.add(global_score, track_score)
+        review.save()
+        expected_access = {
+            submission.code: bool(has_reviewer_access(user, submission) and can_be_reviewed(user, submission))
+            for submission in (assigned, unassigned, outside, untracked, accepted)
+        }
+
+    url = dashboard_url(event)
+    response = organizer_client.get(url, {'sort': 'score'})
+    assert response.status_code == 200
+    rows = response.context['submissions']
+    assert {row.code: row.can_update_score for row in rows} == expected_access
+    assert {row.code for row in rows if row.can_update_score} == editable
+    assert rows[0] == assigned
+    assert rows[0].current_score == 5
+    assert [(category.pk, score) for category, score in rows[0].dashboard_scores] == [
+        (global_category.pk, global_score.pk),
+        (category.pk, track_score.pk),
+    ]
+    assert {row.code: row.score_category_ids for row in rows} == {
+        'assigned': {global_category.pk, category.pk},
+        'unassigned': {global_category.pk, category.pk},
+        'outside': {global_category.pk},
+        'untracked': {global_category.pk},
+        'accepted': {global_category.pk, category.pk},
+    }
+
+    filtered = organizer_client.get(url, {'track': other_track.pk})
+    assert filtered.status_code == 200
+    assert list(filtered.context['submissions']) == [outside]
