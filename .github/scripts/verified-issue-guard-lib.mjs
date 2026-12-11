@@ -73,10 +73,10 @@ async function isUnverifiedIssue({ github, owner, repo, number }) {
   try {
     ({ data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number }));
   } catch (err) {
-    if (err?.status === 404 || err?.status === 410) return false;
+    if (err?.status === 404 || err?.status === 410) return true;
     throw err;
   }
-  if (issue.pull_request) return false;
+  if (issue.pull_request) return true;
   return !issue.labels.some((label) => label.name === VERIFIED_LABEL);
 }
 
@@ -108,8 +108,9 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
 
   const linked = await collectLinkedIssues({ github, owner, repo, body: pr.body, number });
   const unverified = await filterUnverified({ github, owner, repo, issueNumbers: linked });
-  if (unverified.length === 0) {
-    core.info(`#${number}: no unverified linked issue.`);
+  const noLink = linked.size === 0;
+  if (!noLink && unverified.length === 0) {
+    core.info(`#${number}: linked issue(s) are verified.`);
     return { closed: false, wouldClose: false };
   }
 
@@ -127,28 +128,31 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
     repo,
     issueNumbers: unverified.filter((issueNumber) => currentLinked.has(issueNumber)),
   });
-  if (finalUnverified.length === 0) {
-    core.info(`#${number}: unverified linked issue was verified or detached during the check.`);
+  const finalNoLink = noLink && currentLinked.size === 0;
+  if (finalUnverified.length === 0 && !finalNoLink) {
+    core.info(`#${number}: the link changed or the issue was verified during the check.`);
     return { closed: false, wouldClose: false };
   }
 
   const list = finalUnverified.map((n) => `#${n}`).join(', ');
+  const reason = finalNoLink ? 'no linked issue' : `unverified linked issue(s) ${list}`;
   if (dryRun) {
-    core.info(`#${number}: [dry-run] would comment and close, unverified linked issue(s) ${list}.`);
+    core.info(`#${number}: [dry-run] would comment and close, ${reason}.`);
     return { closed: false, wouldClose: true };
   }
+
+  const explanation = finalNoLink
+    ? 'This pull request is not linked to an issue, so we are closing it for now.'
+    : `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`;
+  const howToReopen = finalNoLink
+    ? `Please link an issue that has the **${VERIFIED_LABEL}** label by adding "Fixes #<issue number>" to the description, and then reopen this pull request.`
+    : `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`;
 
   await github.rest.issues.createComment({
     owner,
     repo,
     issue_number: number,
-    body: [
-      `Hi @${pr.user.login}, thanks for your contribution!`,
-      '',
-      `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
-      '',
-      `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
-    ].join('\n'),
+    body: [`Hi @${pr.user.login}, thanks for your contribution!`, '', explanation, '', howToReopen].join('\n'),
   });
 
   const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
@@ -158,7 +162,7 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   }
 
   await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
-  core.info(`#${number}: closed, unverified linked issue(s) ${list}.`);
+  core.info(`#${number}: closed, ${reason}.`);
   return { closed: true, wouldClose: true };
 }
 
