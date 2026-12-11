@@ -504,6 +504,12 @@ class UserEditView(AdministratorPermissionRequiredMixin, RecentAuthenticationReq
 
             sup = super().form_valid(form)
 
+        if 'is_active' in form.changed_data and not form.cleaned_data['is_active']:
+            from eventyay.api.models import OAuthAccessToken, OAuthRefreshToken
+            from django.utils import timezone
+            OAuthAccessToken.objects.filter(user=self.object).update(expires=timezone.now() - timezone.timedelta(hours=1))
+            OAuthRefreshToken.objects.filter(user=self.object).update(revoked=timezone.now())
+
             if 'require_2fa' in form.changed_data and form.cleaned_data['require_2fa']:
                 self.object.log_action('eventyay.user.settings.2fa.enabled', user=self.request.user)
             elif 'require_2fa' in form.changed_data and not form.cleaned_data['require_2fa']:
@@ -574,6 +580,10 @@ class UserAnonymizeView(
                 self.object.is_active = False
                 self.object.notifications_send = False
                 self.object.save()
+                from eventyay.api.models import OAuthAccessToken, OAuthRefreshToken
+                from django.utils import timezone
+                OAuthAccessToken.objects.filter(user=self.object).update(expires=timezone.now() - timezone.timedelta(hours=1))
+                OAuthRefreshToken.objects.filter(user=self.object).update(revoked=timezone.now())
                 for le in self.object.all_logentries.filter(action_type='eventyay.user.settings.changed'):
                     d = le.parsed_data
                     if 'email' in d:

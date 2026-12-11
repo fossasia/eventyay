@@ -37,6 +37,24 @@ class Validator(OAuth2Validator):
         except Grant.DoesNotExist:
             return False
 
+    def validate_bearer_token(self, token, scopes, request):
+        if not super().validate_bearer_token(token, scopes, request):
+            return False
+        user = getattr(request, 'user', None)
+        if user is not None and not getattr(user, 'is_active', True):
+            return False
+        return True
+
+    def validate_refresh_token(self, refresh_token, client, request, *args, **kwargs):
+        if not super().validate_refresh_token(refresh_token, client, request, *args, **kwargs):
+            return False
+        user = getattr(refresh_token, 'user', None)
+        if user is None:
+            user = getattr(request, 'user', None)
+        if user is not None and not getattr(user, 'is_active', True):
+            return False
+        return True
+
     def _create_access_token(self, expires, request, token, source_refresh_token=None):
         if (
             not getattr(request, 'organizers', None)
