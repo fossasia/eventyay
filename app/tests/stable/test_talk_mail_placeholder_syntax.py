@@ -41,7 +41,9 @@ def test_session_mail_uses_the_event_name_for_recipient_and_speakers(event, user
         submission = Submission.objects.create(event=event, submission_type=submission_type, title='Session')
         submission.speakers.add(user)
         template = MailTemplate(event=event, subject='Hi {name}', text='Dear {name}, speakers: {speakers}')
-        mail = template.to_mail(user, context_kwargs={'user': user, 'submission': submission}, commit=False)
+        mail = template.to_mail(
+            user, event=event, context_kwargs={'user': user, 'submission': submission}, commit=False
+        )
 
     assert mail.subject == 'Hi Stage Name'
     assert mail.text == 'Dear Stage Name, speakers: Stage Name'
