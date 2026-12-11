@@ -65,6 +65,7 @@ from eventyay.base.models.product import (
     SubEventProduct,
     SubEventProductVariation,
 )
+from eventyay.base.services.cart import voucher_code_too_long
 from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
@@ -988,6 +989,8 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
         voucher = None
         if self.request.GET.get('voucher'):
             try:
+                if voucher_code_too_long(self.request.GET.get('voucher')):
+                    raise Voucher.DoesNotExist
                 voucher = Voucher.objects.get(
                     code__iexact=self.request.GET.get('voucher'),
                     event=self.request.event,
