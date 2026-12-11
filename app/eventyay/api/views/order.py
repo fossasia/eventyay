@@ -79,6 +79,7 @@ from eventyay.base.models import (
     generate_secret,
 )
 from eventyay.base.models.orders import QuestionAnswer, RevokedTicketSecret
+from eventyay.base.services.export import ExportError
 from eventyay.base.payment import PaymentException
 from eventyay.base.pdf import get_images
 from eventyay.base.secrets import assign_ticket_secret
@@ -550,13 +551,12 @@ class OrderViewSet(viewsets.ModelViewSet):
                                 user=self.request.user if self.request.user.is_authenticated else None,
                                 auth=self.request.auth,
                             )
-                    except PaymentException as e:
+                    except PaymentException:
                         order.log_action(
                             'eventyay.event.order.payment.canceled.failed',
                             {
                                 'local_id': p.local_id,
                                 'provider': p.provider,
-                                'error': str(e),
                             },
                             user=self.request.user if self.request.user.is_authenticated else None,
                             auth=self.request.auth,
@@ -577,8 +577,11 @@ class OrderViewSet(viewsets.ModelViewSet):
                 )
             except Quota.QuotaExceededException as e:
                 raise QuotaExceededAPIException(str(e))
-            except PaymentException as e:
-                return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            except PaymentException:
+                return Response(
+                    {'detail': _('The payment could not be confirmed.')},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             except SendMailException:
                 pass
 
@@ -800,7 +803,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 auth=self.request.auth,
             )
         except DjangoValidationError as e:
-            msg = e.message if hasattr(e, 'message') else (e.messages[0] if hasattr(e, 'messages') else str(e))
+            msg = e.messages[0] if e.messages else _('The order could not be anonymized.')
             return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
         return self.retrieve(request, [], **kwargs)
 
@@ -1349,7 +1352,6 @@ class OrderPositionViewSet(mixins.DestroyModelMixin, mixins.UpdateModelMixin, vi
 
         # Always generate badge PDFs immediately so check-in print works without CachedTicket.
         if badge_download:
-            from eventyay.base.services.export import ExportError
             from eventyay.plugins.badges.providers import BadgeOutputProvider
 
             try:
@@ -1357,7 +1359,7 @@ class OrderPositionViewSet(mixins.DestroyModelMixin, mixins.UpdateModelMixin, vi
                     pos, layout=layout_override
                 )
             except ExportError as exc:
-                raise ValidationError(str(exc))
+                raise ValidationError(_('Could not generate the badge PDF.')) from exc
             except Exception:
                 log_event(
                     'tickets',
@@ -1588,8 +1590,11 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             )
         except Quota.QuotaExceededException as e:
             raise QuotaExceededAPIException(str(e))
-        except PaymentException as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except PaymentException:
+            return Response(
+                {'detail': _('The payment could not be confirmed.')},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except SendMailException:
             pass
         return self.retrieve(request, [], **kwargs)
