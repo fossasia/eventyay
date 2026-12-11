@@ -6,18 +6,24 @@
 			:qrcodes-url="speakerQrcodesUrl")
 	.speaker-wrapper(v-if="speakerDetailReady")
 		.speaker-header
-			.speaker-avatar
-				img(v-if="resolvedSpeakerAvatar", :src="resolvedSpeakerAvatar", :alt="resolvedSpeaker.name")
-				.avatar-placeholder(v-else)
-					svg(viewBox="0 0 24 24")
-						path(fill="currentColor", d="M12,1A5.8,5.8 0 0,1 17.8,6.8A5.8,5.8 0 0,1 12,12.6A5.8,5.8 0 0,1 6.2,6.8A5.8,5.8 0 0,1 12,1M12,15C18.63,15 24,17.67 24,21V23H0V21C0,17.67 5.37,15 12,15Z")
+			.speaker-media
+				.speaker-avatar
+					img(v-if="resolvedSpeakerAvatar", :src="resolvedSpeakerAvatar", :alt="resolvedSpeaker.name")
+					.avatar-placeholder(v-else)
+						svg(viewBox="0 0 24 24")
+							path(fill="currentColor", d="M12,1A5.8,5.8 0 0,1 17.8,6.8A5.8,5.8 0 0,1 12,12.6A5.8,5.8 0 0,1 6.2,6.8A5.8,5.8 0 0,1 12,1M12,15C18.63,15 24,17.67 24,21V23H0V21C0,17.67 5.37,15 12,15Z")
+				.speaker-attribution(v-if="resolvedSpeakerAvatar && (resolvedSpeaker.avatar_source || resolvedSpeaker.avatar_license)")
+					p.speaker-attribution-item(v-if="resolvedSpeaker.avatar_source")
+						span.speaker-attribution-label {{ t.photo_source }}:
+						|  {{ resolvedSpeaker.avatar_source }}
+					p.speaker-attribution-item(v-if="resolvedSpeaker.avatar_license")
+						span.speaker-attribution-label {{ t.photo_license }}:
+						|  {{ resolvedSpeaker.avatar_license }}
 			.speaker-content-area
 				.speaker-title
 					h2 {{ resolvedSpeaker.name || t.speaker_fallback }}
 					p.speaker-role(v-if="resolvedSpeaker.speaker_role") {{ resolvedSpeaker.speaker_role }}
 				speaker-social-links(:links="socialLinks", alignment="flex-start")
-				p.speaker-attribution(v-if="resolvedSpeaker.avatar_source") {{ resolvedSpeaker.avatar_source }}
-				p.speaker-attribution(v-if="resolvedSpeaker.avatar_license") {{ resolvedSpeaker.avatar_license }}
 		.field-section.biography-section(v-if="resolvedSpeaker.biography")
 			h2.field-heading {{ t.biography }}
 			.field-content
@@ -128,6 +134,8 @@ export default {
 				yes: m.yes || this.$t('Yes'),
 				no: m.no || this.$t('No'),
 				biography: m.biography || this.$t('Biography'),
+				photo_source: m.photo_source || this.$t('Photo source'),
+				photo_license: m.photo_license || this.$t('Photo license'),
 			}
 		},
 		resolvedSpeaker() {
@@ -328,6 +336,25 @@ export default {
 			color: $clr-secondary-text-light
 			font-size: 14px
 			line-height: 1.3
+	.speaker-media
+		display: flex
+		flex-direction: column
+		align-items: center
+		flex-shrink: 0
+		max-width: 160px
+	.speaker-attribution
+		margin-top: 6px
+		font-size: 11px
+		line-height: 1.35
+		color: $clr-secondary-text-light
+		text-align: center
+		overflow-wrap: anywhere
+		.speaker-attribution-item
+			margin: 2px 0 0
+			&:first-child
+				margin-top: 0
+		.speaker-attribution-label
+			font-weight: 600
 	.speaker-avatar
 		flex-shrink: 0
 		width: 128px

@@ -222,6 +222,8 @@ def speaker_public_photo_attribution_flags(event) -> tuple[bool, bool]:
         cfp = event.cfp
     except ObjectDoesNotExist:
         return False, False
+    if not (cfp.request_avatar and cfp.public_avatar):
+        return False, False
     return (
         bool(cfp.request_avatar_source and cfp.is_field_public('avatar_source')),
         bool(cfp.request_avatar_license and cfp.is_field_public('avatar_license')),

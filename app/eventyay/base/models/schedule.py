@@ -1198,11 +1198,18 @@ class Schedule(PretalxModel):
         show_description = self.event.cfp.public_description
         show_slides = self.event.cfp.public_slides
         show_biography = self.event.cfp.public_biography
-        show_avatar_source = self.event.cfp.request_avatar_source and (
-            not respect_public_visibility or self.event.cfp.is_field_public('avatar_source')
+        avatar_allowed = self.event.cfp.request_avatar and (
+            not respect_public_visibility or self.event.cfp.public_avatar
         )
-        show_avatar_license = self.event.cfp.request_avatar_license and (
-            not respect_public_visibility or self.event.cfp.is_field_public('avatar_license')
+        show_avatar_source = (
+            avatar_allowed
+            and self.event.cfp.request_avatar_source
+            and (not respect_public_visibility or self.event.cfp.is_field_public('avatar_source'))
+        )
+        show_avatar_license = (
+            avatar_allowed
+            and self.event.cfp.request_avatar_license
+            and (not respect_public_visibility or self.event.cfp.is_field_public('avatar_license'))
         )
         base_url = str(self.event.urls.base)
         full_base_url = str(self.event.urls.base.full())
@@ -1455,11 +1462,11 @@ class Schedule(PretalxModel):
             }
             if not compact:
                 speaker_data['biography'] = getattr(profile, 'biography', '') if show_biography else ''
-            if profile and profile.has_photo:
-                if show_avatar_source and profile.photo_source:
-                    speaker_data['avatar_source'] = profile.photo_source
-                if show_avatar_license and profile.photo_license:
-                    speaker_data['avatar_license'] = profile.photo_license
+                if profile and profile.has_photo:
+                    if show_avatar_source and profile.photo_source:
+                        speaker_data['avatar_source'] = profile.photo_source
+                    if show_avatar_license and profile.photo_license:
+                        speaker_data['avatar_license'] = profile.photo_license
             if profile:
                 avatar_urls = profile.list_photo_urls(include=include_avatar)
             else:

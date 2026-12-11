@@ -243,6 +243,7 @@ def test_public_speaker_photo_attribution_respects_request_and_visibility(
         card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
         api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
         schedule_data = released_schedule.build_data()
+        compact_schedule_data = released_schedule.build_data(compact=True)
 
     assert card['avatar_source'] == 'Photo by Example'
     assert 'avatar_license' not in card
@@ -251,6 +252,9 @@ def test_public_speaker_photo_attribution_respects_request_and_visibility(
     schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
     assert schedule_speaker['avatar_source'] == 'Photo by Example'
     assert 'avatar_license' not in schedule_speaker
+    compact_speaker = next(item for item in compact_schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in compact_speaker
+    assert 'avatar_license' not in compact_speaker
 
     event.cfp.fields['avatar_source']['public'] = False
     event.cfp.fields['avatar_license']['public'] = True
@@ -268,6 +272,19 @@ def test_public_speaker_photo_attribution_respects_request_and_visibility(
     assert 'avatar_source' not in schedule_speaker
     assert schedule_speaker['avatar_license'] == 'CC BY 4.0'
 
+    event.cfp.fields['avatar']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_license' not in card
+    assert 'avatar_license' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_license' not in schedule_speaker
+
+    event.cfp.fields['avatar']['public'] = True
     event.cfp.fields['avatar_source']['visibility'] = 'do_not_ask'
     event.cfp.save(update_fields=['fields'])
     with scope(event=event):

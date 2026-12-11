@@ -111,8 +111,10 @@
 			.speaker-info
 				.name {{ speaker.name || t.speaker_fallback }}
 				p.speaker-role(v-if="speaker.speaker_role") {{ speaker.speaker_role }}
-				p.speaker-attribution(v-if="speaker.avatar_source") {{ speaker.avatar_source }}
-				p.speaker-attribution(v-if="speaker.avatar_license") {{ speaker.avatar_license }}
+				p.speaker-attribution(v-if="(speaker.avatar_thumbnail_tiny || speaker.avatar_thumbnail_default || speaker.avatar || speaker.avatar_url) && (speaker.avatar_source || speaker.avatar_license)")
+					span(v-if="speaker.avatar_source") {{ t.photo_source }}: {{ speaker.avatar_source }}
+					span(v-if="speaker.avatar_source && speaker.avatar_license") {{ ' · ' }}
+					span(v-if="speaker.avatar_license") {{ t.photo_license }}: {{ speaker.avatar_license }}
 				.biography(v-if="speaker.biography")
 					markdown-content(:markdown="speaker.biography")
 				.sessions-list(v-if="speaker.sessions && speaker.sessions.length")
@@ -141,9 +143,10 @@
 										span.speaker-clamp {{ speaker.name || t.speaker_fallback }}
 									p.speaker-role-caption
 										span.speaker-clamp {{ speaker.speaker_role }}
-									p.speaker-attribution(v-if="speaker.avatar_source") {{ speaker.avatar_source }}
-									p.speaker-attribution(v-if="speaker.avatar_license") {{ speaker.avatar_license }}
 									markdown-content.featured-speaker-preview-bio(v-if="speaker.biography", :markdown="speaker.biography")
+									.featured-speaker-attribution(v-if="(speaker.avatar_thumbnail_default || speaker.avatar || speaker.avatar_url || speaker.avatar_thumbnail_tiny) && (speaker.avatar_source || speaker.avatar_license)")
+										p.speaker-attribution-item(v-if="speaker.avatar_source") {{ t.photo_source }}: {{ speaker.avatar_source }}
+										p.speaker-attribution-item(v-if="speaker.avatar_license") {{ t.photo_license }}: {{ speaker.avatar_license }}
 							.featured-speaker-social-row
 								speaker-social-links(:links="speaker.social_links", alignment="flex-start")
 								a.featured-speaker-profile-link(:href="getSpeakerLink(speaker)", @click="onSpeakerClick($event, speaker)") {{ t.view_profile }}
@@ -354,6 +357,8 @@ export default {
 			const m = this.translationMessages || {}
 			return {
 				speaker_fallback: m.speaker_fallback || this.$t('Speaker'),
+				photo_source: m.photo_source || this.$t('Photo source'),
+				photo_license: m.photo_license || this.$t('Photo license'),
 				no_speakers_found: m.no_speakers_found || this.$t('No speakers found.'),
 				load_error: m.load_error || this.$t('Could not load speakers. Please try again.'),
 				search_speakers: m.search_speakers || this.$t('Search speakers…'),
@@ -1178,6 +1183,21 @@ export default {
 		.featured-speaker-card[open] .featured-speaker-summary .thumbnail .caption .featured-speaker-preview-bio
 			display: block
 			overflow: visible
+
+		.featured-speaker-attribution
+			display: none
+			margin: 6px 0 0
+			font-size: 11px
+			line-height: 1.35
+			color: $clr-secondary-text-light
+			overflow-wrap: anywhere
+			.speaker-attribution-item
+				margin: 2px 0 0
+				&:first-child
+					margin-top: 0
+
+		.featured-speaker-card[open] .featured-speaker-summary .thumbnail .caption .featured-speaker-attribution
+			display: block
 			white-space: normal
 			text-overflow: clip
 			&.c-markdown-content
@@ -1335,6 +1355,12 @@ export default {
 			color: $clr-secondary-text-light
 			line-height: 1.3
 			margin-bottom: 4px
+		.speaker-attribution
+			margin: 0 0 4px
+			font-size: 11px
+			line-height: 1.35
+			color: $clr-secondary-text-light
+			overflow-wrap: anywhere
 		.biography
 			font-size: 14px
 			color: $clr-secondary-text-light
