@@ -1,5 +1,5 @@
 name: Bug report or improvement
-description: Report a problem you actually saw, or propose a concrete improvement
+description: Issues created with this template are more likely to be verified.
 body:
   - type: markdown
     attributes:
