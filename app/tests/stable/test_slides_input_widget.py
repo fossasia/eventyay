@@ -28,3 +28,10 @@ def test_slides_widget_keeps_its_picker_inside_the_shared_wrapper():
     assert wrapper.find('label', attrs={'for': 'id_slides_files'}) is not None
     assert wrapper.find('input', attrs={'name': 'slides_files', 'id': 'id_slides_files'}) is not None
     assert wrapper.select_one('span.eventyay-file-name') is not None
+
+
+def test_slides_widget_announces_the_picked_file_name():
+    soup = render_slides_widget()
+
+    span = soup.select_one('span.eventyay-file-name')
+    assert span['aria-live'] == 'polite'

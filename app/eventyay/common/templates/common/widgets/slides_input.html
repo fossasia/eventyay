@@ -40,7 +40,7 @@
           accept='.pdf,application/pdf'
           {% if widget.max_size %}data-maxsize='{{ widget.max_size }}'{% endif %}
           {% if widget.max_items != 1 %}multiple{% endif %}>
-        <span id='{{ widget.files_id }}_label' class='eventyay-file-name'>
+        <span id='{{ widget.files_id }}_label' class='eventyay-file-name' aria-live='polite'>
           {% translate 'No file chosen' %}
         </span>
       </div>

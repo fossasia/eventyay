@@ -29,6 +29,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (input && label) {
       label.dataset.original = label.textContent.trim();
+
+      const picker = input.closest('.eventyay-file-pick-wrapper');
+      if (picker) {
+        picker.addEventListener('click', (event) => {
+          if (event.target === input || event.target.closest('label')) return;
+          input.click();
+        });
+      }
       
       // Restore from sessionStorage on load if re-rendering due to errors
       try {
