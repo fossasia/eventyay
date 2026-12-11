@@ -8913,20 +8913,6 @@ msgstr "មិនត្រូវបានគាំទ្រដោយកម្ម
 msgid "Hidden field"
 msgstr "វាលលាក់"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"វាលនេះ និងវាលបញ្ចូលរបស់វា មិនអាចមើលឃើញដោយអតិថិជននៅក្នុងហាងសំបុត្រសាធារណៈបានទេ។ មុខងារនេះមា"
-"នគោលបំណងសម្រាប់ការប្រើប្រាស់ផ្ទៃក្នុង។ មានតែបុគ្គលិកដែលបានចូលគណនីទៅកាន់ផ្ទាំងគ្រប់គ្រងប៉ុណ្ណោះដែលអាច"
-"មើលឃើញ និងបំពេញវាលនេះបាន។ គោលបំណងគឺសម្រាប់កត់ត្រាចំណាំផ្ទៃក្នុង ឬតាមដានព័ត៌មានដែលអតិថិជនមិនចាំបា"
-"ច់ឃើញ ដូចជា ការចាត់តាំងកៅអីផ្ទៃក្នុង ស្ថានភាព VIP ឬចំណាំផ្ទៃក្នុង។"
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "បោះពុម្ពចម្លើយលើវិក្កយបត្រ"

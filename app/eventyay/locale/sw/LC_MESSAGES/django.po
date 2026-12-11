@@ -9162,22 +9162,6 @@ msgstr "Haitumiki na programu zote za kuingia kwa aina zote za maswali."
 msgid "Hidden field"
 msgstr "Sehemu iliyofichwa"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Sehemu hii na sehemu yake ya kuingiza taarifa haionekani kwa wateja kwenye "
-"duka la tiketi la umma. Kipengele hiki kimekusudiwa matumizi ya ndani. Ni "
-"wafanyakazi tu walioingia kwenye paneli ya udhibiti wanaoweza kuona na "
-"kujaza sehemu hii. Madhumuni yake ni kuandika madokezo ya ndani au "
-"kufuatilia taarifa ambazo mteja hahitaji kuona, kama ugawaji wa viti wa "
-"ndani, hali ya VIP, au madokezo ya ndani."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Chapisha jibu kwenye ankara"

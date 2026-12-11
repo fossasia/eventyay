@@ -9017,21 +9017,6 @@ msgstr "برای همه انواع سوالات توسط همه اپلیکیشن
 msgid "Hidden field"
 msgstr "فیلد پنهان"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"این فیلد و محل ورودی آن در فروشگاه عمومی بلیت برای مشتریان نامرئی هستند. این "
-"ویژگی برای استفادهٔ داخلی در نظر گرفته شده است. فقط کارکنانی که به کنترل پنل "
-"وارد شده‌اند می‌توانند این فیلد را ببینند و پر کنند. هدف آن ثبت یادداشت‌های "
-"داخلی یا پیگیری اطلاعاتی است که مشتری نیازی به دیدنشان ندارد، مانند تخصیص "
-"صندلی داخلی، وضعیت VIP یا یادداشت‌های داخلی."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "چاپ پاسخ روی فاکتورها"

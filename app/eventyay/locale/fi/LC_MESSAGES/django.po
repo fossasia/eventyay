@@ -9054,22 +9054,6 @@ msgstr "Kaikki sisäänkirjautumissovellukset eivät tue kaikkia kysymystyyppej�
 msgid "Hidden field"
 msgstr "Piilotettu kenttä"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Tämä kenttä ja sen syöttekenttä ovat näkymättömiä asiakkaille julkisessa "
-"lipunmyymälässä. Ominaisuus on tarkoitettu sisäiseen käyttöön. Vain "
-"hallintapaneeliin kirjautuneet henkilökunnan jäsenet voivat nähdä ja täyttää "
-"tämän kentän. Tarkoitus on sisäisten muistiinpanojen tekeminen tai "
-"sellaisten tietojen seuranta, joita asiakkaan ei tarvitse nähdä, kuten "
-"sisäinen paikkamääritys, VIP-status tai sisäiset muistiinpanot."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Tulosta vastaus laskuihin"

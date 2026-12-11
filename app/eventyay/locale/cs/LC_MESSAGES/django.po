@@ -9057,22 +9057,6 @@ msgstr "Není podporováno všemi check-in aplikacemi pro všechny typy otázek.
 msgid "Hidden field"
 msgstr "Skryté pole"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Toto pole i jeho vstupní prvek jsou pro zákazníky ve veřejném prodeji "
-"vstupenek neviditelné. Tato funkce je určena pro interní použití. Toto pole "
-"mohou vidět a vyplnit pouze členové personálu přihlášení do ovládacího "
-"panelu. Slouží k internímu zapisování poznámek nebo sledování informací, "
-"které zákazník nemusí vidět, například interní přidělení sedadla, stav VIP "
-"nebo interní poznámky."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Tisknout odpověď na faktury"

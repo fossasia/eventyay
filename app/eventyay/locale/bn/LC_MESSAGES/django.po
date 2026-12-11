@@ -8921,21 +8921,6 @@ msgstr "সব চেক-ইন অ্যাপে সব ধরনের প্
 msgid "Hidden field"
 msgstr "লুকানো ক্ষেত্র"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"পাবলিক টিকিট শপে গ্রাহকদের কাছে এই ক্ষেত্র এবং এর ইনপুট ক্ষেত্র দৃশ্যমান নয়। এই "
-"বৈশিষ্ট্যটি অভ্যন্তরীণ ব্যবহারের জন্য নির্ধারিত। কন্ট্রোল প্যানেলে লগ ইন করা স্টাফ সদস্যরাই "
-"কেবল এই ক্ষেত্র দেখতে এবং পূরণ করতে পারবেন। উদ্দেশ্য হলো গ্রাহকের দেখার প্রয়োজন নেই "
-"এমন তথ্য—যেমন অভ্যন্তরীণ আসন বরাদ্দ, VIP অবস্থা, বা অভ্যন্তরীণ নোট—অভ্যন্তরীণ নোট নেওয়া বা "
-"ট্র্যাক করা।"
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "ইনভয়েসে উত্তর মুদ্রণ করুন"

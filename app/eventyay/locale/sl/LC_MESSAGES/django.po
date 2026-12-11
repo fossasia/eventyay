@@ -9090,21 +9090,6 @@ msgstr "Vsi programi za prijavo ne podpirajo vseh vrst vprašanj."
 msgid "Hidden field"
 msgstr "Skrito polje"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"To polje in njegovo vnosno polje nista vidna strankam v javni trgovini z "
-"vstopnicami. Funkcija je namenjena notranji uporabi. Polje lahko vidijo in "
-"izpolnijo samo člani osebja, prijavljeni v nadzorno ploščo. Namen je interno "
-"beleženje ali sledenje informacijam, ki jih stranka ne potrebuje, na primer "
-"notranja dodelitev sedežev, status VIP ali interne opombe."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Natisnite odgovor na račune"

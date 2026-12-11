@@ -9106,22 +9106,6 @@ msgstr ""
 msgid "Hidden field"
 msgstr "Tersembunyi"
 
-#: eventyay/base/models/product.py:1365
-msgid ""
-"This field and its input field are invisible to customers in the public "
-"ticket shop. This feature is intended for internal use. Only staff members "
-"logged into the control panel can see and fill out this field. The purpose "
-"is for internal note taking or tracking information that the customer does "
-"not need to see, such as internal seat assignment, VIP status, or internal "
-"notes."
-msgstr ""
-"Bidang ini dan kolom inputnya tidak terlihat oleh pelanggan di toko tiket "
-"publik. Fitur ini dimaksudkan untuk penggunaan internal. Hanya staf yang "
-"masuk ke panel kontrol yang dapat melihat dan mengisi bidang ini. Tujuannya "
-"untuk pencatatan internal atau pelacakan informasi yang tidak perlu dilihat "
-"pelanggan, seperti penempatan kursi internal, status VIP, atau catatan "
-"internal."
-
 #: eventyay/base/models/product.py:1372
 msgid "Print answer on invoices"
 msgstr "Cetak jawaban pada faktur"
