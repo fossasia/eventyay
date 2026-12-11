@@ -6,7 +6,6 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from celery.exceptions import MaxRetriesExceededError
-from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
@@ -2581,10 +2580,10 @@ class OrderChangeManager:
             # Do nothing
             return
 
-        # finally, incorporate difference in payment fees
-        self._payment_fee_diff()
-
         with transaction.atomic():
+            with scope(organizer=self.order.event.organizer, event=self.order.event):
+                Order.objects.select_for_update().get(pk=self.order.pk)
+            self._payment_fee_diff()
             with self.order.event.lock():
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
@@ -2828,8 +2827,7 @@ def _cancel_order_positions(
     device=None,
 ):
     with transaction.atomic():
-        if isinstance(order, int):
-            order = Order.objects.select_for_update().get(pk=order)
+        order = Order.objects.select_for_update().get(pk=order if isinstance(order, int) else order.pk)
         if isinstance(user, int):
             user = User.objects.get(pk=user)
         if isinstance(api_token, int):
@@ -2900,15 +2898,8 @@ def _cancel_order_positions(
         for position in positions_to_cancel:
             ocm.cancel(position)
 
-        cancellation_basis = (
-            order.user_cancellation_fee_basis()
-            if order.status == Order.STATUS_PAID and order.total > Decimal('0.00') else None
-        )
-        basis_total = (
-            str(order.total - cancellation_basis[1] + cancellation_basis[0]) if cancellation_basis is not None else None
-        )
-        fee_components = order.user_cancellation_fee_components()[1] if cancellation_basis is not None else None
-        cancellation_fee = order.user_partial_cancel_fee(canceled_total)
+        calculate_fee, provenance = order.user_partial_cancel_fee_calculator()
+        cancellation_fee = calculate_fee(canceled_total)
         fee = None
         if cancellation_fee:
             fee = OrderFee(
@@ -2920,7 +2911,7 @@ def _cancel_order_positions(
             ocm.add_fee(fee)
 
         ocm.commit()
-        if cancellation_basis is not None:
+        if provenance is not None:
             with scope(organizer=order.event.organizer, event=order.event):
                 positions = list(order.all_positions.filter(pk__in=canceled_ids).only('order_id', 'price', 'meta_info'))
                 for position in positions:
@@ -2935,9 +2926,7 @@ def _cancel_order_positions(
                         'fee': fee.pk if fee else None,
                         'fee_value': str(cancellation_fee),
                         'total': str(canceled_total),
-                        'basis': basis_total,
-                        'fees': fee_components,
-                        'settings': order.user_cancellation_fee_settings(),
+                        **provenance,
                     }
                     position.meta_info_data = metadata
                 order.all_positions.bulk_update(positions, ['meta_info'])
