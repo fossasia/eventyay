@@ -116,12 +116,22 @@ def _assert_dashboard_link_first_in_navbar(soup):
     assert mobile_dashboard.select_one('i.fa-tachometer') is not None
 
 
+def _assert_no_dashboard_link_in_navbar(soup):
+    dashboard_url = reverse('eventyay_common:dashboard')
+    navbar_left = soup.select_one('.navbar-left')
+    if navbar_left is not None:
+        assert navbar_left.find('a', href=dashboard_url) is None
+    navbar_header = soup.select_one('.navbar-header')
+    assert navbar_header is not None
+    assert navbar_header.find('a', class_='mobile-navbar-view-link', href=dashboard_url) is None
+
+
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
-        ('eventyay_common:dashboard', False),
+        ('eventyay_common:orders', False),
         ('control:event.index', True),
         ('orga:event.dashboard', True),
         ('presale:index', False),
@@ -147,7 +157,7 @@ def test_staff_inactive_admin_mode_moved_to_profile_dropdown_with_dashboard_link
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
-        ('eventyay_common:dashboard', False),
+        ('eventyay_common:orders', False),
         ('control:event.index', True),
         ('orga:event.dashboard', True),
         ('eventyay_admin:admin.dashboard', False),
@@ -177,7 +187,7 @@ def test_staff_active_admin_session_remains_prominent_in_navbar(
 @pytest.mark.parametrize(
     'url_name,needs_event',
     [
-        ('eventyay_common:dashboard', False),
+        ('eventyay_common:orders', False),
         ('control:event.index', True),
         ('presale:index', False),
     ],
@@ -201,6 +211,15 @@ def test_non_staff_user_sees_dashboard_but_no_admin_mode_controls(
     dropdown = soup.select_one('#profile-dropdown')
     assert dropdown is not None
     assert 'Admin mode' not in dropdown.get_text()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_dashboard_page_omits_redundant_navbar_dashboard_link(staff_client, staff_user):
+    soup = _parse_html(staff_client.get(reverse('eventyay_common:dashboard')))
+
+    _assert_no_dashboard_link_in_navbar(soup)
+    _assert_inactive_admin_mode_in_dropdown(soup)
 
 
 @pytest.mark.django_db
