@@ -3,7 +3,6 @@ from collections import OrderedDict
 from decimal import Decimal
 
 from django import forms
-from django.core.files import File
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError
 from django.db.models import Prefetch, QuerySet
@@ -27,17 +26,13 @@ from eventyay.base.services.system_questions import (
     get_system_question_base_states,
     get_system_question_product_overrides,
 )
-from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField
+from eventyay.common.forms.other_choice import (
+    OtherChoice,
+    apply_other_choice_to_answer,
+    loggable_value,
+)
 from eventyay.helpers.image_optimize import optimize_question_image
 from eventyay.presale.signals import contact_form_fields_overrides
-
-
-def loggable_value(value):
-    if isinstance(value, File):
-        return value.name
-    if isinstance(value, OtherChoice):
-        return value.serialize()
-    return value
 
 
 class BaseQuestionsViewMixin:
@@ -259,12 +254,9 @@ class BaseQuestionsViewMixin:
         return not failed
 
     def _save_to_answer(self, field, answer, value):
-        if isinstance(value, OtherChoice):
-            value.save(answer)
+        field = apply_other_choice_to_answer(field, answer, value)
+        if field is None:
             return
-        if isinstance(field, OtherChoiceField):
-            field = field.choice_field
-        answer.other_answer = ''
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(o) for o in value])
             if not answer.pk:

@@ -22,7 +22,7 @@ from i18nfield.forms import I18nFormField
 from eventyay.common.forms.fields import ExtensionFileField
 from eventyay.common.forms.other_choice import (
     OtherChoice,
-    OtherChoiceField,
+    apply_other_choice_to_answer,
     clear_hidden_other_error,
     with_other_choice,
 )
@@ -724,12 +724,9 @@ class QuestionFieldsMixin:
             self._save_to_answer(field, answer, value)
 
     def _save_to_answer(self, field, answer, value):
-        if isinstance(value, OtherChoice):
-            value.save(answer)
+        field = apply_other_choice_to_answer(field, answer, value)
+        if field is None:
             return
-        if isinstance(field, OtherChoiceField):
-            field = field.choice_field
-        answer.other_answer = ''
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(option) for option in value])
             if not answer.pk:

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from django import forms
+from django.core.files import File
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
@@ -162,3 +163,45 @@ def clear_hidden_other_error(form: forms.BaseForm, field_name: str, cleaned_data
         return
     del form.errors[field_name]
     cleaned_data[field_name] = None
+
+
+def validate_allow_other_setting(
+    *,
+    allow_other: bool,
+    choice_kind: str,
+    supported_kinds: tuple,
+    ask_during_checkin: bool = False,
+):
+    if not allow_other:
+        return None
+    if choice_kind not in supported_kinds:
+        return _('The “Other” option is only available for choice questions.')
+    if ask_during_checkin:
+        return _('The “Other” option is only available on order forms.')
+    return None
+
+
+def join_choice_answer_labels(option_labels: list[str], other_answer: str) -> str:
+    labels = list(option_labels)
+    if other_answer:
+        labels.append(other_answer)
+    return ', '.join(labels)
+
+
+def apply_other_choice_to_answer(field, answer, value):
+    """Persist OtherChoice values. Return None if done; otherwise the effective choice field."""
+    if isinstance(value, OtherChoice):
+        value.save(answer)
+        return None
+    if isinstance(field, OtherChoiceField):
+        field = field.choice_field
+    answer.other_answer = ''
+    return field
+
+
+def loggable_value(value):
+    if isinstance(value, File):
+        return value.name
+    if isinstance(value, OtherChoice):
+        return value.serialize()
+    return value

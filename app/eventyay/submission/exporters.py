@@ -1,17 +1,16 @@
-import re
-
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
+from eventyay.base.exporter import sanitize_other_export_value
 from eventyay.base.models import Answer
-from eventyay.common.exporter import BaseExporter, CSVExporterMixin, neutralize_csv_formula
+from eventyay.common.exporter import BaseExporter, CSVExporterMixin
 from eventyay.common.signals import register_data_exporters
 
 
 def export_answer_value(answer):
     value = str(answer.answer_string or '')
-    if answer.other_answer and not re.fullmatch(r'-?[0-9,.]+', value):
-        return neutralize_csv_formula(value)
+    if answer.other_answer:
+        return sanitize_other_export_value(value)
     return value
 
 

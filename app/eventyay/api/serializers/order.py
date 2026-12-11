@@ -24,6 +24,7 @@ from eventyay.api.serializers.product import (
 )
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.decimal import round_decimal
+from eventyay.common.forms.other_choice import join_choice_answer_labels
 from eventyay.base.i18n import language
 from eventyay.base.models import (
     CachedFile,
@@ -234,10 +235,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
                 if o.question_id != question.pk:
                     raise ValidationError('The specified option does not belong to this question.')
 
-            labels = [str(option) for option in options]
-            if other_answer:
-                labels.append(other_answer)
-            data['answer'] = ', '.join(labels)
+            data['answer'] = join_choice_answer_labels([str(option) for option in options], other_answer)
             data['other_answer'] = other_answer
 
         else:

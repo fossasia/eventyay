@@ -23,6 +23,7 @@ from eventyay.base.models import (
     Quota,
 )
 from eventyay.base.models.product import default_product_available_until
+from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.consts import SizeKey
 
 
@@ -521,11 +522,14 @@ class QuestionSerializer(I18nAwareModelSerializer):
         if full_data.get('ask_during_checkin') and full_data.get('type') in Question.ASK_DURING_CHECKIN_UNSUPPORTED:
             raise ValidationError(_('This type of question cannot be asked during check-in.'))
 
-        if full_data.get('allow_other'):
-            if full_data.get('type') not in Question.OTHER_OPTION_TYPES:
-                raise ValidationError({'allow_other': _('The “Other” option is only available for choice questions.')})
-            if full_data.get('ask_during_checkin'):
-                raise ValidationError({'allow_other': _('The “Other” option is only available on order forms.')})
+        allow_other_error = validate_allow_other_setting(
+            allow_other=full_data.get('allow_other'),
+            choice_kind=full_data.get('type'),
+            supported_kinds=Question.OTHER_OPTION_TYPES,
+            ask_during_checkin=full_data.get('ask_during_checkin'),
+        )
+        if allow_other_error:
+            raise ValidationError({'allow_other': allow_other_error})
 
         Question.clean_products(event, full_data.get('products') or [])
         return data

@@ -19,6 +19,7 @@ from eventyay.base.models.review import Review
 from eventyay.base.models.submission import Submission
 from eventyay.base.models.track import Track
 from eventyay.base.models.type import SubmissionType
+from eventyay.common.forms.other_choice import join_choice_answer_labels, validate_allow_other_setting
 from eventyay.talk_rules.submission import questions_for_user
 
 
@@ -165,10 +166,13 @@ class QuestionOrgaSerializer(QuestionSerializer):
         data = super().validate(data)
         allow_other = data.get("allow_other", getattr(self.instance, "allow_other", False))
         variant = data.get("variant", getattr(self.instance, "variant", None))
-        if allow_other and variant not in TalkQuestion.OTHER_OPTION_TYPES:
-            raise exceptions.ValidationError(
-                {"allow_other": _("The “Other” option is only available for choice questions.")}
-            )
+        allow_other_error = validate_allow_other_setting(
+            allow_other=allow_other,
+            choice_kind=variant,
+            supported_kinds=TalkQuestion.OTHER_OPTION_TYPES,
+        )
+        if allow_other_error:
+            raise exceptions.ValidationError({"allow_other": allow_other_error})
         return data
 
     def _handle_options(self, question, options_data):
@@ -259,10 +263,10 @@ class AnswerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             # Synchronize answer text to match options for consistency.
             # The Answer model stores both a human-readable text field and a
             # structured M2M relation; keeping them in sync is intentional.
-            labels = [str(option.answer) for option in options]
-            if other_answer:
-                labels.append(other_answer)
-            data["answer"] = ", ".join(labels)
+            data["answer"] = join_choice_answer_labels(
+                [str(option.answer) for option in options],
+                other_answer,
+            )
             data["other_answer"] = other_answer
             if not self.instance or replaces_options or replaces_radio_with_other:
                 data["options"] = options
