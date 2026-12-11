@@ -20,6 +20,7 @@ from eventyay.cfp.flow import (
     ProfileStep,
     get_field_default,
     get_flow_field_entry,
+    get_flow_field_texts,
 )
 from eventyay.common.session_video import (
     ensure_session_video_question,
@@ -947,8 +948,13 @@ def test_session_videos_field_settings_customize_sync_and_reset(
     assert preserved_entry is not None
     assert preserved_entry['label']['en'] == 'Resources'
     assert preserved_entry['label']['de'] == 'Resources'
+    assert preserved_entry['help_text']['en'] == '<p>Custom help with block tag.</p>'
 
-    # German organizer views also preserve explicit identical-to-English override
+    # German Forms overview and organizer submission views preserve explicit identical-to-English override
+    de_forms_html = organizer_client.get(f'{forms_url}?lang=de').content.decode()
+    assert 'Resources' in de_forms_html
+    assert 'Ressourcen' not in de_forms_html
+
     de_list_html = organizer_client.get(f'{event.orga_urls.submissions}?lang=de').content.decode()
     assert 'lang="de"' in de_list_html
     assert 'Resources' in de_list_html
@@ -1012,6 +1018,42 @@ def test_session_videos_field_settings_customize_sync_and_reset(
     assert question.question.data['en'] == default_label
     assert question.help_text.data['en'] == default_help
     assert session_videos_enabled(event) is True
+
+
+@pytest.mark.django_db
+def test_builtin_field_settings_retains_custom_texts_when_adding_locale(organizer_client, event):
+    """Customizing an English-only event and later adding German retains custom label and help text on German views."""
+    event.locale_array = 'en'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+
+    social_settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'social_links'},
+    )
+    res = organizer_client.post(
+        social_settings_url,
+        {
+            f'label_{en_idx}': 'Community Profiles',
+            f'help_text_{en_idx}': 'Share your community handles.',
+        },
+    )
+    assert res.status_code == 302
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    de_texts = get_flow_field_texts(event, 'social_links', 'de')
+    assert de_texts.label == 'Community Profiles'
+    assert de_texts.help_text == 'Share your community handles.'
+    assert de_texts.has_custom_label is True
+    assert de_texts.has_custom_help_text is True
 
 
 

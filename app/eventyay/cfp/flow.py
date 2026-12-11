@@ -243,7 +243,11 @@ def _localize_flow_value(value, locale: str) -> str | None:
     if hasattr(value, 'localize'):
         return value.localize(locale)
     if isinstance(value, dict):
-        return value.get(locale)
+        if not value:
+            return None
+        if locale in value:
+            return value[locale]
+        return LazyI18nString(value).localize(locale)
     return str(value) if value is not None else None
 
 
@@ -1225,17 +1229,21 @@ class CfPFlow:
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
         data = self.get_config(data, json_compat=True)
-        _, existing_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
-        if existing_sv and data:
-            info_step = data.setdefault('steps', {}).setdefault('info', {})
-            info_fields = info_step.setdefault('fields', [])
-            if isinstance(info_fields, list) and not any(
-                isinstance(f, dict) and f.get('key') == 'session_videos' for f in info_fields
-            ):
-                info_fields.append(json.loads(json.dumps(existing_sv, cls=I18nJSONEncoder)))
-        self.event.cfp.settings['flow'] = data
-        self.event.cfp.save()
-        self.config = data
+        with transaction.atomic():
+            if self.event.cfp.pk:
+                locked_cfp = type(self.event.cfp).objects.select_for_update().get(pk=self.event.cfp.pk)
+                self.event.cfp.settings = locked_cfp.settings
+            _, existing_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if existing_sv and data:
+                info_step = data.setdefault('steps', {}).setdefault('info', {})
+                info_fields = info_step.setdefault('fields', [])
+                if isinstance(info_fields, list) and not any(
+                    isinstance(f, dict) and f.get('key') == 'session_videos' for f in info_fields
+                ):
+                    info_fields.append(json.loads(json.dumps(existing_sv, cls=I18nJSONEncoder)))
+            self.event.cfp.settings['flow'] = data
+            self.event.cfp.save(update_fields=['settings'] if self.event.cfp.pk else None)
+            self.config = data
 
     def reset(self):
         # Local import avoids circular import with eventyay.submission.forms.question.

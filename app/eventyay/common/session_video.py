@@ -94,7 +94,7 @@ def _to_lazy_i18n(value, fallback):
     if isinstance(value, LazyI18nString):
         return value
     if isinstance(value, dict):
-        return LazyI18nString(value)
+        return LazyI18nString(value) if value else LazyI18nString.from_gettext(fallback)
     if value is not None:
         return LazyI18nString(str(value))
     return LazyI18nString.from_gettext(fallback)

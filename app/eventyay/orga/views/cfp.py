@@ -38,7 +38,7 @@ from eventyay.base.models import (
     normalize_field_order,
 )
 from eventyay.base.models.cfp import default_fields
-from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry
+from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry, get_flow_field_texts
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
 from eventyay.common.sanitizers import sanitize_rich_text
@@ -275,8 +275,9 @@ class CfPForms(EventPermissionRequired, TemplateView):
         field_labels = {}
         field_help_texts = {}
         for key in FIELD_STEP_MAP:
-            field_labels[key] = get_field_default(key, 'label', self.request.LANGUAGE_CODE)
-            field_help_texts[key] = get_field_default(key, 'help_text', self.request.LANGUAGE_CODE)
+            texts = get_flow_field_texts(event, key, self.request.LANGUAGE_CODE)
+            field_labels[key] = texts.label
+            field_help_texts[key] = texts.help_text
 
         try:
             if event.cfp_flow:
@@ -289,6 +290,8 @@ class CfPForms(EventPermissionRequired, TemplateView):
                             for field_data in items:
                                 if isinstance(field_data, dict) and 'key' in field_data:
                                     f_key = field_data['key']
+                                    if f_key in FIELD_STEP_MAP:
+                                        continue
                                     if 'label' in field_data and field_data['label']:
                                         lbl = field_data['label']
                                         if hasattr(lbl, 'localize'):
@@ -1073,20 +1076,26 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
         field_key = self.kwargs['field']
         event = request.event
 
-        config, field_entry = get_flow_field_entry(event, field_key, create=False)
-        if field_entry:
-            field_entry.pop('label', None)
-            field_entry.pop('help_text', None)
-            field_entry.pop('required', None)
-            field_entry.pop('request', None)
-
         with transaction.atomic():
+            if event.cfp.pk:
+                locked_cfp = type(event.cfp).objects.select_for_update().get(pk=event.cfp.pk)
+                event.cfp.settings = locked_cfp.settings
+                event.cfp.fields = locked_cfp.fields
+            config, field_entry = get_flow_field_entry(event, field_key, create=False)
+            if field_entry:
+                field_entry.pop('label', None)
+                field_entry.pop('help_text', None)
+                field_entry.pop('required', None)
+                field_entry.pop('request', None)
+
+            update_fields = ['settings']
             if field_key != 'session_videos' and field_key in default_fields():
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()
                 event.cfp.fields[field_key] = copy.deepcopy(default_fields()[field_key])
+                update_fields.append('fields')
             event.cfp.settings['flow'] = config
-            event.cfp.save(update_fields=['settings', 'fields'])
+            event.cfp.save(update_fields=update_fields)
             event.__dict__.pop('cfp_flow', None)
             if field_key == 'session_videos':
                 sync_session_video_question_texts(event)
