@@ -22,6 +22,7 @@ from eventyay.base.models.devices import generate_api_token
 from eventyay.base.pdf import Renderer
 from eventyay.base.services.export import ExportError
 from eventyay.base.services.tickets import get_tickets_for_order
+from eventyay.base.signals import register_ticket_outputs
 from eventyay.plugins.badges.exporters import OPTIONS, render_badges, render_pdf
 from eventyay.plugins.badges.models import BadgeProduct
 from eventyay.plugins.badges.providers import BadgeOutputProvider
@@ -599,3 +600,70 @@ def test_mixed_order_with_ambiguous_default_delivers_assigned_badge(badge_event)
         assert fname == f'badges_{order.code}.pdf'
         assert ftype == 'application/pdf'
         assert len(PdfReader(BytesIO(raw_pdf)).pages) == 1
+
+
+@pytest.mark.django_db
+def test_position_page_hides_badge_button_when_only_non_ticket_addon_has_badge(badge_event, client):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    order, positions = create_order(
+        event,
+        [(badge_event['no_badge_product'], Decimal('10.00'), 'Main Without Badge')],
+        total=Decimal('10.00'),
+    )
+    main_pos = positions[0]
+    with scope(organizer=event.organizer):
+        addon_pos = OrderPosition.objects.create(
+            order=order,
+            product=badge_event['badge_only_product'],
+            addon_to=main_pos,
+            price=Decimal('0.00'),
+            positionid=2,
+            attendee_name_parts={'full_name': 'Main Without Badge', '_scheme': 'full'},
+            attendee_email='attendee1@example.com',
+        )
+        assert BadgeOutputProvider(event).is_available_for_position(addon_pos) is False
+
+    html = client.get(presale_position_url(event, order, main_pos)).content.decode()
+    assert f'download/{main_pos.pk}/pdf' in html
+    assert 'Download Badge' not in html
+
+
+@pytest.mark.django_db
+def test_preview_allowed_requires_single_unambiguous_default_layout(badge_event, organizer_client):
+    event = badge_event['event']
+    with scope(organizer=event.organizer):
+        assert BadgeOutputProvider(event).preview_allowed is True
+        event.badge_layouts.create(name='Duplicate Default', default=True)
+        assert BadgeOutputProvider(event).preview_allowed is False
+
+    preview_url = f'/control/event/{event.organizer.slug}/{event.slug}/settings/tickets/preview/badge'
+    resp = organizer_client.get(preview_url)
+    assert resp.status_code == 302
+
+
+@pytest.mark.django_db
+def test_position_downloads_field_skips_badge_when_plugin_disabled(badge_event, monkeypatch):
+    event = badge_event['event']
+    event.settings.ticketoutput_badge__enabled = True
+    order, positions = create_order(
+        event,
+        [(badge_event['general_product'], Decimal('20.00'), 'Plugin Toggle Attendee')],
+    )
+    event.plugins = 'eventyay.plugins.ticketoutputpdf'
+    event.save(update_fields=['plugins'])
+
+    device = create_checkin_device(event.organizer)
+    api_client = device_client(device)
+
+    orig_send = register_ticket_outputs.send
+    monkeypatch.setattr(
+        register_ticket_outputs,
+        'send',
+        lambda sender, **kwargs: [*orig_send(sender, **kwargs), (None, BadgeOutputProvider)],
+    )
+    pos_resp = api_client.get(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orderpositions/{positions[0].pk}/'
+    )
+    assert pos_resp.status_code == 200
+    assert not any(d['output'] == 'badge' for d in pos_resp.data['downloads'])

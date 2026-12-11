@@ -56,7 +56,14 @@ from eventyay.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.consts import SizeKey
 from eventyay.multidomain.urlreverse import build_absolute_uri
-from eventyay.plugins.badges.utils import position_has_printable_badge
+from eventyay.plugins.badges.utils import (
+    get_badge_bundle_option_choices,
+    get_badge_field_display_values,
+    get_badge_field_overrides,
+    get_badge_hidden_fields,
+    get_badge_layout_for_position,
+    position_has_printable_badge,
+)
 
 
 class CompatibleCountryField(serializers.Field):
@@ -314,8 +321,8 @@ class PositionDownloadsField(serializers.Field):
         for receiver, response in responses:
             provider = response(instance.order.event)
             if provider.identifier == 'badge':
-                from eventyay.plugins.badges.utils import get_badge_layout_for_position
-
+                if not has_badges_plugin:
+                    continue
                 layout = get_badge_layout_for_position(instance.order.event, instance)
                 if not layout:
                     continue
@@ -601,13 +608,6 @@ class CheckinListOrderPositionSerializer(OrderPositionSerializer):
     def get_badge_customization(self, obj):
         if 'eventyay.plugins.badges' not in obj.order.event.plugins:
             return None
-        from eventyay.plugins.badges.utils import (
-            get_badge_bundle_option_choices,
-            get_badge_field_display_values,
-            get_badge_field_overrides,
-            get_badge_hidden_fields,
-            get_badge_layout_for_position,
-        )
 
         layout = get_badge_layout_for_position(obj.order.event, obj)
         if not layout or not layout.allow_customization:

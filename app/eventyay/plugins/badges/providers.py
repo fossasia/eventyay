@@ -24,13 +24,13 @@ class BadgeOutputProvider(BaseTicketOutput):
         return any(position_has_printable_badge(order.event, pos) for pos in order.positions_with_tickets)
 
     def is_available_for_position(self, position: OrderPosition) -> bool:
-        if not self.is_enabled:
+        if not self.is_enabled or not position.generate_ticket:
             return False
         return position_has_printable_badge(position.order.event, position)
 
     @property
     def preview_allowed(self) -> bool:
-        return self.event.badge_layouts.filter(default=True).exists()
+        return self.event.badge_layouts.filter(default=True).count() == 1
 
     def generate(self, op: OrderPosition, layout=None) -> tuple[str, str, bytes]:
         try:

@@ -540,7 +540,7 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if not any(provider.is_available_for_position(pos) for pos in positions):
+            if not any(pos.generate_ticket and provider.is_available_for_position(pos) for pos in positions):
                 continue
             buttons.append(
                 {
