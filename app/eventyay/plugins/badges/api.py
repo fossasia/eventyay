@@ -1,4 +1,5 @@
 import base64
+import logging
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -17,6 +18,8 @@ from eventyay.base.services.tickets import generate
 from .apps import PDFRenderer
 from .exporters import _open_layout_background
 from .models import BadgeLayout, BadgeProduct
+
+logger = logging.getLogger(__name__)
 
 
 class BadgeProductAssignmentSerializer(I18nAwareModelSerializer):
@@ -130,8 +133,9 @@ class BadgePreviewView(APIView):
             response = Response({'pdf_base64': base64_pdf}, status=status.HTTP_200_OK)
             response['Access-Control-Allow-Credentials'] = 'true'
             return response
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception('Badge generation failed')
+            return Response({'error': 'Could not generate badge.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class BadgeDownloadView(APIView):
@@ -202,5 +206,6 @@ class BadgeDownloadView(APIView):
                     status=status.HTTP_202_ACCEPTED,
                 )
 
-        except Exception as e:
-            return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception('Badge generation failed')
+            return Response({'error': 'Could not generate badge.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

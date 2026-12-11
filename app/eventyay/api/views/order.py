@@ -1652,11 +1652,11 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
         try:
             r.payment_provider.execute_refund(r)
-        except PaymentException as e:
+        except PaymentException:
             r.state = OrderRefund.REFUND_STATE_FAILED
             r.save()
             return Response(
-                {'detail': 'External error: {}'.format(str(e))},
+                {'detail': 'The payment provider could not process the refund.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         else:
@@ -1712,7 +1712,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     user=self.request.user if self.request.user.is_authenticated else None,
                     auth=self.request.auth,
                 )
-        except PaymentException as e:
+        except PaymentException:
             # Provider exception text may contain sensitive details, so it is not stored.
             payment.order.log_action(
                 'eventyay.event.order.payment.canceled.failed',
@@ -1724,7 +1724,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 auth=self.request.auth,
             )
             return Response(
-                {'detail': 'External error: {}'.format(str(e))},
+                {'detail': 'The payment provider could not cancel the payment.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return self.retrieve(request, [], **kwargs)

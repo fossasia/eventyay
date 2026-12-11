@@ -39,7 +39,6 @@ class Command(BaseCommand):
         e.save()
 
         print("Event created.")
-        print("Default API key secrets:", e.config["JWT_secrets"])
 
         print("Admin url:")
         iat = datetime.datetime.now(datetime.timezone.utc)

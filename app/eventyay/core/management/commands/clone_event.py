@@ -35,8 +35,6 @@ class Command(BaseCommand):
         new.clone_from(old, new_secrets=options["new_secrets"])
         print("Event cloned.")
 
-        print("Default API key secrets:", new.config["JWT_secrets"])
-
         jwt_config = new.config["JWT_secrets"][0]
         print("Admin url:")
         iat = datetime.datetime.now(datetime.timezone.utc)
