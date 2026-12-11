@@ -10,6 +10,7 @@ from django.db.models import F, Q, prefetch_related_objects
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy
 from django_countries.fields import Country
+from django_scopes import scope
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.relations import SlugRelatedField
@@ -216,7 +217,9 @@ class AnswerSerializer(I18nAwareModelSerializer):
         question = data['question']
         other_answer = data.get('other_answer', '')
         if other_answer and (
-            not question.allow_other or question.type not in Question.OTHER_OPTION_TYPES or question.ask_during_checkin
+            question.type not in Question.OTHER_OPTION_TYPES
+            or question.ask_during_checkin
+            or (not question.allow_other and not isinstance(self.root.instance, OrderPosition))
         ):
             raise ValidationError({'other_answer': gettext_lazy('This question does not accept a custom answer.')})
         if question.type == Question.TYPE_FILE:
@@ -521,6 +524,11 @@ class OrderPositionSerializer(I18nAwareModelSerializer):
             'attendee_email',
         ]
         answers_data = validated_data.pop('answers', None)
+        if answers_data is not None:
+            # The order is locked in the view. Refresh the answers loaded before that lock.
+            with scope(event=self.context['event']):
+                instance.refresh_from_db()
+                answercache = {a.question_id: a for a in instance.answers.all()}
 
         name = validated_data.pop('attendee_name', '')
         if name and not validated_data.get('attendee_name_parts'):
@@ -534,13 +542,21 @@ class OrderPositionSerializer(I18nAwareModelSerializer):
 
         if answers_data is not None:
             qs_seen = set()
-            answercache = {a.question_id: a for a in instance.answers.all()}
             for answ_data in answers_data:
+                question = answ_data['question']
+                current_answer = answercache.get(question.pk)
+                other_answer = answ_data.get('other_answer')
+                if other_answer and not question.allow_other and (
+                    current_answer is None or current_answer.other_answer != other_answer
+                ):
+                    raise ValidationError({
+                        'answers': {'other_answer': gettext_lazy('This question does not accept a custom answer.')},
+                    })
                 options = answ_data.pop('options', [])
-                if answ_data['question'].pk in qs_seen:
-                    raise ValidationError(f'Question {answ_data["question"]} was sent twice.')
-                if answ_data['question'].pk in answercache:
-                    a = answercache[answ_data['question'].pk]
+                if question.pk in qs_seen:
+                    raise ValidationError(f'Question {question} was sent twice.')
+                if current_answer is not None:
+                    a = current_answer
                     if isinstance(answ_data['answer'], File):
                         a.file.save(answ_data['answer'].name, answ_data['answer'], save=False)
                         a.answer = 'file://' + a.file.name

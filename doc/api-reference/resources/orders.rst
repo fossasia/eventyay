@@ -170,6 +170,8 @@ answers                               list of objects            Answers to user
 └ other_answer                        string                     Custom text for ``C`` or ``M`` questions with
                                                                  ``allow_other`` enabled and ``ask_during_checkin``
                                                                  disabled. Omitted from responses when empty.
+                                                                 An order position update can keep existing custom
+                                                                 text unchanged after ``allow_other`` is disabled.
 seat                                  objects                    The assigned seat. Can be ``null``.
 ├ id                                  integer                    Internal ID of the seat instance
 ├ name                                string                     Human-readable seat name

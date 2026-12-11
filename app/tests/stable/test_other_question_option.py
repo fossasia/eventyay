@@ -39,6 +39,7 @@ from eventyay.base.models import (
     TalkQuestion,
     TalkQuestionRequired,
     TalkQuestionVariant,
+    TeamAPIToken,
 )
 from eventyay.base.views.mixins import BaseQuestionsViewMixin
 from eventyay.common.utils.language import get_current_event_language, set_current_event_language
@@ -157,8 +158,15 @@ def test_talk_checkbox_other_survives_wizard_storage(event, rf, user):
             [option.pk, marker], text,
         )
         assert SubmissionQuestionData(event).get_data()[1][0]['answer'] == f'Projector, {text}'
+        option.answer = 'Presentation screen'
+        option.save(update_fields=['answer'])
         rendered = render_to_string('common/question_answer.html', {'answer': answer})
-        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == f'Projector, {text}'
+        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == f'Presentation screen, {text}'
+
+        answer.other_answer = ''
+        answer.answer = 'Projector'
+        rendered = render_to_string('common/question_answer.html', {'answer': answer})
+        assert BeautifulSoup(rendered, 'html.parser').get_text(strip=True) == 'Presentation screen'
 
 
 @pytest.mark.django_db
@@ -366,6 +374,53 @@ def test_order_edit_saves_and_logs_other_answer(authenticated_client, user, even
         assert position.answers.get().other_answer == 'Jain'
         log = order.all_logentries().get(action_type='eventyay.event.order.modified')
         assert log.parsed_data['data'][0][f'question_{question.pk}'] == {'options': [], 'other_answer': 'Jain'}
+
+
+@pytest.mark.django_db
+def test_order_position_api_preserves_only_unchanged_disabled_other_answer(client, event, team, allow_all_entitlements):
+    with scope(event=event, organizer=event.organizer):
+        product = Product.objects.create(event=event, name='Workshop', default_price=10)
+        question = Question.objects.create(
+            event=event, question='Meal', type=Question.TYPE_CHOICE, allow_other=True,
+        )
+        option = question.options.create(answer='Vegetarian')
+        order = Order.objects.create(
+            event=event, email='buyer@example.test', status=Order.STATUS_PAID,
+            datetime=now(), expires=now() + timedelta(days=1), total=10,
+        )
+        position = OrderPosition.objects.create(order=order, product=product, price=10)
+        position.answers.create(question=question, answer='Jain', other_answer='Jain')
+        question.allow_other = False
+        question.save(update_fields=['allow_other'])
+        token = TeamAPIToken.objects.create(team=team, name='Order API')
+
+    url = reverse('api-v1:orderposition-detail', kwargs={
+        'organizer': event.organizer.slug, 'event': event.slug, 'pk': position.pk,
+    })
+
+    def patch(answers, **fields):
+        return client.patch(
+            url, {'answers': answers, **fields}, content_type='application/json',
+            HTTP_AUTHORIZATION=f'Token {token.token}',
+        )
+
+    custom = {'question': question.pk, 'other_answer': 'Jain', 'options': []}
+    assert patch([{**custom, 'other_answer': 'Different meal'}]).status_code == 400
+
+    response = patch([custom], attendee_email='attendee@example.test')
+    assert response.status_code == 200, response.content
+    assert response.json()['answers'][0]['other_answer'] == 'Jain'
+    assert response.json()['attendee_email'] == 'attendee@example.test'
+
+    response = patch([{'question': question.pk, 'options': [option.pk]}])
+    assert response.status_code == 200, response.content
+    assert 'other_answer' not in response.json()['answers'][0]
+    assert response.json()['answers'][0]['options'] == [option.pk]
+    assert patch([custom]).status_code == 400
+
+    assert patch([]).status_code == 200
+    with scope(event=event, organizer=event.organizer):
+        assert not position.answers.exists()
 
 
 @pytest.mark.django_db

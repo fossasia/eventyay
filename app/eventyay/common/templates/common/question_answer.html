@@ -23,7 +23,7 @@
 {% elif answer.other_answer %}
     {{ answer.answer_string|linebreaksbr }}
 {% elif answer %}
-    {{ answer.answer|rich_text }}
+    {{ answer.answer_string|default:answer.answer|rich_text }}
 {% else %}
     {% translate "No response" %}
 {% endif %}
