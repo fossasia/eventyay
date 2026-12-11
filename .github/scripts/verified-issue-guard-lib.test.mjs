@@ -200,9 +200,10 @@ test('paginates Development references beyond the first page', async () => {
   assert.match(calls.comments[0], /linked to #2,/);
 });
 
-test('leaves a PR without a linked issue open', async () => {
+test('closes a PR without a linked issue', async () => {
   const calls = await run({ pr: { body: 'Related to #1' }, issues: { 1: { labels: ['not verified'] } } });
-  assert.deepEqual(calls.closed, []);
+  assert.deepEqual(calls.closed, [10]);
+  assert.deepEqual(calls.comments, []);
 });
 
 test('leaves a PR linked to a verified issue open', async () => {
@@ -230,9 +231,9 @@ test('closes when only the Development link points at an unverified issue', asyn
   assert.match(calls.comments[0], /linked to #2,/);
 });
 
-test('ignores references to pull requests and missing issues', async () => {
+test('closes a PR that only references a pull request or a missing issue', async () => {
   const calls = await run({ pr: { body: 'Fixes #1, fixes #2' }, issues: { 1: { labels: [], pull_request: {} } } });
-  assert.deepEqual(calls.closed, []);
+  assert.deepEqual(calls.closed, [10]);
 });
 
   test('closes a PR by a MEMBER when linked to an unverified issue', async () => {

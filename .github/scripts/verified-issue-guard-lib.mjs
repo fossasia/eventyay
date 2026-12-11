@@ -137,28 +137,29 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
   const list = finalUnverified.map((n) => `#${n}`).join(', ');
   const reason = finalNoLink ? 'no linked issue' : `unverified linked issue(s) ${list}`;
   if (dryRun) {
-    core.info(`#${number}: [dry-run] would comment and close, ${reason}.`);
+    core.info(`#${number}: [dry-run] would ${finalNoLink ? 'close' : 'comment and close'}, ${reason}.`);
     return { closed: false, wouldClose: true };
   }
 
-  const explanation = finalNoLink
-    ? 'This pull request is not linked to an issue, so we are closing it for now.'
-    : `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`;
-  const howToReopen = finalNoLink
-    ? `Please link an issue that has the **${VERIFIED_LABEL}** label by adding "Fixes #<issue number>" to the description, and then reopen this pull request.`
-    : `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`;
+  if (!finalNoLink) {
+    await github.rest.issues.createComment({
+      owner,
+      repo,
+      issue_number: number,
+      body: [
+        `Hi @${pr.user.login}, thanks for your contribution!`,
+        '',
+        `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
+        '',
+        `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
+      ].join('\n'),
+    });
 
-  await github.rest.issues.createComment({
-    owner,
-    repo,
-    issue_number: number,
-    body: [`Hi @${pr.user.login}, thanks for your contribution!`, '', explanation, '', howToReopen].join('\n'),
-  });
-
-  const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-  if (beforeClose.state !== 'open' || beforeClose.body !== pr.body) {
-    core.info(`#${number}: changed while posting comment, leaving it open for the next run.`);
-    return { closed: false, wouldClose: false };
+    const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+    if (beforeClose.state !== 'open' || beforeClose.body !== pr.body) {
+      core.info(`#${number}: changed while posting comment, leaving it open for the next run.`);
+      return { closed: false, wouldClose: false };
+    }
   }
 
   await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
