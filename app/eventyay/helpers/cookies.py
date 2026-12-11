@@ -28,7 +28,9 @@ def set_cookie_without_samesite(request, response, key, *args, **kwargs):
 
 
 def should_send_same_site_none(useragent):
-    # Don’t send `SameSite=None` to known incompatible clients.
+    # Don’t send `SameSite=None` to known incompatible clients or parse oversized headers.
+    if len(useragent) > 1024:
+        return False
     return not has_web_kit_same_site_bug(useragent) and not drops_unrecognized_same_site_cookies(useragent)
 
 
@@ -102,9 +104,10 @@ def is_uc_browser(useragent):
 
 
 def is_uc_browser_version_at_least(major, minor, build, useragent):
-    major_version = int(RE_UC_VERSION.search(useragent).group(1))
-    minor_version = int(RE_UC_VERSION.search(useragent).group(2))
-    build_version = int(RE_UC_VERSION.search(useragent).group(3))
+    match = RE_UC_VERSION.search(useragent)
+    if not match:
+        return False
+    major_version, minor_version, build_version = map(int, match.groups())
     if major_version != major:
         return major_version > major
     if minor_version != minor:
