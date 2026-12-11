@@ -18,7 +18,7 @@ from django.shortcuts import redirect, render
 from django.urls import resolve, reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
-from django.utils.html import escape, format_html
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
@@ -629,9 +629,8 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
                 update_count,
             ) % {'count': update_count}
             lines = [update_text]
-            html_lines = [
-                f'<div class="confirm-stat confirm-stat--success"><i class="fa fa-check-circle text-success" aria-hidden="true"></i> <span><strong>{update_count}</strong> {escape(ngettext("voucher will be updated.", "vouchers will be updated.", update_count))}</span></div>'
-            ]
+            update_label = ngettext('voucher will be updated.', 'vouchers will be updated.', update_count)
+            skip_label = ''
 
             if skip_count:
                 only_fully_used = reasons['fully_used'] == skip_count
@@ -694,11 +693,7 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
                         skip_count,
                     )
                 lines.append(skip_text)
-                html_lines.append(
-                    f'<div class="confirm-stat confirm-stat--warning"><i class="fa fa-exclamation-triangle text-warning" aria-hidden="true"></i> <span><strong>{skip_count}</strong> {escape(skip_suffix)}</span></div>'
-                )
-
-            html_message = f'<div class="confirm-dialog-stats">{"".join(html_lines)}</div>'
+                skip_label = skip_suffix
 
             return JsonResponse({
                 'success': True,
@@ -706,7 +701,8 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
                 'update_count': update_count,
                 'skip_count': skip_count,
                 'message': '\n'.join(lines),
-                'html_message': html_message,
+                'update_label': update_label,
+                'skip_label': skip_label,
             })
 
         if self.request.POST.get('confirm') != '1':
