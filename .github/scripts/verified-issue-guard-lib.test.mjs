@@ -206,6 +206,27 @@ test('closes a PR without a linked issue', async () => {
   assert.deepEqual(calls.comments, []);
 });
 
+test('leaves an unlinked PR open when its description changes before close', async () => {
+  const pr = {
+    number: 10,
+    state: 'open',
+    body: '',
+    author_association: 'CONTRIBUTOR',
+    user: { login: 'someone', type: 'User' },
+  };
+  let pullGets = 0;
+  const calls = await run({
+    pr,
+    issues: { 1: { labels: ['verified'] } },
+    onPullGet: () => {
+      pullGets += 1;
+      return pullGets === 1 ? pr : { ...pr, body: 'Fixes #1' };
+    },
+  });
+  assert.deepEqual(calls.comments, []);
+  assert.deepEqual(calls.closed, []);
+});
+
 test('leaves a PR linked to a verified issue open', async () => {
   const calls = await run({ pr: { body: 'Fixes #1' }, issues: { 1: { labels: ['verified'] } } });
   assert.deepEqual(calls.closed, []);
@@ -234,6 +255,19 @@ test('closes when only the Development link points at an unverified issue', asyn
 test('closes a PR that only references a pull request or a missing issue', async () => {
   const calls = await run({ pr: { body: 'Fixes #1, fixes #2' }, issues: { 1: { labels: [], pull_request: {} } } });
   assert.deepEqual(calls.closed, [10]);
+  assert.match(calls.comments[0], /linked to #1, #2, which does not point to an issue/);
+  assert.match(calls.comments[0], /link an issue that has the \*\*verified\*\* label/i);
+  assert.doesNotMatch(calls.comments[0], /has not verified/);
+});
+
+test('explains an unverified issue and an invalid reference separately', async () => {
+  const calls = await run({
+    pr: { body: 'Fixes #1, fixes #2' },
+    issues: { 1: { labels: [] } },
+  });
+  assert.deepEqual(calls.closed, [10]);
+  assert.match(calls.comments[0], /linked to #1, which a maintainer has not verified yet/);
+  assert.match(calls.comments[0], /and to #2, which does not point to an issue/);
 });
 
   test('closes a PR by a MEMBER when linked to an unverified issue', async () => {
