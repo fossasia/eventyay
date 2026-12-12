@@ -35,7 +35,14 @@
             <a class="dropdown-item" href="{{ base_path }}/common/account/">
                 <i class="fa fa-user-circle"></i> {% translate "Account" %}
             </a>
-            {% if request.user.is_staff and staff_session %}
+            {% if request.user.is_staff and not staff_session %}
+                <form action="{% url 'control:user.sudo' %}?next={{ request.get_full_path|urlencode }}" method="post">
+                    {% csrf_token %}
+                    <button type="submit" class="dropdown-item" data-no-loading aria-label="{% translate 'Admin mode' %}">
+                        <i class="fa fa-id-card" aria-hidden="true"></i> {% translate 'Admin mode' %}
+                    </button>
+                </form>
+            {% elif request.user.is_staff and staff_session %}
                 <a class="dropdown-item" href="{{ base_path }}/admin/">
                     <i class="fa fa-cog"></i> {% translate "Admin" %}
                 </a>
