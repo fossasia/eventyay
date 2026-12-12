@@ -234,7 +234,10 @@ def is_speaker(user, obj):
 def can_be_withdrawn(user, obj):
     from eventyay.base.models import SubmissionStates
 
-    return obj and SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(obj.state, [])
+    return obj and (
+        obj.state == SubmissionStates.CONFIRMED
+        or SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(obj.state, [])
+    )
 
 
 @rules.predicate
