@@ -7,10 +7,11 @@ from csp.decorators import csp_exempt
 from django import forms
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured, PermissionDenied
+from django.db import transaction
 from django.db.models import Case, CharField, F, Q, Value, When
 from django.db.models.functions import Lower
 from django.http import FileResponse, Http404, HttpRequest, HttpResponseBadRequest
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.utils import translation
 from django.utils.functional import cached_property
 from django.utils.module_loading import import_string
@@ -568,20 +569,44 @@ class OrderActionMixin:
         sort_key = self.request.GET.get('sort') or ''
         return not sort_key or sort_key == 'default'
 
+    def has_reorder_permission(self):
+        return self.request.user.has_perm(self.model.get_perm('update'), self.request.event)
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['can_reorder'] = self.can_reorder()
+        if self.action == 'list':
+            ctx['has_reorder_permission'] = self.has_reorder_permission()
         return ctx
 
     def order_handler(self, request, *args, **kwargs):
+        if not self.has_reorder_permission():
+            raise PermissionDenied
         if not self.can_reorder():
             return HttpResponseBadRequest('Reordering is only allowed in default position order.')
         order = request.POST.get('order')
         if order:
-            order = order.split(',')
-            queryset = self.get_queryset()
-            for index, pk in enumerate(order):
-                obj = get_object_or_404(queryset, pk=pk)
-                obj.position = index
-                obj.save(update_fields=['position'])
+            pks = order.split(',')
+            if len(pks) != len(set(pks)):
+                return HttpResponseBadRequest('Duplicate IDs in order.')
+            self.save_order(pks)
         return self.list(request, *args, **kwargs)
+
+    @transaction.atomic
+    def save_order(self, pks):
+        """Save a new order, which may cover only one page of a paginated list."""
+        # Locking the whole list makes concurrent reorders wait for each other.
+        locked = self.model.objects.select_for_update().filter(pk__in=self.get_queryset().values('pk'))
+        objects = {str(obj.pk): obj for obj in locked.order_by('pk')}
+        submitted = set(pks)
+        if not submitted <= objects.keys():
+            raise Http404
+        # Submitted items swap places among themselves; all others stay where they are.
+        replacements = iter(pks)
+        current = [str(obj.pk) for obj in self.get_queryset() if str(obj.pk) in objects]
+        merged = [next(replacements) if pk in submitted else pk for pk in current]
+        for position, pk in enumerate(merged):
+            obj = objects[pk]
+            if obj.position != position:
+                obj.position = position
+                obj.save(update_fields=['position'])

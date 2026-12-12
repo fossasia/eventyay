@@ -136,7 +136,8 @@
                         <div class="question-option-input w-100">
                         {{ formset.empty_form.answer.as_field_group }}
                         </div>
-                        <div class="question-option-delete ml-2">
+                        <div class="question-option-delete d-flex align-items-start">
+                        {% include 'common/includes/drag_handle.html' %}
                         <button type="button" class="btn btn-danger" data-formset-delete-button>
                         <i class="fa fa-trash"></i></button>
                         </div>
