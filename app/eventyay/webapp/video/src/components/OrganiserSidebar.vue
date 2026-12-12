@@ -28,7 +28,7 @@ aside.c-organiser-sidebar(
 			ul.startpage-sidebar-nav(role="group", :aria-label="$t('Organiser Navigation')")
 				//- 1. Overview
 				li
-					router-link.nav-link(:to="{name: 'organizer'}", exact, @click="onNavClick")
+					router-link.nav-link(:to="{name: 'organizer'}", exact, :class="{active: isActivityActive}", @click="onNavClick")
 						span.fa.mdi.mdi-view-dashboard-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Video Overview') }}
 
@@ -181,13 +181,7 @@ aside.c-organiser-sidebar(
 						span.fa.mdi.mdi-file-chart-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Reports') }}
 
-				//- 9. Logs
-				li(v-if="hasPermission('world:update') || isAdminMode")
-					router-link.nav-link(:to="{name: 'admin:logs'}", :class="{active: isLogsActive}", @click="onNavClick")
-						span.fa.mdi.mdi-history(aria-hidden="true")
-						span.sidebar-text {{ $t('Logs') }}
-
-				//- 10. Settings (formerly Video settings, now below Logs)
+				//- 9. Settings (video activity is reached from "Recent video activity" on the overview)
 				li(v-if="hasPermission('world:update') || hasPermission('world:rooms.create.stage') || hasPermission('world:rooms.create.bbb') || isAdminMode")
 					router-link.nav-link(:to="{name: 'admin:config'}", :class="{active: isConfigActive}", @click="onNavClick")
 						span.fa.mdi.mdi-cog-outline(aria-hidden="true")
@@ -291,8 +285,9 @@ export default {
 		isReportsActive() {
 			return this.$route.name === 'admin:reports' || this.$route.name === 'admin:config:reports'
 		},
-		isLogsActive() {
-			return this.$route.name === 'admin:logs' || this.$route.name === 'admin:config:audit-log'
+		isActivityActive() {
+			// The full video activity page is opened from the overview, so keep that item highlighted.
+			return this.$route.name === 'admin:logs'
 		},
 		call() {
 			return this.$store.state.chat?.call

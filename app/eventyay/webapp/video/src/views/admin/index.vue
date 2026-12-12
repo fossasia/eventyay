@@ -130,6 +130,8 @@
 					.announcement-text {{ item.text }}
 					.announcement-meta(v-if="item.show_until")
 						span {{ $t('Active until:') }} {{ formatTime(item.show_until) }}
+
+	recent-video-activity(v-if="hasPermission('world:update') || isAdminMode")
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -138,10 +140,11 @@ import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import RecentVideoActivity from 'components/RecentVideoActivity'
 
 export default {
 	name: 'VideoOrganiserOverview',
-	components: { OrganiserModuleNav },
+	components: { OrganiserModuleNav, RecentVideoActivity },
 	data() {
 		return {
 			configuredRooms: null

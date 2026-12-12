@@ -1,7 +1,7 @@
 <template lang="pug">
 .c-auditlog
 	.ui-page-header
-		h1 {{ $t('Logs') }}
+		h1 {{ $t('Video activity') }}
 		organiser-module-nav
 		.header-filters
 			.search-bar
