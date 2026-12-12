@@ -54,10 +54,7 @@
                 </button>
             {% endif %}
             <div class="navbar-header">
-                <a class="navbar-brand" href="{% url 'presale:index' %}">
-                    <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ django_settings.INSTANCE_NAME }}" />
-                    <span class="hidden-xs">{{ django_settings.INSTANCE_NAME }}</span>
-                </a>
+                {% include 'common/fragment_navbar_brand.html' with hide_text_on_mobile=True %}
                 {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
             </div>
             <ul class="nav navbar-nav navbar-top-links navbar-left flip hidden-xs">

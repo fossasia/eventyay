@@ -5,8 +5,9 @@
 		// Match platform AppBar: full viewport width, fixed 48px height
 		.standalone-header
 			.left
-				.logo
-					img(:src="brandLogoUrl", alt="Eventyay")
+				.logo(:title="platformName")
+					img(:src="brandLogoUrl", alt="")
+					span.brand-text(dir="auto") {{ platformName }}
 				.identity(v-if="eventTitle || room")
 					.meta-stack(v-if="eventTitle")
 						span.meta-label {{ $t('Event') }}
@@ -30,7 +31,9 @@
 <script>
 import { mapState } from 'vuex'
 import config from 'config'
-import { themeVariables, DEFAULT_LOGO } from 'theme'
+import i18n from 'i18n'
+import { resolvePlatformIconUrl, resolvePlatformName } from 'lib/platform-branding'
+import { themeVariables } from 'theme'
 import ReactionsOverlay from 'components/ReactionsOverlay.vue'
 
 const SLIDE_WIDTH = 960
@@ -50,7 +53,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'user', 'world', 'rooms', 'roomFatalErrors']),
+		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'user', 'world', 'rooms', 'roomFatalErrors', 'userLocale']),
 		currentFatalError() {
 			const roomId = this.room?.id
 			if (roomId && this.roomFatalErrors?.[roomId]) {
@@ -74,13 +77,15 @@ export default {
 		eventTitle() {
 			return this.world?.title || window.eventyay?.eventTitle || ''
 		},
+		platformBranding() {
+			return (typeof window !== 'undefined' && window.eventyay?.platformBranding) || config?.platformBranding || null
+		},
+		platformName() {
+			const locale = this.userLocale || i18n.resolvedLanguage || 'en'
+			return resolvePlatformName(this.platformBranding, locale)
+		},
 		brandLogoUrl() {
-			const basePath = config?.basePath ?? ''
-			if (!basePath || basePath === '/') {
-				return DEFAULT_LOGO.url || '/eventyay-video-logo.png'
-			}
-			const normalized = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath
-			return `${normalized}/eventyay-video-logo.png`
+			return resolvePlatformIconUrl(this.platformBranding, config?.basePath)
 		},
 		style() {
 			return {
@@ -173,13 +178,28 @@ export default {
 		.logo
 			flex: none
 			height: 40px
+			max-width: 340px
+			min-width: 0
 			display: flex
 			align-items: center
+			gap: 8px
 			img
-				height: 100%
+				display: block
+				height: 30px
 				max-width: 120px
 				width: auto
 				object-fit: contain
+				flex-shrink: 0
+			.brand-text
+				display: inline-block
+				min-width: 0
+				overflow: hidden
+				text-overflow: ellipsis
+				white-space: nowrap
+				font-size: 18px
+				font-weight: 500
+				line-height: 1.3
+				color: var(--app-bar-text)
 		.identity
 			display: flex
 			align-items: center

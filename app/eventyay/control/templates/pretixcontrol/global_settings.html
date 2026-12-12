@@ -6,11 +6,13 @@
 
 {% block custom_header %}
     <link rel="stylesheet" type="text/css" href="{% static 'orga/css/_flags.css' %}" />
+    <link rel="stylesheet" type="text/css" href="{% static 'control/css/platform-branding-settings.css' %}" />
     <script type="text/javascript" src="{% static 'move-email-elements/moveEmailElements.js' %}"></script>
     <script type="text/javascript"
             src="{% static 'control/js/global-settings-pages.js' %}"
             data-business-redirect-url="{{ business_settings_url }}"
             data-ticketing-redirect-url="{% url 'eventyay_admin:admin.global.ticketing' %}"></script>
+    <script type="module" src="{% static 'control/js/platform-branding-settings.js' %}"></script>
     <script type="module" src="{% static 'control/js/admin-test-email.js' %}"></script>
     <script type="text/javascript" src="{% static 'control/js/admin-test-turnstile.js' %}"></script>
 {% endblock %}
@@ -24,7 +26,58 @@
             {% for group_key, group_label, field_names in form.field_groups %}
                 <fieldset id="tab-{{ group_key }}">
                     <legend>{{ group_label }}</legend>
-                    {% if group_key == "meta-data" %}
+                    {% if group_key == "platform-info" %}
+                        <p class="help-block">
+                            {% translate "Configure the platform name and icon displayed in the top navigation bar across all components." %}
+                        </p>
+                        <div class="platform-branding-panel"
+                             data-platform-branding-settings
+                             data-default-locale="{{ platform_branding_settings.default_language }}"
+                             data-fallback-name="{{ platform_branding_settings.fallback_name }}"
+                             data-current-icon-url="{{ platform_branding_settings.icon_url }}"
+                             data-default-icon-url="{{ platform_branding_settings.default_icon_url }}"
+                             data-rtl-locales="{{ platform_rtl_locales|join:',' }}"
+                             data-remove-language-label="{% translate 'Remove language' %}">
+                            <div class="form-group">
+                                <label class="col-md-3 control-label">
+                                    {% translate "Navigation bar preview" %}
+                                </label>
+                                <div class="col-md-9">
+                                    <div class="platform-branding-preview-bar" aria-live="polite">
+                                        <span class="platform-branding-preview-brand">
+                                            <img src="{{ platform_branding_settings.icon_url }}"
+                                                 alt=""
+                                                 class="platform-branding-preview-icon"
+                                                 data-platform-preview-icon />
+                                            <span class="platform-branding-preview-name"
+                                                  dir="auto"
+                                                  data-platform-preview-name>{{ platform_branding_settings.name }}</span>
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="form-group platform-branding-language-row" data-platform-language-bar hidden>
+                                <label class="col-md-3 control-label">
+                                    {% translate "Languages" %}
+                                </label>
+                                <div class="col-md-9">
+                                    <div class="platform-branding-language-controls">
+                                        <div class="btn-group platform-branding-language-pills"
+                                             role="tablist"
+                                             aria-label="{% translate 'Select platform name language' %}"
+                                             data-platform-language-pills></div>
+                                        <select class="form-control platform-branding-language-add"
+                                                aria-label="{% translate 'Add language' %}"
+                                                data-platform-language-add>
+                                            <option value="">{% translate "+ Add language" %}</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                            {% bootstrap_field form.platform_name layout='control' %}
+                            {% bootstrap_field form.platform_icon layout='control' %}
+                        </div>
+                    {% elif group_key == "meta-data" %}
                         <p class="help-block">
                             {% translate "Configure the default meta data and social sharing settings for the platform." %}
                         </p>

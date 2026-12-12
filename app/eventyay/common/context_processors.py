@@ -13,6 +13,7 @@ from eventyay.base.meetup import has_video_stream, is_meetup_event
 from eventyay.base.models.settings import GlobalSettings
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.cfp.signals import footer_link, html_head
+from eventyay.common.branding import get_platform_branding, get_request_ui_language
 from eventyay.helpers.formats.variants import get_day_month_date_format
 from eventyay.helpers.i18n import get_html_locale, get_javascript_format, get_moment_locale, is_rtl
 
@@ -81,8 +82,14 @@ def messages(request):
 
 
 def system_information(request):
+    gs_obj_global = GlobalSettingsObject()
+    branding = get_platform_branding(lang=get_request_ui_language(request), gs=gs_obj_global)
     context = {
-        'INSTANCE_NAME': settings.INSTANCE_NAME,
+        'INSTANCE_NAME': branding['name'],
+        'site_name': branding['name'],
+        'platform_name': branding['name'],
+        'platform_icon_url': branding['icon_url'],
+        'platform_branding': branding,
     }
     _footer = []
     _head = []
@@ -125,7 +132,7 @@ def system_information(request):
             context['html_head'] = ''.join(_head)
 
     # Load core platform footer links from GlobalSettings
-    gs = GlobalSettingsObject().settings
+    gs = gs_obj_global.settings
     core_footer_items = [
         ('events', _('Events'), '/upcoming'),
         ('terms', _('Terms'), '/terms'),

@@ -50,6 +50,7 @@ from redis.exceptions import RedisError
 
 from eventyay import __version__
 from eventyay.celery_app import app
+from eventyay.common.branding import get_platform_name, get_request_ui_language
 from eventyay.control.forms.filter import AttendeeFilterForm
 from eventyay.control.forms.admin.admin import UpdateSettingsForm
 
@@ -1425,7 +1426,7 @@ class SystemConfigView(AdministratorPermissionRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['site_name'] = settings.INSTANCE_NAME
+        context['site_name'] = get_platform_name(lang=get_request_ui_language(self.request))
         context['base_path'] = settings.BASE_PATH
         context['settings'] = settings
         return context

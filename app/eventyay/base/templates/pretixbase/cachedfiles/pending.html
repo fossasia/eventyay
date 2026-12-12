@@ -4,7 +4,7 @@
 <!DOCTYPE html>
 <html lang='{{ html_locale }}'>
 <head>
-    <title>{{ settings.INSTANCE_NAME }}</title>
+    <title>{{ platform_name|default:settings.INSTANCE_NAME }}</title>
     {% compress css %}
         <link rel="stylesheet" type="text/x-scss" href="{% static "pretixbase/scss/cachedfiles.scss" %}" />
     {% endcompress %}

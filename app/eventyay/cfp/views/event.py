@@ -1,12 +1,12 @@
 from urllib.parse import urlencode
 
-from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.utils.timezone import now
 from django.views.generic import TemplateView
 from django_context_decorator import context
 
 from eventyay.base.models import Event
+from eventyay.common.branding import get_platform_name, get_request_ui_language
 from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.common.views.mixins import PermissionRequired
 from eventyay.talk_rules.event import get_events_for_user
@@ -60,7 +60,7 @@ class EventCfP(EventStartpage):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['site_name'] = settings.INSTANCE_NAME
+        context['site_name'] = get_platform_name(lang=get_request_ui_language(self.request))
         return context
 
     @context

@@ -29,6 +29,7 @@ from eventyay.base.services.turnstile import test_turnstile_connection
 from eventyay.base.services.update_check import check_result_table, update_check
 from eventyay.base.models.privacy import ThirdPartyService, enabled_consent_categories
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import get_platform_branding, get_request_ui_language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.control.forms.global_settings import (
     GlobalSettingsForm,
@@ -70,6 +71,8 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-payment-gateways')
         if tab in ('cart',):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-cart')
+        if tab in ('platform_info', 'platform-info', 'branding'):
+            return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-platform-info')
         if tab in ('meta_data', 'metadata', 'meta-data'):
             return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-meta-data')
         if tab in ('update_check', 'update', 'update-check'):
@@ -100,6 +103,11 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
         context['gs'] = GlobalSettingsObject()
         context['gs'].settings.set('update_check_ack', True)
         context['tbl'] = check_result_table()
+        context['platform_branding_settings'] = get_platform_branding(
+            lang=get_request_ui_language(self.request),
+            gs=context['gs'],
+        )
+        context['platform_rtl_locales'] = sorted(settings.LANGUAGES_RTL)
         return context
 
     def form_valid(self, form):

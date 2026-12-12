@@ -4,6 +4,7 @@ from urllib.parse import urljoin
 from django.conf import settings
 from django.utils.module_loading import import_string
 
+from eventyay.common.branding import get_platform_name, get_request_ui_language
 from eventyay.common.text.phrases import CALL_FOR_SPEAKER_LOGIN_BTN_LABELS
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
 from eventyay.orga.signals import html_head, nav_event, nav_event_settings, nav_global
@@ -29,7 +30,8 @@ def orga_events(request):
     # Extract site specific values from individual settings attributes and add them to the context
     # so that templates can use simple context variables instead of accessing the settings object
     # directly.
-    context['site_name'] = settings.INSTANCE_NAME
+    platform_name = get_platform_name(lang=get_request_ui_language(request))
+    context['site_name'] = platform_name
     context['base_path'] = settings.BASE_PATH
     context['common_path'] = urljoin(settings.BASE_PATH, '/common')
     context['tickets_common'] = context['common_path']
@@ -47,7 +49,7 @@ def orga_events(request):
     if not request.path_info.startswith('/orga/'):
         return {
             'login_button_label': button_label,
-            'site_name': settings.INSTANCE_NAME,
+            'site_name': platform_name,
         }
 
     if not getattr(request, 'user', None) or not request.user.is_authenticated:
