@@ -808,6 +808,27 @@ def account_fullname_for_video_user(video_user):
     return name
 
 
+def account_profile_revision_for_video_user(video_user):
+    """Internal monotonic profile revision for ordering client updates, or None if unlinked."""
+    if video_user is None:
+        return None
+    cached = getattr(video_user, "_account_profile_revision", None)
+    if cached is not None:
+        return cached
+    if not getattr(video_user, "event_id", None):
+        profile = getattr(video_user, "profile", None)
+        rev = int(profile.get("video_profile_revision") or 0) if isinstance(profile, dict) else 0
+        video_user._account_profile_revision = rev
+        return rev
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return None
+    profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    rev = int(profile.get("video_profile_revision") or 0)
+    video_user._account_profile_revision = rev
+    return rev
+
+
 def account_video_users(platform_user):
     """Event video personas that belong to this platform account."""
     email = (platform_user.email or "").strip()
@@ -896,10 +917,15 @@ def _promote_public_identity(platform_user, siblings):
         if isinstance(profile.get("avatar"), dict):
             avatar = profile["avatar"]
             break
+    stored_profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    if "video_show_publicly" in stored_profile and stored_profile["video_show_publicly"] is not None:
+        show_publicly = bool(stored_profile["video_show_publicly"])
+    else:
+        show_publicly = any(bool(user.show_publicly) for user in siblings)
     return {
         "display_name": display_name,
         "avatar": avatar,
-        "show_publicly": any(bool(user.show_publicly) for user in siblings),
+        "show_publicly": show_publicly,
     }
 
 
@@ -949,13 +975,15 @@ def _account_personas(platform_user, current=None):
         if user.id in seen:
             continue
         seen.add(user.id)
-        ordered.append(current if current is not None and user.id == current.id else user)
+        ordered.append(user)
     if (
         current is not None
         and current.id not in seen
         and not _persona_contact_conflicts(current, platform_user.email)
     ):
-        ordered.append(current)
+        with scopes_disabled():
+            fresh_current = User.objects.filter(pk=current.pk).select_related("event").first()
+        ordered.append(fresh_current if fresh_current is not None else current)
     return ordered
 
 
@@ -1071,11 +1099,19 @@ def sync_video_user_with_account_profile(video_user, platform_user=None):
             else:
                 identity["show_publicly"] = any(bool(user.show_publicly) for user in personas)
             _store_canonical_public_identity(platform_user, identity)
-        _fanout_public_identity(
+        ordered = _fanout_public_identity(
             platform_user,
             identity,
             current=video_user,
             personas=personas,
+        )
+        for user in ordered:
+            if user.id == video_user.id:
+                video_user.profile = user.profile
+                video_user.show_publicly = user.show_publicly
+                break
+        video_user._account_profile_revision = int(
+            (platform_user.profile or {}).get("video_profile_revision") or 0
         )
     return video_user
 
@@ -1379,6 +1415,12 @@ def update_user(
         save_fields = []
         if "profile" in data and not isinstance(data["profile"], dict):
             raise ConsumerException("user.profile.invalid", "Profile must be an object.")
+        if (
+            "profile" in data
+            and data["profile"].get("display_name") is not None
+            and not isinstance(data["profile"].get("display_name"), str)
+        ):
+            raise ConsumerException("user.profile.invalid", "Display name must be a string.")
         if "profile" in data:
             # Server-only keys are set from the ticket, never by the client.
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}

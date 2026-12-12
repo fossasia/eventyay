@@ -682,9 +682,14 @@ export default new Vuex.Store({
 			) {
 				return
 			}
+			let effectiveUpdate = update
+			if (state.user?.profile_revision != null && update?.profile_revision == null && update) {
+				const { profile, show_publicly, account_name, ...rest } = update
+				effectiveUpdate = rest
+			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
-			state.user = Object.assign({}, state.user, update)
-			dispatch('chat/updateUser', {id: state.user.id, update})
+			state.user = Object.assign({}, state.user, effectiveUpdate)
+			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
 		'api::room.viewer.added'({state}, {user}) {
 			if (!state.roomViewers) return

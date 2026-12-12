@@ -1313,9 +1313,15 @@ the eventyay team"""
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
             # Local import: services.user imports this module.
-            from eventyay.base.services.user import account_fullname_for_video_user
+            from eventyay.base.services.user import (
+                account_fullname_for_video_user,
+                account_profile_revision_for_video_user,
+            )
 
             d["account_name"] = account_fullname_for_video_user(self)
+            revision = account_profile_revision_for_video_user(self)
+            if revision is not None:
+                d["profile_revision"] = revision
         return d
 
     @property

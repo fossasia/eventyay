@@ -24,6 +24,7 @@ from eventyay.common.signals import user_dashboard_links
 from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
+from eventyay.features.live.exceptions import ConsumerException
 
 
 fetch_users = getattr(get_public_users, 'func', get_public_users)
@@ -583,3 +584,52 @@ def test_visibility_updates_increment_profile_revision_and_strip_from_public_pro
     revisions = [msg['data']['profile_revision'] for _, msg in sent]
     assert revisions == [2, 1]
     assert all(msg['data']['show_publicly'] is False for _, msg in sent)
+
+    # Join snapshot carries the latest profile_revision, so a delayed rev-1 payload is < rev-2.
+    persona.refresh_from_db()
+    snapshot = persona.serialize_public(include_personal_data=True)
+    assert snapshot['profile_revision'] == 2
+    assert revisions[1] < snapshot['profile_revision']
+
+
+@pytest.mark.django_db
+def test_update_user_rejects_non_string_display_name(event):
+    persona = _video_user(
+        event,
+        encode_email('bad-name@example.com'),
+        'Valid Name',
+        'bad-name@example.com',
+    )
+    with pytest.raises(ConsumerException) as exc_info:
+        update_user(
+            event_id=event.id,
+            id=persona.id,
+            data={'profile': {'display_name': 12345}},
+        )
+    assert exc_info.value.code == 'user.profile.invalid'
+    persona.refresh_from_db()
+    assert persona.profile['display_name'] == 'Valid Name'
+
+
+@pytest.mark.django_db
+def test_sync_preserves_explicit_account_visibility_when_promoting_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='explicit-hide@example.com',
+            password=None,
+            fullname='Explicit Hide',
+            profile={'video_show_publicly': False},
+        )
+    persona = _video_user(
+        event,
+        encode_email(account.email),
+        'Legacy Public Name',
+        account.email,
+        show_publicly=True,
+    )
+
+    sync_video_user_with_account_profile(persona, account)
+    persona.refresh_from_db()
+    account.refresh_from_db()
+    assert persona.show_publicly is False
+    assert account.profile['video_show_publicly'] is False
