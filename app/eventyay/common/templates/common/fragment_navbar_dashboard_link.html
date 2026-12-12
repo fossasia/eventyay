@@ -1,0 +1,18 @@
+{% load i18n %}
+{% url 'eventyay_common:dashboard' as dashboard_url %}
+{% if request.user.is_authenticated and request.path != dashboard_url %}
+  {% if mobile %}
+    <a href="{{ dashboard_url }}"
+        title="{% translate 'Dashboard' %}"
+        aria-label="{% translate 'Dashboard' %}"
+        class="navbar-toggle mobile-navbar-view-link">
+      <i class="fa fa-tachometer" aria-hidden="true"></i>
+    </a>
+  {% else %}
+    <li>
+      <a href="{{ dashboard_url }}" title="{% translate 'Dashboard' %}">
+        <i class="fa fa-tachometer" aria-hidden="true"></i> {% translate 'Dashboard' %}
+      </a>
+    </li>
+  {% endif %}
+{% endif %}
