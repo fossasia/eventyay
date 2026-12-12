@@ -1,5 +1,11 @@
 #!/bin/sh
 
+if [ "${1:-}" = "--wait-for-migrations" ]; then
+  shift
+  python manage.py wait_for_migrations || exit "$?"
+  exec "$@"
+fi
+
 echo "============== waiting for postgres ================="
 
 while ! nc -z $POSTGRES_HOST $POSTGRES_PORT; do
@@ -22,7 +28,7 @@ rsync -rltO --delete /home/app/web/eventyay/static.dist.backup/ /home/app/web/ev
 #python manage.py collectstatic --noinput
 # compress now runs at image build time (Dockerfile.prod)
 echo "============== running migrate ======================"
-python manage.py migrate
+python manage.py migrate || exit "$?"
 # updatestyles only queues CSS jobs and refreshes widget JS, so it need not block startup.
 echo "============== updating widget scripts (background) ="
 python manage.py updatestyles &

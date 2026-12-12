@@ -236,3 +236,17 @@ On new server
 ## Start up
 
 `docker compose up -d`
+
+### Enable migration-aware startup on an existing installation
+
+When the image containing `wait_for_migrations` is available for your deployment tag, apply the matching Compose file. Watchtower reuses the existing container commands, so pulling the updated image alone does not activate the checks for the worker, beat, or websocket containers.
+
+Run the following commands from the deployment directory.
+
+```sh
+docker compose stop watchtower &&
+  docker compose pull web websocket worker worker-heavy beat &&
+  docker compose up -d web websocket worker worker-heavy beat
+```
+
+Check `docker compose logs web` for a successful migration and verify that web and the other app services have started before running `docker compose up -d watchtower`. If migration fails, web exits and new workers wait while migrations remain pending. For schema changes that break compatibility with the running release, stop the affected services before applying the migration.
