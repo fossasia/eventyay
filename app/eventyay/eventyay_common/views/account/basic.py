@@ -10,6 +10,7 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -20,8 +21,9 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import ListView, TemplateView, UpdateView, View
 from django_scopes import scopes_disabled
 
-from eventyay.base.forms.user import UserSettingsForm
+from eventyay.base.forms.user import SPEAKER_DEFAULT_FIELDS, UserSettingsForm
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
+from eventyay.base.models.profile import preserve_profile_display_names
 from eventyay.base.notifications import get_all_notification_types
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
@@ -80,10 +82,13 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
             )
             return self.render_to_response(self.get_context_data(form=user_form, password_reset_form=reset_form))
 
-        return super().post(request, *args, **kwargs)
+        with transaction.atomic():
+            request.user.refresh_from_db(from_queryset=User.objects.select_for_update())
+            return super().post(request, *args, **kwargs)
 
     def get_object(self, queryset=None):
         self._old_email = self.request.user.email
+        self._old_fullname = self.request.user.fullname
         return self.request.user
 
     def get_form_kwargs(self):
@@ -103,22 +108,23 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
             if k not in ('old_pw', 'new_pw_repeat', 'clear_profile_picture'):
                 if k == 'new_pw':
                     data['new_pw'] = True
-                elif k == 'profile_picture':
-                    data['profile_picture'] = bool(form.cleaned_data.get('profile_picture'))
+                elif k == 'profile_picture' or k in SPEAKER_DEFAULT_FIELDS:
+                    data[k] = bool(form.cleaned_data.get(k))
+                elif k == 'speaker_defaults_snapshot':
+                    continue
                 else:
                     data[k] = form.cleaned_data[k]
 
         if form.cleaned_data.get('clear_profile_picture'):
-            if self.object.profile_picture:
-                self.object.profile_picture.delete(save=False)
-            if self.object.profile_picture_thumbnail:
-                self.object.profile_picture_thumbnail.delete(save=False)
-            if self.object.profile_picture_thumbnail_tiny:
-                self.object.profile_picture_thumbnail_tiny.delete(save=False)
             self.object.profile_picture = None
             self.object.profile_picture_thumbnail = None
             self.object.profile_picture_thumbnail_tiny = None
+            self.object.default_photo_cleared = True
             data['profile_picture'] = False
+        elif 'profile_picture' in form.changed_data and form.cleaned_data.get('profile_picture'):
+            self.object.profile_picture_thumbnail = None
+            self.object.profile_picture_thumbnail_tiny = None
+            self.object.default_photo_cleared = False
 
         msgs = []
 
@@ -134,10 +140,16 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
             if self._old_email != email_addr:
                 self.request.user.send_security_notice(msgs, email=self._old_email)
 
+        if 'fullname' in form.changed_data and self._old_fullname != form.cleaned_data.get('fullname'):
+            preserve_profile_display_names(self.object, self._old_fullname)
         sup = super().form_valid(form)
 
-        if 'profile_picture' in form.changed_data and self.object.profile_picture and not form.cleaned_data.get('clear_profile_picture'):
-            self.object.process_image('profile_picture', generate_thumbnail=True)
+        if (
+            'profile_picture' in form.changed_data
+            and self.object.profile_picture
+            and not form.cleaned_data.get('clear_profile_picture')
+        ):
+            self.object.queue_profile_picture_processing()
 
         self.request.user.log_action('eventyay.user.settings.changed', user=self.request.user, data=data)
 
@@ -146,7 +158,7 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
         # Confirm only now that everything has been saved. Entering only the current
         # password does not change anything, so it is not confirmed as a change.
         password_changed = 'new_pw' in form.changed_data
-        settings_changed = set(form.changed_data) - {'old_pw', 'new_pw', 'new_pw_repeat'}
+        settings_changed = set(form.changed_data) - {'old_pw', 'new_pw', 'new_pw_repeat', 'speaker_defaults_snapshot'}
         if password_changed:
             messages.success(self.request, _('Your password has been changed successfully.'))
         if settings_changed:
@@ -235,7 +247,7 @@ class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateVie
     def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
         if 'notifications_send' in request.POST:
             request.user.notifications_send = request.POST.get('notifications_send', '') == 'on'
-            request.user.save()
+            request.user.save(update_fields=['notifications_send'])
 
             messages.success(request, _('Your notification settings have been saved.'))
             if request.user.notifications_send:

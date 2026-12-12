@@ -1,8 +1,9 @@
 import io
+
 import pytest
-from PIL import Image
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
+from PIL import Image
 
 from eventyay.base.models import User
 
@@ -81,7 +82,8 @@ def test_user_account_profile_picture_crop_tolerance(client):
 
 
 @pytest.mark.django_db
-def test_user_account_clear_profile_picture(client):
+def test_user_account_clear_profile_picture(client, django_capture_on_commit_callbacks, monkeypatch):
+    monkeypatch.setattr('eventyay.base.models.cache.VersionedModel._set_cache_version_sync', lambda self: None)
     user = User.objects.create_user(email='profile_pic_clear@example.com', password='password123')
     client.force_login(user)
 
@@ -108,16 +110,17 @@ def test_user_account_clear_profile_picture(client):
     tiny_thumb_storage = user.profile_picture_thumbnail_tiny.storage if user.profile_picture_thumbnail_tiny else None
 
     # Now clear the profile picture
-    response = client.post(
-        reverse('eventyay_common:account.general'),
-        {
-            'fullname': 'Profile Picture User',
-            'locale': 'en',
-            'timezone': 'UTC',
-            'clear_profile_picture': 'on',
-        },
-        follow=True,
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(
+            reverse('eventyay_common:account.general'),
+            {
+                'fullname': 'Profile Picture User',
+                'locale': 'en',
+                'timezone': 'UTC',
+                'clear_profile_picture': 'on',
+            },
+            follow=True,
+        )
     assert response.status_code == 200
 
     user.refresh_from_db()

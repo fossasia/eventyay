@@ -9,8 +9,9 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models.submission import SubmissionStates
 from eventyay.common.image import get_thumbnail, get_thumbnail_field_name, is_svg_filename
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
 from eventyay.common.text.path import path_with_hash
@@ -27,7 +28,6 @@ from eventyay.talk_rules.person import (
     is_reviewer,
 )
 from eventyay.talk_rules.submission import orga_can_change_submissions
-from eventyay.base.models.submission import SubmissionStates
 
 from .auth import User, public_image_url, public_url_for_path
 from .mixins import PretalxModel
@@ -148,33 +148,57 @@ class SpeakerProfile(PretalxModel):
             # Copy the file only once the new row is committed. A rolled-back
             # creation then leaves no unreferenced file behind. The source is
             # fixed now, so a later account photo change does not reach it.
-            source = self.user.avatar
-            source_name = source.name if source and source.name and source.name != 'False' else None
+            source_field_name, source_name = self.default_photo_source()
             if source_name:
-                transaction.on_commit(partial(self.copy_photo_from_user, source_name), robust=True)
+                def copy_initial_photo():
+                    self.copy_photo_from_user(source_name, source_field_name)
+
+                transaction.on_commit(copy_initial_photo, robust=True)
+
+    def default_photo_source(self) -> tuple[str | None, str | None]:
+        """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
+        if self.user.has_profile_picture:
+            return 'profile_picture', self.user.profile_picture.name
+        if self.user.default_photo_cleared:
+            return None, None
+        source = self.user.avatar
+        if source and source.name and source.name != 'False':
+            return 'avatar', source.name
+        return None, None
 
     def copy_from_user(self):
-        """Copy the account name onto this profile once, on creation.
+        """Copy the account defaults onto this profile once, on creation.
 
         The photo follows in copy_photo_from_user() after the row commits.
         Later changes to the account never reach an existing profile.
         """
+        if self.removed_at:
+            return
         user = self.user
         if not self.display_name:
             self.display_name = user.fullname
-        if not self.photo_source:
-            self.photo_source = user.avatar_source
-        if not self.photo_license:
-            self.photo_license = user.avatar_license
+        if self.biography is None and user.default_biography:
+            self.biography = user.default_biography
+        if self.job_title is None and user.default_job_title:
+            self.job_title = user.default_job_title
+        if self.organization is None and user.default_organization:
+            self.organization = user.default_organization
+        source_field_name, _ = self.default_photo_source()
+        if source_field_name == 'avatar':
+            if not self.photo_source:
+                self.photo_source = user.avatar_source
+            if not self.photo_license:
+                self.photo_license = user.avatar_license
 
-    def copy_photo_from_user(self, source_name):
+    def copy_photo_from_user(self, source_name, source_field_name='avatar'):
         """Give this profile its own copy of the account photo file ``source_name``.
 
-        Does nothing when the profile already has a photo.
+        Does nothing when the profile already has a photo or was removed.
         """
-        if self.photo or not source_name:
+        if self.removed_at or getattr(self, '_skip_photo_copy', False) or self.photo or not source_name:
             return
-        source = self.user.avatar.field.attr_class(self.user, self.user.avatar.field, source_name)
+        source_field = User._meta.get_field(source_field_name)
+        source = source_field.attr_class(self.user, source_field, source_name)
         if not copy_image_file(source, self.photo):
             return
         try:
@@ -400,6 +424,25 @@ def give_account_first_name(user, name) -> bool:
     if updated:
         user.fullname = name
     return bool(updated)
+
+
+def preserve_profile_display_names(user, previous_fullname, *, exclude_profile_id=None) -> int:
+    """Pin existing profiles without an explicit display_name to ``previous_fullname``.
+
+    Profiles with an empty ``display_name`` fall back to ``user.fullname``;
+    writing the prior name before ``user.fullname`` changes prevents existing
+    events from changing when account defaults are updated.
+    """
+    if not previous_fullname or not user or not user.pk:
+        return 0
+    with scopes_disabled():
+        qs = SpeakerProfile.objects.filter(
+            user_id=user.pk,
+            removed_at__isnull=True,
+        ).filter(models.Q(display_name__isnull=True) | models.Q(display_name=''))
+        if exclude_profile_id:
+            qs = qs.exclude(pk=exclude_profile_id)
+        return qs.update(display_name=previous_fullname)
 
 
 def copy_image_file(source, target) -> bool:

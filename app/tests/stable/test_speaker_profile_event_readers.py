@@ -883,6 +883,43 @@ def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event,
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('default_photo', ['cleared', 'account-picture', 'missing'])
+def test_speaker_import_uses_csv_photo_only_without_an_account_default(
+    event, user, monkeypatch, django_capture_on_commit_callbacks, default_photo
+):
+    account = User.objects.create_user(email='photo-default@example.com', password='x', fullname='Account Name')
+    if default_photo == 'account-picture':
+        account.profile_picture.save('account.png', ContentFile(_png_bytes('blue')), save=True)
+    elif default_photo == 'missing':
+        account.profile_picture = 'profile_pictures/missing.png'
+        account.save(update_fields=['profile_picture'])
+    else:
+        account.default_photo_cleared = True
+        account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green')])
+    record = {
+        'email': account.email,
+        'full_name': 'Event Name',
+        'biography': 'Bio',
+        'avatar_url': 'https://example.com/photo.png',
+    }
+
+    with patch('eventyay.base.services.talkimport.requests.get', return_value=response):
+        with django_capture_on_commit_callbacks(execute=True):
+            result = import_speaker_records(event, [record], user)
+
+    assert result['errors'] == []
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=account, event=event)
+    assert profile.has_own_photo
+    with profile.photo.open('rb') as photo:
+        with Image.open(photo) as image:
+            assert image.getpixel((0, 0)) == ((0, 0, 255) if default_photo == 'account-picture' else (0, 128, 0))
+
+
+@pytest.mark.django_db
 def test_failed_photo_import_does_not_change_another_events_speaker(event, other_event, user):
     with scopes_disabled():
         shared = User.objects.create_user(email='shared@example.com', password='x', fullname='Shared Speaker')

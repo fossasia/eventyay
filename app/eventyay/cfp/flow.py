@@ -983,6 +983,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
+        result['allow_save_as_default'] = True
         return result
 
     def get_extra_form_kwargs(self):
@@ -1070,7 +1071,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             warning_messages = getattr(form, 'warning_messages', None) or []
             for warning in filter(None, warning_messages):
                 messages.warning(self.request, warning)
-            form.hide_top_errors = True
+            form.hide_top_errors = not form.non_field_errors()
             return self.render(form=form, social_media_formset=formset)
         self.set_data(form.cleaned_data)
         if formset is not None:
@@ -1083,7 +1084,13 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         form = self.get_form(from_storage=True)
         form.is_valid()
         form.user = request.user
+        # SubmitWizard undoes a default photo copy if its transaction rolls back later.
+        rollback_forms = getattr(request, 'default_photo_rollback_forms', None)
+        if rollback_forms is not None:
+            rollback_forms.append(form)
         form.save()
+        for warning in getattr(form, 'warning_messages', ()):
+            messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()
         submission = getattr(request, 'submission', None)

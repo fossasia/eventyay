@@ -1085,6 +1085,15 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
     profile.photo.save(filename, ContentFile(content), save=False)
     return ['photo']
 
+
+def apply_imported_photo_if_missing(profile: SpeakerProfile, avatar_url: str) -> None:
+    with scope(event=profile.event), transaction.atomic():
+        current = SpeakerProfile.objects.select_for_update().filter(pk=profile.pk, removed_at__isnull=True).first()
+        if current and (fields := _set_external_avatar_url(current, avatar_url)):
+            current.save(update_fields=fields)
+            current.queue_photo_processing()
+
+
 def _parse_featured_position(value: str) -> int | None:
     if not value:
         return None
@@ -1333,8 +1342,10 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 if avatar_license:
                     profile.photo_license = avatar_license
                     profile_update_fields.append('photo_license')
-                # A new profile of an account with a photo copies that photo instead.
-                if not (profile_created and user.avatar):
+                if profile_created and avatar_url and profile.default_photo_source()[1]:
+                    # The profile's earlier commit callback attempts the default copy first.
+                    transaction.on_commit(lambda: apply_imported_photo_if_missing(profile, avatar_url), robust=True)
+                else:
                     profile_update_fields += _set_external_avatar_url(profile, avatar_url)
             if clean_biography:
                 profile.biography = clean_biography

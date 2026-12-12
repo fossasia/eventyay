@@ -40,6 +40,7 @@ from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
 from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.person.forms import SpeakerProfileForm
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
@@ -74,6 +75,7 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             event=self.request.event,
             read_only=False,
             with_email=False,
+            allow_save_as_default=True,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
@@ -102,19 +104,34 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         return context
 
     def post(self, request, *args, **kwargs):
-        if self.profile_form.is_bound:
-            if self.profile_form.is_valid() and self.social_media_formset_is_valid():
+        if is_form_bound(request, 'profile'):
+            form = None
+            committed = False
+            try:
                 with transaction.atomic():
-                    self.profile_form.save()
-                    profile = self.request.user.profiles.get_or_create(event=self.request.event)[0]
+                    form = self.profile_form
+                    if not form.is_valid() or not self.social_media_formset_is_valid():
+                        return super().get(request, *args, **kwargs)
+                    profile = form.save()
                     self.save_social_media_formset(profile)
                     profile.log_action('eventyay.user.profile.update', person=request.user)
-                if self.profile_form.has_changed() or (
-                    self.social_media_formset and self.social_media_formset.has_changed()
-                ):
-                    self.request.event.cache.set('rebuild_schedule_export', True, None)
-            else:
+                committed = True
+            except RequiredSpeakerPhotoCopyError as exc:
+                form.add_error('use_default_profile_photo', exc)
                 return super().get(request, *args, **kwargs)
+            finally:
+                if not committed and form is not None:
+                    form.rollback_default_photo()
+            if form.has_changed() or (self.social_media_formset and self.social_media_formset.has_changed()):
+                self.request.event.cache.set('rebuild_schedule_export', True, None)
+            if form.warning_messages:
+                for warning in form.warning_messages:
+                    messages.warning(self.request, warning)
+                return redirect(
+                    'cfp:event.user.view',
+                    organizer=self.request.event.organizer.slug,
+                    event=self.request.event.slug,
+                )
         elif self.questions_form.is_bound and self.questions_form.is_valid():
             self.questions_form.save()
             if self.questions_form.has_changed():
