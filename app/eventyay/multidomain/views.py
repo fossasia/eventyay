@@ -1,6 +1,8 @@
+import html
 import json
 import logging
 import os
+import re
 from mimetypes import guess_type
 from urllib.parse import quote
 from urllib.request import urlopen
@@ -30,6 +32,7 @@ from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
+from eventyay.common.branding import get_request_ui_language, get_video_platform_branding
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
@@ -189,9 +192,13 @@ class VideoSPAView(View):
             has_interpretation = any('interpretation' in p for p in plugins)
             interpretation_url = safe_reverse('plugins:interpretation:dashboard', organizer=event.organizer.slug, event=event.slug) if has_interpretation else None
 
+            ui_lang = get_request_ui_language(request) or ''
+            platform_branding = get_video_platform_branding(lang=ui_lang)
             injected = {
                 'isOrganizerArea': self.is_organizer,
                 'hasOrganiserPermissions': can_manage,
+                'platformHomeUrl': safe_reverse('presale:index') or '/',
+                'platformBranding': platform_branding,
                 'publicVideoUrl': f'/{event.organizer.slug}/{event.slug}/video',
                 'homeUrl': safe_reverse('eventyay_common:event.index', organizer=event.organizer.slug, event=event.slug),
                 'plugins': plugins,
@@ -356,6 +363,20 @@ class VideoSPAView(View):
 
             payload = escape_json_for_script(json.dumps(injected, cls=EventyayJSONEncoder))
             extra_script = f'<script>window.eventyay={payload}</script>'
+            event_title = str(event.name).strip()
+            brand_name = platform_branding['name']
+            page_title = (
+                f'{event_title} :: {brand_name}'
+                if event_title and event_title != brand_name
+                else brand_name
+            )
+            html_content = re.sub(
+                r'<title>[^<]*</title>',
+                lambda _match: f'<title>{html.escape(page_title)}</title>',
+                html_content,
+                count=1,
+                flags=re.IGNORECASE,
+            )
             # Inject extra_script before the first <script ...> occurrence (handles attributes like type/src)
             lower_html = html_content.lower()
             before, sep, _rest = lower_html.partition('<script ')

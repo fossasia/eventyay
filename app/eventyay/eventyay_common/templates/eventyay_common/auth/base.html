@@ -4,7 +4,7 @@
 <!DOCTYPE html>
 <html lang='{{ html_locale }}'{% if rtl %} dir='rtl' class='rtl'{% endif %}>
 <head>
-    <title>{{ INSTANCE_NAME }}</title>
+    <title>{{ platform_name|default:INSTANCE_NAME }}</title>
     {% compress css %}
         <link rel="stylesheet" type="text/x-scss" href="{% static "pretixcontrol/scss/auth.scss" %}"/>
         <link rel="stylesheet" type="text/x-scss" href="{% static "pretixcontrol/scss/main.scss" %}" />
@@ -48,10 +48,7 @@
     <div id="wrapper">
         <nav class="navbar navbar-inverse navbar-static-top" role="navigation">
             <div class="navbar-header">
-                <a class="navbar-brand" href="{% url 'presale:index' %}">
-                    <img src='{% static "pretixbase/img/eventyay-icon.svg" %}' />
-                    {{ INSTANCE_NAME }}
-                </a>
+                {% include 'common/fragment_navbar_brand.html' %}
             </div>
             <ul class="nav navbar-nav navbar-top-links navbar-right flip">
                 {% if show_link_in_header_for_all_pages %}
@@ -68,9 +65,17 @@
     </div>
 <div class="container">
     {% block logo %}
-    <a href="{% url 'auth.login' %}">
-        <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" class="logo"/>
+    {% static 'pretixbase/img/eventyay-icon.svg' as default_auth_icon_url %}
+    {% if platform_branding.has_custom_icon or platform_branding.translations %}
+    <a href="{% url 'auth.login' %}" class="auth-platform-brand" aria-label="{{ platform_name|default:INSTANCE_NAME }}">
+        <img src="{{ platform_icon_url|default:default_auth_icon_url }}" alt="" class="auth-platform-brand-icon"/>
+        <span class="auth-platform-brand-name" dir="auto">{{ platform_name|default:INSTANCE_NAME }}</span>
     </a>
+    {% else %}
+    <a href="{% url 'auth.login' %}">
+        <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" alt="{{ platform_name|default:INSTANCE_NAME }}" class="logo"/>
+    </a>
+    {% endif %}
     {% endblock %}
     {% include 'common/includes/flash_messages.html' %}
     {% comment %} {% if request.user.is_hijacked %}

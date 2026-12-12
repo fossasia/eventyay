@@ -3,6 +3,7 @@ from django.conf import settings
 from django.template.defaultfilters import date
 from jinja2 import Environment
 
+from eventyay.common.branding import get_platform_icon_url, get_platform_name
 from eventyay.helpers.i18n import get_html_locale, is_rtl
 from eventyay.helpers.templatetags.thumb import thumb
 
@@ -14,6 +15,8 @@ jj_globals = {
     'settings': settings,
     'site_url': settings.SITE_URL,
     'INSTANCE_NAME': settings.INSTANCE_NAME,
+    'platform_name': get_platform_name,
+    'platform_icon_url': get_platform_icon_url,
     'static_url': static_url,
     'html_locale': get_html_locale,
     'is_rtl': is_rtl,
@@ -28,6 +31,7 @@ jj_filters = {
 
 
 def environment(**options) -> Environment:
+    options.setdefault('autoescape', True)
     env = Environment(**options)
     # This method is from `jinja2.ext.i18n`
     env.install_gettext_translations(django.utils.translation, newstyle=True)

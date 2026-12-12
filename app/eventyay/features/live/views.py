@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -19,10 +20,12 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import TemplateView
 
+from eventyay.agenda.views.utils import escape_json_for_script
 from eventyay.base.models import SystemLog, Event
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event
 from eventyay.base.models.auth import ShortToken
+from eventyay.common.branding import get_request_ui_language, get_video_platform_branding
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
 from eventyay.consts import SizeKey
 from eventyay.base.models.room import AnonymousInvite
@@ -139,49 +142,64 @@ class AppView(View):
             # terminated, Django won't know and we'll get an OperationalError. We just silently re-try
             # once, since Django will then use a new connection.
             event = get_object_or_404(Event, domain=event_domain)
+        platform_branding = get_video_platform_branding(
+            lang=get_request_ui_language(request) or event.locale
+        )
+        event_title = str(event.title or event.name).strip()
+        brand_name = platform_branding["name"]
+        page_title = (
+            f"{event_title} :: {brand_name}"
+            if event_title and event_title != brand_name
+            else brand_name
+        )
         source = sh.source
         source = re.sub(
             "<title>[^<]*</title>",
-            f"<title>{event.title}</title>",
+            lambda _match: f"<title>{html.escape(page_title)}</title>",
             source,
-            re.IGNORECASE | re.MULTILINE,
+            count=1,
+            flags=re.IGNORECASE | re.MULTILINE,
         )
         source = source.replace(
             "<body>",
             "<script>window.eventyay={}</script><body>".format(
-                json.dumps(
-                    {
-                        "api": {
-                            "base": reverse("api:root", kwargs={"event_id": event.id}),
-                            "socket": "{}://{}/ws/event/{}/".format(
-                                settings.WEBSOCKET_PROTOCOL,
-                                request.get_host(),
-                                event.pk,
-                            ),
-                            "upload": reverse("storage:upload", kwargs={"event_id": event.pk}),
-                            "uploadMaxSize": settings.MAX_SIZE_CONFIG[
-                                SizeKey.UPLOAD_SIZE_OTHER
-                            ],
-                            "scheduleImport": reverse("storage:schedule_import", kwargs={"event_id": event.pk}),
-                            "systemlog": reverse("live:systemlog"),
-                        },
-                        "features": event.feature_flags,
-                        "externalAuthUrl": event.external_auth_url,
-                        "locale": event.locale,
-                        "date_locale": event.config.get("date_locale", "en-ie"),
-                        "theme": build_video_theme_for_event(event),
-                        "video_player": event.config.get("video_player", {}),
-                        "mux": event.config.get("mux", {}),
-                        "eventUrl": str(event.urls.base),
-                        "eventDates": {
-                            "date_from": event.date_from.isoformat() if event.date_from else None,
-                            "date_to": event.date_to.isoformat() if event.date_to else None,
-                        },
-                        "eventTimezone": get_event_timezone_name(event),
-                        "eventTitle": str(event.name),
-                        "visibleLogoUrl": event.visible_logo_url or "",
-                        "visibleHeaderImageUrl": event.visible_header_image_url or "",
-                    }
+                escape_json_for_script(
+                    json.dumps(
+                        {
+                            "api": {
+                                "base": reverse("api:root", kwargs={"event_id": event.id}),
+                                "socket": "{}://{}/ws/event/{}/".format(
+                                    settings.WEBSOCKET_PROTOCOL,
+                                    request.get_host(),
+                                    event.pk,
+                                ),
+                                "upload": reverse("storage:upload", kwargs={"event_id": event.pk}),
+                                "uploadMaxSize": settings.MAX_SIZE_CONFIG[
+                                    SizeKey.UPLOAD_SIZE_OTHER
+                                ],
+                                "scheduleImport": reverse("storage:schedule_import", kwargs={"event_id": event.pk}),
+                                "systemlog": reverse("live:systemlog"),
+                            },
+                            "features": event.feature_flags,
+                            "externalAuthUrl": event.external_auth_url,
+                            "locale": event.locale,
+                            "date_locale": event.config.get("date_locale", "en-ie"),
+                            "theme": build_video_theme_for_event(event),
+                            "video_player": event.config.get("video_player", {}),
+                            "mux": event.config.get("mux", {}),
+                            "eventUrl": str(event.urls.base),
+                            "platformHomeUrl": settings.SITE_URL or "/",
+                            "platformBranding": platform_branding,
+                            "eventDates": {
+                                "date_from": event.date_from.isoformat() if event.date_from else None,
+                                "date_to": event.date_to.isoformat() if event.date_to else None,
+                            },
+                            "eventTimezone": get_event_timezone_name(event),
+                            "eventTitle": str(event.name),
+                            "visibleLogoUrl": event.visible_logo_url or "",
+                            "visibleHeaderImageUrl": event.visible_header_image_url or "",
+                        }
+                    )
                 )
             ),
         )

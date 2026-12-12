@@ -8,9 +8,14 @@
 			:aria-label="toggleNavigationLabel"
 		)
 			i.fa.fa-bars.fa-lg(aria-hidden="true")
-		a.navbar-brand(:href="platformHomeUrl", :class="{anonymous: isAnonymous}")
-			img(src="/eventyay-logo.svg", alt="eventyay")
-			span.brand-text eventyay
+		a.navbar-brand(
+			:href="platformHomeUrl",
+			:class="{anonymous: isAnonymous}",
+			:title="platformName",
+			:aria-label="platformName"
+		)
+			img.navbar-brand-icon(:src="platformIconUrl", alt="")
+			span.brand-text(dir="auto") {{ platformName }}
 		a.nav-view-event(
 			v-if="showDashboardLink",
 			:href="dashboardUrl",
@@ -89,6 +94,7 @@ import { useRouter } from 'vue-router'
 import Avatar from 'components/Avatar'
 import config from 'config'
 import i18n from 'i18n'
+import { resolvePlatformIconUrl, resolvePlatformName } from 'lib/platform-branding'
 import { resolveLanguageOptions } from 'locales'
 
 const props = defineProps({
@@ -242,15 +248,6 @@ function buildMenuExternalHref(item) {
 	return base + item.externalPath
 }
 
-const brandLogoUrl = computed(() => {
-	const basePath = config?.basePath ?? ''
-	if (!basePath || basePath === '/') {
-		return '/eventyay-video-logo.png'
-	}
-	const normalized = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath
-	return `${normalized}/eventyay-video-logo.png`
-})
-
 const profileMenuOpen = ref(false)
 const languageMenuOpen = ref(false)
 const userLocale = computed(() => store.state.userLocale)
@@ -299,6 +296,14 @@ const iconClasses = ICON_CLASSES
 const userMenuEl = ref(null)
 const languageMenuEl = ref(null)
 const currentLanguage = computed(() => userLocale.value || i18n.resolvedLanguage || 'en')
+const platformBranding = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.platformBranding) {
+		return window.eventyay.platformBranding
+	}
+	return config?.platformBranding || null
+})
+const platformName = computed(() => resolvePlatformName(platformBranding.value, currentLanguage.value))
+const platformIconUrl = computed(() => resolvePlatformIconUrl(platformBranding.value, config?.basePath))
 const languages = computed(() => resolveLanguageOptions(config.locales))
 const currentLanguageMeta = computed(() => {
 	return languages.value.find(locale => locale.code === currentLanguage.value) || languages.value[0]
@@ -744,31 +749,41 @@ onBeforeUnmount(() => {
 		.navbar-brand
 			display: inline-flex
 			align-items: center
+			gap: 8px
 			height: 50px
+			max-width: 340px
+			min-width: 0
 			padding: 5px 0
-			margin-right: 16px
-			margin-left: 2px
+			margin-inline-end: 16px
+			margin-inline-start: 2px
 			font-size: 20px
 			font-weight: 500
-			line-height: inherit
+			line-height: 1.3
 			white-space: nowrap
 			color: #f8f9fa
 			text-decoration: none
 			font-family: inherit
 			&.anonymous
 				pointer-events: none
-			img
-				display: inline-block
-				vertical-align: middle
+			img,
+			.navbar-brand-icon
+				display: block
 				height: 30px
 				width: auto
-				margin-top: 0
-				margin-right: 0.2em
+				max-width: 120px
+				object-fit: contain
+				flex-shrink: 0
+				margin: 0
 			.brand-text
+				display: inline-block
+				min-width: 0
+				overflow: hidden
+				text-overflow: ellipsis
+				white-space: nowrap
 				font-size: 20px
 				font-weight: 500
 				color: #f8f9fa
-				line-height: 1
+				line-height: 1.3
 				letter-spacing: normal
 			&:hover, &:focus
 				color: #fff
@@ -1036,11 +1051,20 @@ onBeforeUnmount(() => {
 		.left
 			gap: 0
 			.navbar-brand
-				margin-right: 6px
-				margin-left: 0
+				margin-inline-end: 6px
+				margin-inline-start: 0
+				gap: 6px
+				max-width: 220px
 				padding: 0
-				img
+				img,
+				.navbar-brand-icon
 					height: 28px
+					width: auto
+					max-width: 96px
+					object-fit: contain
+					margin: 0
+				.brand-text
+					font-size: 18px
 		.nav-actions
 			gap: 2px
 		.language-toggle

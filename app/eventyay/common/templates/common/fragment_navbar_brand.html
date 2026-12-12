@@ -1,0 +1,6 @@
+{% load static %}
+{% static 'pretixbase/img/eventyay-icon.svg' as default_platform_icon_url %}
+<a class="navbar-brand" href="{% url 'presale:index' %}" title="{{ platform_name|default:site_name|default:'eventyay' }}" aria-label="{{ platform_name|default:site_name|default:'eventyay' }}">
+    <img src="{{ platform_icon_url|default:default_platform_icon_url }}" alt="" class="navbar-brand-icon" />
+    <span class="navbar-brand-text{% if hide_text_on_mobile %} hidden-xs{% endif %}" dir="auto">{{ platform_name|default:site_name|default:'eventyay' }}</span>
+</a>

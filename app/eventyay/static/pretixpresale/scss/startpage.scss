@@ -8,14 +8,14 @@ nav.navbar.navbar-inverse.navbar-static-top {
   border-radius: 0;
 }
 
-/* Logged-out: no burger; align brand with dashboard left gutter (toggle uses 10px margin-left). */
+/* Logged-out: no burger; align brand with dashboard left gutter (toggle uses 10px margin-inline-start). */
 body.startpage-body:not(.startpage-auth) nav.navbar .navbar-header > .navbar-brand:first-child {
-  margin-left: 10px;
+  margin-inline-start: 10px;
 }
 
 /* Logged-in: brand sits after #sidebar-toggle — do not add extra margin (matches /common/ navbar). */
 body.startpage-auth nav.navbar .navbar-header > .navbar-brand {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 .startpage-sidebar {
@@ -709,7 +709,10 @@ html.rtl .startpage-event-ongoing {
         margin: 0;
 
         img {
-          height: 30px;
+          height: 28px;
+          width: auto;
+          max-width: 96px;
+          object-fit: contain;
           margin: 0;
         }
       }

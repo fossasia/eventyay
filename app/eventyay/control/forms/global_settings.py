@@ -8,12 +8,24 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.utils.text import get_valid_filename
 from django.utils.translation import gettext_lazy as _
+from i18nfield.forms import I18nFormField, I18nTextInput
+from i18nfield.strings import LazyI18nString
 
 from eventyay.base.forms import SECRET_REDACTED, SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
 from eventyay.base.models.privacy import ConsentProvider
 from eventyay.base.settings import EVENT_SERIES_CREATION_ENABLED, MEETUP_CREATION_ENABLED, GlobalSettingsObject
 from eventyay.base.signals import register_global_settings
+from eventyay.common.branding import (
+    PLATFORM_ICON_EXTENSIONS,
+    PLATFORM_NAME_MAX_LENGTH,
+    extract_platform_name_translations,
+    get_default_platform_language,
+    get_fallback_platform_name,
+    normalize_locale_code,
+    validate_platform_icon,
+)
 from eventyay.common.urls import get_file_url_path
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField
@@ -35,6 +47,17 @@ class GlobalSettingsForm(SettingsForm):
         'seo_twitter_description',
         'seo_fallback_text',
     ]
+
+    platform_icon = ExtFileField(
+        label=_('Platform icon'),
+        ext_whitelist=PLATFORM_ICON_EXTENSIONS,
+        max_size=settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE],
+        required=False,
+        help_text=_(
+            'Custom icon displayed next to the platform name in the top navigation bar. '
+            'The image aspect ratio is preserved automatically.'
+        ),
+    )
 
     seo_social_image = ExtFileField(
         label=_('Social preview image'),
@@ -76,6 +99,41 @@ class GlobalSettingsForm(SettingsForm):
         self._setting_default()
 
         super().__init__(*args, obj=self.obj, **kwargs)
+
+        platform_locales = [code for code, _name in settings.LANGUAGES]
+        default_platform_lang = get_default_platform_language()
+        fallback_platform_name = get_fallback_platform_name()
+        rtl_locales = {normalize_locale_code(code) for code in settings.LANGUAGES_RTL}
+        platform_name_field = I18nFormField(
+            label=_('Platform name'),
+            widget=I18nTextInput,
+            locales=platform_locales,
+            max_length=PLATFORM_NAME_MAX_LENGTH,
+            required=False,
+            help_text=_(
+                'Displayed in the top navigation bar across all platform components. '
+                'Supports translations for all enabled platform languages and non-Latin scripts. '
+                'Leave a language empty to fall back to the default platform language, or leave all '
+                'languages empty to use the configured default (%(default)s).'
+            )
+            % {'default': fallback_platform_name},
+        )
+        platform_name_field.widget.enabled_locales = platform_locales
+        for subwidget in platform_name_field.widget.widgets:
+            sub_locale = normalize_locale_code(subwidget.attrs.get('lang'))
+            subwidget.attrs['dir'] = 'rtl' if sub_locale in rtl_locales else 'auto'
+            if sub_locale == default_platform_lang:
+                subwidget.attrs['placeholder'] = fallback_platform_name
+        self.fields['platform_name'] = platform_name_field
+        existing_platform_translations = extract_platform_name_translations(
+            self.initial.get('platform_name')
+        )
+        self.initial_platform_name_translations = dict(existing_platform_translations)
+        self.failed_image_uploads: list[str] = []
+        self.initial['platform_name'] = (
+            LazyI18nString(existing_platform_translations) if existing_platform_translations else None
+        )
+        self.fields['platform_icon'].widget.clear_checkbox_label = _('Reset to default icon')
 
         anti_abuse_providers = [
             ('disabled', _('Disabled')),
@@ -542,6 +600,10 @@ class GlobalSettingsForm(SettingsForm):
             )
 
         self.field_groups = [
+            ('platform-info', _('Platform info'), [
+                'platform_name',
+                'platform_icon',
+            ]),
             ('meta-data', _('Meta data'), [
                 'seo_homepage_title',
                 'seo_homepage_description',
@@ -619,6 +681,19 @@ class GlobalSettingsForm(SettingsForm):
                 field.widget.attrs['data-eventyay-file-wrapper'] = 'disabled'
                 field.widget.attrs['data-event-settings-image-tools'] = 'enabled'
 
+    def clean_platform_name(self):
+        value = self.cleaned_data.get('platform_name')
+        translations = extract_platform_name_translations(value)
+        if not translations:
+            return None
+        return LazyI18nString(translations)
+
+    def clean_platform_icon(self):
+        uploaded = self.cleaned_data.get('platform_icon')
+        if isinstance(uploaded, UploadedFile):
+            validate_platform_icon(uploaded)
+        return uploaded
+
     def clean_voxbento_base_url(self):
         url = (self.cleaned_data.get('voxbento_base_url') or '').strip()
         if url:
@@ -676,27 +751,90 @@ class GlobalSettingsForm(SettingsForm):
 
         return data
 
+    def merge_platform_name_translations(self) -> None:
+        """Merge only per-locale edits from this submission into the latest stored translations."""
+        if 'platform_name' not in self.cleaned_data:
+            return
+        submitted = extract_platform_name_translations(self.cleaned_data.get('platform_name'))
+        initial = getattr(self, 'initial_platform_name_translations', {})
+        latest = extract_platform_name_translations(
+            GlobalSettingsObject().settings.get('platform_name', as_type=LazyI18nString)
+        )
+        merged = dict(latest)
+        for locale in set(initial) | set(submitted):
+            old_val = initial.get(locale)
+            new_val = submitted.get(locale)
+            if new_val == old_val:
+                continue
+            if new_val:
+                merged[locale] = new_val
+            else:
+                merged.pop(locale, None)
+        self.cleaned_data['platform_name'] = LazyI18nString(merged) if merged else None
+
     def save(self):
-        image_field = 'seo_social_image'
-        current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
-        new_value = self.cleaned_data.get(image_field)
+        self.merge_platform_name_translations()
+        self.failed_image_uploads = []
+        previous_files: dict[str, str] = {}
+        saved_files: dict[str, str] = {}
 
-        if isinstance(new_value, UploadedFile):
-            clean_name, ext = os.path.splitext(new_value.name or image_field)
-            new_filename = self.get_new_filename(clean_name)
-            base_path, _ = os.path.splitext(new_filename)
-            optimized_name = f'{base_path}{ext}'
-            try:
-                optimized_path = default_storage.save(optimized_name, new_value)
-                self.cleaned_data[image_field] = f"file://{optimized_path}"
-                current_file = get_file_url_path(current_value)
+        for image_field in ('seo_social_image', 'platform_icon'):
+            current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
+            new_value = self.cleaned_data.get(image_field)
+            current_file = get_file_url_path(current_value)
+
+            if isinstance(new_value, UploadedFile):
+                safe_basename = get_valid_filename(os.path.basename(new_value.name or image_field)) or image_field
+                clean_name, ext = os.path.splitext(safe_basename)
+                new_filename = self.get_new_filename(clean_name or image_field)
+                base_path, _ = os.path.splitext(new_filename)
+                stored_name = f'{base_path}{ext.lower()}'
+                try:
+                    saved_path = default_storage.save(stored_name, new_value)
+                except OSError:
+                    logger.exception('Could not store uploaded image for %s', image_field)
+                    self.failed_image_uploads.append(image_field)
+                    self.cleaned_data[image_field] = current_value
+                else:
+                    self.cleaned_data[image_field] = f'file://{saved_path}'
+                    saved_files[image_field] = saved_path
+                    if current_file and current_file != saved_path:
+                        previous_files[image_field] = current_file
+            elif new_value is False:
+                self.cleaned_data[image_field] = None
                 if current_file:
-                    default_storage.delete(current_file)
-            except OSError:
-                logger.exception('Could not store original image for %s', image_field)
-                self.cleaned_data[image_field] = current_value
+                    previous_files[image_field] = current_file
 
-        return super().save()
+        persisted = False
+        try:
+            result = super().save()
+            persisted = True
+        finally:
+            if not persisted:
+                for image_field, saved_path in saved_files.items():
+                    try:
+                        default_storage.delete(saved_path)
+                    except OSError:
+                        logger.warning('Could not clean up unsaved image %s for %s', saved_path, image_field)
+
+        fresh_settings = GlobalSettingsObject().settings
+        for image_field in set(previous_files) | set(saved_files):
+            winning_raw = fresh_settings.get(image_field, as_type=str, default='') or ''
+            winning_file = get_file_url_path(winning_raw)
+            saved_path = saved_files.get(image_field)
+            if saved_path and saved_path != winning_file:
+                try:
+                    default_storage.delete(saved_path)
+                except OSError:
+                    logger.warning('Could not delete superseded upload %s for %s', saved_path, image_field)
+            prev_file = previous_files.get(image_field)
+            if prev_file and prev_file != winning_file:
+                try:
+                    default_storage.delete(prev_file)
+                except OSError:
+                    logger.warning('Could not delete replaced image %s for %s', prev_file, image_field)
+
+        return result
 
 
 class GlobalTicketingSettingsForm(SettingsForm):

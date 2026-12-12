@@ -50,6 +50,7 @@ class TestGlobalSettingsTabsAndSections:
 
         # Expected order of tabs
         expected_tabs = [
+            'platform-info',
             'meta-data',
             'event-creation',
             'organizers',
@@ -76,7 +77,11 @@ class TestGlobalSettingsTabsAndSections:
         content = response.content.decode('utf-8')
 
         # Check fieldset IDs for tabs
+        assert 'id="tab-platform-info"' in content
         assert 'id="tab-meta-data"' in content
+        assert content.index('id="tab-platform-info"') < content.index('id="tab-meta-data"')
+        assert 'platform_name' in content
+        assert 'platform_icon' in content
         assert 'id="tab-event-creation"' in content
         assert 'id="tab-organizers"' in content
         assert 'id="tab-localization"' in content
@@ -433,6 +438,11 @@ class TestLegacyUrlsAndRedirects:
 
     def test_global_settings_query_tab_redirects_for_metadata_and_update(self, staff_client):
         url = reverse('eventyay_admin:admin.global.settings')
+
+        for tab in ('platform_info', 'platform-info', 'branding'):
+            response = staff_client.get(f'{url}?tab={tab}')
+            assert response.status_code == 302
+            assert response['Location'] == f"{reverse('eventyay_admin:admin.global.settings')}#tab-platform-info"
 
         for tab in ('meta_data', 'metadata', 'meta-data'):
             response = staff_client.get(f'{url}?tab={tab}')

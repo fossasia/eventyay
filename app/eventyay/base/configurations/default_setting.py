@@ -2847,6 +2847,14 @@ Your {event} team"""
         'default': None,
         'type': File,
     },
+    'platform_name': {
+        'default': None,
+        'type': LazyI18nString,
+    },
+    'platform_icon': {
+        'default': None,
+        'type': File,
+    },
 }
 
 CSS_SETTINGS = {
