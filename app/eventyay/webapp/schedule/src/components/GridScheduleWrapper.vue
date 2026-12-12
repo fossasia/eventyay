@@ -129,3 +129,9 @@ export default {
 	},
 }
 </script>
+<style lang="stylus">
+@media print
+	.c-grid-schedule-wrapper > .c-grid-schedule:not(:last-child)
+		break-after: page
+		page-break-after: always
+</style>

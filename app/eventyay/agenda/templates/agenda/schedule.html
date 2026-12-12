@@ -27,6 +27,7 @@
     {% with event_tz=request.event.settings.timezone|default:request.event.timezone %}
     <pretalx-schedule
         event-url="{{ request.event.urls.base }}"
+        event-name="{{ request.event.name|event_localize }}"
         version="{{ schedule_page_version|default:schedule.url_version }}"
         locale="{{ request.LANGUAGE_CODE }}"
         timezone="{{ event_tz }}"

@@ -1,5 +1,6 @@
 <template lang="pug">
-.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="isSpeakerView ? ['speaker-view'] : isTalkView ? ['talk-view'] : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? ['grid-schedule'] : ['list-schedule']")
+.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-fullscreen': isFullscreen, 'is-printing-fullscreen': isPrintingFullscreen }]")
+	.print-event-title(v-if="resolvedEventName") {{ resolvedEventName }}
 	template(v-if="scheduleUnavailable")
 		.schedule-unavailable
 			.info-message {{ noScheduleMessage }}
@@ -56,10 +57,14 @@
 			@update:shareStarredSessions="updateShareStarredSessions",
 			@resetFilters="onlyFavs = false; resetAllFilters()",
 			@saveTimezone="saveTimezone",
+			:preparePrint="preparePrint",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@fullscreen-change="onFullscreenChange($event)",
+			@print-fullscreen-change="isPrintingFullscreen = $event",
+			@print-state-change="onPrintStateChange($event)",
 			@goToNow="goToNow")
-		bunt-progress-circular(v-if="dayLoading", size="huge")
+		bunt-progress-circular(v-if="dayLoading && !isPrinting", size="huge")
 		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode && currentDay",
 			:sessions="gridDisplaySessions",
 			:rooms="rooms",
@@ -176,6 +181,10 @@ export default {
 	components: { FavButton, LinearSchedule, GridScheduleWrapper, Session, SessionModal, ScheduleToolbar, SpeakersList, FeaturedSpeakers, SpeakerDetail, TalkDetail, ListPagination },
 	props: {
 		eventUrl: String,
+		eventName: {
+			type: String,
+			default: ''
+		},
 		locale: String,
 		format: {
 			type: String,
@@ -347,6 +356,9 @@ export default {
 			modalContent: null,
 			scheduleMeta: null,
 			sessionsMode: false,
+			isFullscreen: false,
+			isPrinting: false,
+			isPrintingFullscreen: false,
 			searchQuery: '',
 			featuredPage: 1,
 			featuredTotalCount: 0,
@@ -380,6 +392,16 @@ export default {
 		}
 	},
 	computed: {
+		resolvedEventName () {
+			if (this.eventName) return this.eventName
+			const title = this.schedule?.title
+			if (title) return getLocalizedString(title)
+			if (this.scheduleMeta?.event_name) return this.scheduleMeta.event_name
+			if (typeof document !== 'undefined' && document.title) {
+				return document.title.replace(/\s*-\s*[^-]+$/, '').trim()
+			}
+			return ''
+		},
 		isShiftMode () {
 			return isShiftSchedule(this.schedule)
 		},
@@ -575,7 +597,7 @@ export default {
 		},
 		scheduleNeedsEveryDay () {
 			if (!this.schedule?.compact || this.isTalkView || this.isSpeakerView || this.isFeaturedPage) return false
-			return !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
+			return this.isPrinting || !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
 				|| this.hasActiveAttributeFilters || this.recordingFilter !== 'all'
 		},
 		isTodayActive () {
@@ -1554,9 +1576,28 @@ export default {
 				}
 			})
 		},
+		onFullscreenChange (active) {
+			this.isFullscreen = Boolean(active)
+			this.$nextTick(() => this.syncFullscreenScrollParent())
+		},
+		onPrintStateChange (active) {
+			this.isPrinting = Boolean(active)
+			if (this.isPrinting && this.schedule?.compact) {
+				this.syncCompactCoverage()
+			}
+		},
+		async preparePrint () {
+			// Propagates errors to ScheduleToolbar.printSchedule(), which logs and continues best-effort printing.
+			this.isPrinting = true
+			if (this.schedule?.compact) {
+				await this.syncCompactCoverage()
+			}
+			await this.$nextTick()
+		},
 		fullscreenScroller () {
 			const root = this.$el
 			if (!root) return null
+			if (this.isFullscreen) return root
 			const shadow = typeof root.getRootNode === 'function' ? root.getRootNode() : null
 			// The widget is a custom element. document.fullscreenElement is the
 			// shadow host; the schedule root inside the shadow is the scroller.
@@ -2094,6 +2135,16 @@ export default {
 		fullscreen-root()
 	&:-webkit-full-screen
 		fullscreen-root()
+	&.is-fullscreen
+		fullscreen-root()
+		position: fixed
+		inset: 0
+		width: 100vw
+		height: 100vh
+		max-width: 100vw
+		z-index: 20000
+	.print-event-title
+		display: none
 	&.grid-schedule
 		overflow-x: clip
 		margin: 0 auto
@@ -2177,8 +2228,22 @@ export default {
 	.pretalx-schedule
 		height: auto !important
 		overflow: visible !important
-		&:fullscreen
+		.print-event-title
+			display: block
+			font-size: 20px
+			font-weight: 700
+			margin: 0 0 8px
+			padding: 0 0 6px
+			border-bottom: 2px solid #333
+		&:fullscreen,
+		&.is-fullscreen,
+		&.is-printing-fullscreen
+			position: static
 			padding: 0
+			margin: 0
+			width: 100%
+			height: auto
+			max-width: 100%
 		.days
 			position: static !important
 		.error-messages
@@ -2189,7 +2254,6 @@ export default {
 		break-inside: avoid
 		page-break-inside: avoid
 		box-shadow: none !important
-		border: 1px solid #ccc !important
 		-webkit-print-color-adjust: exact
 		print-color-adjust: exact
 		color-adjust: exact
@@ -2220,13 +2284,11 @@ export default {
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
-			&.gap::before,
-			.gap-dots
-				display: none
+		.timeline,
 		.timeline.gap
-			background: none !important
-			border-top: 1px solid #ccc !important
-			border-bottom: none !important
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
 		.c-linear-schedule-session .time-box,
 		.break .time-box
 			-webkit-print-color-adjust: exact

@@ -399,9 +399,10 @@ export default {
 		timeDensityMinutes: { type: Number, default: 30 },
 		isFeaturedPage: { type: Boolean, default: false },
 		isListView: { type: Boolean, default: false },
-		selectedDay: { type: String, default: null }
+		selectedDay: { type: String, default: null },
+		preparePrint: { type: Function, default: null }
 	},
-	emits: ['fullscreen-change', 'toggleFavs', 'resetFilters', 'saveTimezone', 'update:currentTimezone', 'update:searchQuery', 'update:recordingFilter', 'update:sortBy', 'update:includeRoomSortKey', 'update:includeDateSortKey', 'update:includePopularitySortKey', 'update:shareStarredSessions', 'filterToggle', 'selectDay', 'goToNow', 'toggleSessionsMode', 'setTimeDensityMinutes'],
+	emits: ['fullscreen-change', 'print-fullscreen-change', 'print-state-change', 'toggleFavs', 'resetFilters', 'saveTimezone', 'update:currentTimezone', 'update:searchQuery', 'update:recordingFilter', 'update:sortBy', 'update:includeRoomSortKey', 'update:includeDateSortKey', 'update:includePopularitySortKey', 'update:shareStarredSessions', 'filterToggle', 'selectDay', 'goToNow', 'toggleSessionsMode', 'setTimeDensityMinutes'],
 	data() {
 		return {
 			exportOpen: false,
@@ -665,7 +666,9 @@ export default {
 	},
 	mounted() {
 		document.addEventListener('click', this.outsideClick, true)
-		document.addEventListener('fullscreenchange', this.onFullscreenChange)
+		document.addEventListener('keydown', this.onFullscreenKeydown)
+		window.addEventListener('beforeprint', this.onBeforePrint)
+		window.addEventListener('afterprint', this.onAfterPrint)
 		if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
 			this._stackedToolbarMq = window.matchMedia(`(max-width: ${STACKED_TOOLBAR_MAX_WIDTH}px)`)
 			this._onStackedToolbarMqChange = () => {
@@ -699,7 +702,11 @@ export default {
 	},
 	beforeUnmount() {
 		document.removeEventListener('click', this.outsideClick, true)
-		document.removeEventListener('fullscreenchange', this.onFullscreenChange)
+		document.removeEventListener('keydown', this.onFullscreenKeydown)
+		window.removeEventListener('beforeprint', this.onBeforePrint)
+		window.removeEventListener('afterprint', this.onAfterPrint)
+		this.setFullscreenDocumentState(false)
+		this.setPrintFullscreenState(false)
 		if (this._stackedToolbarMq && this._onStackedToolbarMqChange) {
 			if (typeof this._stackedToolbarMq.removeEventListener === 'function') {
 				this._stackedToolbarMq.removeEventListener('change', this._onStackedToolbarMqChange)
@@ -903,21 +910,51 @@ export default {
 		selectedCount(group) {
 			return group.data.filter(i => i.selected).length
 		},
-		toggleFullscreen() {
-			const target = this.fullscreenTarget || this.$el.closest('.pretalx-schedule') || document.documentElement
-			if (!document.fullscreenElement) {
-				target.requestFullscreen?.().catch(err => {
-					console.error('Fullscreen request failed:', err)
-				})
-			} else {
-				document.exitFullscreen?.()
+		setFullscreenDocumentState(active) {
+			if (typeof document !== 'undefined' && document.documentElement) {
+				document.documentElement.classList.toggle('schedule-is-fullscreen', Boolean(active))
 			}
 		},
-		onFullscreenChange() {
-			this.isFullscreen = !!document.fullscreenElement
+		toggleFullscreen() {
+			this.isFullscreen = !this.isFullscreen
+			this.setFullscreenDocumentState(this.isFullscreen)
 			this.$emit('fullscreen-change', this.isFullscreen)
 		},
-		printSchedule() {
+		onFullscreenKeydown(event) {
+			if (event.key === 'Escape' && this.isFullscreen) {
+				this.isFullscreen = false
+				this.setFullscreenDocumentState(false)
+				this.$emit('fullscreen-change', false)
+			}
+		},
+		setPrintFullscreenState(active) {
+			if (typeof document !== 'undefined' && document.documentElement) {
+				document.documentElement.classList.toggle('schedule-print-fullscreen', Boolean(active))
+			}
+			this.$emit('print-fullscreen-change', Boolean(active))
+		},
+		onBeforePrint() {
+			if (this.isFullscreen || Boolean(document.fullscreenElement || document.webkitFullscreenElement)) {
+				this.setPrintFullscreenState(true)
+			}
+			this.$emit('print-state-change', true)
+		},
+		onAfterPrint() {
+			this.setPrintFullscreenState(false)
+			this.$emit('print-state-change', false)
+		},
+		async printSchedule() {
+			if (this.isFullscreen || Boolean(document.fullscreenElement || document.webkitFullscreenElement)) {
+				this.setPrintFullscreenState(true)
+			}
+			this.$emit('print-state-change', true)
+			if (this.preparePrint) {
+				try {
+					await this.preparePrint()
+				} catch (error) {
+					console.error('Failed to prepare schedule for printing:', error)
+				}
+			}
 			window.print()
 		},
 		faIconSvg(icon) {
