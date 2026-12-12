@@ -487,6 +487,7 @@ nav.navbar.navbar-inverse #button-sudo:focus i,
   nav.navbar.navbar-inverse .navbar-header {
     display: flex;
     align-items: center;
+    gap: 2px;
     margin: 0;
   }
 
@@ -496,6 +497,28 @@ nav.navbar.navbar-inverse #button-sudo:focus i,
     height: 50px;
     padding: 0;
     margin: 0;
+    margin-inline-end: 6px;
+  }
+
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-form {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+  }
+
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-link,
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-form button.navbar-toggle {
+    float: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 50px;
+    min-height: 50px;
+    padding: 0 8px;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1;
   }
 
   nav.navbar.navbar-inverse .navbar-brand img {

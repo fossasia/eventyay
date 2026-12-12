@@ -95,7 +95,6 @@ from .roomquestion import RoomQuestion
 from .systemlog import SystemLog
 
 
-TALK_HOSTNAME = settings.TALK_HOSTNAME
 logger = logging.getLogger(__name__)
 
 
@@ -2393,77 +2392,85 @@ class Event(
         )
         return [raw_fallback] if raw_fallback else []
 
-    def create_orga_mails(self, text, stats=False, **kwargs):
-        """Persist unsent organizer notices; does not deliver.
-
-        Callers that must keep the notice across a state change (e.g. accepted
-        withdraw) should create these rows in the same transaction, then call
-        :meth:`deliver_orga_mails` after commit.
-        """
-        from eventyay.base.models import QueuedMail
-
-        class SafeDict(dict):
-            def __missing__(self, key):
-                return '{' + key + '}'
-
-        recipients = self.get_orga_notification_emails()
-        if not recipients:
-            return []
-
-        context = {
+    def _orga_notice_url_context(self):
+        return {
             'event_dashboard': self.orga_urls.base.full() if hasattr(self, 'orga_urls') else '',
             'event_review': self.orga_urls.reviews.full() if hasattr(self, 'orga_urls') else '',
             'event_schedule': self.orga_urls.schedule.full() if hasattr(self, 'orga_urls') else '',
             'event_submissions': self.orga_urls.submissions.full() if hasattr(self, 'orga_urls') else '',
             'event_team': self.orga_urls.team_settings.full() if hasattr(self, 'orga_urls') else '',
         }
+
+    def _orga_notice_stats_context(self):
         with scope(event=self):
-            context['submission_count'] = self.submissions.all().count() if hasattr(self, 'submissions') else 0
-            if stats:
-                context.update(
-                    {
-                        'talk_count': (
-                            self.current_schedule.talks.filter(is_visible=True).count()
-                            if self.current_schedule
-                            else 0
-                        ),
-                        'review_count': self.reviews.count() if hasattr(self, 'reviews') else 0,
-                        'schedule_count': (
-                            max(0, self.schedules.count() - 1)
-                            if hasattr(self, 'schedules')
-                            else 0
-                        ),
-                        'mail_count': (
-                            self.queued_mails.filter(sent__isnull=False).count()
-                            if hasattr(self, 'queued_mails')
-                            else 0
-                        ),
-                    }
-                )
-        if kwargs:
-            context.update(kwargs)
+            context = {
+                'submission_count': self.submissions.all().count() if hasattr(self, 'submissions') else 0,
+            }
+            context.update(
+                {
+                    'talk_count': (
+                        self.current_schedule.talks.filter(is_visible=True).count()
+                        if self.current_schedule
+                        else 0
+                    ),
+                    'review_count': self.reviews.count() if hasattr(self, 'reviews') else 0,
+                    'schedule_count': (
+                        max(0, self.schedules.count() - 1) if hasattr(self, 'schedules') else 0
+                    ),
+                    'mail_count': (
+                        self.queued_mails.filter(sent__isnull=False, is_system_notice=False).count()
+                        if hasattr(self, 'queued_mails')
+                        else 0
+                    ),
+                }
+            )
+        return context
 
-        with override(self.locale):
-            try:
-                formatted_text = str(text).format_map(SafeDict(context))
-            except (ValueError, KeyError, IndexError):
-                formatted_text = str(text)
+    def create_orga_notice_mails(
+        self,
+        role,
+        *,
+        context_kwargs=None,
+        submission=None,
+        stats=False,
+        extra_context=None,
+    ):
+        """Persist organizer notices from an editable mail template; does not deliver."""
+        context_kwargs = dict(context_kwargs or {})
+        context_kwargs.setdefault('event', self)
 
-            subject = _('News from your content system')
-            scheduled_at = now()
-            mails = []
+        merge = self._orga_notice_url_context()
+        if stats:
+            merge.update(self._orga_notice_stats_context())
+        if extra_context:
+            merge.update(extra_context)
+
+        template = self.get_mail_template(role)
+        recipients = self.get_orga_notification_emails()
+        if not recipients:
+            return []
+
+        scheduled_at = now()
+        mails = []
+        submission_list = [submission] if submission else None
+        with scope(event=self):
             for recipient in recipients:
-                mail = QueuedMail(
+                mail_obj = template.to_mail(
+                    user=recipient,
                     event=self,
-                    subject=subject,
-                    text=formatted_text,
-                    to=recipient,
+                    context_kwargs=context_kwargs,
+                    context=merge,
+                    skip_queue=False,
+                    commit=True,
                     locale=self.locale,
-                    scheduled_at=scheduled_at,
+                    submissions=submission_list,
+                    is_system_notice=True,
                 )
-                mail.save()
-                mails.append(mail)
-            return mails
+                if mail_obj.scheduled_at is None:
+                    mail_obj.scheduled_at = scheduled_at
+                    mail_obj.save(update_fields=['scheduled_at'])
+                mails.append(mail_obj)
+        return mails
 
     def deliver_orga_mails(self, mails):
         """Deliver already-persisted organizer notices.
@@ -2482,8 +2489,14 @@ class Event(
                         mail.to,
                     )
 
-    def send_orga_mail(self, text, stats=False, **kwargs):
-        mails = self.create_orga_mails(text, stats=stats, **kwargs)
+    def send_orga_notice_from_template(self, role, *, context_kwargs=None, submission=None, stats=False, extra_context=None):
+        mails = self.create_orga_notice_mails(
+            role,
+            context_kwargs=context_kwargs,
+            submission=submission,
+            stats=stats,
+            extra_context=extra_context,
+        )
         if mails:
             self.deliver_orga_mails(mails)
         return mails
@@ -3669,7 +3682,9 @@ class Event(
 
         :class:`~eventyay.base.models.mail.QueuedMail` objects.
         """
-        return self.queued_mails.filter(sent__isnull=True, is_draft=False).count()
+        return self.queued_mails.filter(
+            sent__isnull=True, is_draft=False, is_system_notice=False
+        ).count()
 
 
 class EventExtraLink(OrderedModel, PretalxModel):
