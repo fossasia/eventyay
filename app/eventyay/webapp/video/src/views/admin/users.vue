@@ -194,6 +194,8 @@ export default {
 	},
 	watch: {
 		search() {
+			// A response to the old search must not bring back its page number.
+			this.currentSearchRequestId++
 			this.page = 1
 			this.debouncedSearch()
 		}

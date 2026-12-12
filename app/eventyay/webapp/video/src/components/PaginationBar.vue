@@ -108,6 +108,10 @@ defineEmits(['update:page', 'update:pageSize'])
 					color: #23527c
 					z-index: 2
 
+				&:focus-visible
+					outline: 2px solid $clr-primary
+					outline-offset: -2px
+
 				&:disabled
 					color: #777777
 					cursor: not-allowed

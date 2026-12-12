@@ -1364,14 +1364,11 @@ def paid_ticket_search_q(event_id, search_term):
             canceled=False,
         ).values_list("pseudonymization_id", "order__email")
         tokens = set()
-        emails = set()
         for pseudonymization_id, email in tickets:
             if pseudonymization_id:
                 tokens.add(pseudonymization_id)
-            if email:
-                emails.add(email.strip().lower())
-                tokens.update(_order_email_hash_keys(email))
-    return Q(token_id__in=tokens) | Q(contact_email__in=emails)
+            tokens.update(_order_email_hash_keys(email))
+    return Q(token_id__in=tokens)
 
 
 class UserTableResult(TypedDict):

@@ -172,6 +172,16 @@ def test_search_finds_ticket_of_user_without_stored_email(event):
 
 
 @pytest.mark.django_db
+def test_ticket_search_separates_holders_with_the_same_buyer_email(event):
+    buyer = 'buyer@example.invalid'
+    first, second = (make_paid_ticket(event, buyer, code) for code in ('FIRST', 'SECOND'))
+    holder = make_video_user(event, 'First', email=buyer, token_id=first.pseudonymization_id)
+    make_video_user(event, 'Second', email=buyer, token_id=second.pseudonymization_id)
+
+    assert ids(table(event, search=first.secret)) == [holder.pk]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('ineligible', ['order canceled', 'order pending', 'position canceled', 'add-on'])
 def test_search_ignores_tickets_the_table_does_not_show(event, ineligible):
     position = make_paid_ticket(event, 'grace@example.invalid', 'GONE1')
