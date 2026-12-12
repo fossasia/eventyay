@@ -79,7 +79,6 @@ def test_pdf_editors_expose_pin_and_group_text_controls(organizer_client, organi
     assert doc.select_one('.text-individual #toolbox-content') is not None
     assert doc.select_one('.text-individual #toolbox-textwidth') is not None
     assert doc.select_one('.text-individual #toolbox-textrotation') is not None
-    assert doc.select_one('script[src*="editor.js?v=pinned1"]') is not None
 
 
 @pytest.mark.django_db

@@ -302,8 +302,15 @@ var editor = {
     },
 
     _set_object_pinned: function (o, isPinned) {
-        o.pinned = !!isPinned;
+        isPinned = !!isPinned;
+        if (isPinned && !o.pinned) {
+            o._lockRotationBeforePin = o.lockRotation;
+        }
+        o.pinned = isPinned;
         editor._apply_lock(o, isPinned);
+        if (!isPinned && o._lockRotationBeforePin !== undefined) {
+            o.lockRotation = o._lockRotationBeforePin;
+        }
     },
 
     _update_pin_button_state: function (selected) {

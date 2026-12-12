@@ -41,9 +41,6 @@ body {
 #toolbox[data-type=group] .group-align {
     display: block;
 }
-#toolbox[data-type=group] .text-individual {
-    display: none !important;
-}
 #toolbox[data-type] .editor-hint {
     display: none;
 }
