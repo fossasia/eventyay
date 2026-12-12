@@ -1,41 +1,51 @@
 <template lang="pug">
-.c-admin-users(:class="{'is-mobile-cards': isMobileCards}")
+.c-admin-users
 	.ui-page-header
 		h2 {{ $t('Users') }}
 		organiser-module-nav
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
 
-	.users-list(v-if="!isMobileCards")
+	.users-list
 		.header
-			.avatar
-			.id {{ $t('ID') }}
-			.tokenid {{ $t('External ID') }}
-			.name {{ $t('Name') }}
-			.email {{ $t('Email') }}
-			.ticket-info
-				span.ticket-info-head-order {{ $t('Order/') }}
-				span.ticket-info-head-ticket {{ $t('Ticket code') }}
-			.wikimedia {{ $t('Wikimedia') }}
-			.state {{ $t('State') }}
-		RecycleScroller.tbody.bunt-scrollbar(v-if="users", :items="users", :item-size="56", v-scrollbar.y="")
+			div(v-for="column of columns", :key="column.key", :class="column.key")
+				span.column-label {{ column.label }}
+				.sort-links(v-if="column.sortable")
+					button.sort-link(
+						v-for="direction of ['desc', 'asc']",
+						:key="direction",
+						type="button",
+						:class="{'sort-active': orderBy === column.key && order === direction}",
+						:aria-pressed="orderBy === column.key && order === direction",
+						:title="sortLabel(column, direction)",
+						:aria-label="sortLabel(column, direction)",
+						@click="sortBy(column.key, direction)"
+					)
+						i.fa(:class="direction === 'desc' ? 'fa-caret-down' : 'fa-caret-up'", aria-hidden="true")
+		bunt-progress-circular.main-loading(v-if="users === null && !error", size="huge", :page="true")
+		.empty-state.error-state(v-else-if="error")
+			p {{ $t('Failed to load users') }}
+			bunt-button.btn-retry(:loading="loading", @click="loadUsers") {{ $t('Retry') }}
+		.empty-state(v-else-if="users.length === 0")
+			p {{ search.trim() ? $t('No users match your search') : $t('No users yet') }}
+		RecycleScroller.tbody.bunt-scrollbar(v-else, ref="scroller", :class="{'is-loading': loading}", :items="users", :item-size="48", v-scrollbar.y="")
 			template(#default="{item: user}")
 				.user.table-row(
-					:class="{error: user.error, updating: user.updating}",
 					tabindex="0",
 					role="link",
 					:aria-label="userRowAriaLabel(user)",
 					@click="goToUser(user)",
 					@keydown.enter.self.prevent="goToUser(user)"
 				)
-					avatar.avatar(:user="user", :size="24")
 					.id(:title="user.id") {{ user.id }}
-					.tokenid(:title="user.token_id || ''") {{ user.token_id || '–' }}
-					.name
-						| {{ user.profile.display_name }}
-						.ui-badge(v-for="badge in user.badges") {{ badge }}
+					.name(:title="user.profile.display_name || ''")
+						avatar.avatar(:user="user", :size="24")
+						span.display-name {{ user.profile.display_name || '–' }}
+						.ui-badge(v-for="badge in user.badges", :key="badge") {{ badge }}
+					.organization(:title="user.organization || ''") {{ user.organization || '–' }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
-					.ticket-info(@click.stop="")
+					.last_active {{ user.last_login ? moment(user.last_login).format('L LT') : '–' }}
+					.ticket
 						template(v-if="user.order_code && eventRouting.organizer && eventRouting.event")
 							a.order-link(
 								:href="orderHref(user)",
@@ -45,90 +55,63 @@
 								@click.stop
 							) {{ user.order_code }}
 							span.ticket-code(v-if="user.ticket_code", :title="user.ticket_code") {{ user.ticket_code }}
-						span.ticket-code-only(v-else-if="user.ticket_code", :title="user.ticket_code") {{ user.ticket_code }}
-						span.ticket-empty(v-else) –
-					.wikimedia(:title="user.wikimedia_username || ''") {{ user.wikimedia_username || '–' }}
-					.state {{ user.moderation_state || '–' }}
-					.row-actions(v-if="user.id !== ownUser.id", @click.stop="")
-						bunt-button.btn-open-dm(v-if="canMessage", @click="$store.dispatch('chat/openDirectMessage', {users: [user]})") message
-						bunt-button.btn-ban(
-							v-if="canManage && user.moderation_state !== 'banned'",
-							:key="`${user.id}-ban`",
-							@click="promptUserAction(user, 'ban')") {{ $t('ban') }}
-						bunt-button.btn-silence(
-							v-if="canManage && !user.moderation_state",
-							:key="`${user.id}-silence`",
-							@click="promptUserAction(user, 'silence')") {{ $t('silence') }}
-						bunt-button.btn-reactivate(
-							v-if="canManage && user.moderation_state",
-							:key="`${user.id}-reactivate`",
-							@click="promptUserAction(user, 'reactivate')") {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
-			template(#after)
-				.load-more(v-if="!isLastPage")
-					bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
+						span.ticket-code(v-else-if="user.ticket_code", :title="user.ticket_code") {{ user.ticket_code }}
+						template(v-else) –
+					.moderation_state
+						span.state-pill(:class="`is-${user.moderation_state || 'normal'}`") {{ moderationLabel(user) }}
+					.actions(@click.stop="")
+						template(v-if="user.id !== ownUser.id")
+							button.btn-action(
+								v-if="canMessage",
+								type="button",
+								:title="$t('Message')",
+								:aria-label="$t('Message')",
+								@click="$store.dispatch('chat/openDirectMessage', {users: [user]})"
+							)
+								i.mdi.mdi-message-text-outline(aria-hidden="true")
+							template(v-if="canManage")
+								button.btn-action.is-danger(
+									v-if="user.moderation_state !== 'banned'",
+									type="button",
+									:title="$t('Ban')",
+									:aria-label="$t('Ban')",
+									@click="promptUserAction(user, 'ban')"
+								)
+									i.mdi.mdi-account-cancel(aria-hidden="true")
+								button.btn-action.is-warning(
+									v-if="!user.moderation_state",
+									type="button",
+									:title="$t('Silence')",
+									:aria-label="$t('Silence')",
+									@click="promptUserAction(user, 'silence')"
+								)
+									i.mdi.mdi-volume-off(aria-hidden="true")
+								button.btn-action.is-success(
+									v-else,
+									type="button",
+									:title="reactivateLabel(user)",
+									:aria-label="reactivateLabel(user)",
+									@click="promptUserAction(user, 'reactivate')"
+								)
+									i.mdi.mdi-account-check(aria-hidden="true")
+						button.btn-action(
+							type="button",
+							:title="$t('View details')",
+							:aria-label="$t('View details')",
+							@click="goToUser(user)"
+						)
+							i.mdi.mdi-eye-outline(aria-hidden="true")
 
-	.users-cards.bunt-scrollbar(v-else, v-scrollbar.y="")
-		template(v-if="users")
-			article.user-card(
-				v-for="user in users",
-				:key="user.id",
-				:class="{error: user.error, updating: user.updating, [stateClass(user)]: true}",
-				tabindex="0",
-				role="link",
-				:aria-label="userRowAriaLabel(user)",
-				@click="goToUser(user)",
-				@keydown.enter.self.prevent="goToUser(user)"
-			)
-				.user-card-top
-					avatar.avatar(:user="user", :size="44")
-					.user-card-identity
-						.name
-							| {{ user.profile.display_name }}
-							.ui-badge(v-for="badge in user.badges") {{ badge }}
-						.email {{ user.email || '–' }}
-					.state.state-pill(v-if="user.moderation_state", :class="stateClass(user)") {{ user.moderation_state }}
-				.user-card-meta
-					.meta-item
-						span.meta-label {{ $t('ID') }}
-						span.meta-value {{ user.id }}
-					.meta-item
-						span.meta-label {{ $t('External ID') }}
-						span.meta-value {{ user.token_id || '–' }}
-					.meta-item
-						span.meta-label {{ $t('Wikimedia') }}
-						span.meta-value {{ user.wikimedia_username || '–' }}
-					.meta-item.meta-item-wide
-						span.meta-label {{ $t('Order / Ticket') }}
-						.meta-ticket(@click.stop="")
-							template(v-if="user.order_code && eventRouting.organizer && eventRouting.event")
-								a.order-link(
-									:href="orderHref(user)",
-									target="_blank",
-									rel="noopener noreferrer",
-									:title="user.order_code",
-									@click.stop
-								) {{ user.order_code }}
-								span.ticket-code(v-if="user.ticket_code") {{ user.ticket_code }}
-							span(v-else-if="user.ticket_code") {{ user.ticket_code }}
-							span(v-else) –
-				.user-card-actions(v-if="user.id !== ownUser.id", @click.stop="")
-					bunt-button.btn-open-dm(v-if="canMessage", @click="$store.dispatch('chat/openDirectMessage', {users: [user]})") message
-					bunt-button.btn-ban(
-						v-if="canManage && user.moderation_state !== 'banned'",
-						:key="`${user.id}-ban-m`",
-						@click="promptUserAction(user, 'ban')") {{ $t('ban') }}
-					bunt-button.btn-silence(
-						v-if="canManage && !user.moderation_state",
-						:key="`${user.id}-silence-m`",
-						@click="promptUserAction(user, 'silence')") {{ $t('silence') }}
-					bunt-button.btn-reactivate(
-						v-if="canManage && user.moderation_state",
-						:key="`${user.id}-reactivate-m`",
-						@click="promptUserAction(user, 'reactivate')") {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
-			.load-more(v-if="!isLastPage")
-				bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
+	pagination-bar(
+		v-if="users !== null && !error",
+		:page="page",
+		:total-pages="totalPages",
+		:total="total",
+		:page-size="pageSize",
+		:loading="loading",
+		@update:page="goToPage",
+		@update:page-size="setPageSize"
+	)
 
 	transition(name="prompt")
 		user-action-prompt(
@@ -142,21 +125,34 @@
 <script>
 import { mapState, mapGetters } from 'vuex'
 import api from 'lib/api'
+import moment from 'moment'
 import Avatar from 'components/Avatar'
 import UserActionPrompt from 'components/UserActionPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import PaginationBar from 'components/PaginationBar'
 import debounce from 'lodash/debounce'
+
+// Survives leaving the page, so coming back from a user's details restores the same view.
+const savedView = {
+	search: '',
+	page: 1,
+	pageSize: 25,
+	orderBy: 'last_active',
+	order: 'desc'
+}
 
 export default {
 	name: 'AdminUsers',
-	components: { Avatar, UserActionPrompt, OrganiserModuleNav },
+	components: { Avatar, UserActionPrompt, OrganiserModuleNav, PaginationBar },
 	data() {
 		return {
+			...savedView,
+			moment,
 			users: null,
-			search: '',
-			page: 1,
-			isLastPage: false,
-			loadingMore: false,
+			total: 0,
+			totalPages: 1,
+			loading: false,
+			error: false,
 			debouncedSearch: null,
 			currentSearchRequestId: 0,
 			selectedUser: null,
@@ -169,8 +165,17 @@ export default {
 			world: 'world'
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
-		isMobileCards() {
-			return Boolean(this.$mq?.below?.l)
+		columns() {
+			return [
+				{ key: 'id', label: this.$t('ID'), sortable: true },
+				{ key: 'name', label: this.$t('Name'), sortable: true },
+				{ key: 'organization', label: this.$t('Organization'), sortable: true },
+				{ key: 'email', label: this.$t('Email'), sortable: true },
+				{ key: 'last_active', label: this.$t('Last active'), sortable: true },
+				{ key: 'ticket', label: this.$t('Ticket code') },
+				{ key: 'moderation_state', label: this.$t('Moderation state'), sortable: true },
+				{ key: 'actions', label: this.$t('Actions') }
+			]
 		},
 		liveFeatures() {
 			return Object.assign({
@@ -189,60 +194,83 @@ export default {
 	},
 	watch: {
 		search() {
+			this.page = 1
 			this.debouncedSearch()
 		}
 	},
 	async created() {
-		this.debouncedSearch = debounce(this.doSearch, 300)
-		await this.loadUsers(1)
+		this.debouncedSearch = debounce(this.loadFirstPage, 300)
+		await this.loadUsers()
 	},
 	beforeUnmount() {
-		if (this.debouncedSearch) {
-			this.debouncedSearch.cancel()
+		this.debouncedSearch.cancel()
+		this.currentSearchRequestId++
+		for (const key of Object.keys(savedView)) {
+			savedView[key] = this[key]
 		}
 	},
 	methods: {
-		async doSearch() {
-			await this.loadUsers(1)
+		async loadFirstPage() {
+			this.debouncedSearch.cancel()
+			this.page = 1
+			await this.loadUsers()
 		},
-		async loadUsers(page) {
-			if (page === 1) {
-				this.users = null
-			} else {
-				this.loadingMore = true
-			}
+		async loadUsers() {
 			const requestId = ++this.currentSearchRequestId
+			this.loading = true
 			try {
-				const response = await api.call('user.list.search', {
-					search_term: this.search.trim(),
-					page: page,
-					include_banned: true
+				const response = await api.call('user.list.table', {
+					search: this.search.trim(),
+					page: this.page,
+					page_size: this.pageSize,
+					order_by: this.orderBy,
+					order: this.order
 				})
 				if (this.currentSearchRequestId !== requestId) return
-				const results = response.results.map(user => ({
-					...user,
-					updating: null,
-					error: null
-				}))
-				if (page === 1) {
-					this.users = results
-				} else if (this.users) {
-					this.users.push(...results)
-				}
-				this.isLastPage = response.isLastPage
-				this.page = page
+				this.users = response.results
+				this.total = response.total
+				this.totalPages = response.total_pages
+				this.page = response.page
+				this.error = false
+				this.$refs.scroller?.scrollToPosition(0)
 			} catch (e) {
 				if (this.currentSearchRequestId === requestId) {
-					console.error(e)
-					if (page === 1 && !this.users) {
-						this.users = []
-					}
+					console.error('Failed to load users', e)
+					this.error = true
 				}
 			} finally {
 				if (this.currentSearchRequestId === requestId) {
-					this.loadingMore = false
+					this.loading = false
 				}
 			}
+		},
+		async goToPage(page) {
+			this.page = page
+			await this.loadUsers()
+		},
+		async setPageSize(pageSize) {
+			this.pageSize = pageSize
+			await this.loadFirstPage()
+		},
+		async sortBy(orderBy, order) {
+			this.orderBy = orderBy
+			this.order = order
+			await this.loadFirstPage()
+		},
+		sortLabel(column, direction) {
+			return direction === 'asc'
+				? this.$t('Sort by {{column}}, ascending', {column: column.label})
+				: this.$t('Sort by {{column}}, descending', {column: column.label})
+		},
+		moderationLabel(user) {
+			switch (user.moderation_state) {
+				case 'banned': return this.$t('Banned')
+				case 'silenced': return this.$t('Silenced')
+				default: return this.$t('Normal')
+			}
+		},
+		reactivateLabel(user) {
+			return user.moderation_state === 'banned' ? this.$t('Unban') : this.$t('Unsilence')
 		},
 		orderHref(user) {
 			const {organizer, event} = this.eventRouting
@@ -254,12 +282,6 @@ export default {
 		userRowAriaLabel(user) {
 			const name = user.profile?.display_name
 			return name ? `User ${name}` : `User ${user.id}`
-		},
-		stateClass(user) {
-			const state = user?.moderation_state
-			if (state === 'banned') return 'is-banned'
-			if (state === 'silenced') return 'is-silenced'
-			return 'is-clear'
 		},
 		promptUserAction(user, action) {
 			this.selectedUser = user
@@ -278,8 +300,10 @@ export default {
 			try {
 				const updatedUser = await api.call('user.fetch', {id: user.id})
 				if (this._latestUserRefresh[user.id] !== refreshId) return
-				if (updatedUser) {
-					user.moderation_state = updatedUser.moderation_state
+				// The list may have been reloaded while the prompt was open.
+				const row = this.users?.find(u => u.id === user.id)
+				if (updatedUser && row) {
+					row.moderation_state = updatedUser.moderation_state
 				}
 			} catch (e) {
 				console.error('Failed to refresh user moderation state:', e)
@@ -303,333 +327,159 @@ export default {
 
 	.users-list
 		flex-table()
-		font-size: 12px
+		font-size: 13px
+		min-height: 0
 		overflow-x: auto
 		overflow-y: hidden
 		-webkit-overflow-scrolling: touch
-		> .header, .tbody .user.table-row
-			width: 100%
-			min-width: 980px
-			max-width: none
-			box-sizing: border-box
-		.tbody.vue-recycle-scroller,
-		.tbody
-			min-width: 980px
-		> .header > *, .tbody .user.table-row > *
-			padding: 3px 6px
-			box-sizing: border-box
-		.avatar, .id, .tokenid, .wikimedia, .state
-			flex-shrink: 0
-		.id, .tokenid, .wikimedia, .state, .name, .email
-			overflow: hidden
-			text-overflow: ellipsis
-			white-space: nowrap
-		> .header > *
-			line-height: 1.2
-			white-space: normal
-			overflow: hidden
-			text-overflow: ellipsis
-		.header, .user.table-row
-			height: auto
-			min-height: 56px
-			line-height: 1.2
-			align-items: stretch
-			> .ticket-info
-				line-height: 1.15
-				padding-top: 2px
-				padding-bottom: 2px
-				justify-content: center
-				white-space: normal
-				overflow: hidden
-				text-overflow: clip
-		.tbody .table-row
-			overflow: visible
-			position: relative
-		.user.table-row
-			display: flex
-			align-items: stretch
-			color: $clr-primary-text-light
-			cursor: pointer
-			&:focus-visible
-				outline: 2px solid $clr-primary
-				outline-offset: 2px
-			> *:not(.ticket-info)
-				align-self: center
-		.header
-			> *:not(.ticket-info)
-				align-self: center
-		.avatar
-			display: flex
-			flex: 0 0 40px
-			width: 40px
-			min-width: 40px
-			padding-left: 4px
-			padding-right: 4px
-			align-items: center
-			justify-content: flex-start
-			box-sizing: border-box
-		.id
-			flex: 0 0 56px
-			width: 56px
-			min-width: 56px
-			max-width: 56px
-		.tokenid
-			flex: 0 0 108px
-			width: 108px
-			min-width: 108px
-			max-width: 108px
-		.name
-			flex: 0.6 1 0
-			min-width: 120px
-			width: 0
-			max-width: 150px
-		.email
-			flex: 0.75 1 0
-			min-width: 140px
-			width: 0
-			max-width: 200px
-		.ticket-info
-			flex: 0.75 1 0
-			min-width: 140px
-			width: 0
-			max-width: 240px
-			flex-shrink: 1
-			overflow: hidden
-			display: flex
-			flex-direction: column
-			align-items: flex-start
-			justify-content: center
-			gap: 1px
-			box-sizing: border-box
-			.ticket-info-head-order, .ticket-info-head-ticket
-				display: block
-				font-weight: 600
-				color: $clr-primary-text
-				font-size: 9px
-				line-height: 1.1
-				text-transform: uppercase
-				letter-spacing: 0.02em
-			.order-link
-				flex: 0 1 auto
-				min-width: 0
-				max-width: 100%
-				color: $clr-primary
-				text-decoration: none
-				font-size: 11px
-				overflow: hidden
-				text-overflow: ellipsis
-				white-space: nowrap
-				&:hover
-					text-decoration: underline
-			.ticket-code, .ticket-code-only
-				color: $clr-secondary-text-light
-				font-size: 10px
-				font-family: ui-monospace, monospace
-				max-width: 100%
-				overflow: hidden
-				text-overflow: ellipsis
-				white-space: nowrap
-			.ticket-empty
-				color: $clr-secondary-text-light
-		.wikimedia
-			flex: 0 0 160px
-			width: 160px
-			min-width: 160px
-			max-width: 160px
-		.state
-			flex: 0 0 88px
-			width: 88px
-			min-width: 88px
-			max-width: 88px
-		.row-actions
-			display: none
-			position: absolute
-			right: 0
-			top: 50%
-			transform: translateY(-50%)
-			align-items: center
-			gap: 2px
-			padding: 0 8px
-			z-index: 1
-			.btn-open-dm
-				button-style(style: clear)
-			.btn-reactivate
-				button-style(style: clear, color: $clr-success, text-color: $clr-success)
-			.btn-ban
-				button-style(style: clear, color: $clr-danger, text-color: $clr-danger)
-			.btn-silence
-				button-style(style: clear, color: $clr-deep-orange, text-color: $clr-deep-orange)
-		.user.table-row:hover .row-actions,
-		.user.table-row:focus-within .row-actions
-			display: flex
-		.load-more
-			padding: 12px
-			text-align: center
-
-	.users-cards
-		flex: auto
-		min-height: 0
-		min-width: 0
-		width: 100%
-		box-sizing: border-box
-		overflow-x: hidden
-		overflow-y: auto
-		-webkit-overflow-scrolling: touch
-		padding: 8px 16px 24px
-		background-color: $clr-white
-
-		.user-card
-			display: flex
-			flex-direction: column
-			gap: 14px
-			width: 100%
-			box-sizing: border-box
-			margin: 0 0 16px
-			padding: 16px
-			border: 1px solid #e7e7e7
-			border-radius: 4px
-			background-color: #ffffff
-			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03)
-			color: $clr-primary-text-light
-			cursor: pointer
-			&:last-of-type
-				margin-bottom: 8px
-			&:focus-visible
-				outline: 2px solid $clr-primary
-				outline-offset: 2px
-
-		.user-card-top
-			display: flex
-			align-items: flex-start
-			gap: 12px
+		> .header, .tbody
+			min-width: 940px
+		> .header > *, .tbody .table-row > *
+			flex: 1 1 0
 			min-width: 0
-			.avatar
+			padding: 0 6px
+			box-sizing: border-box
+			ellipsis()
+		> .header
+			align-items: center
+			height: auto
+			min-height: 44px
+			font-size: 13px
+			line-height: 1.3
+			> *
+				display: flex
+				align-items: center
+				white-space: normal
+			// A long label wraps, the sort arrows stay together next to it.
+			.column-label
+				min-width: 0
+				overflow-wrap: anywhere
+			.sort-links
 				flex: none
-			.user-card-identity
-				flex: 1 1 auto
-				min-width: 0
-				display: flex
-				flex-direction: column
-				gap: 4px
-				padding-top: 2px
-			.name
-				font-size: 16px
-				font-weight: 600
-				line-height: 1.3
-				color: #0f172a
-				overflow: hidden
-				text-overflow: ellipsis
-				.ui-badge
-					margin-left: 6px
-					vertical-align: middle
-			.email
-				font-size: 13px
-				line-height: 1.35
-				color: #64748b
-				overflow: hidden
-				text-overflow: ellipsis
 				white-space: nowrap
-			.state-pill
-				flex: none
-				align-self: flex-start
-				margin-top: 2px
-				padding: 3px 8px
-				border-radius: 4px
-				font-size: 11px
-				font-weight: 600
-				line-height: 1.2
-				text-transform: capitalize
-				&.is-banned
-					background-color: #fee2e2
-					color: #b91c1c
-				&.is-silenced
-					background-color: #ffedd5
-					color: #c2410c
+		.tbody.is-loading
+			opacity: 0.5
+		.user.table-row
+			font-size: 13px
+			cursor: pointer
+			&:focus-visible
+				outline: 2px solid $clr-primary
+				outline-offset: -2px
 
-		.user-card-meta
-			display: grid
-			grid-template-columns: repeat(2, minmax(0, 1fr))
-			column-gap: 16px
-			row-gap: 14px
-			padding-top: 14px
-			border-top: 1px solid #e7e7e7
-			.meta-item
-				display: flex
-				flex-direction: column
-				gap: 6px
-				min-width: 0
-			.meta-item-wide
-				grid-column: 1 / -1
-			.meta-label
-				font-size: 11px
-				font-weight: 600
-				letter-spacing: 0.04em
-				text-transform: uppercase
-				color: #94a3b8
-				line-height: 1.2
-			.meta-value
-				font-size: 13px
-				line-height: 1.35
-				color: #334155
-				overflow: hidden
-				text-overflow: ellipsis
-				white-space: nowrap
-			.meta-item:nth-child(1) .meta-value,
-			.meta-item:nth-child(2) .meta-value
-				font-family: ui-monospace, SFMono-Regular, Menlo, monospace
-			.meta-ticket
-				display: flex
-				flex-direction: column
-				gap: 4px
-				min-width: 0
-				font-size: 13px
-				color: #334155
-			.order-link
-				color: $clr-primary
-				text-decoration: none
-				overflow: hidden
-				text-overflow: ellipsis
-				white-space: nowrap
-				&:hover
-					text-decoration: underline
-			.ticket-code
-				color: #64748b
-				font-family: ui-monospace, SFMono-Regular, Menlo, monospace
-				font-size: 12px
+		.sort-link
+			appearance: none
+			border: none
+			background: transparent
+			padding: 0 2px
+			margin-left: 2px
+			font-size: inherit
+			color: #777777
+			cursor: pointer
+			&:hover, &:focus, &.sort-active
+				color: var(--color-primary, #2185d0)
+			&:focus-visible
+				outline: 2px solid var(--color-primary, #2185d0)
+				outline-offset: 1px
+				border-radius: 2px
 
-		.user-card-actions
+		> .header > .id, .tbody .table-row > .id
+			flex: 0 0 64px
+		> .header > .name, .tbody .table-row > .name, > .header > .organization, .tbody .table-row > .organization
+			flex-grow: 1.2
+		> .header > .organization, .tbody .table-row > .organization
+			min-width: 126px
+		> .header > .email, .tbody .table-row > .email
+			flex-grow: 1.4
+		> .header > .last_active, .tbody .table-row > .last_active
+			flex: 0 0 136px
+		> .header > .moderation_state, .tbody .table-row > .moderation_state
+			flex: 0 0 156px
+		> .header > .actions, .tbody .table-row > .actions
+			flex: 0 0 136px
+
+		.tbody .name
 			display: flex
-			flex-wrap: wrap
 			align-items: center
 			gap: 8px
-			padding-top: 14px
-			border-top: 1px solid #e7e7e7
-			.btn-open-dm
-				button-style(style: clear)
-				border: 1px solid #cccccc
-				color: #333333
-				background-color: #ffffff
-				&:hover
-					background-color: #e6e6e6
-			.btn-reactivate
-				button-style(color: $clr-success)
-			.btn-ban
-				button-style(color: $clr-danger)
-			.btn-silence
-				button-style(color: $clr-deep-orange)
-			.bunt-button
+			.avatar
+				flex: none
+			.display-name
 				min-width: 0
-				min-height: 34px
-				height: 34px
-				padding: 0 12px
-				font-size: 14px
-				font-weight: 500
-				border-radius: 4px
-				text-transform: capitalize
-				box-sizing: border-box
+				ellipsis()
+			.ui-badge
+				flex: none
 
-		.load-more
-			padding: 8px 0 4px
-			text-align: center
+		.tbody .ticket
+			display: flex
+			flex-direction: column
+			justify-content: center
+			line-height: 1.3
+			.order-link
+				color: $clr-primary
+				ellipsis()
+			.ticket-code
+				color: $clr-secondary-text-light
+				font-family: ui-monospace, monospace
+				font-size: 11px
+				ellipsis()
+
+		.state-pill
+			padding: 3px 8px
+			border-radius: 4px
+			font-size: 12px
+			&.is-normal
+				padding: 0
+			&.is-banned
+				background-color: #fee2e2
+				color: #b91c1c
+			&.is-silenced
+				background-color: #ffedd5
+				color: #c2410c
+
+		.tbody .actions
+			display: flex
+			align-items: center
+			gap: 4px
+			cursor: default
+		.btn-action
+			appearance: none
+			display: inline-flex
+			align-items: center
+			justify-content: center
+			width: 28px
+			height: 28px
+			padding: 0
+			border: 1px solid #cccccc
+			border-radius: 4px
+			background-color: #ffffff
+			color: #333333
+			font-size: 16px
+			cursor: pointer
+			&:hover
+				background-color: #e6e6e6
+			&:focus-visible
+				outline: 2px solid $clr-primary
+				outline-offset: 1px
+			&.is-danger
+				color: $clr-danger
+			&.is-warning
+				color: $clr-deep-orange
+			&.is-success
+				color: $clr-success
+
+		.main-loading
+			margin: 40px auto
+
+		.empty-state
+			display: flex
+			flex-direction: column
+			align-items: center
+			gap: 12px
+			padding: 48px 16px
+			color: #64748b
+			font-size: 14px
+			&.error-state
+				color: $clr-danger
+				.btn-retry
+					themed-button-secondary()
 </style>
-
