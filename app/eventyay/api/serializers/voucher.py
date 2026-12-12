@@ -95,7 +95,7 @@ class VoucherSerializer(I18nAwareModelSerializer):
         if check_quota:
             Voucher.clean_quota_check(
                 full_data,
-                1,
+                full_data.get('max_usages', 1),
                 self.instance,
                 self.context.get('event'),
                 full_data.get('quota'),
