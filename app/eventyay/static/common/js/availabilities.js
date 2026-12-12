@@ -6,10 +6,10 @@ const initAvailabilities = (element) => {
 
     editor.setAttribute("data-name", element.getAttribute("name"))
     element.insertAdjacentElement("afterend", editor)
-    editor.insertAdjacentHTML(
-        "beforebegin",
-        `<div class="availabilities-tz-hint">${data.event.timezone.replace(/_/g, " ")}</div>`,
-    )
+    const hint = document.createElement("div")
+    hint.className = "availabilities-tz-hint"
+    hint.textContent = data.event.timezone.replace(/_/g, " ")
+    editor.insertAdjacentElement("beforebegin", hint)
 
     const save_events = () => {
         const data = {

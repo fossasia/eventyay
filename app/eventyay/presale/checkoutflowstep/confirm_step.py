@@ -46,6 +46,11 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
             not self.request.event.settings.invoice_address_not_asked_free or not get_cart_is_free(self.request)
         )
 
+    @property
+    def order_email(self):
+        user = self.request.user
+        return (user.email if user.is_authenticated else None) or self.cart_session.get('email')
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['cart'] = self.get_cart(answers=True)
@@ -60,7 +65,7 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
 
         self.cart_session['shown_total'] = str(ctx['cart']['total'])
 
-        email = self.cart_session.get('contact_form_data', {}).get('email')
+        email = self.order_email if self.request.event.settings.order_email_asked else None
         if email and email != consts.EVENTYAY_EMAIL_NONE_VALUE:
             ctx['contact_info'] = [
                 (_('E-mail'), email),
@@ -130,16 +135,16 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
                         )
                     return redirect(self.get_error_url())
 
+        email = self.order_email
+        contact_form_data = dict(self.cart_session.get('contact_form_data', {}))
+        if 'email' in contact_form_data:
+            contact_form_data['email'] = email
         meta_info = {
-            'contact_form_data': self.cart_session.get('contact_form_data', {}),
+            'contact_form_data': contact_form_data,
             'confirm_messages': [str(m) for m in self.confirm_messages.values()],
         }
         for receiver, response in order_meta_from_request.send(sender=request.event, request=request):
             meta_info.update(response)
-
-        email = self.cart_session.get('email')
-        if not email and request.user.is_authenticated:
-            email = request.user.email
 
         return self.do(
             self.request.event.id,
@@ -152,6 +157,7 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
             request.sales_channel.identifier,
             self.cart_session.get('gift_cards'),
             self.cart_session.get('shown_total'),
+            account_id=request.user.pk if request.user.is_authenticated and request.user.email else None,
         )
 
     def get_success_message(self, value):

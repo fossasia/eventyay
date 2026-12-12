@@ -1405,9 +1405,11 @@ class Question(LoggedModel):
                    questions completely from the public interface), ``active`` is an organizer-controlled
                    toggle for temporarily disabling questions without deleting them.
     :type active: bool
-    :param hidden: Whether to only show the question in the backend
+    :param hidden: Whether to only show the question in the backend. No longer configurable in the
+                   control panel; kept so previously hidden questions stay hidden and for the API.
     :type hidden: bool
-    :param identifier: An arbitrary, internal identifier
+    :param identifier: An internal identifier, generated automatically on save if empty. Not editable
+                       in the control panel; can still be set through the API.
     :type identifier: str
     :param dependency_question: This question will only show up if the referenced question is set to `dependency_value`.
     :type dependency_question: Question
@@ -1473,10 +1475,6 @@ class Question(LoggedModel):
     identifier = models.CharField(
         max_length=190,
         verbose_name=_('Internal identifier'),
-        help_text=_(
-            'You can enter any value here to make it easier to match the data with other sources. If you do '
-            'not input one, we will generate one automatically.'
-        ),
     )
     help_text = I18nTextField(
         verbose_name=_('Help text'),
@@ -1499,14 +1497,10 @@ class Question(LoggedModel):
         help_text=_('Not supported by all check-in apps for all question types.'),
         default=False,
     )
+    # No longer configurable in the control panel (#8146). Kept so that questions hidden before
+    # that change stay invisible to attendees; still readable and writable through the API.
     hidden = models.BooleanField(
         verbose_name=_('Hidden field'),
-        help_text=_(
-            'This field and its input field are invisible to customers in the public ticket shop. '
-            'This feature is intended for internal use. Only staff members logged into the control panel '
-            'can see and fill out this field. The purpose is for internal note taking or tracking information '
-            'that the customer does not need to see, such as internal seat assignment, VIP status, or internal notes.'
-        ),
         default=False,
     )
     print_on_invoice = models.BooleanField(verbose_name=_('Print answer on invoices'), default=False)
