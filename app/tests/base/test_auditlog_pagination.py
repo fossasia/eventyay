@@ -8,6 +8,8 @@ from django.db.models import Q
 from eventyay.base.models.audit import AuditLog
 from eventyay.base.models.auth import User
 from eventyay.base.services.event import get_audit_log
+from eventyay.core.permissions import Permission
+from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules.event import EventModule
 
 
@@ -256,3 +258,27 @@ async def test_get_audit_log_service_page_size_capping():
         assert result_capped["page_size"] == 200
         assert len(result_capped["results"]) == 200
 
+
+
+@pytest.mark.asyncio
+async def test_event_module_auditlog_get_requires_event_update_permission():
+    """The dashboard's recent video activity uses auditlog.list; it must stay restricted."""
+    consumer = MagicMock()
+    consumer.user = MagicMock()
+    consumer.event = MagicMock()
+    consumer.event.has_permission_async = AsyncMock(return_value=False)
+    consumer.send_success = AsyncMock()
+
+    module = EventModule(consumer)
+
+    mock_getter = AsyncMock()
+    with patch("eventyay.features.live.modules.event.get_audit_log", new=mock_getter):
+        with pytest.raises(ConsumerException) as excinfo:
+            await module.auditlog_get({"page": 1, "page_size": 10, "order": "desc"})
+
+    assert excinfo.value.code == "auth.denied"
+    consumer.event.has_permission_async.assert_awaited_once_with(
+        user=consumer.user, permission=Permission.EVENT_UPDATE
+    )
+    mock_getter.assert_not_awaited()
+    consumer.send_success.assert_not_awaited()
