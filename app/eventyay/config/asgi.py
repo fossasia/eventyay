@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/howto/deployment/asgi/
 """
 
 import os
+import sys
 
 os.environ.setdefault('EVY_RUNNING_ENVIRONMENT', 'production')
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'eventyay.config.settings')
@@ -28,7 +29,12 @@ from channels.security.websocket import AllowedHostsOriginValidator
 from django.conf import settings
 from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 
+from eventyay.base.migration_wait import wait_for_migrations
 from eventyay.features.live import routing as live
+
+# Only the Daphne server process waits. Tests and tools also import this module.
+if os.path.basename(sys.argv[0]) == 'daphne':
+    wait_for_migrations('daphne')
 
 # Configure ASGI application with WebSocket and HTTP support
 application = ProtocolTypeRouter(
