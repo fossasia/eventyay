@@ -1019,14 +1019,26 @@ def drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_place
     return '{' in (original_line or '')
 
 
+def _flow_textarea_vertical_span(obj, bottom=None):
+    bottom = _flow_float(bottom if bottom is not None else obj.get('bottom'))
+    extent = _textarea_extent_mm(obj)
+    if obj.get('downward', False):
+        return bottom - extent, bottom
+    return bottom, bottom + extent
+
+
+def _flow_textarea_stack_span(obj, bottom):
+    bottom = _flow_float(bottom)
+    extent = _textarea_extent_mm(obj)
+    return bottom - extent, bottom
+
+
 def _flow_member_vertical_span(obj):
     bottom = _flow_float(obj.get('bottom'))
     if obj.get('type') == 'textarea':
-        top = bottom - _textarea_extent_mm(obj)
-    else:
-        size = _flow_float(obj.get('size', obj.get('width', 0)))
-        top = bottom - size
-    return top, bottom
+        return _flow_textarea_vertical_span(obj, bottom)
+    size = _flow_float(obj.get('size', obj.get('height', obj.get('width', 0))))
+    return bottom, bottom + size
 
 
 def _vertical_spans_overlap(span_a, span_b):
@@ -1053,10 +1065,7 @@ def _tighten_downward_flow_spacing(packed, locked_members=None):
             last_text = drawn
             continue
         target_bottom = _flow_float(last_text.get('bottom')) - _textarea_extent_mm(last_text)
-        new_span = (
-            target_bottom - _textarea_extent_mm(drawn),
-            target_bottom,
-        )
+        new_span = _flow_textarea_stack_span(drawn, target_bottom)
         for lock in locked_members:
             if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
                 target_bottom = slot_bottom

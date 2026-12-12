@@ -224,6 +224,30 @@ def test_tightening_leaves_barcode_at_designed_slot():
     assert barcode['bottom'] == '30'
 
 
+def test_tightening_avoids_locked_barcode_span():
+    layout = [
+        _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '50',
+            'size': '30',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+            'flow_lock': True,
+            'flow_adopt_slot_style': False,
+        },
+        _textarea(content='wiki', bottom='40', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(content='home', bottom='30', fontsize='10.0', flow_adopt_slot_style=False),
+    ]
+    packed = _pack(layout, ['home'])
+    barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
+    wiki = next(obj for obj in packed if obj.get('content') == 'wiki')
+    assert barcode['bottom'] == '50'
+    assert _flow_float(wiki['bottom']) == pytest.approx(40.0)
+
+
 def test_tightening_respects_locked_text_boundary():
     layout = [
         _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
