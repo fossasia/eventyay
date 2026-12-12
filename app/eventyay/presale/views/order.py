@@ -233,7 +233,16 @@ class OrderProtectedActionMixin:
             allowed_emails.discard('')
 
             if allowed_emails and user_email not in allowed_emails:
-                raise PermissionDenied(_('You are not authorized to access this order.'))
+                is_organizer_viewer = (
+                    request.method in ('GET', 'HEAD', 'OPTIONS')
+                    and request.user.is_authenticated
+                    and order.event is not None
+                    and request.user.has_event_permission(
+                        order.event.organizer, order.event, 'can_view_orders', request=request
+                    )
+                )
+                if not is_organizer_viewer:
+                    raise PermissionDenied(_('You are not authorized to access this order.'))
 
         return super().dispatch(request, *args, **kwargs)
 
