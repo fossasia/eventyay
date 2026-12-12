@@ -28,7 +28,9 @@ def set_cookie_without_samesite(request, response, key, *args, **kwargs):
 
 
 def should_send_same_site_none(useragent):
-    # Don’t send `SameSite=None` to known incompatible clients.
+    # Don’t send `SameSite=None` to known incompatible clients or parse oversized headers.
+    if len(useragent) > 1024:
+        return False
     return not has_web_kit_same_site_bug(useragent) and not drops_unrecognized_same_site_cookies(useragent)
 
 
@@ -50,11 +52,11 @@ def drops_unrecognized_same_site_cookies(useragent):
 
 # Regex parsing of User-Agent string. (See note above!)
 RE_CHROMIUM = re.compile(r'Chrom(e|ium)')
-RE_CHROMIUM_VERSION = re.compile(r'Chrom[^ /]+[ /]([0-9]+)[.0-9]*')
-RE_UC_VERSION = re.compile(r'UC[ ]?Browser/([0-9]+)\.([0-9]+)\.([0-9]+)[.0-9]*')
-RE_IOS_VERSION = re.compile(r'\(iP.+; CPU .*OS ([0-9]+)[_0-9]*.*\) AppleWebKit/')
-RE_MAC_VERSION = re.compile(r'\(Macintosh;.*Mac OS X ([0-9]+)_([0-9]+)[_0-9]*.*\) AppleWebKit/')
-RE_SAFARI = re.compile(r'Version/.* Safari/')
+RE_CHROMIUM_VERSION = re.compile(r'Chrom(?:e|ium)[ /]([0-9]+)')
+RE_UC_VERSION = re.compile(r'UC[ ]?Browser/([0-9]+)\.([0-9]+)\.([0-9]+)')
+RE_WEBKIT_PLATFORM = re.compile(r'\(([^()]*)\) AppleWebKit/')
+RE_IOS_VERSION = re.compile(r'\bOS ([0-9]+)')
+RE_MAC_VERSION = re.compile(r'\bMac OS X ([0-9]+)_([0-9]+)')
 RE_MAC_EMBEDDED = re.compile(
     r'^Mozilla/[.0-9]+ \(Macintosh;.*Mac OS X [_0-9]+\) AppleWebKit/[.0-9]+ \(KHTML, '
     r'like Gecko\)$'
@@ -62,22 +64,28 @@ RE_MAC_EMBEDDED = re.compile(
 
 
 def is_ios_version(major, useragent):
-    m = RE_IOS_VERSION.search(useragent)
-    if not m:
-        return False
-    return m.group(1) == str(major)
+    for platform in RE_WEBKIT_PLATFORM.finditer(useragent):
+        device, separator, system = platform.group(1).partition('; ')
+        if separator and device.startswith('iP') and system.startswith('CPU '):
+            version = RE_IOS_VERSION.search(system)
+            if version and version.group(1) == str(major):
+                return True
+    return False
 
 
 def is_macosx_version(major, minor, useragent):
-    m = RE_MAC_VERSION.search(useragent)
-    if not m:
-        return False
-
-    return m.group(1) == str(major) and m.group(2) == str(minor)
+    for platform in RE_WEBKIT_PLATFORM.finditer(useragent):
+        device, separator, system = platform.group(1).partition('; ')
+        if separator and device == 'Macintosh':
+            version = RE_MAC_VERSION.search(system)
+            if version and version.groups() == (str(major), str(minor)):
+                return True
+    return False
 
 
 def is_safari(useragent):
-    return RE_SAFARI.search(useragent) and not is_chromium_based(useragent)
+    _, separator, suffix = useragent.partition('Version/')
+    return bool(separator and ' Safari/' in suffix and not is_chromium_based(useragent))
 
 
 def is_mac_embedded_browser(useragent):
@@ -102,9 +110,10 @@ def is_uc_browser(useragent):
 
 
 def is_uc_browser_version_at_least(major, minor, build, useragent):
-    major_version = int(RE_UC_VERSION.search(useragent).group(1))
-    minor_version = int(RE_UC_VERSION.search(useragent).group(2))
-    build_version = int(RE_UC_VERSION.search(useragent).group(3))
+    match = RE_UC_VERSION.search(useragent)
+    if not match:
+        return False
+    major_version, minor_version, build_version = map(int, match.groups())
     if major_version != major:
         return major_version > major
     if minor_version != minor:

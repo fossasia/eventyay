@@ -571,13 +571,13 @@ class RefundAmountField(forms.DecimalField):
 
     def to_python(self, value):
         decimal_separator = formats.get_format('DECIMAL_SEPARATOR')
-        if isinstance(value, str) and decimal_separator != ',':
-            match = re.fullmatch(r'\s*(-?\d+),(\d{1,2})\s*', value)
+        stripped = value.strip() if isinstance(value, str) else None
+        if stripped is not None and decimal_separator != ',':
+            match = re.fullmatch(r'(-?\d+),(\d{1,2})', stripped)
             if match and len(match.group(2)) <= (self.decimal_places or 0):
                 value = f'{match.group(1)}.{match.group(2)}'
         looks_like_thousands = (
-            isinstance(value, str)
-            and re.fullmatch(r'\s*[+-]?\d+[.,]\d{3}\s*', value) is not None
+            stripped is not None and re.fullmatch(r'[+-]?\d+[.,]\d{3}', stripped) is not None
         )
         value = super().to_python(value)
         if (

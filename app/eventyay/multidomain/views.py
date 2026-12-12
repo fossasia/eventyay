@@ -1,7 +1,7 @@
 import json
 import logging
-import os
 from mimetypes import guess_type
+from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
@@ -378,9 +378,18 @@ class VideoSPAView(View):
 
 class VideoAssetView(View):
     def get(self, request, path='', *args, **kwargs):
+        if (
+            not path
+            or path.startswith('/')
+            or '\\' in path
+            or '\x00' in path
+            or any(part in {'.', '..'} for part in path.split('/'))
+        ):
+            raise Http404
+
         if settings.VITE_DEV_MODE:
             try:
-                with urlopen(f'{VIDEO_DEV_SERVER}/{path}', timeout=5) as resp:
+                with urlopen(f'{VIDEO_DEV_SERVER}/{quote(path)}', timeout=5) as resp:
                     content = resp.read()
                     ctype = resp.headers.get('Content-Type', guess_type(path)[0] or 'application/octet-stream')
                     r = HttpResponse(content, content_type=ctype)
@@ -389,28 +398,25 @@ class VideoAssetView(View):
             except OSError:
                 logger.warning('Video asset not found via Vite dev server: %s', path)
                 raise Http404()
-        # Accept empty path -> index handling done by SPA view
-        candidate_paths = (
-            [
-                os.path.join(VIDEO_DIST_DIR, path),
-                os.path.join(VIDEO_DIST_DIR, 'assets', path),
-            ]
-            if path
-            else []
-        )
-        for fp in candidate_paths:
-            if os.path.isfile(fp):
-                rel = os.path.relpath(fp, VIDEO_DIST_DIR)
-                resp = static_serve(request, rel, document_root=VIDEO_DIST_DIR)
-                resp._csp_ignore = True
-                resp['Cache-Control'] = video_asset_cache_control(rel)
-                # Ensure proper content type for module scripts
-                ctype, _rest = guess_type(fp)
-                if ctype:
-                    resp['Content-Type'] = ctype
-                return gzip_if_accepted(request, resp)
+        root = Path(VIDEO_DIST_DIR).resolve()
+        for base in (root, root / 'assets'):
+            try:
+                asset = (base / path).resolve()
+                if not asset.is_relative_to(root) or not asset.is_file():
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            rel = asset.relative_to(root).as_posix()
+            resp = static_serve(request, rel, document_root=root)
+            resp._csp_ignore = True
+            resp['Cache-Control'] = video_asset_cache_control(rel)
+            ctype, _rest = guess_type(path)
+            if ctype:
+                resp['Content-Type'] = ctype
+            return gzip_if_accepted(request, resp)
         logger.warning('Video asset not found: %s', path)
         raise Http404()
+
 
 class AnonymousInviteRedirectView(View):
     """

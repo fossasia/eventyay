@@ -976,12 +976,19 @@ class AdminMessageSentView(AdministratorPermissionRequiredMixin, PaginationMixin
 
 
 PLACEHOLDER_PATTERN = re.compile(r'\{(\w+)\}')
-HTML_TAG_PATTERN = re.compile(r'(<[^>]*>)')
 
 
 def fill_preview_placeholders(html: str, samples: dict, *, in_tags: bool) -> str:
     title = escape(_('This value will be replaced based on dynamic parameters.'))
-    parts = HTML_TAG_PATTERN.split(html)
+    parts = []
+    start = 0
+    while (tag_start := html.find('<', start)) != -1:
+        tag_end = html.find('>', tag_start + 1)
+        if tag_end == -1:
+            break
+        parts.extend((html[start:tag_start], html[tag_start:tag_end + 1]))
+        start = tag_end + 1
+    parts.append(html[start:])
     for index, part in enumerate(parts):
         is_tag = index % 2 == 1
         if is_tag != in_tags:
