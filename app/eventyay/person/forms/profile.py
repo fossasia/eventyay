@@ -6,6 +6,7 @@ import os
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django import forms
 from django.forms import Textarea
+from django.forms.models import construct_instance
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
@@ -21,6 +22,7 @@ from i18nfield.forms import I18nModelForm
 from eventyay.base.models import Event, SpeakerProfile, TalkQuestion, TalkQuestionTarget, User
 from eventyay.base.models.cfp import default_fields
 from eventyay.base.models.information import SpeakerInformation
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS, give_account_first_name
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.templatetags.filesize import filesize
@@ -38,6 +40,7 @@ from eventyay.common.forms.mixins import (
     QuestionFieldsMixin,
     ReadOnlyFlag,
     RequestRequire,
+    add_word_counter_attrs,
 )
 from eventyay.common.forms.renderers import InlineFormLabelRenderer, InlineFormRenderer
 from eventyay.common.forms.widgets import (
@@ -120,11 +123,17 @@ class SpeakerProfileForm(
         'avatar',
         'avatar_source',
         'avatar_license',
-        'get_gravatar',
     ]
     FIRST_TIME_EXCLUDE = ['email']
+    # Form fields stored on this event's SpeakerProfile rather than on the account.
+    PROFILE_FIELDS = {
+        'fullname': 'display_name',
+        'avatar': 'photo',
+        'avatar_source': 'photo_source',
+        'avatar_license': 'photo_license',
+    }
 
-    def __init__(self, *args, name=None, enforce_account_name_match=False, **kwargs):
+    def __init__(self, *args, name=None, **kwargs):
         self.add_additional_speaker = kwargs.pop('add_additional_speaker', False)
         self.user = kwargs.pop('user', None)
         self.event = kwargs.pop('event', None)
@@ -135,7 +144,6 @@ class SpeakerProfileForm(
         if self.allow_no_email and self.user and self.user.email:
             self.allow_no_email = False
         self.ignore_first_time_exclude = kwargs.pop('ignore_first_time_exclude', False)
-        self.enforce_account_name_match = enforce_account_name_match
         kwargs['instance'] = None
         if self.user:
             kwargs['instance'] = self.user.event_profile(self.event)
@@ -152,7 +160,7 @@ class SpeakerProfileForm(
             self._update_cfp_texts('additional_speaker')
 
         if self.user:
-            initial.update({field: getattr(self.user, field) for field in self.user_fields})
+            initial.update({field: self.get_stored_value(field) for field in self.user_fields})
         for field in self.user_fields:
             model_field = User._meta.get_field(field)
             field_class = self.Meta.field_classes.get(field, model_field.formfield)
@@ -211,7 +219,6 @@ class SpeakerProfileForm(
         cfp_defaults = default_fields()
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         count_length_in = (_cfp.settings.get('count_length_in', 'chars') if _cfp else 'chars')
-        count_chars = count_length_in == 'chars'
         for key in ('avatar_source', 'avatar_license', 'additional_speaker'):
             if key not in self.fields:
                 continue
@@ -228,32 +235,28 @@ class SpeakerProfileForm(
             min_value = config.get('min_length')
             max_value = config.get('max_length')
             if min_value or max_value:
-                if min_value and count_chars:
-                    field.widget.attrs['minlength'] = min_value
-                if max_value and count_chars:
-                    field.widget.attrs['maxlength'] = max_value
+                add_word_counter_attrs(field.widget, min_value, max_value, count_in=count_length_in)
                 field.validators.append(
                     partial(
                         self.validate_field_length,
                         min_length=min_value,
                         max_length=max_value,
                         count_in=count_length_in,
+                        required=field.required,
                     )
                 )
                 field.original_help_text = getattr(field, 'original_help_text', field.help_text)
                 field.added_help_text = self.get_help_text('', min_value, max_value, count_length_in)
+                # The model's help_text is a lazy translation, which str.join() rejects.
                 field.help_text = ' '.join(
-                    part for part in (field.original_help_text, field.added_help_text) if part
+                    str(part) for part in (field.original_help_text, field.added_help_text) if part
                 )
 
         if not (_cfp and _cfp.request_avatar):
             self.fields.pop('avatar', None)
             self.fields.pop('avatar_source', None)
             self.fields.pop('avatar_license', None)
-            self.fields.pop('get_gravatar', None)
         else:
-            if not _cfp.enable_gravatar:
-                self.fields.pop('get_gravatar', None)
             if 'avatar' in self.fields:
                 self.fields['avatar'].required = False
                 self.fields['avatar'].widget.is_required = _cfp.require_avatar and not getattr(self, 'not_strict', False)
@@ -302,6 +305,27 @@ class SpeakerProfileForm(
             data = self.data.copy()
             data['availabilities'] = initial.get('availabilities', [])
             self.data = data
+
+    def get_stored_value(self, field):
+        """Current value of a form field, read from this event's profile when it has one."""
+        profile_field = self.PROFILE_FIELDS.get(field)
+        if profile_field and self.instance.pk:
+            value = getattr(self.instance, profile_field)
+            if field == 'avatar':
+                return value if self.instance.has_own_photo else None
+            if field == 'fullname' and not value:
+                return self.user.fullname
+            return value
+        return getattr(self.user, field)
+
+    @property
+    def avatar_preview_url(self):
+        """URL of the photo shown next to the upload field."""
+        if not self.user:
+            return ''
+        if self.instance.pk:
+            return self.instance.get_photo_url()
+        return self.user.avatar_url
 
     @cached_property
     def user_fields(self):
@@ -398,30 +422,8 @@ class SpeakerProfileForm(
             self.add_error('email', forms.ValidationError(_('This field is required.')))
 
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
-        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar') and not data.get('get_gravatar'):
-            if _cfp.enable_gravatar:
-                msg = _('Please provide a speaker photo or allow us to load your photo from gravatar!')
-            else:
-                msg = _('Please provide a speaker photo!')
-            self.add_error('avatar', forms.ValidationError(msg))
-
-        fullname = self.cleaned_data.get('fullname')
-        if (
-            self.enforce_account_name_match
-            and self.user
-            and fullname
-            and self.user.fullname
-            and fullname.strip() != self.user.fullname.strip()
-        ):
-            self.add_error(
-                'fullname',
-                forms.ValidationError(
-                    _(
-                        'The name you entered does not match the name on your account. '
-                        'Please update your account name in your profile before submitting.'
-                    )
-                ),
-            )
+        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not data.get('avatar'):
+            self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
         return data
 
     def save(self, **kwargs):
@@ -443,66 +445,84 @@ class SpeakerProfileForm(
                     self.user.pw_reset_time = now() + dt.timedelta(days=60)
                 self.user.save()
 
-        if self._user_was_preexisting:
-            # Organizers may attach a SpeakerProfile, not mutate another account.
-            self.instance.event = self.event
-            self.instance.user = self.user
-            self.speaker = self.user
-            result = super().save(**kwargs)
-            for key, value in self.cleaned_data.items():
-                if key.startswith('question_'):
-                    self.save_questions(key, value)
-            return result
+        # Organizers may attach an existing account, but only fill in a missing name.
+        self.save_account_fields(name_only=self._user_was_preexisting)
 
-        avatar_changed = 'avatar' in self.changed_data
-        old_thumbnails_to_delete = []
-        if avatar_changed:
-            for field_name in ('avatar_thumbnail', 'avatar_thumbnail_tiny'):
-                thumbnail = getattr(self.user, field_name, None)
-                if thumbnail and thumbnail.name:
-                    old_thumbnails_to_delete.append(thumbnail)
-
-        for user_attribute in self.user_fields:
-            value = self.cleaned_data.get(user_attribute)
-            if user_attribute == 'avatar':
-                if value is False:
-                    self.user.avatar = None
-                    self.user.avatar_thumbnail = None
-                    self.user.avatar_thumbnail_tiny = None
-                elif value:
-                    self.user.avatar = value
-                    self.user.avatar_thumbnail = None
-                    self.user.avatar_thumbnail_tiny = None
-            elif value is None and user_attribute == 'get_gravatar':
-                # Only reset get_gravatar if the field was actually present on
-                # the form (i.e. Gravatar is enabled). If the field was popped
-                # because enable_gravatar is False, we must not touch the
-                # user's saved preference.
-                if 'get_gravatar' in self.fields:
-                    self.user.get_gravatar = False
-            else:
-                setattr(self.user, user_attribute, value)
-
-            # Add thumbnail fields to update_fields when avatar changes
-            update_fields = [user_attribute]
-            if user_attribute == 'avatar':
-                update_fields.extend(['avatar_thumbnail', 'avatar_thumbnail_tiny'])
-            self.user.save(update_fields=update_fields)
-
+        if not self.instance.pk and self.user.pk:
+            existing = self.user.profiles.filter(event=self.event).first()
+            if existing:
+                # The user was set after the form was built, as in the CfP flow's
+                # done(). Update their profile instead of adding a second one.
+                construct_instance(self, existing, fields=self._meta.fields, exclude=self._meta.exclude)
+                self.instance = existing
+        photo_changed = self.save_profile_fields()
         self.instance.event = self.event
         self.instance.user = self.user
         self.speaker = self.user
-        result = super().save(**kwargs)
+        commit = kwargs.get('commit', True)
+        if self.instance.pk and commit:
+            # Write only what this form edits. A form opened earlier must not undo
+            # a removal, a featured flag or a photo that changed meanwhile.
+            result = super().save(**{**kwargs, 'commit': False})
+            result.save(update_fields=self.get_update_fields(photo_changed=photo_changed))
+            self.save_m2m()
+        else:
+            result = super().save(**kwargs)
 
-        if avatar_changed:
-            if self.user.avatar:
-                self.user.process_image('avatar', generate_thumbnail=True)
-            for thumbnail in old_thumbnails_to_delete:
-                thumbnail.delete(save=False)
+        if commit and photo_changed and self.instance.has_own_photo:
+            self.instance.queue_photo_processing()
         for key, value in self.cleaned_data.items():
             if key.startswith('question_'):
                 self.save_questions(key, value)
         return result
+
+    def get_update_fields(self, *, photo_changed):
+        """The profile columns this form edits, for saving an existing profile."""
+        fields = [name for name in self._meta.fields if name in self.fields]
+        fields += [
+            profile_field
+            for field, profile_field in self.PROFILE_FIELDS.items()
+            if field != 'avatar' and field in self.fields and field in self.user_fields
+        ]
+        if photo_changed:
+            fields += SPEAKER_PHOTO_FIELDS
+        return [*fields, 'updated']
+
+    def save_account_fields(self, *, name_only=False):
+        """Save the account email, and an account name for accounts that have none.
+
+        With ``name_only`` (an existing account attached by an organizer) the
+        email is left alone and only a missing name is filled in.
+        """
+        if 'email' in self.user_fields and not name_only:
+            self.user.email = self.cleaned_data.get('email')
+            self.user.save(update_fields=['email'])
+        if 'fullname' in self.user_fields:
+            give_account_first_name(self.user, self.cleaned_data.get('fullname'))
+
+    def save_profile_fields(self):
+        """Copy the name and photo fields onto this event's profile.
+
+        Returns whether the photo changed. Replaced files are deleted by
+        FileCleanupMixin once the save commits.
+        """
+        profile = self.instance
+        for field, profile_field in self.PROFILE_FIELDS.items():
+            if field == 'avatar' or field not in self.fields or field not in self.user_fields:
+                continue
+            setattr(profile, profile_field, self.cleaned_data.get(field))
+        if 'avatar' not in self.fields or 'avatar' not in self.changed_data:
+            return False
+        value = self.cleaned_data.get('avatar')
+        if value is False:
+            profile.photo = None
+        elif value:
+            profile.photo = value
+        else:
+            return False
+        profile.photo_thumbnail = None
+        profile.photo_thumbnail_tiny = None
+        return True
 
     class Meta:
         model = SpeakerProfile
@@ -512,14 +532,8 @@ class SpeakerProfileForm(
             'avatar': _('Speaker photo'),
             'avatar_source': _('Speaker photo source'),
             'avatar_license': _('Speaker photo license'),
-            'get_gravatar': _('Retrieve speaker photo via gravatar'),
         }
-        help_texts = {
-            'get_gravatar': _(
-                'If you have registered with an email address that has a gravatar account, '
-                'we can retrieve your speaker photo from there.'
-            ),
-        }
+        help_texts = {}
         widgets = {
             'biography': RichTextWidget,
             'avatar': AvatarInput,

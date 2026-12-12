@@ -47,17 +47,19 @@
                     <span class="refund-summary-allocation" id="refund-summary-allocation"></span>
                     <span class="refund-status-pill" id="refund-summary-status"></span>
                 </div>
-                <label class="refund-split-toggle" for="refund-split-toggle">
-                    <input type="checkbox" id="refund-split-toggle">
-                    {% trans "Split refund across multiple methods" %}
-                </label>
+                {% if show_split_refund %}
+                    <label class="refund-split-toggle" for="refund-split-toggle">
+                        <input type="checkbox" id="refund-split-toggle">
+                        {% trans "Split refund across multiple methods" %}
+                    </label>
+                {% endif %}
             </div>
 
             {% if payments %}
                 <div class="refund-section-heading">{% trans "Refund to original payment method" %}</div>
                 <div class="refund-options-list">
                     {% for p in payments %}
-                        {% if p.partial_refund_possible or p.full_refund_possible %}
+                        {% if p.refund_selectable %}
                             <div class="refund-option-card{% if p.propose_refund %} is-selected{% endif %}"
                                     data-refund-option="payment-{{ p.pk }}"
                                     data-max-amount="{{ p.available_amount|floatformat:start_form.fields.partial_amount.decimal_places }}"
@@ -122,7 +124,7 @@
                                             {{ p.full_id }} · {{ p.payment_date|date:"SHORT_DATETIME_FORMAT" }} ·
                                             {{ p.available_amount|money:request.event.currency }}
                                         </div>
-                                        <em class="text-muted">{% trans "This payment method does not support automatic refunds." %}</em>
+                                        <em class="text-muted">{{ p.refund_unavailable_reason }}</em>
                                     </div>
                                 </div>
                             </div>

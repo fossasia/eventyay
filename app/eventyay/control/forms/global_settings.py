@@ -711,7 +711,7 @@ class GlobalTicketingSettingsForm(SettingsForm):
         label=_('First reminder (days before anonymization)'), min_value=1
     )
     ticketing_retention_allow_trash = forms.BooleanField(
-        label=_('Offer the option to keep original data in trash'), required=False
+        label=_('Keep original data in trash before permanent deletion'), required=False
     )
     ticketing_retention_trash_days = forms.IntegerField(label=_('Days to keep original data in trash'), min_value=1)
     ticketing_retention_postpone_cap_days = forms.IntegerField(

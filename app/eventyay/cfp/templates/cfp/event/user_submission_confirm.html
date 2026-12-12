@@ -12,9 +12,7 @@
 {% endblock cfp_header %}
 
 {% block content %}
-    <div class="col-md-10 ml-auto mr-auto">
-
-        {% include "cfp/includes/user_submission_header.html" %}
+    {% include "cfp/includes/user_submission_header.html" %}
 
         <div class="text">
             {% blocktranslate trimmed %}
@@ -54,5 +52,4 @@
                 </span>
             </div>
         </form>
-    </div>
 {% endblock content %}

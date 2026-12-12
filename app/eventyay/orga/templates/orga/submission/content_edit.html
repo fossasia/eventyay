@@ -77,7 +77,7 @@
                     {% if action != "create" and can_edit and session_videos_enabled %}
                         <div class="form-group row {% if session_video_urls_error %}has-error{% endif %}">
                             <label class="col-md-3 col-form-label">
-                                <span>{% translate "Session videos" %}</span>
+                                <span>{{ session_videos_label }}</span>
                                 <span class="optional">{% translate "Optional" %}</span>
                             </label>
                             <div class="col-md-9">
@@ -103,11 +103,17 @@
                                         </button>
                                     </p>
                                 </div>
-                                <small class="form-text text-muted">
-                                    {% blocktranslate with limit=session_video_url_limit trimmed %}
-                                        YouTube, Vimeo, or Wikimedia Commons URL. Up to {{ limit }} links.
-                                    {% endblocktranslate %}
-                                </small>
+                                {% if session_videos_has_custom_help_text %}
+                                    {% if session_videos_help_text %}
+                                        <small class="form-text text-muted">{{ session_videos_help_text|safe }}</small>
+                                    {% endif %}
+                                {% else %}
+                                    <small class="form-text text-muted">
+                                        {% blocktranslate with limit=session_video_url_limit trimmed %}
+                                            YouTube, Vimeo, or Wikimedia Commons URL. Up to {{ limit }} links.
+                                        {% endblocktranslate %}
+                                    </small>
+                                {% endif %}
                                 {% if session_video_urls_error %}
                                     <div class="help-block">{{ session_video_urls_error }}</div>
                                 {% endif %}
@@ -173,7 +179,7 @@
                                                     {% for profile in existing_speakers %}
                                                         <option value="{{ profile.pk }}"
                                                             {% if selected_id == profile.pk|stringformat:"s" %}selected{% endif %}>
-                                                            {{ profile.user.get_display_name }}
+                                                            {{ profile.get_display_name }}
                                                             {% if show_existing_speaker_emails and profile.user.email %}({{ profile.user.email }}){% endif %}
                                                         </option>
                                                     {% endfor %}
@@ -195,7 +201,7 @@
                                                 <option value="">{% translate "— do not link a speaker —" %}</option>
                                                 {% for profile in existing_speakers %}
                                                     <option value="{{ profile.pk }}">
-                                                        {{ profile.user.get_display_name }}
+                                                        {{ profile.get_display_name }}
                                                         {% if show_existing_speaker_emails and profile.user.email %}({{ profile.user.email }}){% endif %}
                                                     </option>
                                                 {% endfor %}
@@ -222,7 +228,7 @@
                                         <option value="">{% translate "— do not link a speaker —" %}</option>
                                         {% for profile in existing_speakers %}
                                             <option value="{{ profile.pk }}">
-                                                {{ profile.user.get_display_name }}
+                                                {{ profile.get_display_name }}
                                                 {% if show_existing_speaker_emails and profile.user.email %}({{ profile.user.email }}){% endif %}
                                             </option>
                                         {% endfor %}

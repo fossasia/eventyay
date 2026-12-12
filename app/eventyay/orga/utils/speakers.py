@@ -29,7 +29,8 @@ class SubmissionSpeaker:
     user: User
     profile: SpeakerProfile | None
     email: str
-    avatar: object
+    name: str
+    avatar_thumbnail_url: str
     avatar_url: str
     avatar_source: str
     avatar_license: str
@@ -97,10 +98,11 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
                     user=speaker,
                     profile=profile,
                     email=speaker.email,
-                    avatar=speaker.avatar,
-                    avatar_url=speaker.get_avatar_url(event=event),
-                    avatar_source=speaker.avatar_source,
-                    avatar_license=speaker.avatar_license,
+                    name=profile.get_display_name(),
+                    avatar_thumbnail_url=profile.preview_photo_url('default'),
+                    avatar_url=profile.get_photo_url(),
+                    avatar_source=profile.photo_source,
+                    avatar_license=profile.photo_license,
                     answers=tuple(speaker._speaker_answers),
                     social_links=tuple(profile.social_links.all()) if profile else (),
                     other_submissions=tuple(

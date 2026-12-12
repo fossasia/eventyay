@@ -2,6 +2,7 @@
 .c-admin-chat-new
 	.ui-page-header
 		h1 {{ $t('New channel') }}
+		organiser-module-nav
 	.error(v-if="connected && !canCreate")
 		span {{ $t('You do not have permission to create chat channels.') }}
 	edit-form(v-else-if="config", :config="config", :creating="true")
@@ -11,9 +12,10 @@
 import { mapGetters, mapState } from 'vuex'
 import { CHAT_CHANNEL_TYPE_ID, getRoomTypeById } from 'lib/room-types'
 import EditForm from 'views/admin/rooms/EditForm'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { EditForm },
+	components: { EditForm, OrganiserModuleNav },
 	data() {
 		return {
 			config: null
@@ -61,7 +63,7 @@ export default {
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
 	h1

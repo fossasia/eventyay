@@ -319,6 +319,17 @@ const readResponseTextWithSignal = function(response, signal) {
 };
 
 const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingState = false) {
+    let target;
+    try {
+        target = new URL(url, window.location.href);
+    } catch (error) {
+        console.warn('Invalid AJAX filter URL', error);
+        return;
+    }
+    if (!['http:', 'https:'].includes(target.protocol) || target.origin !== window.location.origin) {
+        return;
+    }
+    url = target.href;
     const tabContext = getTabContextFromForm(form);
     let resultsContainer = getResultsContainer(tabContext.context);
     let requestController = null;
@@ -551,7 +562,7 @@ const handleSortClick = function(event) {
     }
 
     const url = sortLink.getAttribute('href');
-    if (!url || url === '#' || url.startsWith('javascript:')) {
+    if (!url || url === '#') {
         return;
     }
 

@@ -19,7 +19,6 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import FormView, TemplateView, UpdateView, View
 from django_context_decorator import context
-from i18nfield.strings import LazyI18nString
 
 from eventyay.base.models import (
     BUILTIN_FIELD_KEYS,
@@ -39,10 +38,19 @@ from eventyay.base.models import (
     normalize_field_order,
 )
 from eventyay.base.models.cfp import default_fields
-from eventyay.cfp.flow import FIELD_STEP_MAP, CfPFlow, get_field_default, get_flow_field_entry
+from eventyay.cfp.flow import (
+    FIELD_STEP_MAP,
+    CfPFlow,
+    get_field_default,
+    get_flow_field_entry,
+    get_overview_field_texts,
+)
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
-from eventyay.common.session_video import exclude_session_video_from_cfp_questions
+from eventyay.common.session_video import (
+    exclude_session_video_from_cfp_questions,
+    sync_session_video_question_texts,
+)
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.serialize import I18nStrJSONEncoder
 from eventyay.common.views.generic import OrgaCRUDView
@@ -193,6 +201,8 @@ class CfPForms(EventPermissionRequired, TemplateView):
         )
         sform = self.sform
 
+        field_labels, field_help_texts = get_overview_field_texts(self.request.event, self.request.LANGUAGE_CODE)
+
         def get_field_data(targets, config_key):
             questions = exclude_session_video_from_cfp_questions(
                 TalkQuestion.all_objects.filter(
@@ -220,7 +230,13 @@ class CfPForms(EventPermissionRequired, TemplateView):
 
             data = []
             for q in ordered_questions:
-                data.append({'question': q, 'field': sform[f'question_{q.pk}']})
+                key = f'question_{q.pk}'
+                data.append({
+                    'question': q,
+                    'field': sform[key],
+                    'label': field_labels.get(key, q.question),
+                    'help_text': field_help_texts.get(key, q.help_text),
+                })
             return data
 
         context['custom_session_fields'] = get_field_data([TalkQuestionTarget.SUBMISSION], 'session')
@@ -269,58 +285,11 @@ class CfPForms(EventPermissionRequired, TemplateView):
             'social_links': social_links_count,
         }
 
-        field_labels, field_help_texts = self._get_builtin_field_texts(self.request.LANGUAGE_CODE)
         context['field_labels'] = field_labels
         context['question_texts'] = field_labels
         context['field_help_texts'] = field_help_texts
 
         return context
-
-    @staticmethod
-    def _localize_flow_text(value, locale):
-        """Return the text of a flow config value in ``locale``.
-
-        Uses the regular i18n fallback (similar locale, default language, first
-        filled-in language) when there is no text for ``locale`` itself.
-        """
-        if value is None:
-            return None
-        if isinstance(value, dict):
-            value = LazyI18nString(value)
-        if isinstance(value, LazyI18nString):
-            return value.localize(locale)
-        return str(value)
-
-    def _get_builtin_field_texts(self, locale):
-        """Return the labels and help texts of all built-in fields as shown on the CfP.
-
-        Values configured on the field settings page or in the CfP editor override
-        the defaults. A help text that was explicitly cleared stays empty.
-        """
-        event = self.request.event
-        field_labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
-        field_help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
-
-        try:
-            steps = (event.cfp_flow.config or {}).get('steps') or {}
-            for step_data in steps.values():
-                if not isinstance(step_data, dict):
-                    continue
-                fields_data = step_data.get('fields') or []
-                for field_data in fields_data if isinstance(fields_data, list) else fields_data.values():
-                    if not isinstance(field_data, dict) or field_data.get('key') not in FIELD_STEP_MAP:
-                        continue
-                    key = field_data['key']
-                    label = self._localize_flow_text(field_data.get('label'), locale)
-                    if label:
-                        field_labels[key] = label
-                    help_text = self._localize_flow_text(field_data.get('help_text'), locale)
-                    if help_text is not None:
-                        field_help_texts[key] = help_text
-        except (KeyError, AttributeError, TypeError, ValueError, json.JSONDecodeError) as e:
-            logger.warning('Failed to parse cfp_flow config for event %s: %s', event.id, e)
-
-        return field_labels, field_help_texts
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
@@ -1077,23 +1046,29 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
         field_key = self.kwargs['field']
         event = request.event
 
-        config, field_entry = get_flow_field_entry(event, field_key, create=False)
-        if field_entry:
-            field_entry.pop('label', None)
-            field_entry.pop('help_text', None)
-            field_entry.pop('required', None)
-            field_entry.pop('request', None)
-
         with transaction.atomic():
-            if field_key == 'avatar':
-                event.cfp.settings['cfp_enable_gravatar'] = True
-            if field_key in default_fields():
+            if event.cfp.pk:
+                locked_cfp = type(event.cfp).objects.select_for_update().get(pk=event.cfp.pk)
+                event.cfp.settings = locked_cfp.settings
+                event.cfp.fields = locked_cfp.fields
+            config, field_entry = get_flow_field_entry(event, field_key, create=False)
+            if field_entry:
+                field_entry.pop('label', None)
+                field_entry.pop('help_text', None)
+                field_entry.pop('required', None)
+                field_entry.pop('request', None)
+
+            update_fields = ['settings']
+            if field_key != 'session_videos' and field_key in default_fields():
                 if event.cfp.fields is None:
                     event.cfp.fields = default_fields()
                 event.cfp.fields[field_key] = copy.deepcopy(default_fields()[field_key])
+                update_fields.append('fields')
             event.cfp.settings['flow'] = config
-            event.cfp.save(update_fields=['settings', 'fields'])
+            event.cfp.save(update_fields=update_fields)
             event.__dict__.pop('cfp_flow', None)
+            if field_key == 'session_videos':
+                sync_session_video_question_texts(event)
 
         self.request.event.cfp.log_action(
             'eventyay.cfp.update',

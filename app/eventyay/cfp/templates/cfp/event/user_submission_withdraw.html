@@ -5,27 +5,45 @@
 {% load presale_locale %}
 {% block title %}{{ proposal.title|event_localize }} - {% endblock title %}
 
+{% block cfp_header %}
+{% include "cfp/includes/forms_header.html" %}
+{% endblock cfp_header %}
+
 {% block content %}
 
-    {% include "cfp/includes/user_submission_header.html" %}
+{% include "cfp/includes/user_submission_header.html" %}
 
-    <form method="post">
-        {% csrf_token %}
-        <h3>{% translate "Withdraw proposal" %}</h3>
-        <div class="alert alert-danger">
-            {% blocktranslate trimmed %}
-                Do you really want to withdraw your proposal?
-            {% endblocktranslate %}
-        </div>
-        <p>
-            <button type="submit"
-                    class="btn float-right btn-danger">
-                {% translate "Withdraw" %}
-            </button>
-            <a href="{{ submission.urls.user_base }}" class="btn float-right btn-info">
-                {{ phrases.base.back_button }}
-            </a>
-            {% translate "You will not be able to revert this action." %}
-        </p>
-    </form>
+<form method="post">
+    {% csrf_token %}
+    {% if submission.state == 'confirmed' %}
+    <h3>{% translate 'Withdraw from this session' %}</h3>
+    <div class="alert alert-danger">
+        {% if other_speaker_names %}
+        {% blocktranslate with other_speakers=other_speaker_names trimmed %}
+        You will be removed from this session. It stays in the program with {{ other_speakers }}.
+        {% endblocktranslate %}
+        {% else %}
+        {% blocktranslate trimmed %}
+        Do you really want to withdraw from this session?
+        {% endblocktranslate %}
+        {% endif %}
+    </div>
+    {% else %}
+    <h3>{% translate "Withdraw proposal" %}</h3>
+    <div class="alert alert-danger">
+        {% blocktranslate trimmed %}
+        Do you really want to withdraw your proposal?
+        {% endblocktranslate %}
+    </div>
+    {% endif %}
+    <p>
+        <button type="submit" class="btn float-right btn-danger ml-2">
+            {% translate "Withdraw" %}
+        </button>
+        <a href="{{ submission.urls.user_base }}" class="btn float-right btn-info">
+            {{ phrases.base.back_button }}
+        </a>
+        {% translate "You will not be able to revert this action." %}
+    </p>
+</form>
 {% endblock content %}

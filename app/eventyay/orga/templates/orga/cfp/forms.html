@@ -678,7 +678,7 @@
                         <tr dragsort-id="session_videos">
                             <th>
                                 <span class="cfp-session-videos-heading-content">
-                                    <span class="cfp-organizer-only-label">{% translate "Session videos" %}</span>
+                                    <span class="cfp-organizer-only-label font-weight-bold">{{ field_labels.session_videos|default:_("Session videos") }}</span>
                                     <span class="cfp-inline-help-wrapper">
                                         <button type="button" class="btn btn-link btn-xs p-0 cfp-inline-help-toggle"
                                             aria-label="{% translate 'Information about Session videos' %}"
@@ -690,6 +690,9 @@
                                         </span>
                                     </span>
                                 </span>
+                                {% if field_help_texts.session_videos %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.session_videos|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -710,6 +713,9 @@
                             <td></td>
                             <td></td>
                             <td class="text-right">
+                                <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='session_videos' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session videos' %}">
+                                    <i class="fa fa-cog"></i>
+                                </a>
                                 <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
                                     <i class="fa fa-arrows"></i>
                                 </button>
@@ -764,17 +770,17 @@
                         {% for item in custom_session_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
-                                    {% if item.question.help_text %}
-                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.question.help_text|rich_text_snippet }}</div>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
                                     {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -784,7 +790,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -795,13 +801,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>
@@ -1339,17 +1345,17 @@
                         {% for item in custom_speaker_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
-                                    {% if item.question.help_text %}
-                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.question.help_text|rich_text_snippet }}</div>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
                                     {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -1359,7 +1365,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -1370,13 +1376,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>
@@ -1430,17 +1436,17 @@
                         {% for item in custom_reviewer_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
-                                    {% if item.question.help_text %}
-                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.question.help_text|rich_text_snippet }}</div>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
                                     {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -1450,7 +1456,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -1461,13 +1467,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>

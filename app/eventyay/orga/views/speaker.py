@@ -4,13 +4,14 @@ from urllib.parse import urlencode
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
+from django.db.models.functions import Coalesce, NullIf
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
-from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
@@ -19,6 +20,7 @@ from django.views.generic import DetailView, FormView, ListView, View
 from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
+from eventyay.agenda.views.utils import clear_schedule_caches
 from eventyay.base.models import Answer, SpeakerProfile, User, Voucher
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
@@ -32,6 +34,7 @@ from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
     assignment_needs_replacement,
+    batch_template_voucher,
     cancel_speaker_voucher,
     profiles_needing_voucher,
     send_speaker_vouchers_task,
@@ -39,13 +42,14 @@ from eventyay.base.services.speaker_vouchers import (
     speaker_summary_counts,
     speaker_voucher_needs_new_code,
     speaker_voucher_row_state,
+    validate_batch_voucher_creation,
     voucher_redeem_url,
 )
 from eventyay.base.services.talkimport import import_speakers
 from eventyay.base.templatetags.rich_text import compile_email_body
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.image import gravatar_csp
+from eventyay.common.permissions import is_admin_mode_active
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import build_absolute_uri
 from eventyay.common.views.generic import CreateOrUpdateView, OrgaCRUDView
@@ -78,29 +82,35 @@ from eventyay.talk_rules.submission import (
     speaker_profiles_for_user,
     submissions_for_user,
 )
+from eventyay.talk_rules.tracks import get_allowed_tracks
+
+
+# The name a speaker profile shows: its event name, else the account name.
+SPEAKER_NAME = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
 
 
 class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
     template_name = 'orga/speaker/list.html'
     context_object_name = 'speakers'
-    default_filters = ('user__email__icontains', 'user__fullname__icontains')
+    default_filters = ('user__email__icontains', 'speaker_name__icontains')
     sortable_fields = (
         'position',
         'user__email',
-        'user__fullname',
+        'speaker_name',
         'is_featured',
         'accepted_submission_count',
         'submission_count',
         'has_arrived',
     )
     default_sort_field = 'position'
+    sort_aliases = {'user__fullname': 'speaker_name'}
     secondary_sort = {
-        'position': ('user__fullname',),
-        'is_featured': ('position', 'user__fullname'),
-        'accepted_submission_count': ('user__fullname',),
-        'submission_count': ('user__fullname',),
-        'voucher_sort': ('user__fullname',),
-        'has_arrived': ('user__fullname',),
+        'position': ('speaker_name',),
+        'is_featured': ('position', 'speaker_name'),
+        'accepted_submission_count': ('speaker_name',),
+        'submission_count': ('speaker_name',),
+        'voucher_sort': ('speaker_name',),
+        'has_arrived': ('speaker_name',),
     }
     permission_required = 'base.orga_list_speakerprofile'
 
@@ -120,18 +130,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             if descending
             else OrderBy(F('position'), nulls_last=True)
         )
-        return (direction, 'user__fullname', 'pk')
+        return (direction, 'speaker_name')
 
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
-        sort_key = self.request.GET.get('sort') or ''
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
         plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
         if plain_key == 'position':
-            return qs.order_by(*self._speaker_list_ordering(descending=sort_key.startswith('-')))
+            return self._sort_queryset(qs, list(self._speaker_list_ordering(descending=sort_key.startswith('-'))))
         return super().sort_queryset(qs)
 
     @context
@@ -156,6 +166,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
+                    speaker_name=SPEAKER_NAME,
                     submission_count=Count(
                         'user__submissions',
                         filter=Q(user__submissions__event=self.request.event)
@@ -256,6 +267,9 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 context['voucher_batch_remaining'] = (
                     settings_obj.batch_remaining_count() if settings_obj and settings_obj.voucher_tag else 0
                 )
+                context['voucher_batch_total'] = (
+                    settings_obj.batch_total_count() if settings_obj and settings_obj.voucher_tag else 0
+                )
         return context
 
     def _speaker_sessions_queryset(self):
@@ -294,9 +308,12 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
         with transaction.atomic(), scope(event=self.request.event):
             profiles = list(
-                speaker_profiles_for_user(self.request.event, self.request.user)
-                .select_related('user')
-                .order_by(*self._speaker_list_ordering())
+                self._sort_queryset(
+                    speaker_profiles_for_user(self.request.event, self.request.user)
+                    .select_related('user')
+                    .annotate(speaker_name=SPEAKER_NAME),
+                    list(self._speaker_list_ordering()),
+                )
             )
             profile_by_id = {profile.pk: profile for profile in profiles}
             valid_requested_ids = [pk for pk in requested_ids if pk in profile_by_id]
@@ -418,8 +435,121 @@ class SpeakerViewMixin(PermissionRequired):
         return self.get_permission_object()
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
-class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFromUrl, CreateOrUpdateView):
+class SpeakerSessionMixin:
+    def get_session_speaker(self):
+        return None
+
+    @context
+    @cached_property
+    def can_link_sessions(self):
+        return is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.orga_update_submission', self.request.event
+        )
+
+    def linkable_sessions(self):
+        sessions = submissions_for_user(self.request.event, self.request.user).exclude(
+            state__in=(SubmissionStates.DELETED, SubmissionStates.DRAFT)
+        )
+        if speaker := self.get_session_speaker():
+            sessions = sessions.exclude(speakers=speaker)
+        return sessions.order_by('title')
+
+    @context
+    @cached_property
+    def existing_sessions(self):
+        return self.linkable_sessions().only('pk', 'title', 'code')
+
+    @context
+    @cached_property
+    def selected_session_ids(self):
+        return [pk for pk in self.request.POST.getlist('existing_session_id') if str(pk).strip()]
+
+    @cached_property
+    def adding_session(self):
+        return self.request.method == 'POST' and self.request.POST.get('add_session') == 'on'
+
+    @context
+    @cached_property
+    def session_form(self):
+        form = SubmissionForm(
+            data=self.request.POST if self.adding_session else None,
+            files=self.request.FILES if self.adding_session else None,
+            event=self.request.event,
+            prefix='session',
+        )
+        if 'track' in form.fields:
+            allowed_tracks = get_allowed_tracks(self.request.event, self.request.user)
+            if allowed_tracks is not None:
+                form.fields['track'].queryset = form.fields['track'].queryset.filter(
+                    pk__in=[track.pk for track in allowed_tracks]
+                )
+                form.fields['track'].required = True
+        return form
+
+    @context
+    @cached_property
+    def session_questions_form(self):
+        return TalkQuestionsForm(
+            data=self.request.POST if self.adding_session else None,
+            files=self.request.FILES if self.adding_session else None,
+            target='submission',
+            event=self.request.event,
+            prefix='session_questions',
+            skip_limited_questions=True,
+        )
+
+    def clean_session_options(self, form):
+        add_session = self.adding_session
+        session_pks = []
+        for value in self.request.POST.getlist('existing_session_id'):
+            raw_pk = str(value).strip()
+            if raw_pk and raw_pk not in session_pks:
+                session_pks.append(raw_pk)
+        if add_session:
+            session_pks = []
+
+        if (add_session or session_pks) and not self.can_link_sessions:
+            form.add_error(None, forms.ValidationError(_('You do not have permission to change sessions.')))
+            return None
+
+        if add_session and (not self.session_form.is_valid() or not self.session_questions_form.is_valid()):
+            form.add_error(None, forms.ValidationError(_('Please fix the errors in the session details below.')))
+            return None
+
+        existing_sessions = []
+        if session_pks:
+            try:
+                requested_ids = [int(pk) for pk in session_pks]
+            except (TypeError, ValueError):
+                form.add_error(None, forms.ValidationError(_('The selected session does not exist.')))
+                return None
+            existing_sessions = list(self.linkable_sessions().filter(pk__in=requested_ids))
+            if len(existing_sessions) != len(requested_ids):
+                form.add_error(None, forms.ValidationError(_('The selected session does not exist.')))
+                return None
+
+        return add_session, existing_sessions
+
+    def save_session_options(self, user, add_session, existing_sessions):
+        sessions = list(existing_sessions)
+        if add_session:
+            self.session_form.instance.event = self.request.event
+            session = self.session_form.save()
+            self.session_questions_form.submission = session
+            self.session_questions_form.save()
+            sessions.insert(0, session)
+        for session in sessions:
+            session.speakers.add(user)
+            session.log_action('eventyay.submission.speakers.add', person=self.request.user, orga=True)
+            clear_schedule_caches(self.request.event, submission=session)
+        if sessions:
+            self.request.event.cache.set('rebuild_schedule_export', True, None)
+        return sessions
+
+
+class SpeakerCreate(
+    SpeakerSessionMixin, SpeakerSocialLinksMixin, EventPermissionRequired, ActionFromUrl, CreateOrUpdateView
+):
     template_name = 'orga/speaker/create.html'
     form_class = SpeakerProfileForm
     model = SpeakerProfile
@@ -457,47 +587,7 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.get_social_links_context())
-        context['selected_session_ids'] = [
-            pk for pk in self.request.POST.getlist('existing_session_id') if str(pk).strip()
-        ]
-
         return context
-
-    def _linkable_sessions(self):
-        """Sessions the current organizer may see/link, including track limits."""
-        return (
-            submissions_for_user(self.request.event, self.request.user)
-            .exclude(state__in=(SubmissionStates.DELETED, SubmissionStates.DRAFT))
-            .only('pk', 'title', 'code')
-            .order_by('title')
-        )
-
-    @context
-    @cached_property
-    def existing_sessions(self):
-        return self._linkable_sessions()
-
-    @context
-    @cached_property
-    def session_form(self):
-        return SubmissionForm(
-            data=self.request.POST if self.request.method == 'POST' else None,
-            files=self.request.FILES if self.request.method == 'POST' else None,
-            event=self.request.event,
-            prefix='session',
-        )
-
-    @context
-    @cached_property
-    def session_questions_form(self):
-        return TalkQuestionsForm(
-            data=self.request.POST if self.request.method == 'POST' else None,
-            files=self.request.FILES if self.request.method == 'POST' else None,
-            target='submission',
-            event=self.request.event,
-            prefix='session_questions',
-            skip_limited_questions=True,
-        )
 
     @transaction.atomic
     def form_valid(self, form):
@@ -505,39 +595,10 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
             if not self.social_media_formset_is_valid():
                 return self.form_invalid(form)
 
-            add_session = self.request.POST.get('add_session') == 'on'
-            session_pks = []
-            for raw_pk in self.request.POST.getlist('existing_session_id'):
-                raw_pk = str(raw_pk).strip()
-                if not raw_pk or raw_pk in session_pks:
-                    continue
-                session_pks.append(raw_pk)
-            link_requested = self.request.POST.get('link_existing_session') == 'on'
-            # A new session replaces linking: the link controls are disabled in the form.
-            if add_session:
-                session_pks = []
-                link_requested = False
-
-
-
-            if add_session and (not self.session_form.is_valid() or not self.session_questions_form.is_valid()):
-                messages.error(self.request, phrases.base.error_saving_changes)
+            session_options = self.clean_session_options(form)
+            if session_options is None:
                 return self.form_invalid(form)
-
-            existing_sessions = []
-            if session_pks or link_requested:
-                if not session_pks:
-                    form.add_error(None, forms.ValidationError(_('Please select an existing session to link.')))
-                    return self.form_invalid(form)
-                try:
-                    requested_ids = [int(pk) for pk in session_pks]
-                except (TypeError, ValueError):
-                    form.add_error(None, forms.ValidationError(_('The selected session does not exist.')))
-                    return self.form_invalid(form)
-                existing_sessions = list(self._linkable_sessions().filter(pk__in=requested_ids))
-                if len(existing_sessions) != len(requested_ids):
-                    form.add_error(None, forms.ValidationError(_('The selected session does not exist.')))
-                    return self.form_invalid(form)
+            add_session, existing_sessions = session_options
 
             try:
                 # Nested atomic creates a savepoint so IntegrityError does not abort
@@ -551,29 +612,21 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
             user = self.object.user
             self.save_social_media_formset(profile=self.object)
 
-            session = None
-            if add_session:
-                self.session_form.instance.event = self.request.event
-                session = self.session_form.save()
-                self.session_questions_form.submission = session
-                self.session_questions_form.save()
-                session.speakers.add(user)
-            if existing_sessions:
-                for existing_session in existing_sessions:
-                    existing_session.speakers.add(user)
-                if session is None:
-                    session = existing_sessions[0]
+            sessions = self.save_session_options(user, add_session, existing_sessions)
+            session = sessions[0] if sessions else None
             is_preexisting = getattr(form, '_user_was_preexisting', False)
-            if existing_sessions:
-                from eventyay.agenda.views.utils import clear_schedule_caches
-
-                for existing_session in existing_sessions:
-                    clear_schedule_caches(self.request.event, submission=existing_session)
 
             if add_session:
                 messages.success(self.request, _('Speaker and session created successfully.'))
             elif existing_sessions:
-                messages.success(self.request, _('Speaker added and linked to existing session successfully.'))
+                messages.success(
+                    self.request,
+                    ngettext(
+                        'Speaker added and linked to existing session successfully.',
+                        'Speaker added and linked to {count} existing sessions successfully.',
+                        len(existing_sessions),
+                    ).format(count=len(existing_sessions)),
+                )
             else:
                 messages.success(self.request, _('Speaker created successfully.'))
 
@@ -639,8 +692,7 @@ class SpeakerCreate(SpeakerSocialLinksMixin, EventPermissionRequired, ActionFrom
         )
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
-class SpeakerDetail(SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
+class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
     template_name = 'orga/speaker/form.html'
     form_class = SpeakerProfileForm
     model = User
@@ -652,6 +704,9 @@ class SpeakerDetail(SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, Cr
 
     def get_social_links_profile(self):
         return self.profile
+
+    def get_session_speaker(self):
+        return self.profile.user
 
     @context
     @cached_property
@@ -681,15 +736,33 @@ class SpeakerDetail(SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, Cr
     def form_valid(self, form):
         if not self.social_media_formset_is_valid():
             return self.get(self.request, *self.args, **self.kwargs)
-        result = super().form_valid(form)
-        self.save_social_media_formset(self.profile)
-        if form.has_changed():
-            form.instance.log_action('eventyay.user.profile.update', person=self.request.user, orga=True)
-        if form.has_changed() or (
-            self.social_media_formset and self.social_media_formset.has_changed()
-        ):
-            self.request.event.cache.set('rebuild_schedule_export', True, None)
-        messages.success(self.request, phrases.base.saved)
+        with scope(event=self.request.event):
+            session_options = self.clean_session_options(form)
+            if session_options is None:
+                return self.form_invalid(form)
+            add_session, existing_sessions = session_options
+            result = super().form_valid(form)
+            self.save_social_media_formset(self.profile)
+            if form.has_changed():
+                form.instance.log_action('eventyay.user.profile.update', person=self.request.user, orga=True)
+            if form.has_changed() or (
+                self.social_media_formset and self.social_media_formset.has_changed()
+            ):
+                self.request.event.cache.set('rebuild_schedule_export', True, None)
+            sessions = self.save_session_options(self.profile.user, add_session, existing_sessions)
+        if add_session:
+            messages.success(self.request, _('The new session has been created for this speaker.'))
+        elif sessions:
+            messages.success(
+                self.request,
+                ngettext(
+                    'The speaker has been added to the selected session.',
+                    'The speaker has been added to the {count} selected sessions.',
+                    len(sessions),
+                ).format(count=len(sessions)),
+            )
+        else:
+            messages.success(self.request, phrases.base.saved)
         return result
 
     def get_form_kwargs(self):
@@ -930,7 +1003,9 @@ class SpeakerVoucherPermissionMixin(EventPermissionRequired):
         event = getattr(request, 'event', None)
         if not event or not hasattr(request, 'user'):
             return False
-        return request.user.has_perm(self.permission_required, event)
+        return request.user.has_perm(self.permission_required, event) and request.user.has_event_permission(
+            event.organizer, event, 'can_change_vouchers', request
+        )
 
 
 class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
@@ -957,7 +1032,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
         }
 
     def _pending_send_counts(self, settings_obj):
-        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after)."""
+        """Return (recipient_count, new_vouchers_needed, remaining, remaining_after, codes_to_create)."""
         with scope(event=self.request.event):
             recipients = list(profiles_needing_voucher(self.request.event))
             new_needed = 0
@@ -970,16 +1045,32 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 if assignment_needs_replacement(assignment):
                     new_needed += 1
             remaining = settings_obj.batch_remaining_count() if settings_obj.voucher_tag else 0
-        return len(recipients), new_needed, remaining, max(remaining - new_needed, 0)
+            batch_total = settings_obj.batch_total_count() if settings_obj.voucher_tag else 0
+        # Empty batches cannot seed new codes — do not promise a create count.
+        codes_to_create = max(new_needed - remaining, 0) if batch_total else 0
+        # After send, unused leftovers are only possible when the batch already had enough codes.
+        remaining_after = max(remaining - new_needed, 0)
+        return len(recipients), new_needed, remaining, remaining_after, codes_to_create
 
     def _send_blocker(self, settings_obj):
         if not settings_obj.voucher_tag:
             return _('Select a voucher batch and save before sending.')
-        recipient_count, new_needed, remaining, _remaining_after = self._pending_send_counts(settings_obj)
+        recipient_count, new_needed, remaining, _remaining_after, codes_to_create = self._pending_send_counts(
+            settings_obj
+        )
         if not recipient_count:
             return _('Every eligible speaker already has a voucher.')
-        if new_needed and remaining < new_needed:
-            return _('All codes in this batch have been used. Add more codes in Tickets → Vouchers.')
+        # A batch with no voucher at all cannot be a template for auto-created codes.
+        if new_needed and settings_obj.batch_total_count() == 0:
+            return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
+        if codes_to_create:
+            template = batch_template_voucher(self.request.event, settings_obj.voucher_tag)
+            if template is None:
+                return _('This batch has no voucher yet. Create at least one code in Tickets → Vouchers.')
+            try:
+                validate_batch_voucher_creation(self.request.event, template, codes_to_create)
+            except ValidationError as exc:
+                return '; '.join(exc.messages)
         return None
 
     def _email_preview(self, settings_obj):
@@ -1024,8 +1115,8 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
             )
         with scope(event=self.request.event):
             summary = speaker_summary_counts(self.request.event, settings_obj)
-        recipient_count, vouchers_to_use, _remaining, remaining_after = self._pending_send_counts(
-            settings_obj
+        recipient_count, vouchers_to_use, _remaining, remaining_after, codes_to_create = (
+            self._pending_send_counts(settings_obj)
         )
         batch_tag = (settings_obj.voucher_tag or 'speaker').strip() or 'speaker'
         create_batch_url = (
@@ -1050,6 +1141,7 @@ class SpeakerVoucherSettingsView(SpeakerVoucherPermissionMixin, FormView):
                 'pending_recipient_count': recipient_count,
                 'vouchers_to_use': vouchers_to_use,
                 'vouchers_remaining_after': remaining_after,
+                'vouchers_to_create': codes_to_create,
             }
         )
         return context
@@ -1139,15 +1231,32 @@ class SpeakerVoucherBulkSendView(SpeakerVoucherPermissionMixin, View):
                 return self._redirect_after_send(request, event)
 
             available = settings_obj.batch_remaining_count()
-            if needed > available:
+            missing = max(needed - available, 0)
+            if missing and settings_obj.batch_total_count() == 0:
                 messages.error(
                     request,
                     _(
-                        'Not enough unused vouchers in this batch. '
-                        'Needed {needed}, but only {available} remain. Nothing was sent.'
-                    ).format(needed=needed, available=available),
+                        'This batch has no voucher yet. Create at least one code in '
+                        'Tickets → Vouchers before sending.'
+                    ),
                 )
                 return self._redirect_after_send(request, event)
+            if missing:
+                template = batch_template_voucher(event, settings_obj.voucher_tag)
+                if template is None:
+                    messages.error(
+                        request,
+                        _(
+                            'This batch has no voucher yet. Create at least one code in '
+                            'Tickets → Vouchers before sending.'
+                        ),
+                    )
+                    return self._redirect_after_send(request, event)
+                try:
+                    validate_batch_voucher_creation(event, template, missing)
+                except ValidationError as exc:
+                    messages.error(request, '; '.join(exc.messages))
+                    return self._redirect_after_send(request, event)
 
             profile_pks = [p.pk for p in recipients] if from_speakers_list else [p.pk for p in profiles]
             send_count = len(recipients) if from_speakers_list else len(profile_pks)

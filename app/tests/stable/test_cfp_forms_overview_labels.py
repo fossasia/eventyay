@@ -1,5 +1,4 @@
 import re
-from types import SimpleNamespace
 
 import pytest
 from django.conf import settings
@@ -7,8 +6,7 @@ from django.urls import reverse
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
-from eventyay.cfp.flow import FIELD_STEP_MAP, get_field_default
-from eventyay.orga.views.cfp import CfPForms
+from eventyay.cfp.flow import FIELD_STEP_MAP, get_field_default, get_overview_field_texts
 
 
 @pytest.fixture(autouse=True)
@@ -39,19 +37,13 @@ def _heading_cell(content, row_id):
 
 
 def _bold_text(cell):
-    match = re.search(r'<div class="font-weight-bold">(.*?)</div>', cell, flags=re.DOTALL)
+    match = re.search(r'<(?:div|span) class="[^"]*\bfont-weight-bold\b[^"]*">([^<]*)', cell, flags=re.DOTALL)
     return match.group(1).strip() if match else None
 
 
 def _help_text(cell):
     match = re.search(r'<div class="[^"]*cfp-field-help-text[^"]*">(.*?)</div>', cell, flags=re.DOTALL)
     return match.group(1).strip() if match else None
-
-
-def _builtin_texts(event, locale):
-    view = CfPForms()
-    view.request = SimpleNamespace(event=event)
-    return view._get_builtin_field_texts(locale)
 
 
 def test_overview_shows_custom_label_in_bold_and_help_text_below(organizer_client, event):
@@ -106,7 +98,7 @@ def test_overview_reflects_reset_to_default(organizer_client, event):
     cell = _heading_cell(_overview(organizer_client, event), 'biography')
     assert _bold_text(cell) == get_field_default('biography', 'label', 'en')
     assert 'Tell us about yourself' not in cell
-    assert _help_text(cell)
+    assert _help_text(cell) == get_field_default('biography', 'help_text', 'en')
 
 
 def test_overview_reflects_changes_made_in_the_editor(organizer_client, event):
@@ -147,7 +139,7 @@ def test_overview_shows_customized_content_locale_label_and_help_text(organizer_
 
     content = _overview(organizer_client, event)
     cell = _heading_cell(content, 'content_locale')
-    assert 'Presentation language' in cell
+    assert _bold_text(cell) == 'Presentation language'
     assert 'Content Locale' not in re.sub(r'aria-label="[^"]*"', '', cell)
     assert _help_text(cell) == 'Pick the language you will speak'
 
@@ -211,13 +203,13 @@ def test_builtin_field_texts_use_current_language(event):
     )
     event.__dict__.pop('cfp_flow', None)
 
-    labels, help_texts = _builtin_texts(event, 'de')
+    labels, help_texts = get_overview_field_texts(event, 'de')
     assert labels['title'] == 'Vortragstitel'
     assert help_texts['title'] == 'Kurz halten'
     # Defaults of other fields are translated into the current language as well.
     assert labels['track'] == get_field_default('track', 'label', 'de')
 
-    labels, help_texts = _builtin_texts(event, 'en')
+    labels, help_texts = get_overview_field_texts(event, 'en')
     assert labels['title'] == 'Talk title'
     assert help_texts['title'] == 'Keep it short'
 
@@ -234,13 +226,54 @@ def test_builtin_field_texts_fall_back_to_other_language(event):
     event.__dict__.pop('cfp_flow', None)
 
     fallback_locale = next(code for code, __ in settings.LANGUAGES if code != 'en')
-    labels, help_texts = _builtin_texts(event, fallback_locale)
+    labels, help_texts = get_overview_field_texts(event, fallback_locale)
     assert labels['title'] == 'Talk title'
     assert help_texts['title'] == 'Hint'
 
 
 def test_builtin_field_texts_cover_all_fields(event):
-    labels, help_texts = _builtin_texts(event, 'en')
+    labels, help_texts = get_overview_field_texts(event, 'en')
     assert set(labels) == set(FIELD_STEP_MAP)
     assert set(help_texts) == set(FIELD_STEP_MAP)
     assert all(labels.values())
+
+
+@pytest.mark.parametrize(
+    ('target', 'step'),
+    [(TalkQuestionTarget.SUBMISSION, 'info'), (TalkQuestionTarget.SPEAKER, 'profile')],
+)
+@pytest.mark.parametrize('help_text', ['Choose **one**', ''])
+def test_overview_uses_editor_texts_for_custom_questions(organizer_client, event, target, step, help_text):
+    question = TalkQuestion.objects.create(
+        event=event,
+        target=target,
+        variant=TalkQuestionVariant.STRING,
+        question='Original question',
+        help_text='Original hint',
+    )
+    field = {'key': f'question_{question.pk}', 'label': {'en': 'Your choice'}, 'help_text': {'en': help_text}}
+    event.cfp_flow.save_config([{'identifier': step, 'fields': [field]}])
+
+    cell = _heading_cell(_overview(organizer_client, event), question.pk)
+    assert 'class="font-weight-bold">Your choice</a>' in cell
+    assert _help_text(cell) == ('Choose <strong>one</strong>' if help_text else None)
+    assert 'Original hint' not in cell
+
+
+def test_overview_shows_session_video_label_and_help_text(organizer_client, event):
+    response = organizer_client.post(
+        _settings_url(event, 'session_videos'),
+        {'label_0': 'Recording links', 'help_text_0': 'Add a video URL'},
+    )
+    assert response.status_code == 302
+    cell = _heading_cell(_overview(organizer_client, event), 'session_videos')
+    assert _bold_text(cell) == 'Recording links'
+    assert _help_text(cell) == 'Add a video URL'
+    assert 'aria-describedby="session-videos-help"' in cell
+
+
+def test_overview_ignores_malformed_steps(event):
+    event.cfp.settings['flow'] = {'steps': ['invalid']}
+    labels, help_texts = get_overview_field_texts(event, 'en')
+    assert labels['title'] == get_field_default('title', 'label', 'en')
+    assert help_texts['biography'] == get_field_default('biography', 'help_text', 'en')

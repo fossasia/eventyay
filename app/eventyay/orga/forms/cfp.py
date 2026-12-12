@@ -28,6 +28,7 @@ from eventyay.common.session_video import (
     ensure_session_video_question,
     exclude_session_video_from_cfp_questions,
     get_session_video_question,
+    sync_session_video_question_texts,
 )
 from eventyay.common.forms.fields import ColorField
 from eventyay.common.forms.mixins import I18nHelpText, JsonSubfieldMixin, ReadOnlyFlag
@@ -75,11 +76,6 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         widget=forms.RadioSelect(),
         required=False,
     )
-    cfp_enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their speaker photo.'),
-        required=False,
-    )
     max_proposals_per_speaker = forms.IntegerField(
         label=_('Maximum proposals per speaker'),
         help_text=_('How many proposals one speaker can submit to this event. Leave empty for no limit.'),
@@ -92,7 +88,6 @@ class CfPGeneralSettingsForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18n
         self.instance = obj
         super().__init__(*args, **kwargs)
         self.initial['count_length_in'] = obj.cfp.settings.get('count_length_in', 'chars')
-        self.initial['cfp_enable_gravatar'] = obj.cfp.enable_gravatar
         self.initial['max_proposals_per_speaker'] = obj.cfp.max_proposals_per_speaker
 
     def save(self, *args, **kwargs):
@@ -139,7 +134,6 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
 
     def __init__(self, *args, obj, **kwargs):
         super().__init__(*args, obj=obj, **kwargs)
-        self.fields.pop('cfp_enable_gravatar', None)
         self.fields.pop('max_proposals_per_speaker', None)
         self.length_fields = [
             'title',
@@ -329,8 +323,6 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
         fields_config = self.instance.cfp.settings.get('fields_config')
 
         self.instance.cfp.settings['count_length_in'] = self.cleaned_data.get('count_length_in') or 'chars'
-        if 'cfp_enable_gravatar' in self.cleaned_data:
-            self.instance.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['cfp_enable_gravatar']
 
         # Restore fields_config after setting other values (also when it is an empty dict)
         if fields_config is not None:
@@ -1033,12 +1025,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         widget_kwargs={'attrs': {'rows': '2'}},
         required=False,
     )
-    enable_gravatar = forms.BooleanField(
-        label=_('Enable Gravatar'),
-        help_text=_('Allow speakers to use Gravatar for their profile picture.'),
-        required=False,
-    )
-
     def clean_help_text(self):
         val = self.cleaned_data.get('help_text')
         if not val:
@@ -1061,12 +1047,6 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         self.field_key = field_key
         locales = event.locales
         super().__init__(*args, locales=locales, **kwargs)
-
-        if field_key != 'avatar':
-            self.fields.pop('enable_gravatar', None)
-        else:
-            self.initial['enable_gravatar'] = event.cfp.enable_gravatar
-            self.fields['enable_gravatar'].initial = event.cfp.enable_gravatar
 
         _, field_data = get_flow_field_entry(event, field_key, create=False)
         field_data = field_data or {}
@@ -1112,65 +1092,68 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         self.initial['help_text'] = LazyI18nString(help_text_data)
 
     def save(self):
-        config, field_entry = get_flow_field_entry(self.event, self.field_key, create=True)
-
-        existing_label = field_entry.get('label') or {}
-        if isinstance(existing_label, LazyI18nString):
-            existing_label = copy.deepcopy(existing_label.data)
-        elif not isinstance(existing_label, dict):
-            fallback_loc = self.event.locales[0] if self.event.locales else 'en'
-            existing_label = {fallback_loc: str(existing_label)}
-        else:
-            existing_label = copy.deepcopy(existing_label)
-
-        label_val = self.cleaned_data['label']
-        submitted_label = (
-            label_val.data
-            if isinstance(label_val, LazyI18nString)
-            else (label_val if isinstance(label_val, dict) else {})
-        )
-        for loc in self.event.locales:
-            if loc in submitted_label:
-                existing_label[loc] = submitted_label[loc]
-        # An unchanged label is not stored, so the form keeps its own label and translations.
-        if existing_label == {loc: get_field_default(self.field_key, 'label', loc) for loc in self.event.locales}:
-            field_entry.pop('label', None)
-        else:
-            field_entry['label'] = existing_label
-
-        existing_help_text = field_entry.get('help_text') or {}
-        if isinstance(existing_help_text, LazyI18nString):
-            existing_help_text = copy.deepcopy(existing_help_text.data)
-        elif not isinstance(existing_help_text, dict):
-            fallback_loc = self.event.locales[0] if self.event.locales else 'en'
-            existing_help_text = {fallback_loc: str(existing_help_text)}
-        else:
-            existing_help_text = copy.deepcopy(existing_help_text)
-
-        help_text_val = self.cleaned_data['help_text']
-        submitted_help_text = (
-            help_text_val.data
-            if isinstance(help_text_val, LazyI18nString)
-            else (help_text_val if isinstance(help_text_val, dict) else {})
-        )
-        for loc in self.event.locales:
-            if loc in submitted_help_text:
-                val = submitted_help_text[loc]
-                existing_help_text[loc] = sanitize_rich_text(val) if val else val
-        # An unchanged help text is not stored, so the form keeps its own help text and translations.
-        default_help_text = {}
-        for loc in self.event.locales:
-            default = get_field_default(self.field_key, 'help_text', loc)
-            default_help_text[loc] = sanitize_rich_text(default) if default else default
-        if existing_help_text == default_help_text:
-            field_entry.pop('help_text', None)
-        else:
-            field_entry['help_text'] = existing_help_text
-
         with transaction.atomic():
-            if self.field_key == 'avatar' and 'enable_gravatar' in self.cleaned_data:
-                self.event.cfp.settings['cfp_enable_gravatar'] = self.cleaned_data['enable_gravatar']
+            if self.event.cfp.pk:
+                locked_cfp = type(self.event.cfp).objects.select_for_update().get(pk=self.event.cfp.pk)
+                self.event.cfp.settings = locked_cfp.settings
+            config, field_entry = get_flow_field_entry(self.event, self.field_key, create=True)
+
+            existing_label = field_entry.get('label') or {}
+            if isinstance(existing_label, LazyI18nString):
+                existing_label = copy.deepcopy(existing_label.data)
+            elif not isinstance(existing_label, dict):
+                fallback_loc = self.event.locales[0] if self.event.locales else 'en'
+                existing_label = {fallback_loc: str(existing_label)}
+            else:
+                existing_label = copy.deepcopy(existing_label)
+
+            label_val = self.cleaned_data['label']
+            submitted_label = (
+                label_val.data
+                if isinstance(label_val, LazyI18nString)
+                else (label_val if isinstance(label_val, dict) else {})
+            )
+            for loc in self.event.locales:
+                if loc in submitted_label:
+                    existing_label[loc] = submitted_label[loc]
+            # An unchanged label is not stored, so the form keeps its own label and translations.
+            if existing_label == {loc: get_field_default(self.field_key, 'label', loc) for loc in self.event.locales}:
+                field_entry.pop('label', None)
+            else:
+                field_entry['label'] = existing_label
+
+            existing_help_text = field_entry.get('help_text') or {}
+            if isinstance(existing_help_text, LazyI18nString):
+                existing_help_text = copy.deepcopy(existing_help_text.data)
+            elif not isinstance(existing_help_text, dict):
+                fallback_loc = self.event.locales[0] if self.event.locales else 'en'
+                existing_help_text = {fallback_loc: str(existing_help_text)}
+            else:
+                existing_help_text = copy.deepcopy(existing_help_text)
+
+            help_text_val = self.cleaned_data['help_text']
+            submitted_help_text = (
+                help_text_val.data
+                if isinstance(help_text_val, LazyI18nString)
+                else (help_text_val if isinstance(help_text_val, dict) else {})
+            )
+            for loc in self.event.locales:
+                if loc in submitted_help_text:
+                    val = submitted_help_text[loc]
+                    existing_help_text[loc] = sanitize_rich_text(val) if val else val
+            # An unchanged help text is not stored, so the form keeps its own help text and translations.
+            default_help_text = {}
+            for loc in self.event.locales:
+                default = get_field_default(self.field_key, 'help_text', loc)
+                default_help_text[loc] = sanitize_rich_text(default) if default else default
+            if existing_help_text == default_help_text:
+                field_entry.pop('help_text', None)
+            else:
+                field_entry['help_text'] = existing_help_text
+
             self.event.cfp.settings['flow'] = config
             self.event.cfp.save(update_fields=['settings'])
             self.event.__dict__.pop('cfp_flow', None)
+            if self.field_key == 'session_videos':
+                sync_session_video_question_texts(self.event)
 

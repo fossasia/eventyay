@@ -260,6 +260,13 @@
                                data-toggle="tooltip">
                                 <span class="fa fa-edit"></span>
                             </a>
+                            {% if e.pk in cloneable_event_ids %}
+                                <a href="{% url 'eventyay_common:event.clone' organizer=e.organizer.slug event=e.slug %}"
+                                   class="btn btn-sm btn-default" title="{% trans 'Clone event' %}"
+                                   aria-label="{% trans 'Clone event' %}" data-toggle="tooltip">
+                                    <span class="fa fa-copy" aria-hidden="true"></span>
+                                </a>
+                            {% endif %}
                         </div>
                     </td>
                     </tr>

@@ -228,7 +228,14 @@ def test_organizer_dashboard_kpi_responsive_layout():
     css_content = Path(css_path).read_text(encoding='utf-8')
 
     # .od-kpi-grid uses responsive auto-fit / minmax sizing rule with a six-column cap
-    kpi_grid_match = re.search(r'\.od-kpi-grid\s*\{([^}]+)\}', css_content)
+    kpi_grid_match = next(
+        (
+            match
+            for match in re.finditer(r'(?:^|\n)\.od-kpi-grid\s*\{([^}]+)\}', css_content)
+            if 'grid-template-columns' in match.group(1)
+        ),
+        None,
+    )
     assert kpi_grid_match is not None
     kpi_grid_rules = kpi_grid_match.group(1)
     kpi_grid_pattern = (
