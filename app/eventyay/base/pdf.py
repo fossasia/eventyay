@@ -1033,6 +1033,12 @@ def _flow_textarea_stack_span(obj, bottom):
     return bottom - extent, bottom
 
 
+def _flow_textarea_collision_span(obj, bottom):
+    stack_low, stack_high = _flow_textarea_stack_span(obj, bottom)
+    render_low, render_high = _flow_textarea_vertical_span(obj, bottom)
+    return min(stack_low, render_low), max(stack_high, render_high)
+
+
 def _flow_member_vertical_span(obj):
     bottom = _flow_float(obj.get('bottom'))
     if obj.get('type') == 'textarea':
@@ -1065,7 +1071,7 @@ def _tighten_downward_flow_spacing(packed, locked_members=None):
             last_text = drawn
             continue
         target_bottom = _flow_float(last_text.get('bottom')) - _textarea_extent_mm(last_text)
-        new_span = _flow_textarea_stack_span(drawn, target_bottom)
+        new_span = _flow_textarea_collision_span(drawn, target_bottom)
         for lock in locked_members:
             if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
                 target_bottom = slot_bottom

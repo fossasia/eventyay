@@ -248,6 +248,28 @@ def test_tightening_avoids_locked_barcode_span():
     assert _flow_float(wiki['bottom']) == pytest.approx(40.0)
 
 
+def test_tightening_avoids_locked_barcode_with_upward_rendered_text():
+    layout = [
+        _textarea(content='title', bottom='100', fontsize='40.0', flow_adopt_slot_style=False),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '88',
+            'size': '10',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+            'flow_lock': True,
+            'flow_adopt_slot_style': False,
+        },
+        _textarea(content='subtitle', bottom='40', fontsize='20.0', flow_adopt_slot_style=False),
+        _textarea(content='footer', bottom='30', fontsize='10.0', flow_adopt_slot_style=False),
+    ]
+    packed = _pack(layout, ['footer'])
+    subtitle = next(obj for obj in packed if obj.get('content') == 'subtitle')
+    assert _flow_float(subtitle['bottom']) == pytest.approx(40.0)
+
+
 def test_tightening_respects_locked_text_boundary():
     layout = [
         _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
