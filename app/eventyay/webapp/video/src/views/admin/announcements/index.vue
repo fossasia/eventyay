@@ -5,7 +5,10 @@
 		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
-	.page-content(v-if="announcements")
+	.error(v-if="loadError")
+		span {{ $t('Failed to load announcements.') }}
+		bunt-button(@click="reloadAnnouncements") {{ $t('Retry') }}
+	.page-content(v-else-if="announcements")
 		.announcements-list
 			.header
 				.state {{ $t('state') }}
@@ -32,7 +35,9 @@ export default {
 	data() {
 		return {
 			rawAnnouncements: null,
-			_unwatchConnected: null
+			loadError: false,
+			_unwatchConnected: null,
+			_isUnmounted: false
 		}
 	},
 	computed: {
@@ -63,29 +68,41 @@ export default {
 	},
 	async created() {
 		await this.reloadAnnouncements()
-		if (!this.rawAnnouncements) {
+		if (!this.rawAnnouncements && !this.loadError) {
+			this.watchConnectedForLoad()
+		}
+	},
+	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
+	},
+	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
 			this._unwatchConnected = this.$store.watch(
 				state => state.connected,
 				(connected) => {
-					if (connected && !this.rawAnnouncements) {
-						if (this._unwatchConnected) this._unwatchConnected()
-						this._unwatchConnected = null
+					if (connected && !this.rawAnnouncements && !this.loadError) {
 						this.reloadAnnouncements()
 					}
 				}
 			)
-		}
-	},
-	beforeUnmount() {
-		if (this._unwatchConnected) this._unwatchConnected()
-	},
-	methods: {
+		},
 		async reloadAnnouncements() {
+			if (this._isUnmounted) return
+			this.loadError = false
 			try {
 				this.rawAnnouncements = await api.call('announcement.list')
+				this.clearConnectedWatcher()
 			} catch (error) {
+				if (this._isUnmounted) return
 				console.error('Failed to load announcements', error)
-				if (this.connected) this.rawAnnouncements = []
+				this.loadError = true
 			}
 		}
 	}

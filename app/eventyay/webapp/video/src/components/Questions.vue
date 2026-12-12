@@ -41,7 +41,8 @@ export default {
 		return {
 			question: '',
 			showAskingForm: false,
-			hasLoaded: false
+			hasLoaded: false,
+			questionQueued: false
 		}
 	},
 	computed: {
@@ -69,6 +70,13 @@ export default {
 		}
 	},
 	watch: {
+		'offlineInput.pendingRun'(pending, was) {
+			if (was && !pending && this.questionQueued) {
+				this.question = ''
+				this.showAskingForm = false
+				this.questionQueued = false
+			}
+		},
 		sortedQuestions() {
 			// HACK suppress firing event on `question.list`
 			if (this.hasLoaded) {
@@ -81,9 +89,13 @@ export default {
 	methods: {
 		async submitQuestion() {
 			const sent = await this.$store.dispatch('question/submitQuestion', this.question)
-			if (!sent) return
+			if (!sent) {
+				this.questionQueued = true
+				return
+			}
 			this.question = ''
 			this.showAskingForm = false
+			this.questionQueued = false
 		}
 	}
 }

@@ -86,7 +86,8 @@ export default {
 			blockSave: false,
 			saving: false,
 			edit: false,
-			_unwatchConnected: null
+			_unwatchConnected: null,
+			_isUnmounted: false
 		}
 	},
 	validations() {
@@ -118,27 +119,38 @@ export default {
 	async created() {
 		await this.reloadUser()
 		if (!this.user) {
+			this.watchConnectedForLoad()
+		}
+	},
+	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
+	},
+	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
 			this._unwatchConnected = this.$store.watch(
 				state => state.connected,
 				(connected) => {
 					if (connected && !this.user) {
-						if (this._unwatchConnected) this._unwatchConnected()
-						this._unwatchConnected = null
 						this.reloadUser()
 					}
 				}
 			)
-		}
-	},
-	beforeUnmount() {
-		if (this._unwatchConnected) this._unwatchConnected()
-	},
-	methods: {
+		},
 		async reloadUser() {
+			if (this._isUnmounted) return
 			try {
 				this.user = await api.call('user.fetch', { id: this.userId })
 				this.originalDisplayName = this.user?.profile?.display_name || null
+				this.clearConnectedWatcher()
 			} catch (error) {
+				if (this._isUnmounted) return
 				console.error('Failed to load user', error)
 			}
 		},

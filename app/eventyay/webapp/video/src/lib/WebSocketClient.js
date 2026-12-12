@@ -49,7 +49,6 @@ class WebSocketClient extends EventEmitter {
 		if (this._reconnectInFlight) return false
 		this._reconnectInFlight = true
 		this._normalClose = false
-		this._autoReconnect = false
 		if (this._reconnectTimeout) {
 			clearTimeout(this._reconnectTimeout)
 			this._reconnectTimeout = null

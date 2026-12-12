@@ -108,10 +108,17 @@ export default {
 	watch: {
 		room: {
 			handler: 'scheduleRedirectIfUninitiated',
-			deep: true
+			deep: true,
+			immediate: true
 		},
-		rooms: 'scheduleRedirectIfUninitiated',
-		roomId: 'scheduleRedirectIfUninitiated'
+		rooms: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		},
+		roomId: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		}
 	},
 	methods: {
 		scheduleRedirectIfUninitiated() {

@@ -12,11 +12,12 @@ export default {
 		},
 	},
 	actions: {
-		async attempt({ rootState, commit }, run) {
+		async attempt({ state, rootState, commit }, run) {
 			if (rootState.connected) {
 				await run()
 				return true
 			}
+			if (state.pendingRun) return false
 			commit('setPending', run)
 			return false
 		},

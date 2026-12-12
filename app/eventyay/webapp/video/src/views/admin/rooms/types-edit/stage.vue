@@ -6,7 +6,7 @@
 			p.subtitle {{ $t('Configure the streams and fallback player for this stage.') }}
 		.header-actions
 			.btn-add-scheduled-group
-				bunt-button.btn-add-scheduled(@click="addScheduledStream")
+				bunt-button.btn-add-scheduled(:disabled="loading", @click="addScheduledStream")
 					i.mdi.mdi-plus(aria-hidden="true")
 					span {{ $t('Add scheduled streams') }}
 				.info-tooltip-wrapper(

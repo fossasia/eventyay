@@ -45,14 +45,22 @@ function retry() {
 	store.dispatch('offlineInput/retry').then((ok) => {
 		if (ok) {
 			reloadAfterReconnect.value = false
+			attemptFailed.value = false
 			emit('retry')
+		} else if (store.state.connected && store.state.offlineInput?.pendingRun) {
+			reloadAfterReconnect.value = false
+			attemptFailed.value = true
 		} else {
 			reloadAfterReconnect.value = true
 		}
 	})
 	feedbackTimer = setTimeout(() => {
 		showRetrying.value = false
-		if (!store.state.connected && !store.state.reconnecting) attemptFailed.value = true
+		if (store.state.connected && store.state.offlineInput?.pendingRun) {
+			attemptFailed.value = true
+		} else if (!store.state.connected && !store.state.reconnecting) {
+			attemptFailed.value = true
+		}
 	}, RETRY_FEEDBACK_MS)
 }
 

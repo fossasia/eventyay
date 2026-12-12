@@ -312,10 +312,16 @@ export default {
 			this.clearRoomUrl()
 			this.$emit('hangup')
 		},
-		rejoinRoom() {
+		async rejoinRoom() {
 			this.left = false
 			this.leftMessage = this.$t('You left the room')
-			this.fetchRoomUrl()
+			await this.fetchRoomUrl()
+			if (!this.waitingRoomEnabled && this.server && !this.error) {
+				this.joinedWithMicMuted = Boolean(this.module.config?.start_with_audio_muted)
+				this.joinedWithCameraOff = Boolean(this.module.config?.start_with_video_muted)
+				this.joined = true
+				this.joiningInProgress = true
+			}
 		},
 		clearRoomUrl() {
 			this.server = null
