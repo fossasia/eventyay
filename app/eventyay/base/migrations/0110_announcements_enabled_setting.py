@@ -12,22 +12,22 @@ def clear_settings_cache(event_pk):
     transaction.on_commit(lambda: cache.delete(f'hierarkey_event_{event_pk}'))
 
 
-def move_flag_to_settings(apps, schema_editor):
+def copy_flag_to_settings(apps, schema_editor):
     Event = apps.get_model('base', 'Event')
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
 
+    # The old key stays in the config: websocket workers that still run the old code during a
+    # rolling upgrade read it. The new code only reads the setting.
     for event in Event.objects.filter(config__live_features__has_key='announcements'):
-        live_features = event.config['live_features']
         # The old check was bool(...), so keep any truthy value enabled.
-        if live_features.pop('announcements'):
+        if event.config['live_features']['announcements']:
             # Hierarkey stores boolean True as string 'True'
             Event_SettingsStore.objects.update_or_create(
                 object=event,
                 key='announcements_enabled',
                 defaults={'value': 'True'},
             )
-        event.save(update_fields=['config'])
-        clear_settings_cache(event.pk)
+            clear_settings_cache(event.pk)
 
 
 def move_flag_back_to_config(apps, schema_editor):
@@ -54,5 +54,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(move_flag_to_settings, reverse_code=move_flag_back_to_config),
+        migrations.RunPython(copy_flag_to_settings, reverse_code=move_flag_back_to_config),
     ]

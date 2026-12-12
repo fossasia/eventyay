@@ -259,7 +259,7 @@ def test_video_config_follows_the_event_setting(event):
 
 
 @pytest.mark.django_db
-def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
+def test_migration_copies_the_video_flag_to_the_event_setting(organizer, event):
     migration = importlib.import_module('eventyay.base.migrations.0110_announcements_enabled_setting')
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
     disabled = Event.objects.create(
@@ -273,11 +273,12 @@ def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
     event.config = {'live_features': {'announcements': True, 'chat_rooms': True}}
     event.save()
 
-    migration.move_flag_to_settings(apps, None)
+    migration.copy_flag_to_settings(apps, None)
     event.refresh_from_db()
     disabled.refresh_from_db()
-    assert event.config == {'live_features': {'chat_rooms': True}}
-    assert disabled.config == {'live_features': {'kiosks': True}}
+    # The old key stays for websocket workers that still run the old code during an upgrade.
+    assert event.config == {'live_features': {'announcements': True, 'chat_rooms': True}}
+    assert disabled.config == {'live_features': {'announcements': False, 'kiosks': True}}
     stored = Event_SettingsStore.objects.filter(key='announcements_enabled')
     assert list(stored.values_list('object_id', 'value')) == [(event.pk, 'True')]
 
@@ -294,7 +295,7 @@ def test_migration_keeps_truthy_values_and_restores_explicit_false(organizer, ev
     event.config = {'live_features': {'announcements': 1}}
     event.save()
 
-    migration.move_flag_to_settings(apps, None)
+    migration.copy_flag_to_settings(apps, None)
     assert Event_SettingsStore.objects.get(object_id=event.pk, key='announcements_enabled').value == 'True'
 
     # Turned off from Home while an old client left a stale True in the config.
@@ -414,7 +415,7 @@ def test_migration_clears_cached_settings_after_commit_and_handles_null_live_fea
 
     with patch.object(migration, 'cache') as cache:
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            migration.move_flag_to_settings(apps, None)
+            migration.copy_flag_to_settings(apps, None)
         # Not before the migration commits, or a request in between could cache the old settings again.
         cache.delete.assert_not_called()
         for callback in callbacks:
