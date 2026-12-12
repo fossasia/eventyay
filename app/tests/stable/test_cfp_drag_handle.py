@@ -1,6 +1,8 @@
 import re
+from unittest import mock
 
 import pytest
+from django.db import DatabaseError
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import AnswerOption, SubmissionType, TalkQuestion, Team, Track, User
@@ -98,16 +100,98 @@ def test_custom_sort_disables_drag_handle(request, orga_client, event, model, fi
 
 
 @pytest.mark.django_db
-def test_track_order_still_persists(orga_client, event, tracks):
-    alpha, beta = tracks
+@pytest.mark.parametrize('model, fixture_name, url_name', SORTABLE_LISTS)
+def test_list_order_still_persists(request, orga_client, event, model, fixture_name, url_name):
+    request.getfixturevalue(fixture_name)
+    url = getattr(event.cfp.urls, url_name)
+    with scope(event=event):
+        original = list(model.objects.filter(event=event).order_by('position', 'pk').values_list('pk', flat=True))
 
-    response = orga_client.post(event.cfp.urls.tracks, {'order': f'{beta.pk},{alpha.pk}'})
+    response = orga_client.post(url, {'order': ','.join(str(pk) for pk in reversed(original))})
 
     assert response.status_code == 200
     with scope(event=event):
-        alpha.refresh_from_db()
-        beta.refresh_from_db()
-    assert (beta.position, alpha.position) == (0, 1)
+        saved = list(model.objects.filter(event=event).order_by('position').values_list('pk', flat=True))
+    assert saved == original[::-1]
+
+
+def _track_positions(event):
+    with scope(event=event):
+        return {str(track.name): track.position for track in Track.objects.filter(event=event)}
+
+
+@pytest.mark.django_db
+def test_reordering_one_page_leaves_other_tracks_in_place(orga_client, event, tracks):
+    with scope(event=event):
+        gamma = Track.objects.create(event=event, name='Gamma', color='#111111', position=2)
+    _, beta = tracks
+
+    # As sent from a second page holding only Beta and Gamma.
+    response = orga_client.post(event.cfp.urls.tracks, {'order': f'{gamma.pk},{beta.pk}'})
+
+    assert response.status_code == 200
+    assert _track_positions(event) == {'Alpha': 0, 'Gamma': 1, 'Beta': 2}
+
+
+@pytest.mark.django_db
+def test_reorder_with_a_deleted_track_changes_nothing(orga_client, event, tracks):
+    alpha, beta = tracks
+
+    response = orga_client.post(event.cfp.urls.tracks, {'order': f'{beta.pk},{alpha.pk},999999'})
+
+    assert response.status_code == 404
+    assert _track_positions(event) == {'Alpha': 0, 'Beta': 1}
+
+
+@pytest.mark.django_db
+def test_failed_reorder_is_rolled_back(orga_client, event, tracks):
+    alpha, beta = tracks
+    original_save = Track.save
+    saves = []
+
+    def fail_on_second_save(track, *args, **kwargs):
+        saves.append(track.pk)
+        if len(saves) == 2:
+            raise DatabaseError('simulated failure')
+        return original_save(track, *args, **kwargs)
+
+    with mock.patch.object(Track, 'save', autospec=True, side_effect=fail_on_second_save):
+        with pytest.raises(DatabaseError):
+            orga_client.post(event.cfp.urls.tracks, {'order': f'{beta.pk},{alpha.pk}'})
+
+    assert len(saves) == 2
+    assert _track_positions(event) == {'Alpha': 0, 'Beta': 1}
+
+
+@pytest.mark.django_db
+def test_duplicate_ids_are_rejected(orga_client, event, tracks):
+    alpha, beta = tracks
+
+    response = orga_client.post(event.cfp.urls.tracks, {'order': f'{beta.pk},{beta.pk},{alpha.pk}'})
+
+    assert response.status_code == 400
+    assert _track_positions(event) == {'Alpha': 0, 'Beta': 1}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('model, fixture_name, url_name', SORTABLE_LISTS)
+def test_reordering_requires_update_permission(request, orga_client, event, model, fixture_name, url_name):
+    items = request.getfixturevalue(fixture_name)
+    url = getattr(event.cfp.urls, url_name)
+    with scopes_disabled():
+        Team.objects.filter(organizer=event.organizer).update(can_change_event_settings=False)
+
+    page = orga_client.get(url)
+    body = page.content.decode()
+    assert page.status_code == 200
+    assert 'dragsort-url' not in body
+    assert 'dragsort-handle' not in body
+
+    response = orga_client.post(url, {'order': ','.join(str(item.pk) for item in reversed(items))})
+
+    assert response.status_code == 403
+    with scope(event=event):
+        assert [model.objects.get(pk=item.pk).position for item in items] == [item.position for item in items]
 
 
 @pytest.mark.django_db
