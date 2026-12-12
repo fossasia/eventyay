@@ -1,13 +1,32 @@
+from datetime import timedelta
+
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.template.loader import render_to_string
+from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import override
 from django_scopes import scopes_disabled
 
+from eventyay.base.models import Submission, SubmissionStates, SubmissionType, TalkSlot
 from eventyay.base.models.cfp import default_fields
-from eventyay.cfp.flow import FIELD_DEFAULTS, FIELD_STEP_MAP, CfPFlow, ProfileStep, get_field_default
+from eventyay.cfp.flow import (
+    FIELD_DEFAULTS,
+    FIELD_STEP_MAP,
+    CfPFlow,
+    ProfileStep,
+    get_field_default,
+    get_flow_field_entry,
+    get_flow_field_texts,
+)
+from eventyay.common.session_video import (
+    ensure_session_video_question,
+    session_videos_enabled,
+    set_submission_video_urls,
+)
 from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm
 from eventyay.submission.forms.submission import InfoForm
 
@@ -19,8 +38,8 @@ def _disable_scopes():
 
 
 def test_field_step_map_and_defaults_coverage():
-    """Verify all 22 built-in fields are mapped and have defaults."""
-    assert len(FIELD_STEP_MAP) == 22
+    """Verify all 23 built-in fields are mapped and have defaults."""
+    assert len(FIELD_STEP_MAP) == 23
     fields_without_help_text = {
         'title',
         'submission_type',
@@ -801,6 +820,285 @@ def test_builtin_field_settings_reset_to_default_restores_all_configuration_keys
     assert 'request' not in avatar_field
     assert event.cfp.fields['avatar'] == default_fields()['avatar']
     assert event.cfp.fields['avatar']['visibility'] == 'optional'
+
+
+def test_session_videos_field_settings_customize_sync_and_reset(
+    organizer_client, event, team, room, django_capture_on_commit_callbacks
+):
+    """Verify Session videos has a settings link, syncs custom texts across orga/public views, stays organizer-only, and resets."""
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+    submission = Submission.objects.create(
+        event=event,
+        title='Video Demo Talk',
+        submission_type=stype,
+        state=SubmissionStates.CONFIRMED,
+        content_locale='en',
+    )
+    question = ensure_session_video_question(event)
+    set_submission_video_urls(submission, ['https://www.youtube.com/watch?v=dQw4w9WgXcQ'])
+
+    settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'session_videos'},
+    )
+    forms_url = reverse(
+        'orga:cfp.questions.view',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+
+    forms_response = organizer_client.get(forms_url)
+    assert forms_response.status_code == 200
+    assert settings_url in forms_response.content.decode()
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+    de_idx = lang_codes.index('de')
+    post_response = organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Recording Links',
+            f'label_{de_idx}': 'Aufzeichnungslinks',
+            f'help_text_{en_idx}': 'Paste official recording URLs.',
+            f'help_text_{de_idx}': 'Offizielle Aufzeichnungs-URLs einfügen.',
+        },
+    )
+    assert post_response.status_code == 302
+    assert post_response.url == settings_url
+
+    # Customized label appears on Forms overview
+    forms_html = organizer_client.get(forms_url).content.decode()
+    assert 'Recording Links' in forms_html
+
+    # Customized label & help text appear on organizer submission views
+    content_html = organizer_client.get(submission.orga_urls.base).content.decode()
+    assert 'Recording Links' in content_html
+
+    edit_html = organizer_client.get(submission.orga_urls.edit).content.decode()
+    assert 'Recording Links' in edit_html
+    assert 'Paste official recording URLs.' in edit_html
+
+    list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    assert 'Recording Links' in list_html
+
+    # Synced to canonical TalkQuestion and public schedule data
+    question.refresh_from_db()
+    assert question.question.data['en'] == 'Recording Links'
+    assert question.question.data['de'] == 'Aufzeichnungslinks'
+    assert question.help_text.data['en'] == 'Paste official recording URLs.'
+    assert question.help_text.data['de'] == 'Offizielle Aufzeichnungs-URLs einfügen.'
+    now = timezone.now()
+    TalkSlot.objects.update_or_create(
+        submission=submission,
+        schedule=event.wip_schedule,
+        defaults={
+            'room': room,
+            'start': now,
+            'end': now + timedelta(minutes=30),
+            'is_visible': True,
+        },
+    )
+    event.release_schedule('v1')
+    public_data = event.current_schedule.build_data(enrich=True)
+    talk_entry = next(t for t in public_data['talks'] if t['code'] == submission.code)
+    assert any(a['question'] == 'Recording Links' for a in talk_entry['answers'])
+
+    # Remains organizer-only (not exposed on public CfP InfoForm)
+    event.cfp.refresh_from_db()
+    flow_fields = event.cfp.settings.get('flow', {}).get('steps', {}).get('info', {}).get('fields', [])
+    public_form = InfoForm(event=event, field_configuration=flow_fields)
+    assert 'session_videos' not in public_form.fields
+    assert f'question_{question.pk}' not in public_form.fields
+
+    # Reset to default restores texts while keeping session videos active
+    reset_response = organizer_client.post(settings_url, {'action': 'reset'})
+    assert reset_response.status_code == 302
+    question.refresh_from_db()
+    default_label = str(FIELD_DEFAULTS['session_videos']['label'])
+    default_help = str(FIELD_DEFAULTS['session_videos']['help_text'])
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
+    assert session_videos_enabled(event) is True
+
+    # Re-customize, save displayed defaults explicitly -> canonical TalkQuestion syncs to FIELD_DEFAULTS
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Resources',
+            f'label_{de_idx}': 'Resources',
+            f'help_text_{en_idx}': '<p>Custom help with block tag.</p>',
+        },
+    )
+    list_html = organizer_client.get(event.orga_urls.submissions).content.decode()
+    assert '<div class="text-muted small mb-2"><p>Custom help with block tag.</p></div>' in list_html
+
+    # Editor save omitting session_videos preserves raw stored config (including identical translations)
+    event.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    editor_payload = event.cfp_flow.get_editor_config(json_compat=True)
+    event.cfp_flow.save_config(editor_payload)
+    event.cfp.refresh_from_db()
+    _, preserved_entry = get_flow_field_entry(event, 'session_videos', create=False)
+    assert preserved_entry is not None
+    assert preserved_entry['label']['en'] == 'Resources'
+    assert preserved_entry['label']['de'] == 'Resources'
+    assert preserved_entry['help_text']['en'] == '<p>Custom help with block tag.</p>'
+
+    # German Forms overview and organizer submission views preserve explicit identical-to-English override
+    de_forms_html = organizer_client.get(f'{forms_url}?lang=de').content.decode()
+    assert 'Resources' in de_forms_html
+    assert 'Ressourcen' not in de_forms_html
+
+    de_list_html = organizer_client.get(f'{event.orga_urls.submissions}?lang=de').content.decode()
+    assert 'lang="de"' in de_list_html
+    assert 'Resources' in de_list_html
+    assert 'Ressourcen' not in de_list_html
+    organizer_client.get(f'{event.orga_urls.submissions}?lang=en')
+
+    # Enriched agenda cache is cleared after commit on both save and reset
+    enriched_cache_key = f'eagenda:enriched:{event.current_schedule.pk}:0'
+    with override_settings(
+        CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+    ):
+        organizer_client.force_login(team.members.first())
+        cache.set(enriched_cache_key, '{"stale": true}')
+        assert cache.get(enriched_cache_key) == '{"stale": true}'
+        with django_capture_on_commit_callbacks(execute=True):
+            save_resp = organizer_client.post(
+                settings_url,
+                {
+                    f'label_{en_idx}': 'Resources Updated',
+                    f'help_text_{en_idx}': '',
+                },
+            )
+        assert save_resp.status_code == 302
+        assert save_resp.url == settings_url
+        assert cache.get(enriched_cache_key) is None
+
+        cache.set(enriched_cache_key, '{"stale": true}')
+        assert cache.get(enriched_cache_key) == '{"stale": true}'
+        with django_capture_on_commit_callbacks(execute=True):
+            reset_resp = organizer_client.post(settings_url, {'action': 'reset'})
+        assert reset_resp.status_code == 302
+        assert reset_resp.url == settings_url
+        assert cache.get(enriched_cache_key) is None
+
+    # Saving the displayed defaults in the form pops overrides and syncs canonical question to FIELD_DEFAULTS
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': default_label,
+            f'label_{de_idx}': get_field_default('session_videos', 'label', 'de'),
+            f'help_text_{en_idx}': default_help,
+            f'help_text_{de_idx}': get_field_default('session_videos', 'help_text', 'de'),
+        },
+    )
+    question.refresh_from_db()
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
+
+    # Re-customize and trigger full CfP flow reset() -> canonical TalkQuestion resets to defaults
+    organizer_client.post(
+        settings_url,
+        {
+            f'label_{en_idx}': 'Temporary Label',
+            f'help_text_{en_idx}': 'Temporary help',
+        },
+    )
+    event.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+    event.cfp_flow.reset()
+    question.refresh_from_db()
+    assert question.question.data['en'] == default_label
+    assert question.help_text.data['en'] == default_help
+    assert session_videos_enabled(event) is True
+
+
+@pytest.mark.django_db
+def test_builtin_field_settings_retains_custom_texts_when_adding_locale(organizer_client, event):
+    """Customizing an English-only event and later adding German retains custom label and help text on German views."""
+    event.locale_array = 'en'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    lang_codes = [lang[0] for lang in settings.LANGUAGES]
+    en_idx = lang_codes.index('en')
+
+    social_settings_url = reverse(
+        'orga:cfp.field.settings',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'field': 'social_links'},
+    )
+    res = organizer_client.post(
+        social_settings_url,
+        {
+            f'label_{en_idx}': 'Community Profiles',
+            f'help_text_{en_idx}': 'Share your community handles.',
+        },
+    )
+    assert res.status_code == 302
+
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+    event.cfp.refresh_from_db()
+    event.__dict__.pop('cfp_flow', None)
+
+    de_texts = get_flow_field_texts(event, 'social_links', 'de')
+    assert de_texts.label == 'Community Profiles'
+    assert de_texts.help_text == 'Share your community handles.'
+    assert de_texts.has_custom_label is True
+    assert de_texts.has_custom_help_text is True
+
+
+@pytest.mark.django_db
+def test_builtin_field_settings_blank_translation_label_falls_back_to_custom_label(event):
+    """A blank label translation in a multi-locale dict falls back to the non-empty custom locale."""
+    event.locale_array = 'en,de'
+    event.save()
+    event.__dict__.pop('locales', None)
+
+    event.cfp.settings['flow'] = {
+        'steps': {
+            'info': {
+                'fields': [
+                    {
+                        'key': 'session_videos',
+                        'label': {'en': 'Recording Links', 'de': ''},
+                    }
+                ]
+            }
+        }
+    }
+    event.cfp.save(update_fields=['settings'])
+
+    de_texts = get_flow_field_texts(event, 'session_videos', 'de')
+    assert de_texts.label == 'Recording Links'
+    assert de_texts.has_custom_label is True
+
+
+@pytest.mark.django_db
+def test_cfp_flow_save_config_syncs_explicit_session_videos_entry(event):
+    """Explicit session_videos changes saved via CfPFlow.save_config sync to the canonical TalkQuestion."""
+    question = ensure_session_video_question(event)
+    payload = event.cfp_flow.get_editor_config(json_compat=True)
+    info_step = next(step for step in payload if step['identifier'] == 'info')
+    info_step['fields'].append(
+        {
+            'key': 'session_videos',
+            'label': {'en': 'Editor Video Label'},
+            'help_text': {'en': 'Editor Video Help'},
+        }
+    )
+    event.cfp_flow.save_config(payload)
+    question.refresh_from_db()
+    assert question.question.data['en'] == 'Editor Video Label'
+    assert question.help_text.data['en'] == 'Editor Video Help'
 
 
 

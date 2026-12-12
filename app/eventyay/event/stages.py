@@ -145,9 +145,10 @@ def _build_stage_check_cache(event):
         cache['has_first_schedule'] = current_schedule is not None or bool(
             wip_schedule and wip_schedule.talks.filter(start__isnull=False).exists()
         )
-        cache['has_sent_mails'] = (
-            event.queued_mails.filter(sent__isnull=False, is_system_notice=False).exists()
-        )
+        cache['has_sent_mails'] = event.queued_mails.filter(
+            sent__isnull=False,
+            is_system_notice=False,
+        ).exists()
         return cache
 
 

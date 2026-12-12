@@ -7,6 +7,9 @@ on:
       ref: 
         description: "The branch, tag or SHA to checkout."
 
+permissions:
+  contents: read
+
 jobs:
   push_to_registry:
     name: Push Docker image to Docker hub

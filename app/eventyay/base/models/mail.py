@@ -64,6 +64,7 @@ def get_prefixed_subject(event, subject):
 class MailTemplateRoles(models.TextChoices):
     NEW_SUBMISSION = 'submission.new', _('Acknowledge proposal submission')
     NEW_SUBMISSION_INTERNAL = 'submission.new.internal', _('New proposal (organiser notification)')
+    SUBMISSION_WITHDRAWN = 'submission.withdrawn', _('Talk withdrawn (organiser notification)')
     SUBMISSION_ACCEPT = 'submission.state.accepted', _('Proposal accepted')
     SUBMISSION_REJECT = 'submission.state.rejected', _('Proposal rejected')
     NEW_SPEAKER_INVITE = 'speaker.invite', _('Add a speaker to a proposal (new account)')
@@ -71,11 +72,15 @@ class MailTemplateRoles(models.TextChoices):
     QUESTION_REMINDER = 'question.reminder', _('Custom fields reminder')
     NEW_SCHEDULE = 'schedule.new', _('New schedule published')
     SPEAKER_VOUCHER = 'speaker.voucher', _('Speaker voucher')
+    EVENT_CREATED = 'event.created', _('Event created (organiser notification)')
+    CFP_CLOSED = 'event.cfp.closed', _('CfP closed (organiser notification)')
+    EVENT_OVER = 'event.over', _('Event over (organiser notification)')
 
 
 PLACEHOLDER_KWARGS = {
     MailTemplateRoles.NEW_SUBMISSION: ['submission', 'event', 'user', 'slot'],
     MailTemplateRoles.NEW_SUBMISSION_INTERNAL: ['submission', 'event'],
+    MailTemplateRoles.SUBMISSION_WITHDRAWN: ['submission', 'event', 'user'],
     MailTemplateRoles.SUBMISSION_ACCEPT: ['submission', 'event', 'user'],
     MailTemplateRoles.SUBMISSION_REJECT: ['submission', 'event', 'user'],
     MailTemplateRoles.NEW_SPEAKER_INVITE: ['submission', 'event', 'user'],
@@ -83,7 +88,95 @@ PLACEHOLDER_KWARGS = {
     MailTemplateRoles.QUESTION_REMINDER: ['event', 'user'],
     MailTemplateRoles.NEW_SCHEDULE: ['event', 'user'],
     MailTemplateRoles.SPEAKER_VOUCHER: ['event', 'user'],
+    MailTemplateRoles.EVENT_CREATED: ['event'],
+    MailTemplateRoles.CFP_CLOSED: ['event'],
+    MailTemplateRoles.EVENT_OVER: ['event'],
 }
+
+
+def _withdraw_orga_placeholders():
+    return {
+        'speaker': SimpleFunctionalMailTextPlaceholder(
+            'speaker',
+            ['user'],
+            lambda user: user.get_display_name(),
+            'Jane Smith',
+            _('The speaker who withdrew'),
+        ),
+        'state': SimpleFunctionalMailTextPlaceholder(
+            'state',
+            [],
+            None,
+            _('confirmed'),
+            _('Proposal state when withdrawn (submitted, accepted, or confirmed)'),
+            is_visible=False,
+        ),
+        'title': SimpleFunctionalMailTextPlaceholder(
+            'title',
+            ['submission'],
+            lambda submission: submission.title,
+            _('This Is a Proposal Title'),
+            _('The session title'),
+        ),
+        'session_link': SimpleFunctionalMailTextPlaceholder(
+            'session_link',
+            ['submission'],
+            lambda submission: submission.orga_urls.edit.full(),
+            'https://eventyay.example.com/orga/event/org/event/submissions/AB12/',
+            _('Link to the organizer session page'),
+        ),
+        'schedule_link': SimpleFunctionalMailTextPlaceholder(
+            'schedule_link',
+            ['event'],
+            lambda event: event.orga_urls.schedule.full(),
+            'https://eventyay.example.com/orga/event/org/event/schedule/',
+            _('Link to the organizer schedule page'),
+        ),
+        'schedule_paragraph': SimpleFunctionalMailTextPlaceholder(
+            'schedule_paragraph',
+            [],
+            None,
+            '',
+            _('Paragraph about releasing a new schedule version; empty when not in the public schedule'),
+            is_visible=False,
+        ),
+        'other_speakers_line': SimpleFunctionalMailTextPlaceholder(
+            'other_speakers_line',
+            [],
+            None,
+            '',
+            _('Line listing remaining speakers; empty for a sole speaker'),
+            is_visible=False,
+        ),
+    }
+
+
+def _orga_lifecycle_placeholders():
+    url_map = {
+        'event_dashboard': ('base', 'https://eventyay.example.com/orga/event/org/event/'),
+        'event_submissions': ('submissions', 'https://eventyay.example.com/orga/event/org/event/submissions/'),
+        'event_schedule': ('schedule', 'https://eventyay.example.com/orga/event/org/event/schedule/'),
+        'event_review': ('reviews', 'https://eventyay.example.com/orga/event/org/event/reviews/'),
+        'event_team': ('team_settings', 'https://eventyay.example.com/orga/event/org/event/settings/team/'),
+    }
+    result = {}
+    for key, (attr, sample) in url_map.items():
+        result[key] = SimpleFunctionalMailTextPlaceholder(
+            key,
+            ['event'],
+            lambda event, _attr=attr: getattr(event.orga_urls, _attr).full(),
+            sample,
+            is_visible=False,
+        )
+    for key in ('submission_count', 'talk_count', 'review_count', 'schedule_count', 'mail_count'):
+        result[key] = SimpleFunctionalMailTextPlaceholder(
+            key,
+            [],
+            None,
+            '0',
+            is_visible=False,
+        )
+    return result
 
 
 class MailTemplate(PretalxModel):
@@ -214,6 +307,7 @@ class MailTemplate(PretalxModel):
         allow_empty_address: bool = False,
         submissions: list = None,
         attachments: list = False,
+        is_system_notice: bool = False,
     ):
         """Creates a :class:`~pretalx.mail.models.QueuedMail` object from a
         MailTemplate.
@@ -306,6 +400,7 @@ class MailTemplate(PretalxModel):
                 text=text,
                 locale=locale,
                 attachments=attachments,
+                is_system_notice=is_system_notice,
             )
             if commit:
                 mail.save()
@@ -356,6 +451,14 @@ class MailTemplate(PretalxModel):
                 None,
                 'https://eventyay.example.com/orga/events/democon/submissions/124ABCD/',
             )
+        elif self.role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
+            placeholders.update(_withdraw_orga_placeholders())
+        elif self.role in (
+            MailTemplateRoles.EVENT_CREATED,
+            MailTemplateRoles.CFP_CLOSED,
+            MailTemplateRoles.EVENT_OVER,
+        ):
+            placeholders.update(_orga_lifecycle_placeholders())
         elif self.role == MailTemplateRoles.SPEAKER_VOUCHER:
             placeholders['voucher_code'] = SimpleFunctionalMailTextPlaceholder(
                 'voucher_code',
@@ -458,6 +561,8 @@ class QueuedMail(PretalxModel):
         # Keep a DB default so rolling-out workers on the previous release can
         # still insert QueuedMail rows without specifying this column.
         db_default=False,
+        verbose_name=_('System notice'),
+        help_text=_('Organizer system notices are stored and delivered but hidden from Sent and Outbox.'),
     )
     scheduled_at = models.DateTimeField(
         null=True,

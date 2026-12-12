@@ -1,6 +1,6 @@
 from itertools import batched
 
-from django.db import migrations, models
+from django.db import migrations
 from django_scopes import scopes_disabled
 
 
@@ -81,14 +81,9 @@ def backfill_system_notices(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0107_queuedmail_outbox_body'),
+        ('base', '0109_queuedmail_is_system_notice'),
     ]
 
     operations = [
-        migrations.AddField(
-            model_name='queuedmail',
-            name='is_system_notice',
-            field=models.BooleanField(db_default=False, default=False),
-        ),
         migrations.RunPython(backfill_system_notices, reverse_code=migrations.RunPython.noop),
     ]

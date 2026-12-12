@@ -7,6 +7,9 @@
 .modern-dashboard #event-nav {
   margin-bottom: 0
 }
+.modern-dashboard .navigation-title h2 {
+  color: #222222;
+}
 .dashboard-header-extra {
   font-size: 16px;
   margin-top: 8px;
@@ -206,7 +209,7 @@
   --td-purple: #7c3aed;
   --td-purple-soft: #f5f3ff;
   --td-border: #e5e7eb;
-  --td-text: var(--color-text);
+  --td-text: #222222;
   --td-muted: var(--color-text-muted);
   --td-bg: #f4f6f9;
   --td-radius: 4px;
@@ -222,7 +225,7 @@
   --td-card-radius: var(--td-radius);
   --td-card-border: 1px solid var(--td-border);
   --td-card-shadow: var(--td-shadow);
-  --td-card-padding: 20px;
+  --td-card-padding: 16px;
   --td-card-header-height: 48px;
   --td-card-gap: 12px;
   --td-kpi-min-height: 148px;
@@ -334,13 +337,14 @@ body:has(.td-dashboard) #page-content {
   border: var(--td-card-border);
   border-radius: var(--td-card-radius);
   box-shadow: var(--td-card-shadow);
-  padding: 18px;
+  padding: var(--td-card-padding);
   display: flex;
   flex-direction: column;
   gap: 8px;
   height: 100%;
   min-height: var(--td-action-min-height);
-  min-width: 0
+  min-width: 0;
+  box-sizing: border-box
 }
 .td-upcoming-list,
 .td-upcoming-list ul {
@@ -406,7 +410,7 @@ body:has(.td-dashboard) #page-content {
   border: var(--td-card-border,1px solid var(--td-border));
   border-radius: var(--td-radius);
   box-shadow: var(--td-shadow);
-  padding: 18px;
+  padding: var(--td-card-padding);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -437,15 +441,38 @@ body:has(.td-dashboard) #page-content {
   border: 1px solid var(--td-blue);
   background: linear-gradient(135deg,var(--td-blue-soft) 0,#fff 100%)
 }
-.td-action-header {
+/* Card headers stack the icon above the heading so the icon, heading,
+   value and link of every dashboard card share one left edge, and the
+   heading can use the full card width before it wraps (#7837). */
+.td-kpi-top,
+.td-action-header,
+.od-kpi-top,
+.od-action-header {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  min-height: 46px;
   min-width: 0
 }
-.td-action-header .td-action-title {
-  padding-top: 2px
+.td-kpi-label,
+.td-action-title,
+.od-kpi-label,
+.od-action-title,
+.od-start-card h3 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  -webkit-hyphens: auto;
+  hyphens: auto
+}
+/* Outline the icon tile so it stays visible on the tinted card
+   background and lines up with the text below it. */
+.td-kpi-icon,
+.td-action-icon,
+.od-kpi-icon,
+.od-action-icon,
+.od-start-icon,
+.od-tool-head .fa {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent)
 }
 .td-action-icon {
   width: 26px;
@@ -491,7 +518,9 @@ body:has(.td-dashboard) #page-content {
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
   color: var(--td-muted);
-  margin: 6px 0 0
+  margin: 6px 0 0;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-action-danger .td-action-count {
   color: var(--td-red)
@@ -614,7 +643,7 @@ body:has(.td-dashboard) #page-content {
   border: var(--td-card-border,1px solid var(--td-border));
   border-radius: var(--td-radius);
   box-shadow: var(--td-shadow);
-  padding: 14px;
+  padding: var(--td-card-padding);
   text-decoration: none;
   color: inherit;
   display: flex;
@@ -623,6 +652,7 @@ body:has(.td-dashboard) #page-content {
   min-width: 0;
   min-height: var(--td-kpi-min-height,148px);
   height: 100%;
+  box-sizing: border-box;
   transition: transform .2s ease,box-shadow .2s ease,border-color .2s ease
 }
 .td-kpi-card.td-kpi-purple {
@@ -660,6 +690,13 @@ body:has(.td-dashboard) #page-content {
 .td-kpi-card.td-kpi-red:hover {
   border-color: var(--td-red)
 }
+.td-kpi-card.td-kpi-orange {
+  border: 1px solid var(--td-orange);
+  background: linear-gradient(135deg,var(--td-orange-soft) 0,#fff 100%)
+}
+.td-kpi-card.td-kpi-orange:hover {
+  border-color: var(--td-orange)
+}
 .td-status-card.td-status-card-live {
   background: linear-gradient(135deg,var(--td-green-soft) 0,#fff 100%);
   border: 1px solid var(--td-green);
@@ -689,16 +726,6 @@ body:has(.td-dashboard) #page-content {
   border-color: var(--td-red);
   box-shadow: var(--td-shadow-hover)
 }
-.td-kpi-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  min-height: 46px
-}
-.td-kpi-top .td-kpi-label {
-  padding-top: 2px
-}
 .td-kpi-icon {
   width: 26px;
   height: 26px;
@@ -723,6 +750,10 @@ body:has(.td-dashboard) #page-content {
   background: var(--td-red-soft);
   color: var(--td-red)
 }
+.td-kpi-orange .td-kpi-icon {
+  background: var(--td-orange-soft);
+  color: var(--td-orange)
+}
 .td-kpi-purple .td-kpi-icon {
   background: var(--td-purple-soft);
   color: var(--td-purple)
@@ -730,6 +761,14 @@ body:has(.td-dashboard) #page-content {
 .td-kpi-muted .td-kpi-icon {
   background: #f3f4f6;
   color: var(--td-muted)
+}
+.td-status-card-live .td-kpi-icon {
+  background: var(--td-green-soft);
+  color: var(--td-green)
+}
+.td-status-card-off .td-kpi-icon {
+  background: var(--td-red-soft);
+  color: var(--td-red)
 }
 .td-kpi-label {
   font-family: var(--td-font-display);
@@ -747,7 +786,9 @@ body:has(.td-dashboard) #page-content {
   letter-spacing: -.03em;
   line-height: 1;
   color: var(--td-muted);
-  font-variant-numeric: tabular-nums
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-kpi-hint {
   font-family: var(--td-font-body);
@@ -765,7 +806,9 @@ body:has(.td-dashboard) #page-content {
   font-size: 13.5px;
   color: var(--td-blue);
   font-weight: 700;
-  margin-top: auto
+  margin-top: auto;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .td-status-card-value {
   display: inline-flex;
@@ -775,7 +818,12 @@ body:has(.td-dashboard) #page-content {
   font-size: 22px;
   font-weight: 700;
   text-transform: capitalize;
-  min-height: 26px
+  margin-top: 6px;
+  line-height: 1;
+  min-height: 22px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word
 }
 .td-status-card-live .td-status-card-value {
   color: var(--td-green)
@@ -1191,7 +1239,7 @@ body:has(.td-dashboard) #page-content {
   border-radius: 3px;
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--color-text);
+  color: var(--td-text);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color .12s ease,color .12s ease;
@@ -1830,12 +1878,13 @@ body:has(.td-dashboard) #page-content {
   height: 100%
 }
 .common-dashboard {
+  --cd-text: #222222;
   --cd-radius: 0.4rem;
   --cd-border: #c8ced6;
   --cd-border-strong: #aeb6c2;
   --cd-surface: #fff;
   --cd-surface-hover: #f1f5f9;
-  --cd-muted: var(--color-text, #0d0f10);
+  --cd-muted: var(--cd-text);
   --cd-gap: 3rem;
   --cd-primary: var(--color-primary, #2185d0);
   --cd-warning: var(--color-warning, #f9a557);
@@ -1879,7 +1928,7 @@ body:has(.td-dashboard) #page-content {
   margin: 0;
   font-size: clamp(2.3rem, 2.8vw, 2.75rem);
   font-weight: 700;
-  color: var(--color-text,#0d0f10);
+  color: var(--cd-text);
   line-height: 1.15;
   letter-spacing: -.025em
 }
@@ -1915,7 +1964,7 @@ body:has(.td-dashboard) #page-content {
 .common-dashboard__view-all:focus,
 .common-dashboard__view-all:hover {
   text-decoration: underline;
-  color: color-mix(in srgb,var(--cd-primary) 80%,#000)
+  color: color-mix(in srgb,var(--cd-primary) 80%,#222222)
 }
 .cd-welcome {
   display: grid;
@@ -1945,7 +1994,7 @@ body:has(.td-dashboard) #page-content {
   height: 6.75rem;
   border-radius: .4rem;
   background: var(--cd-primary);
-  border: 1.5px solid color-mix(in srgb,var(--cd-primary) 70%,#000);
+  border: 1.5px solid color-mix(in srgb,var(--cd-primary) 70%,#222222);
   box-shadow: 0 8px 18px rgb(33 133 208 / .28);
   display: flex;
   align-items: center;
@@ -1964,11 +2013,11 @@ body:has(.td-dashboard) #page-content {
   font-size: clamp(1.75rem, 2.2vw, 2.05rem);
   font-weight: 700;
   letter-spacing: -.02em;
-  color: var(--color-text,#0d0f10)
+  color: var(--cd-text)
 }
 .cd-welcome__body p {
   margin: 0 0 1.5rem;
-  color: var(--color-text,#0d0f10);
+  color: var(--cd-text);
   font-size: 1.15rem;
   line-height: 1.6;
   max-width: 58rem
@@ -1993,7 +2042,7 @@ body:has(.td-dashboard) #page-content {
   border-width: 1.5px;
   border-color: var(--cd-border-strong);
   background: #fff;
-  color: var(--color-text,#0d0f10)
+  color: var(--cd-text)
 }
 .cd-btn.btn-default:focus,
 .cd-btn.btn-default:hover {
@@ -2082,7 +2131,7 @@ body:has(.td-dashboard) #page-content {
   padding: .5rem 0;
   border-radius: .5rem;
   box-shadow: 0 10px 30px rgb(15 23 42 / .2);
-  border: 1px solid color-mix(in srgb,var(--cd-border) 80%,#000);
+  border: 1px solid color-mix(in srgb,var(--cd-border) 80%,#222222);
   background: var(--cd-surface);
   max-height: 22rem;
   overflow-y: auto;
@@ -2095,7 +2144,7 @@ body:has(.td-dashboard) #page-content {
 .cd-search .event-dropdown li a {
   display: block;
   padding: .85rem 1.25rem;
-  color: var(--color-text,#0d0f10);
+  color: var(--cd-text);
   border-bottom: 1px solid color-mix(in srgb,var(--cd-border) 60%,transparent);
   border-left: 3px solid transparent;
   transition: all var(--cd-ease);
@@ -2230,7 +2279,7 @@ body:has(.td-dashboard) #page-content {
 }
 .cd-action-card__icon--accent,
 .cd-action-card__icon--organise {
-  color: color-mix(in srgb,var(--cd-warning) 75%,#000);
+  color: color-mix(in srgb,var(--cd-warning) 69%,#222222);
   background: color-mix(in srgb,var(--cd-warning) 22%,#fff)
 }
 .cd-action-card h3 {
@@ -2265,7 +2314,7 @@ body:has(.td-dashboard) #page-content {
 .cd-action-card__link:hover {
   text-decoration: underline;
   gap: .6rem;
-  color: color-mix(in srgb,var(--cd-primary) 80%,#000)
+  color: color-mix(in srgb,var(--cd-primary) 80%,#222222)
 }
 
 .cd-event-card {
@@ -2313,17 +2362,17 @@ body:has(.td-dashboard) #page-content {
 .cd-event-kind--primary {
   color: #fff;
   background: var(--cd-primary);
-  border-color: color-mix(in srgb,var(--cd-primary) 70%,#000)
+  border-color: color-mix(in srgb,var(--cd-primary) 70%,#222222)
 }
 .cd-event-kind--warning {
-  color: color-mix(in srgb,var(--cd-warning) 35%,#000);
+  color: color-mix(in srgb,var(--cd-warning) 26%,#222222);
   background: var(--cd-warning);
-  border-color: color-mix(in srgb,var(--cd-warning) 70%,#000)
+  border-color: color-mix(in srgb,var(--cd-warning) 70%,#222222)
 }
 .cd-event-kind--success {
   color: #fff;
   background: var(--cd-positive);
-  border-color: color-mix(in srgb,var(--cd-positive) 70%,#000)
+  border-color: color-mix(in srgb,var(--cd-positive) 70%,#222222)
 }
 .cd-event-card__media img {
   width: 100%;
@@ -2417,7 +2466,7 @@ body:has(.td-dashboard) #page-content {
   border-color: color-mix(in srgb,var(--cd-positive) 28%,#fff)
 }
 .cd-badge--accent {
-  color: color-mix(in srgb,var(--cd-warning) 55%,#000);
+  color: color-mix(in srgb,var(--cd-warning) 50%,#222222);
   background: color-mix(in srgb,var(--cd-warning) 18%,#fff);
   border-color: color-mix(in srgb,var(--cd-warning) 35%,#fff)
 }
@@ -2442,7 +2491,7 @@ body:has(.td-dashboard) #page-content {
 .cd-event-card__action:hover {
   text-decoration: underline;
   gap: .65rem;
-  color: color-mix(in srgb,var(--cd-primary) 80%,#000)
+  color: color-mix(in srgb,var(--cd-primary) 80%,#222222)
 }
 .cd-event-card__modules {
   display: grid;
@@ -2510,7 +2559,7 @@ body:has(.td-dashboard) #page-content {
 }
 .cd-info:hover,
 .cd-info:focus {
-  color: color-mix(in srgb, var(--cd-primary) 75%, #000);
+  color: color-mix(in srgb, var(--cd-primary) 75%, #222222);
   background: color-mix(in srgb, var(--cd-primary) 12%, #fff);
   outline: none;
   transform: scale(1.06);
@@ -2632,7 +2681,7 @@ body:has(.td-dashboard) #page-content {
 }
 .personal-empty-state p {
   margin: 0;
-  color: var(--color-text,#0d0f10);
+  color: var(--color-text,#222222);
   font-size: 1.08rem;
   line-height: 1.55;
   max-width: 52rem
@@ -2983,11 +3032,12 @@ body:has(.od-dashboard) #page-content {
   border-color: var(--od-accent)
 }
 .od-start-card {
-  padding: 18px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 168px;
+  box-sizing: border-box;
   transition: transform .15s ease,box-shadow .15s ease,border-color .15s ease
 }
 .od-start-card:hover {
@@ -3062,7 +3112,7 @@ body:has(.od-dashboard) #page-content {
   border: 1px solid var(--od-border);
   border-radius: var(--od-radius);
   box-shadow: var(--od-shadow);
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3091,11 +3141,7 @@ body:has(.od-dashboard) #page-content {
   background: linear-gradient(180deg,var(--od-blue-soft) 0,var(--od-surface) 48%)
 }
 .od-action-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  min-width: 0
+  min-height: 26px
 }
 .od-action-icon {
   width: 26px;
@@ -3137,7 +3183,9 @@ body:has(.od-dashboard) #page-content {
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--od-text);
-  margin: 2px 0 0
+  margin: 2px 0 0;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .od-action-warning .od-action-count {
   color: var(--od-orange)
@@ -3202,7 +3250,7 @@ body:has(.od-dashboard) #page-content {
   border: 1px solid var(--od-border);
   border-radius: var(--od-radius);
   box-shadow: var(--od-shadow);
-  padding: 14px;
+  padding: 16px;
   text-decoration: none;
   color: inherit;
   display: flex;
@@ -3220,13 +3268,6 @@ body:has(.od-dashboard) #page-content {
   color: inherit;
   transform: translateY(-3px);
   box-shadow: var(--od-shadow-hover)
-}
-.od-kpi-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 26px
 }
 .od-kpi-icon {
   width: 26px;
@@ -3294,7 +3335,9 @@ body:has(.od-dashboard) #page-content {
   font-size: 13.5px;
   color: var(--od-blue);
   font-weight: 700;
-  margin-top: auto
+  margin-top: auto;
+  min-width: 0;
+  overflow-wrap: break-word
 }
 .od-kpi-card.od-kpi-blue {
   background: linear-gradient(135deg,var(--od-blue-soft) 0,var(--od-surface) 100%);
@@ -3330,6 +3373,46 @@ body:has(.od-dashboard) #page-content {
 }
 .od-kpi-card.od-kpi-muted:hover {
   border-color: var(--od-muted)
+}
+/* Cards in one grid row share their row tracks, so the value, hint and
+   link of every card line up across the row even when one heading wraps
+   to more lines than its neighbours. Each card has four parts (header,
+   value, hint/description, link). The last track takes any spare height
+   so links sit at the bottom. Browsers without subgrid keep the flex
+   layout above. (#7837) */
+@supports (grid-template-rows: subgrid) {
+  .td-kpi-grid,
+  .td-action-grid,
+  .od-kpi-grid,
+  .od-action-grid,
+  .od-card-grid--4:has(> .od-start-card) {
+    grid-auto-rows: auto auto auto 1fr
+  }
+  .td-kpi-grid > .td-kpi-card,
+  .td-action-grid > .td-action-card,
+  .od-kpi-grid > .od-kpi-card,
+  .od-action-grid > .od-action-card,
+  .od-card-grid--4 > .od-start-card {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 8px;
+    align-content: start;
+    height: auto
+  }
+  .td-kpi-grid .td-kpi-link,
+  .td-action-grid .td-action-btn,
+  .td-action-grid .td-action-ok,
+  .od-kpi-grid .od-kpi-link,
+  .od-action-grid .od-action-btn,
+  .od-card-grid--4 > .od-start-card > .od-card-link {
+    align-self: end
+  }
+  .td-action-grid .td-action-btn,
+  .td-action-grid .td-action-ok,
+  .od-action-grid .od-action-btn {
+    justify-self: start
+  }
 }
 .od-panel {
   padding: 0;
@@ -3610,8 +3693,12 @@ h4.od-subchart {
   font-size: 16px;
   font-weight: 800;
   display: flex;
-  align-items: center;
-  gap: 8px
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  -webkit-hyphens: auto;
+  hyphens: auto
 }
 .od-tool-head .fa {
   width: 28px;
@@ -3620,6 +3707,7 @@ h4.od-subchart {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   font-size: 13px;
   background: var(--od-blue-soft);
   color: var(--od-blue)
