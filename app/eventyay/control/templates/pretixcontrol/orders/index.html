@@ -145,8 +145,8 @@
             {% if "can_change_orders" in request.eventpermset %}
                 <div class="batch-select-actions batch-select-actions-orders advanced-filter-batch-select-actions"
                      data-batch-disabled-reason-none="{% trans 'Select at least one order.' %}"
-                     data-batch-disabled-reason-ineligible="{% trans 'None of the selected orders are pending approval. Only approval-pending orders can be approved or denied.' %}"
-                     data-batch-partial-skip-notice="{% trans '{count} selected orders are not pending approval and will be skipped.' %}">
+                     data-batch-disabled-reason-ineligible="{% trans 'None of the selected orders are eligible for bulk actions.' %}"
+                     data-batch-partial-skip-notice="{% trans '{count} selected orders are not eligible and will be skipped.' %}">
                     <div class="btn-group dropdown order-bulk-actions-menu advanced-filter-bulk-actions-menu">
                         <button type="button" class="btn btn-default btn-save dropdown-toggle"
                                 data-toggle="dropdown" aria-haspopup="true"
@@ -157,16 +157,33 @@
                         <ul class="dropdown-menu" role="menu">
                             <li>
                                 <button type="submit" class="order-bulk-action-item" name="action"
-                                        value="approve" data-batch-action>
+                                        value="approve" data-batch-action
+                                        data-batch-eligibility-attr="data-batch-eligible"
+                                        data-batch-disabled-reason-ineligible="{% trans 'None of the selected orders are pending approval.' %}"
+                                        data-batch-partial-skip-notice="{% trans 'Approve/Deny: {count} selected orders are not pending approval and will be skipped.' %}">
                                     <span class="fa fa-thumbs-up text-success" aria-hidden="true"></span>
                                     {% trans "Approve selected orders" %}
                                 </button>
                             </li>
                             <li>
                                 <button type="submit" class="order-bulk-action-item" name="action"
-                                        value="deny" data-batch-action>
+                                        value="deny" data-batch-action
+                                        data-batch-eligibility-attr="data-batch-eligible"
+                                        data-batch-disabled-reason-ineligible="{% trans 'None of the selected orders are pending approval.' %}"
+                                        data-batch-partial-skip-notice="{% trans 'Approve/Deny: {count} selected orders are not pending approval and will be skipped.' %}">
                                     <span class="fa fa-thumbs-down text-danger" aria-hidden="true"></span>
                                     {% trans "Deny selected orders" %}
+                                </button>
+                            </li>
+                            <li role="separator" class="divider"></li>
+                            <li>
+                                <button type="submit" class="order-bulk-action-item" name="action"
+                                        value="refund" data-batch-action
+                                        data-batch-eligibility-attr="data-batch-refund-eligible"
+                                        data-batch-disabled-reason-ineligible="{% trans 'None of the selected orders have a refundable balance.' %}"
+                                        data-batch-partial-skip-notice="{% trans 'Refund: {count} selected orders have no refundable balance and will be skipped.' %}">
+                                    <span class="fa fa-undo text-warning" aria-hidden="true"></span>
+                                    {% trans "Refund selected orders" %}
                                 </button>
                             </li>
                         </ul>
@@ -219,7 +236,7 @@
                         <tr>
                             <td class="list-select">
                                 {% if "can_change_orders" in request.eventpermset %}
-                                    <label aria-label="{% trans "select row for batch-operation" %}" class="batch-select-label"><input type="checkbox" name="order" class="batch-select-checkbox" value="{{ o.code }}"{% if o.bulk_approval_eligible %} data-batch-eligible="true"{% endif %}/></label>
+                                    <label aria-label="{% trans "select row for batch-operation" %}" class="batch-select-label"><input type="checkbox" name="order" class="batch-select-checkbox" value="{{ o.code }}"{% if o.bulk_approval_eligible %} data-batch-eligible="true"{% endif %}{% if o.bulk_refund_eligible %} data-batch-refund-eligible="true"{% endif %}/></label>
                                 {% endif %}
                             </td>
                             <td class="list-name-cell">

@@ -4,6 +4,7 @@ import logging
 import mimetypes
 import os
 import re
+import uuid
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from functools import partial
@@ -51,6 +52,7 @@ from django.views.generic import (
     TemplateView,
     View,
 )
+from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.base.channels import get_all_sales_channels
@@ -79,6 +81,8 @@ from eventyay.base.models.orders import (
     OrderPayment,
     OrderPosition,
     OrderRefund,
+    OrderRefundBatch,
+    OrderRefundBatchItem,
 )
 from eventyay.base.models.tax import cc_to_vat_prefix, is_eu_country
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
@@ -90,6 +94,15 @@ from eventyay.base.services.anonymize import (
     anonymize_order,
     is_order_event_ended,
     lock_order_for_identity_edit,
+)
+from eventyay.base.services.bulk_refunds import (
+    allowed_bulk_refund_methods,
+    bulk_refund_selection_snapshot,
+    compute_order_refund_amount,
+    create_bulk_refund_batch,
+    dispatch_bulk_refund_batch,
+    prefetched_order_refund_sum,
+    reconcile_bulk_refund_items,
 )
 from eventyay.base.services.cancelevent import cancel_event
 from eventyay.base.services.export import export
@@ -154,6 +167,7 @@ from eventyay.control.forms.orders import (
     ExporterForm,
     ExtendForm,
     MarkPaidForm,
+    OrderBulkRefundForm,
     OrderContactForm,
     OrderFeeChangeForm,
     OrderLocaleForm,
@@ -170,6 +184,7 @@ from eventyay.control.forms.orders import (
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
 from eventyay.control.views import PaginationMixin
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.safedownload import check_token
 from eventyay.presale.utils import build_position_additional_fields
 
@@ -295,6 +310,9 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
 
         for o in ctx['orders']:
             o.bulk_approval_eligible = o.status == Order.STATUS_PENDING and o.require_approval
+            o.bulk_refund_eligible = (
+                getattr(o, 'computed_payment_refund_sum', Decimal('0.00')) or Decimal('0.00')
+            ) > Decimal('0.00')
 
         if ctx['page_obj'].paginator.count < 1000:
             # Performance safeguard: Only count positions if the data set is small
@@ -326,7 +344,7 @@ class OrderBulkAction(EventPermissionRequiredMixin, View):
 
     def post(self, *args, **kwargs):
         action = self.request.POST.get('action')
-        if action not in ('approve', 'deny'):
+        if action not in ('approve', 'deny', 'refund'):
             messages.error(self.request, _('Please select a valid action.'))
             return self._redirect_back()
 
@@ -337,6 +355,37 @@ class OrderBulkAction(EventPermissionRequiredMixin, View):
         if not selected_codes:
             messages.error(self.request, _('Please select at least one order.'))
             return self._redirect_back()
+
+        if action == 'refund':
+            with scope(organizer=self.request.organizer, event=self.request.event):
+                found_orders = list(
+                    self.request.event.orders.filter(code__in=selected_codes).prefetch_related('payments', 'refunds')
+                )
+            if len(found_orders) != len(selected_codes):
+                messages.error(self.request, _('At least one selected order does not exist anymore.'))
+                return self._redirect_back()
+
+            found_by_code = {order.code: order for order in found_orders}
+            ordered_found = [found_by_code[code] for code in selected_codes]
+            if not any(prefetched_order_refund_sum(order) > Decimal('0.00') for order in ordered_found):
+                messages.error(
+                    self.request,
+                    _('None of the selected orders have a refundable balance.'),
+                )
+                return self._redirect_back()
+
+            query_items = [('order', code) for code in selected_codes]
+            next_url = self.request.POST.get('next', '')
+            if next_url and is_safe_url(next_url, allowed_hosts=None):
+                query_items.append(('next', next_url))
+            bulk_url = reverse(
+                'control:event.orders.refunds.bulk',
+                kwargs={
+                    'event': self.request.event.slug,
+                    'organizer': self.request.event.organizer.slug,
+                },
+            )
+            return redirect(f'{bulk_url}?{urlencode(query_items)}')
 
         try:
             with transaction.atomic():
@@ -931,22 +980,26 @@ class OrderRefundCancel(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-            OrderRefund.REFUND_STATE_EXTERNAL,
-        ):
-            with transaction.atomic():
-                self.refund.state = OrderRefund.REFUND_STATE_CANCELED
-                self.refund.save()
+        with transaction.atomic():
+            # Lock and recheck so a refund completed concurrently, e.g. by a bulk refund, is never canceled.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            cancelable = refund.state in (
+                OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_EXTERNAL,
+            )
+            if cancelable:
+                refund.state = OrderRefund.REFUND_STATE_CANCELED
+                refund.save(update_fields=['state'])
                 self.order.log_action(
                     'eventyay.event.order.refund.canceled',
                     {
-                        'local_id': self.refund.local_id,
-                        'provider': self.refund.provider,
+                        'local_id': refund.local_id,
+                        'provider': refund.provider,
                     },
                     user=self.request.user,
                 )
+        if cancelable:
             messages.success(self.request, _('The refund has been canceled.'))
         else:
             messages.error(self.request, _('This refund can not be canceled at the moment.'))
@@ -1016,11 +1069,13 @@ class OrderRefundDone(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-        ):
-            self.refund.done(user=self.request.user)
+        with transaction.atomic():
+            # Lock and recheck so a refund canceled concurrently is never completed.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            completable = refund.can_mark_done_manually()
+            if completable:
+                refund.done(user=self.request.user)
+        if completable:
             messages.success(self.request, _('The refund has been marked as done.'))
         else:
             messages.error(self.request, _('This refund can not be processed at the moment.'))
@@ -3088,6 +3143,34 @@ class ExportView(EventPermissionRequiredMixin, ExportMixin, TemplateView):
     template_name = 'pretixcontrol/orders/import_export.html'
 
 
+def _bulk_batch_status_label_class(status: str) -> str:
+    if status == OrderRefundBatch.STATUS_COMPLETED:
+        return 'success'
+    if status == OrderRefundBatch.STATUS_FAILED:
+        return 'danger'
+    return 'warning'
+
+
+def _bulk_batch_progress_bar_class(status: str, is_in_progress: bool) -> str:
+    if is_in_progress:
+        return 'progress-bar progress-bar-striped active'
+    if status == OrderRefundBatch.STATUS_COMPLETED:
+        return 'progress-bar progress-bar-success'
+    if status == OrderRefundBatch.STATUS_FAILED:
+        return 'progress-bar progress-bar-danger'
+    return 'progress-bar'
+
+
+def _bulk_item_status_label_class(status: str) -> str:
+    if status == OrderRefundBatchItem.STATUS_SUCCEEDED:
+        return 'success'
+    if status == OrderRefundBatchItem.STATUS_PENDING:
+        return 'warning'
+    if status == OrderRefundBatchItem.STATUS_FAILED:
+        return 'danger'
+    return 'default'
+
+
 class RefundList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     model = OrderRefund
     context_object_name = 'refunds'
@@ -3105,11 +3188,394 @@ class RefundList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['filter_form'] = self.filter_form
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            recent_batches = list(
+                OrderRefundBatch.objects.filter(event=self.request.event).select_related('user')[:5]
+            )
+        for batch in recent_batches:
+            batch.status_label_class = _bulk_batch_status_label_class(batch.status)
+        ctx['recent_bulk_batches'] = recent_batches
         return ctx
 
     @cached_property
     def filter_form(self):
         return RefundFilterForm(data=self.request.GET, event=self.request.event, initial={'status': 'open'})
+
+
+class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
+    template_name = 'pretixcontrol/orders/bulk_refund.html'
+    permission = 'can_change_orders'
+    max_filtered_orders = 500
+
+    def _explicit_order_codes(self) -> list[str]:
+        raw_codes = (
+            self.request.POST.getlist('order')
+            if self.request.method == 'POST'
+            else self.request.GET.getlist('order')
+        )
+        return list(dict.fromkeys(code.strip().upper() for code in raw_codes if code.strip()))
+
+    @cached_property
+    def selection_mode(self) -> str:
+        return 'selected' if self._explicit_order_codes() else 'filtered'
+
+    @cached_property
+    def filter_form(self) -> EventOrderFilterForm:
+        if self.selection_mode == 'selected':
+            return EventOrderFilterForm(data=None, event=self.request.event)
+        filter_keys = (
+            'query',
+            'status',
+            'product',
+            'provider',
+            'subevent',
+            'created_from',
+            'created_from_0',
+            'created_from_1',
+            'created_to',
+            'created_to_0',
+            'created_to_1',
+            'browser_timezone',
+        )
+        if any(k in self.request.GET for k in filter_keys):
+            data = self.request.GET
+        else:
+            data = {'status': Order.STATUS_PAID}
+        return EventOrderFilterForm(data=data, event=self.request.event)
+
+    @cached_property
+    def refund_form(self) -> OrderBulkRefundForm:
+        if self.request.method == 'POST':
+            return OrderBulkRefundForm(data=self.request.POST, event=self.request.event)
+        return OrderBulkRefundForm(
+            event=self.request.event,
+            initial={'idempotency_key': uuid.uuid4().hex},
+        )
+
+    def _load_orders(self) -> tuple[list[Order], list[Order], list[str], bool]:
+        event = self.request.event
+        providers = event.get_payment_providers(cached=True)
+        missing_codes: list[str] = []
+        truncated = False
+
+        with scope(organizer=self.request.organizer, event=event):
+            if self.selection_mode == 'selected':
+                codes = self._explicit_order_codes()
+                qs = (
+                    event.orders.filter(code__in=codes)
+                    .select_related('invoice_address')
+                    .prefetch_related('payments', 'refunds')
+                )
+                by_code = {order.code: order for order in qs}
+                loaded_orders = [by_code[code] for code in codes if code in by_code]
+                missing_codes = [code for code in codes if code not in by_code]
+            else:
+                if not self.filter_form.is_valid():
+                    loaded_orders = []
+                else:
+                    qs = (
+                        Order.annotate_overpayments(event.orders, sums=True)
+                        .filter(computed_payment_refund_sum__gt=Decimal('0.00'))
+                        .select_related('invoice_address')
+                        .prefetch_related('payments', 'refunds')
+                    )
+                    qs = self.filter_form.filter_qs(qs)
+                    loaded_orders = list(qs[:self.max_filtered_orders + 1])
+                    truncated = len(loaded_orders) > self.max_filtered_orders
+                    loaded_orders = loaded_orders[:self.max_filtered_orders]
+
+        eligible: list[Order] = []
+        ineligible: list[Order] = []
+        for order in loaded_orders:
+            refundable = prefetched_order_refund_sum(order)
+            order.bulk_refundable_amount = refundable
+            confirmed = [p for p in order.payments.all() if p.state == OrderPayment.PAYMENT_STATE_CONFIRMED]
+            provider_labels = list(
+                dict.fromkeys(
+                    str(providers[p.provider].verbose_name) if p.provider in providers else (p.provider or '')
+                    for p in confirmed
+                )
+            )
+            order.bulk_provider_labels = ', '.join(label for label in provider_labels if label)
+            order.bulk_auto_supported = any(
+                p.provider in providers
+                and event.allows_refund(p.provider, original=True)
+                and (
+                    providers[p.provider].payment_refund_supported(p)
+                    or providers[p.provider].payment_partial_refund_supported(p)
+                )
+                for p in confirmed
+            )
+            if refundable > Decimal('0.00'):
+                eligible.append(order)
+            else:
+                ineligible.append(order)
+
+        return eligible, ineligible, missing_codes, truncated
+
+    def _get_cancel_url(self) -> str:
+        next_url = self.request.POST.get('next') or self.request.GET.get('next') or ''
+        if next_url and is_safe_url(next_url, allowed_hosts=None):
+            return next_url
+        if self.selection_mode == 'selected':
+            return reverse(
+                'control:event.orders',
+                kwargs={
+                    'event': self.request.event.slug,
+                    'organizer': self.request.event.organizer.slug,
+                },
+            )
+        return reverse(
+            'control:event.orders.refunds',
+            kwargs={
+                'event': self.request.event.slug,
+                'organizer': self.request.event.organizer.slug,
+            },
+        )
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        eligible, ineligible, missing_codes, truncated = self._load_orders()
+        form = self.refund_form
+        mode = form['mode'].value() or OrderRefundBatch.MODE_FULL
+        partial_val = form.cleaned_data.get('partial_amount') if form.is_bound and form.is_valid() else None
+        pct_val = form.cleaned_data.get('percentage') if form.is_bound and form.is_valid() else None
+        for order in eligible:
+            order.bulk_preview_amount = compute_order_refund_amount(
+                order,
+                mode,
+                self.request.event.currency,
+                partial_amount=partial_val,
+                percentage=pct_val,
+                available_amount=order.bulk_refundable_amount,
+            )
+
+        ctx['form'] = form
+        ctx['filter_form'] = self.filter_form
+        ctx['selection_mode'] = self.selection_mode
+        ctx['eligible_orders'] = eligible
+        ctx['ineligible_orders'] = ineligible
+        ctx['missing_codes'] = missing_codes
+        ctx['selection_truncated'] = truncated
+        ctx['max_filtered_orders'] = self.max_filtered_orders
+        ctx['total_refundable'] = sum((o.bulk_refundable_amount for o in eligible), Decimal('0.00'))
+        ctx['total_estimated'] = sum((o.bulk_preview_amount for o in eligible), Decimal('0.00'))
+        ctx['selection_snapshot'] = bulk_refund_selection_snapshot(eligible)
+        ctx['allowed_methods'] = allowed_bulk_refund_methods(self.request.event)
+        ctx['has_allowed_methods'] = form.has_allowed_methods
+        ctx['cancel_url'] = self._get_cancel_url()
+        ctx['next_url'] = self.request.POST.get('next') or self.request.GET.get('next') or ''
+        ctx['decimal_places'] = form.fields['partial_amount'].decimal_places
+        return ctx
+
+    def post(self, request, *args, **kwargs):
+        # Resolve an existing idempotency token before checking current order eligibility so
+        # reposting an already-submitted batch redirects to it even after orders are fully refunded.
+        raw_idempotency_key = (request.POST.get('idempotency_key') or '').strip()
+        if raw_idempotency_key and len(raw_idempotency_key) <= 64:
+            with scope(organizer=request.organizer, event=request.event):
+                existing_batch = OrderRefundBatch.objects.filter(
+                    event=request.event,
+                    idempotency_key=raw_idempotency_key,
+                ).first()
+            if existing_batch is not None:
+                if (
+                    existing_batch.status == OrderRefundBatch.STATUS_PENDING
+                    and existing_batch.dispatched_at is None
+                ):
+                    dispatch_bulk_refund_batch(request.event, existing_batch)
+                messages.info(
+                    request,
+                    _('This bulk refund batch was already submitted. Showing the existing batch results.'),
+                )
+                return redirect(
+                    'control:event.orders.refunds.bulk.detail',
+                    organizer=request.event.organizer.slug,
+                    event=request.event.slug,
+                    batch=str(existing_batch.pk),
+                )
+
+        order_codes = self._explicit_order_codes()
+        if not order_codes:
+            # Confirmations act only on the orders shown in the preview, never on a filter query.
+            messages.error(request, _('Please select at least one order to refund.'))
+            return self.render_to_response(self.get_context_data())
+
+        form = self.refund_form
+        if not form.is_valid():
+            messages.error(request, _('Please check your input below and try again.'))
+            return self.render_to_response(self.get_context_data())
+
+        expected_snapshot = request.POST.get('selection_snapshot')
+        if not expected_snapshot:
+            messages.error(
+                request,
+                _('The selected orders changed since you reviewed them. Check the updated preview and confirm again.'),
+            )
+            return self.render_to_response(self.get_context_data())
+
+        cd = form.cleaned_data
+        try:
+            batch, created = create_bulk_refund_batch(
+                event=request.event,
+                order_codes=order_codes,
+                expected_snapshot=expected_snapshot,
+                idempotency_key=cd['idempotency_key'],
+                mode=cd['mode'],
+                partial_amount=cd.get('partial_amount'),
+                percentage=cd.get('percentage'),
+                refund_method=cd['refund_method'],
+                manual_fallback=cd.get('manual_fallback', False),
+                manual_state=cd.get('manual_state', 'created'),
+                order_action=cd['order_action'],
+                comment=cd.get('comment', ''),
+                internal_note=cd.get('internal_note', ''),
+                notify_attendee=cd.get('notify_attendee', False),
+                user=request.user,
+            )
+        except OrderError as exc:
+            messages.error(request, str(exc))
+            return self.render_to_response(self.get_context_data())
+        if not created:
+            messages.info(
+                request,
+                _('This bulk refund batch was already submitted. Showing the existing batch results.'),
+            )
+        elif batch.status == OrderRefundBatch.STATUS_PENDING and batch.dispatched_at is None:
+            messages.warning(
+                request,
+                _(
+                    'The bulk refund batch was saved, but it could not be queued for processing. '
+                    'Use "Queue batch again" on this page to retry.'
+                ),
+            )
+
+        return redirect(
+            'control:event.orders.refunds.bulk.detail',
+            organizer=request.event.organizer.slug,
+            event=request.event.slug,
+            batch=str(batch.pk),
+        )
+
+
+class OrderBulkRefundDetailView(EventPermissionRequiredMixin, TemplateView):
+    template_name = 'pretixcontrol/orders/bulk_refund_detail.html'
+    permission = 'can_change_orders'
+
+    @cached_property
+    def batch(self) -> OrderRefundBatch:
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            return get_object_or_404(
+                OrderRefundBatch.objects.select_related('user'),
+                pk=self.kwargs['batch'],
+                event=self.request.event,
+            )
+
+    def _attach_pending_amounts_and_summary(
+        self, items: list[OrderRefundBatchItem]
+    ) -> dict[str, int | Decimal]:
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            reconcile_bulk_refund_items(items)
+
+        counts = {
+            OrderRefundBatchItem.STATUS_SUCCEEDED: 0,
+            OrderRefundBatchItem.STATUS_PENDING: 0,
+            OrderRefundBatchItem.STATUS_FAILED: 0,
+            OrderRefundBatchItem.STATUS_SKIPPED: 0,
+            OrderRefundBatchItem.STATUS_QUEUED: 0,
+            OrderRefundBatchItem.STATUS_PROCESSING: 0,
+        }
+        total_requested = Decimal('0.00')
+        total_refunded = Decimal('0.00')
+        total_pending = Decimal('0.00')
+        for item in items:
+            if item.status in counts:
+                counts[item.status] += 1
+            item.status_label_class = _bulk_item_status_label_class(item.status)
+            total_requested += item.requested_amount
+            total_refunded += item.refunded_amount
+            total_pending += item.pending_amount
+        return {
+            'succeeded': counts[OrderRefundBatchItem.STATUS_SUCCEEDED],
+            'pending': counts[OrderRefundBatchItem.STATUS_PENDING],
+            'failed': counts[OrderRefundBatchItem.STATUS_FAILED],
+            'skipped': counts[OrderRefundBatchItem.STATUS_SKIPPED],
+            'queued': counts[OrderRefundBatchItem.STATUS_QUEUED] + counts[OrderRefundBatchItem.STATUS_PROCESSING],
+            # Deleting a test order also deletes its batch item; the stored total still includes it.
+            'deleted': max(0, self.batch.total_orders - len(items)),
+            'total_requested': total_requested,
+            'total_refunded': total_refunded,
+            'total_pending': total_pending,
+        }
+
+    def post(self, request, *args, **kwargs):
+        batch = self.batch
+        with scope(organizer=request.organizer, event=request.event):
+            can_resume = batch.status == OrderRefundBatch.STATUS_FAILED and batch.items.filter(
+                status__in=(OrderRefundBatchItem.STATUS_QUEUED, OrderRefundBatchItem.STATUS_PROCESSING),
+            ).exists()
+        needs_dispatch = batch.status == OrderRefundBatch.STATUS_PENDING and batch.dispatched_at is None
+        if not (needs_dispatch or can_resume):
+            messages.info(request, _('This bulk refund batch has already been queued for processing.'))
+        elif dispatch_bulk_refund_batch(request.event, batch, retry_failed=can_resume):
+            messages.success(request, _('The bulk refund batch has been queued for processing.'))
+        else:
+            messages.error(
+                request,
+                _('The bulk refund batch could not be queued again. It still needs to be queued, please retry later.'),
+            )
+        return redirect(
+            'control:event.orders.refunds.bulk.detail',
+            organizer=request.event.organizer.slug,
+            event=request.event.slug,
+            batch=str(batch.pk),
+        )
+
+    def get(self, request, *args, **kwargs):
+        if request.GET.get('format') == 'json':
+            batch = self.batch
+            with scope(organizer=request.organizer, event=request.event):
+                items = list(batch.items.only('status', 'requested_amount', 'refunded_amount', 'refund_ids'))
+            summary = self._attach_pending_amounts_and_summary(items)
+            return JsonResponse(
+                {
+                    'id': str(batch.pk),
+                    'status': batch.status,
+                    'status_display': str(batch.get_status_display()),
+                    'processed_orders': batch.processed_orders,
+                    'total_orders': batch.total_orders,
+                    'progress_percent': batch.progress_percent,
+                    'succeeded': summary['succeeded'],
+                    'pending': summary['pending'],
+                    'failed': summary['failed'],
+                    'skipped': summary['skipped'],
+                    'queued': summary['queued'],
+                    'deleted': summary['deleted'],
+                }
+            )
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        batch = self.batch
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            items = list(
+                batch.items.select_related('order', 'order__invoice_address').order_by('pk')
+            )
+        summary = self._attach_pending_amounts_and_summary(items)
+        needs_dispatch = batch.status == OrderRefundBatch.STATUS_PENDING and batch.dispatched_at is None
+        is_in_progress = batch.status == OrderRefundBatch.STATUS_RUNNING or (
+            batch.status == OrderRefundBatch.STATUS_PENDING and not needs_dispatch
+        )
+        ctx['batch'] = batch
+        ctx['items'] = items
+        ctx['summary'] = summary
+        ctx['is_in_progress'] = is_in_progress
+        ctx['needs_dispatch'] = needs_dispatch
+        ctx['can_resume'] = batch.status == OrderRefundBatch.STATUS_FAILED and summary['queued'] > 0
+        ctx['batch_status_label_class'] = _bulk_batch_status_label_class(batch.status)
+        ctx['progress_bar_class'] = _bulk_batch_progress_bar_class(batch.status, is_in_progress)
+        return ctx
 
 
 class EventCancel(EventPermissionRequiredMixin, AsyncAction, FormView):

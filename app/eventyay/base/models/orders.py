@@ -5,9 +5,10 @@ import json
 import logging
 import secrets
 import string
+import uuid
 from collections import Counter
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import partial
 from typing import Any, Dict, List, Union
 
@@ -805,7 +806,7 @@ class Order(LockModel, LoggedModel):
         providers = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).values_list('provider', flat=True)
         return [self.event.allows_refund(provider, original=True) for provider in providers]
 
-    def propose_auto_refunds(self, amount: Decimal, payments: list = None):
+    def propose_auto_refunds(self, amount: Decimal, payments: list = None, *, currency_precision: bool = False):
         # Algorithm to choose which payments are to be refunded to create the least hassle
         payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
@@ -814,13 +815,22 @@ class Order(LockModel, LoggedModel):
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')
                 p.available_amount = p.amount - p.refunded_amount
+                if currency_precision:
+                    quantum = Decimal(1).scaleb(-settings.CURRENCY_PLACES.get(self.event.currency, 2))
+                    p.available_amount = max(Decimal(0), p.available_amount.quantize(quantum, rounding=ROUND_DOWN))
+                    if not p.partial_refund_possible and p.available_amount != p.amount:
+                        p.full_refund_possible = False
             else:
                 p.full_refund_possible = False
                 p.partial_refund_possible = False
                 p.propose_refund = Decimal('0.00')
                 p.available_amount = Decimal('0.00')
 
-        unused_payments = set(p for p in payments if p.full_refund_possible or p.partial_refund_possible)
+        unused_payments = {
+            p for p in payments
+            if (p.full_refund_possible or p.partial_refund_possible)
+            and (not currency_precision or p.available_amount > 0)
+        }
         to_refund = amount
         proposals = {}
 
@@ -1167,6 +1177,7 @@ class Order(LockModel, LoggedModel):
         position: 'OrderPosition' = None,
         auto_email=True,
         attach_ical=False,
+        require_current_order_email=False,
     ):
         """
         Sends an email to the user that placed this order. Basically, this method does two things:
@@ -1190,7 +1201,6 @@ class Order(LockModel, LoggedModel):
                          position and the attendee email will be used if available.
         """
         from eventyay.base.services.mail import (
-            SendMailException,
             TolerantDict,
             _stringify_mail_context,
             mail,
@@ -1210,31 +1220,33 @@ class Order(LockModel, LoggedModel):
             if is_anonymized_email(recipient):
                 return
 
-            try:
+            if require_current_order_email:
+                self.log_action('eventyay.event.order.email.refund_queued', user=user, auth=auth)
+            else:
                 email_content = render_mail(template, context)
                 # mail() formats the subject itself, so only the logged copy is rendered here.
                 logged_subject = escape_stray_braces(str(subject)).format_map(
                     TolerantDict(_stringify_mail_context(context))
                 )
-                mail(
-                    recipient,
-                    subject,
-                    template,
-                    context,
-                    self.event,
-                    self.locale,
-                    self,
-                    headers=headers,
-                    sender=sender,
-                    invoices=invoices,
-                    attach_tickets=attach_tickets,
-                    position=position,
-                    auto_email=auto_email,
-                    attach_ical=attach_ical,
-                )
-            except SendMailException:
-                raise
-            else:
+
+            mail(
+                recipient,
+                subject,
+                template,
+                context,
+                self.event,
+                self.locale,
+                self,
+                headers=headers,
+                sender=sender,
+                invoices=invoices,
+                attach_tickets=attach_tickets,
+                position=position,
+                auto_email=auto_email,
+                attach_ical=attach_ical,
+                require_current_order_email=require_current_order_email,
+            )
+            if not require_current_order_email:
                 self.log_action(
                     log_entry_type,
                     user=user,
@@ -2200,6 +2212,7 @@ class OrderRefund(models.Model):
     REFUND_SOURCE_BUYER = 'buyer'
     REFUND_SOURCE_ADMIN = 'admin'
     REFUND_SOURCE_EXTERNAL = 'external'
+    GIFT_CARD_PROVIDER_MANAGED = 'gift_card_provider_managed'
 
     REFUND_SOURCES = (
         (REFUND_SOURCE_ADMIN, pgettext_lazy('refund_source', 'Organizer')),
@@ -2257,6 +2270,16 @@ class OrderRefund(models.Model):
         """
         return self.order.event.get_payment_providers().get(self.provider)
 
+    def has_gift_card_credit(self) -> bool:
+        return self.gift_card_transactions.filter(order_id=self.order_id, value=self.amount).exists()
+
+    def can_mark_done_manually(self) -> bool:
+        if self.state not in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT):
+            return False
+        info = self.info_data if self.provider == 'giftcard' else None
+        # An API-recorded transfer can be completed manually; a provider reservation needs an actual credit.
+        return not (isinstance(info, dict) and info.get(self.GIFT_CARD_PROVIDER_MANAGED) is True)
+
     @transaction.atomic
     def done(self, user=None, auth=None):
         """
@@ -2296,6 +2319,138 @@ class OrderRefund(models.Model):
         if not self.local_id:
             self.local_id = (self.order.refunds.aggregate(m=Max('local_id'))['m'] or 0) + 1
         super().save(*args, **kwargs)
+
+
+class OrderRefundBatch(models.Model):
+    """
+    Tracks an asynchronous bulk refund operation across multiple orders of an event.
+    """
+
+    STATUS_PENDING = 'pending'
+    STATUS_RUNNING = 'running'
+    STATUS_COMPLETED = 'completed'
+    STATUS_FAILED = 'failed'
+
+    STATUS_CHOICES = (
+        (STATUS_PENDING, _('Pending')),
+        (STATUS_RUNNING, _('Running')),
+        (STATUS_COMPLETED, _('Completed')),
+        (STATUS_FAILED, _('Failed')),
+    )
+
+    MODE_FULL = 'full'
+    MODE_PARTIAL = 'partial'
+    MODE_PERCENTAGE = 'percentage'
+
+    MODE_CHOICES = (
+        (MODE_FULL, _('Full refundable balance')),
+        (MODE_PERCENTAGE, _('Percentage of refundable balance')),
+        (MODE_PARTIAL, _('Fixed amount per order')),
+    )
+
+    METHOD_AUTO = 'auto'
+    METHOD_GIFTCARD = 'giftcard'
+    METHOD_MANUAL = 'manual'
+
+    METHOD_CHOICES = (
+        (METHOD_AUTO, _('Original payment method (automatic where supported)')),
+        (METHOD_GIFTCARD, _('Create a new gift card')),
+        (METHOD_MANUAL, _('Manual refund')),
+    )
+
+    ACTION_DO_NOTHING = 'do_nothing'
+    ACTION_MARK_REFUNDED = 'mark_refunded'
+    ACTION_MARK_PENDING = 'mark_pending'
+
+    ACTION_CHOICES = (
+        (ACTION_DO_NOTHING, _('Do nothing and keep orders as they are')),
+        (ACTION_MARK_REFUNDED, _('Cancel refunded orders')),
+        (ACTION_MARK_PENDING, _('Mark refunded orders as pending')),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event = models.ForeignKey(Event, related_name='refund_batches', on_delete=models.CASCADE)
+    user = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    idempotency_key = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    mode = models.CharField(max_length=16, choices=MODE_CHOICES, default=MODE_FULL)
+    partial_amount = models.DecimalField(decimal_places=2, max_digits=10, null=True, blank=True)
+    percentage = models.DecimalField(decimal_places=2, max_digits=5, null=True, blank=True)
+    refund_method = models.CharField(max_length=32, choices=METHOD_CHOICES, default=METHOD_AUTO)
+    manual_fallback = models.BooleanField(default=False)
+    manual_state = models.CharField(max_length=16, default='created')
+    order_action = models.CharField(max_length=16, choices=ACTION_CHOICES, default=ACTION_DO_NOTHING)
+    comment = models.TextField(blank=True)
+    internal_note = models.TextField(blank=True)
+    notify_attendee = models.BooleanField(default=False)
+    total_orders = models.PositiveIntegerField(default=0)
+    processed_orders = models.PositiveIntegerField(default=0)
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+    finished = models.DateTimeField(null=True, blank=True)
+
+    objects = ScopedManager(organizer='event__organizer')
+
+    class Meta:
+        ordering = ('-created',)
+        constraints = [
+            models.UniqueConstraint(
+                fields=['event', 'idempotency_key'],
+                name='unique_event_refund_batch_idempotency_key',
+            ),
+        ]
+
+    @property
+    def progress_percent(self) -> int:
+        if self.status == self.STATUS_COMPLETED:
+            return 100
+        if not self.total_orders:
+            return 0
+        # Round down so an unfinished batch never shows 100%.
+        return min(99, self.processed_orders * 100 // self.total_orders)
+
+
+class OrderRefundBatchItem(models.Model):
+    """
+    Tracks the per-order outcome within an ``OrderRefundBatch``.
+    """
+
+    STATUS_QUEUED = 'queued'
+    STATUS_PROCESSING = 'processing'
+    STATUS_SUCCEEDED = 'succeeded'
+    STATUS_PENDING = 'pending'
+    STATUS_FAILED = 'failed'
+    STATUS_SKIPPED = 'skipped'
+
+    STATUS_CHOICES = (
+        (STATUS_QUEUED, _('Queued')),
+        (STATUS_PROCESSING, _('Processing')),
+        (STATUS_SUCCEEDED, _('Succeeded')),
+        (STATUS_PENDING, _('Pending')),
+        (STATUS_FAILED, _('Failed')),
+        (STATUS_SKIPPED, _('Skipped')),
+    )
+
+    batch = models.ForeignKey(OrderRefundBatch, related_name='items', on_delete=models.CASCADE)
+    order = models.ForeignKey(Order, related_name='bulk_refund_items', on_delete=models.CASCADE)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    requested_amount = models.DecimalField(decimal_places=2, max_digits=10, default=Decimal('0.00'))
+    refunded_amount = models.DecimalField(decimal_places=2, max_digits=10, default=Decimal('0.00'))
+    refund_ids = JSONField(default=list, blank=True)
+    order_revision = models.CharField(max_length=32, blank=True)
+    message = models.TextField(blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    objects = ScopedManager(organizer='batch__event__organizer')
+
+    class Meta:
+        ordering = ('pk',)
+        constraints = [
+            models.UniqueConstraint(
+                fields=['batch', 'order'],
+                name='unique_refund_batch_order',
+            ),
+        ]
 
 
 class ActivePositionManager(ScopedManager(organizer='order__event__organizer').__class__):
