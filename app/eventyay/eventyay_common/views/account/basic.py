@@ -247,7 +247,7 @@ class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateVie
     def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
         if 'notifications_send' in request.POST:
             request.user.notifications_send = request.POST.get('notifications_send', '') == 'on'
-            request.user.save()
+            request.user.save(update_fields=['notifications_send'])
 
             messages.success(request, _('Your notification settings have been saved.'))
             if request.user.notifications_send:

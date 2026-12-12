@@ -228,7 +228,7 @@ def process_user_profile_picture(user_id):
         for size in ('tiny', 'default'):
             field_name = get_thumbnail_field_name(user.profile_picture, size)
             stored = getattr(user, field_name, None)
-            old_name = stored.name if stored and stored.name else None
+            old_name = stored.name if stored is not None else None
             old_storage = stored.storage if old_name else None
             try:
                 thumbnail = create_thumbnail(user.profile_picture, size, save=False)
@@ -242,7 +242,7 @@ def process_user_profile_picture(user_id):
                 continue
             if not thumbnail or not thumbnail.name:
                 continue
-            updated = User.objects.filter(pk=user.pk, profile_picture=photo_name).update(
+            updated = User.objects.filter(pk=user.pk, profile_picture=photo_name, **{field_name: old_name}).update(
                 **{field_name: thumbnail.name}
             )
             if not updated:

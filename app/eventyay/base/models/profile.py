@@ -11,6 +11,7 @@ from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models.submission import SubmissionStates
 from eventyay.common.image import get_thumbnail, get_thumbnail_field_name, is_svg_filename
 from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_spec
 from eventyay.common.text.path import path_with_hash
@@ -27,7 +28,6 @@ from eventyay.talk_rules.person import (
     is_reviewer,
 )
 from eventyay.talk_rules.submission import orga_can_change_submissions
-from eventyay.base.models.submission import SubmissionStates
 
 from .auth import User, public_image_url, public_url_for_path
 from .mixins import PretalxModel
@@ -150,10 +150,10 @@ class SpeakerProfile(PretalxModel):
             # fixed now, so a later account photo change does not reach it.
             source_field_name, source_name = self.default_photo_source()
             if source_name:
-                transaction.on_commit(
-                    partial(self.copy_photo_from_user, source_name, source_field_name),
-                    robust=True,
-                )
+                def copy_initial_photo():
+                    self.copy_photo_from_user(source_name, source_field_name)
+
+                transaction.on_commit(copy_initial_photo, robust=True)
 
     def default_photo_source(self) -> tuple[str | None, str | None]:
         """Return ``(field_name, stored_name)`` for the user's default speaker photo."""

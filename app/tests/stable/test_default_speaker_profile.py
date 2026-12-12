@@ -217,6 +217,7 @@ def test_account_picture_cleanup_does_not_need_a_worker(
     monkeypatch.setattr('eventyay.common.tasks.task_cleanup_file.apply_async', lambda **kwargs: None)
     old_photo_name = user_with_defaults.profile_picture.name
     old_thumbnails = set_account_thumbnails(user_with_defaults)
+    stale_user = User.objects.get(pk=user_with_defaults.pk)
     old_files = [old_photo_name, *old_thumbnails]
     data = {'fullname': 'Ana Speaker', 'locale': 'en', 'timezone': 'UTC'}
     if action == 'replace':
@@ -247,6 +248,38 @@ def test_account_picture_cleanup_does_not_need_a_worker(
         assert default_storage.exists(user_with_defaults.profile_picture.name)
     else:
         assert not user_with_defaults.profile_picture
+
+    stale_user.notifications_send = not stale_user.notifications_send
+    with django_capture_on_commit_callbacks(execute=True):
+        stale_user.save()
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.notifications_send == stale_user.notifications_send
+    assert user_with_defaults.default_photo_cleared == (action == 'clear')
+    assert user_with_defaults.profile_picture.name != old_photo_name
+    if action == 'replace':
+        assert default_storage.exists(user_with_defaults.profile_picture.name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_account_can_clear_legacy_default_photo_without_deleting_avatar(authenticated_client, user):
+    user.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+    avatar_name = user.avatar.name
+    url = reverse('eventyay_common:account.general')
+    doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')
+    assert doc.select_one('.user-avatar-preview img')['src'] == user.default_speaker_photo_url
+    assert doc.select_one('[name=clear_profile_picture]')
+
+    response = authenticated_client.post(
+        url, {'fullname': user.fullname, 'locale': 'en', 'timezone': 'UTC', 'clear_profile_picture': 'on'}
+    )
+    assert response.status_code == 302
+    user.refresh_from_db()
+    assert user.default_photo_cleared and not user.default_speaker_photo
+    assert user.avatar.name == avatar_name
+    assert user.avatar.storage.exists(avatar_name)
+    doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')
+    assert not doc.select_one('[name=clear_profile_picture]')
 
 
 @pytest.mark.django_db
@@ -710,17 +743,22 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
     url = start_wizard_submission(authenticated_client, event, submission_type, 'Talk with the default photo')
     doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')
     assert doc.find('input', attrs={'name': 'use_default_profile_photo'})
-    response = authenticated_client.post(
-        url,
-        {
-            'fullname': 'Ana Speaker',
-            'biography': '<p>Speaker bio</p>',
-            'avatar_source': 'The speaker',
-            'use_default_profile_photo': 'on',
-            'action': 'submit',
-        },
-        follow=True,
-    )
+    data = {
+        'fullname': 'Ana Speaker',
+        'biography': '<p>Speaker bio</p>',
+        'avatar_source': 'The speaker',
+        'use_default_profile_photo': 'on',
+        'action': 'submit',
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr('eventyay.person.forms.profile.copy_image_file', lambda source, target: False)
+        failed = authenticated_client.post(url, data, follow=True)
+    assert failed.redirect_chain[-1][0].endswith('/profile/')
+    assert 'The default profile photo could not be copied.' in failed.content.decode()
+    with scope(event=event):
+        assert not Submission.objects.filter(event=event, title='Talk with the default photo').exists()
+
+    response = authenticated_client.post(url, data, follow=True)
 
     assert response.status_code == 200
     with scope(event=event):
@@ -1214,6 +1252,30 @@ def test_process_user_profile_picture_updates_thumbnails_conditionally_without_o
     assert not user.profile_picture_thumbnail_tiny
     assert default_storage.exists(newer_name)
     assert default_storage.exists(stale_name)
+
+
+@pytest.mark.django_db
+def test_picture_processing_preserves_a_concurrently_generated_thumbnail(user, monkeypatch):
+    user.profile_picture.save('account.png', ContentFile(_png_bytes('red')), save=True)
+    existing_name = default_storage.save('profile_pictures/concurrent.webp', ContentFile(_png_bytes('blue')))
+    generated = []
+
+    def create_with_concurrent_write(image, size, *, save):
+        if size == 'default':
+            User.objects.filter(pk=user.pk).update(profile_picture_thumbnail=existing_name)
+        thumbnail = create_thumbnail(image, size, save=save)
+        if size == 'default':
+            generated.append(thumbnail.name)
+        return thumbnail
+
+    monkeypatch.setattr('eventyay.person.tasks.process_image', lambda **kwargs: True)
+    monkeypatch.setattr('eventyay.person.tasks.create_thumbnail', create_with_concurrent_write)
+    process_user_profile_picture(user.pk)
+
+    user.refresh_from_db()
+    assert user.profile_picture_thumbnail.name == existing_name
+    assert default_storage.exists(existing_name)
+    assert generated and not default_storage.exists(generated[0])
 
 
 @pytest.mark.django_db

@@ -40,6 +40,7 @@ from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
 from eventyay.person.forms import SpeakerProfileForm
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
@@ -115,6 +116,9 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
                     self.save_social_media_formset(profile)
                     profile.log_action('eventyay.user.profile.update', person=request.user)
                 committed = True
+            except RequiredSpeakerPhotoCopyError as exc:
+                form.add_error('use_default_profile_photo', exc)
+                return super().get(request, *args, **kwargs)
             finally:
                 if not committed and form is not None:
                     form.rollback_default_photo()

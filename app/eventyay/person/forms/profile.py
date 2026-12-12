@@ -68,6 +68,10 @@ AVATAR_LICENSE_TEXT_VALIDATION_ERROR = _(
 ) % {'word_limit': AVATAR_LICENSE_TEXT_WORD_LIMIT}
 
 
+class RequiredSpeakerPhotoCopyError(ValidationError):
+    pass
+
+
 def get_email_address_error():
     return (
         _('There already exists an account for this email address.')
@@ -783,7 +787,10 @@ class SpeakerProfileForm(
             logging.getLogger(__name__).exception('Could not copy the account photo to the event profile')
             copied = False
         if not copied:
-            self.warning_messages.append(_('The default profile photo could not be copied. Please try again.'))
+            message = _('The default profile photo could not be copied. Please try again.')
+            if not self.not_strict and self.event.cfp.require_avatar and not profile.has_own_photo:
+                raise RequiredSpeakerPhotoCopyError(message)
+            self.warning_messages.append(message)
             return False
         self.pending_event_photo_copy = (profile.photo.storage, profile.photo.name)
         profile.photo_thumbnail = None

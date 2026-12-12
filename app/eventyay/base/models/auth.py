@@ -268,6 +268,7 @@ class User(
     delete_replaced_files_on_commit = frozenset(
         ('profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny')
     )
+    account_photo_fields = delete_replaced_files_on_commit | {'default_photo_cleared'}
 
     class ModerationState(models.TextChoices):
         NONE = ""
@@ -430,6 +431,7 @@ class User(
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._saved_account_photo = self.account_photo_state()
         self._teamcache = {}
         self.permission_cache = {}
         self.event_profile_cache = {}
@@ -439,6 +441,27 @@ class User(
         self._membership_cache = None
         self._block_cache = {}
 
+
+    def account_photo_state(self) -> dict[str, str]:
+        return {
+            field: str(self.__dict__[field] or '')
+            for field in self.account_photo_fields
+            if field in self.__dict__
+        }
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        if '_saved_account_photo' not in self.__dict__:
+            self._saved_account_photo = self.account_photo_state()
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        if fields is not None:
+            fields = tuple(fields)
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if fields is None or field in fields
+        )
 
     class Meta:
         verbose_name = _('User')
@@ -508,7 +531,23 @@ class User(
             update_fields is None
             or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & set(update_fields)
         )
+        if update_fields is None and not self._state.adding and not kwargs.get('force_insert'):
+            # An unrelated full save must not put deleted image names back in the row.
+            unchanged_photo_fields = {
+                field for field, value in self.account_photo_state().items()
+                if self._saved_account_photo.get(field) == value
+            }
+            kwargs['update_fields'] = {
+                field.attname for field in self._meta.concrete_fields
+                if not field.primary_key and not field.generated and field.attname in self.__dict__
+                and field.attname not in unchanged_photo_fields
+            }
         super().save(*args, **kwargs)
+        saved_fields = kwargs.get('update_fields')
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if saved_fields is None or field in saved_fields
+        )
         if should_invalidate_avatar_caches:
             from eventyay.common.image import invalidate_speaker_avatar_caches
 
