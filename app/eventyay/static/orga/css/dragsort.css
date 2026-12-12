@@ -38,6 +38,11 @@ div[dragsort-id] {
     cursor: grabbing !important;
   }
 }
+/* Line up the shared handle with the answer input and delete button in option formsets. */
+.question-option-delete .dragsort-handle {
+  height: calc(1.5em + 0.75rem + 2px);
+  margin: 0 0.25rem;
+}
 thead.drag-indicator.insert-after {
   box-shadow: 0 2px var(--color-text-lighter);
 }

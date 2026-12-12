@@ -61,7 +61,7 @@
                     <th></th>
                 </tr>
             </thead>
-            <tbody {% if can_reorder %}dragsort-url="{{ request.cfp.urls.tracks }}"{% endif %}>
+            <tbody {% if can_reorder and has_reorder_permission %}dragsort-url="{{ request.event.cfp.urls.tracks }}"{% endif %}>
                 {% for track in track_list %}
                     <tr dragsort-id="{{ track.id }}">
                         <td data-label="{% translate 'Track' %}">
@@ -77,10 +77,12 @@
                             <a href="{{ request.event.orga_urls.submissions }}?track={{ track.id }}">{% if track.proposals is not None %}{{ track.proposals }}{% else %}{{ track.submissions.all.count }}{% endif %}</a>
                         </td>
                         <td class="text-right" data-label="{% translate 'Settings' %}">
-                            {% if can_reorder %}
-                                <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button" title="{% translate "Move item" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
+                            {% if has_reorder_permission %}
+                                {% if can_reorder %}
+                                    {% include 'common/includes/drag_handle.html' %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% endif %}
                             {% endif %}
                             <a href="{{ track.urls.prefilled_cfp.full }}"
                                title="{% translate "Go to pre-filled CfP form" %}"
