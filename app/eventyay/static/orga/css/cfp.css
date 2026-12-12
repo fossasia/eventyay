@@ -389,6 +389,32 @@
     font-weight: normal;
 }
 
+@media (min-width: 769px) {
+    .cfp-forms-page .cfp-option-table tbody tr.cfp-intro-text-row th {
+        max-width: 0;
+    }
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-heading {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-text p {
+    margin: 0;
+}
+
 .cfp-builtin-field-settings-form {
     margin-top: 1rem;
 }

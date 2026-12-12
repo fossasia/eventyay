@@ -42,10 +42,14 @@ def test_forms_overview_renders_intro_rows_first_and_distinguishable(organizer_c
     assert profile_settings_url in content
     assert 'Hey, nice to meet you!' in content
     assert 'Tell us something about yourself!' in content
+    assert 'We’re glad that you want to contribute to our event with your proposal.' in content
+    assert 'This information will be publicly displayed next to your session' in content
 
     intro_rows = re.findall(r'<tr class="cfp-intro-text-row">.*?</tr>', content, flags=re.DOTALL)
     assert len(intro_rows) == 2
     for row in intro_rows:
+        assert 'cfp-intro-heading' in row
+        assert 'cfp-intro-text' in row
         assert 'toggle-switch' not in row
         assert 'required-status-dropdown' not in row
         assert 'dragsort-button' not in row
@@ -124,6 +128,7 @@ def test_step_intro_settings_edit_multilingual_sync_and_reset(organizer_client, 
     )
     forms_html = organizer_client.get(forms_url).content.decode()
     assert 'Welcome Speakers' in forms_html
+    assert 'Submit your talk below.' in forms_html
 
     # Reflected in public proposal submission flow
     client.force_login(user)

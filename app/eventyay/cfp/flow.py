@@ -245,7 +245,7 @@ def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
     return config, step_data
 
 
-def _localize_flow_value(value, locale: str, *, preserve_empty: bool = False) -> str | None:
+def _localize_step_value(value, locale: str, *, preserve_empty: bool = False) -> str | None:
     if preserve_empty and (isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict)):
         if locale in value.data:
             if value.data[locale] == '':
@@ -269,7 +269,7 @@ def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
     raw_title = step_data.get('title')
     if raw_title:
         normalized_title = i18n_string(raw_title, locales)
-        title = _localize_flow_value(normalized_title, locale, preserve_empty=False)
+        title = _localize_step_value(normalized_title, locale, preserve_empty=False)
     else:
         title = None
     if not title:
@@ -278,7 +278,7 @@ def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
     raw_text = step_data.get('text') if 'text' in step_data else None
     if raw_text is not None:
         normalized_text = i18n_string(raw_text, locales)
-        text_val = _localize_flow_value(normalized_text, locale, preserve_empty=True)
+        text_val = _localize_step_value(normalized_text, locale, preserve_empty=True)
     else:
         text_val = None
     if text_val is None:
