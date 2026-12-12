@@ -7,8 +7,8 @@ from eventyay.base.models import AnswerOption, SubmissionType, TalkQuestion, Tea
 from eventyay.base.models.question import TalkQuestionTarget, TalkQuestionVariant
 
 
-HANDLE = 'class="dragsort-handle dragsort-button"'
-DISABLED_HANDLE = 'class="dragsort-handle disabled"'
+HANDLE = "class='dragsort-button dragsort-handle'"
+DISABLED_HANDLE = "class='dragsort-handle disabled'"
 OLD_CONTROL = 'fa-arrows'
 TBODY_RE = re.compile(r'<tbody dragsort-url="([^"]*)">(.*?)</tbody>', re.S)
 ROW_RE = re.compile(r'<tr dragsort-id="([^"]+)">(.*?)</tr>', re.S)
