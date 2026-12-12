@@ -27,7 +27,7 @@ SHARED = (
     'event_end_date',
     'event_location',
     'organizer_name',
-    'contact_email',
+    'event_contact_email',
 )
 
 
@@ -72,7 +72,7 @@ def test_shared_event_placeholders_render_event_details(event):
         assert context['event_end_date'] == date_format(event.date_to, 'DATE_FORMAT')
     assert context['event_location'] == 'Singapore'
     assert context['organizer_name'] == 'FOSSASIA'
-    assert context['contact_email'] == 'team@summit.example'
+    assert context['event_contact_email'] == 'team@summit.example'
 
 
 @pytest.mark.django_db
@@ -98,7 +98,7 @@ def test_missing_location_and_contact_email_render_empty(event):
     context = _context(event)
 
     assert context['event_location'] == ''
-    assert context['contact_email'] == ''
+    assert context['event_contact_email'] == ''
 
 
 @pytest.mark.django_db
@@ -134,7 +134,7 @@ def test_empty_location_and_contact_email_preview_blank(event):
     available = get_available_placeholders(event, ['event'])
 
     assert str(available['event_location'].render_sample(event)) == ''
-    assert available['contact_email'].render_sample(event) == ''
+    assert available['event_contact_email'].render_sample(event) == ''
 
 
 @pytest.mark.django_db

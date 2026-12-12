@@ -714,7 +714,7 @@ def shared_event_placeholders():
             _('The organizer’s name'),
         ),
         SimpleFunctionalMailTextPlaceholder(
-            'contact_email',
+            'event_contact_email',
             ['event'],
             lambda event: event.settings.contact_mail or '',
             lambda event: event.settings.contact_mail or '',
