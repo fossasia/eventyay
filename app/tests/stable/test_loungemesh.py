@@ -16,7 +16,6 @@ from eventyay.base.services.loungemesh import (
     apply_loungemesh_embed_headers,
     get_available_loungemesh_servers,
     get_loungemesh_server,
-    is_event_accessible_for_role,
     issue_join_url,
     issue_signed_grant,
     loungemesh_embed_origins,
@@ -668,7 +667,7 @@ def test_loungemesh_grant_features_and_destination_binding(test_setup, client):
     admin_user = test_setup["admin_user"]
 
     # 1. Grant includes features
-    features_dict = {"notes": True, "whiteboard": False, "spatial_chat": True}
+    features_dict = {"notes": True, "whiteboard": False, "spatial_chat": True, "chat": False, "poll": False}
     token = issue_signed_grant(event, "hallway", user, "host", server=server, features=features_dict)
     claims = jwt.decode(token, server.api_secret, algorithms=["HS256"], audience="loungemesh")
     assert "features" in claims
@@ -775,47 +774,30 @@ def test_event_duration_access_control(test_setup):
 
     now = timezone.now()
 
-    # 1. Past event: Host allowed, attendee blocked with 'ended'
+    # Past, future, and ongoing events all issue attendee and host join URLs.
     event.date_from = now - timedelta(days=5)
     event.date_to = now - timedelta(days=1)
     event.save()
-
-    assert is_event_accessible_for_role(event, "host")[0] is True
-    acc, reason = is_event_accessible_for_role(event, "attendee")
-    assert acc is False
-    assert reason == "ended"
-
-    assert issue_join_url(event, room, user, role="attendee", server=server) is None
-    assert issue_join_url(event, room, user, role="host", server=server) is not None
-
-    # 2. Future event: Host allowed, attendee blocked with 'not_started'
-    event.date_from = now + timedelta(days=1)
-    event.date_to = now + timedelta(days=2)
-    event.save()
-
-    assert is_event_accessible_for_role(event, "host")[0] is True
-    acc, reason = is_event_accessible_for_role(event, "attendee")
-    assert acc is False
-    assert reason == "not_started"
-
-    assert issue_join_url(event, room, user, role="attendee", server=server) is None
-    assert issue_join_url(event, room, user, role="host", server=server) is not None
-
-    # 3. Ongoing event: Host and attendee both allowed
-    event.date_from = now - timedelta(hours=1)
-    event.date_to = now + timedelta(hours=2)
-    event.save()
-
-    assert is_event_accessible_for_role(event, "host")[0] is True
-    assert is_event_accessible_for_role(event, "attendee")[0] is True
-
     assert issue_join_url(event, room, user, role="attendee", server=server) is not None
     assert issue_join_url(event, room, user, role="host", server=server) is not None
 
-    # 4. Grant exp bounding for attendee
+    event.date_from = now + timedelta(days=1)
+    event.date_to = now + timedelta(days=2)
+    event.save()
+    assert issue_join_url(event, room, user, role="attendee", server=server) is not None
+    assert issue_join_url(event, room, user, role="host", server=server) is not None
+
+    event.date_from = now - timedelta(hours=1)
+    event.date_to = now + timedelta(hours=2)
+    event.save()
+    assert issue_join_url(event, room, user, role="attendee", server=server) is not None
+    assert issue_join_url(event, room, user, role="host", server=server) is not None
+
     grant = issue_signed_grant(event, room, user, role="attendee", server=server, expires_in_seconds=86400)
     payload = jwt.decode(grant, server.api_secret, algorithms=["HS256"], audience="loungemesh")
-    assert payload["exp"] == int(event.date_to.timestamp())
+    now_ts = int(time.time())
+    assert now_ts + 86390 <= payload["exp"] <= now_ts + 86410
+    assert payload["nbf"] <= now_ts
 
 
 @pytest.mark.django_db
@@ -857,24 +839,23 @@ def test_websocket_room_url_duration_checks(test_setup, monkeypatch):
         patch.object(room, "refresh_from_db_if_outdated", new_callable=AsyncMock),
     ):
         async def run_checks():
-            # Future event: attendee gets ConsumerException loungemesh.event_not_started
+            # Attendees can join before the event starts and after it ends.
             event.date_from = now + timedelta(days=1)
             event.date_to = now + timedelta(days=2)
             event.save()
 
             consumer.is_organizer = False
-            with pytest.raises(ConsumerException) as exc_info:
-                await module.room_url({"room": str(room.id)})
-            assert exc_info.value.code == "loungemesh.event_not_started"
+            await module.room_url({"room": str(room.id)})
+            assert consumer.sent_data["role"] == "attendee"
+            assert consumer.sent_data["url"]
 
-            # Past event: attendee gets ConsumerException loungemesh.event_ended
             event.date_from = now - timedelta(days=2)
             event.date_to = now - timedelta(days=1)
             event.save()
 
-            with pytest.raises(ConsumerException) as exc_info:
-                await module.room_url({"room": str(room.id)})
-            assert exc_info.value.code == "loungemesh.event_ended"
+            await module.room_url({"room": str(room.id)})
+            assert consumer.sent_data["role"] == "attendee"
+            assert consumer.sent_data["url"]
 
             # Host in organizer area with active session-bound StaffSession can access past event
             from eventyay.base.models.auth import StaffSession
@@ -910,9 +891,9 @@ def test_loungemesh_security_improvements(test_setup):
 
     # 2. VIDEO_SERVER_ALLOW_PRIVATE_HOSTS setting check
     with override_settings(VIDEO_SERVER_ALLOW_PRIVATE_HOSTS=False):
-        valid, msg = validate_loungemesh_server_url("http://192.168.1.5:8000")
+        valid, msg = validate_loungemesh_server_url("https://192.168.1.5:8000")
         assert valid is False
-        assert "private" in str(msg).lower() or "https://" in str(msg).lower()
+        assert "private" in str(msg).lower()
 
     # 3. Connection error sanitization (no str(e) leakage)
     ssl_err = requests.exceptions.SSLError("secret internal socket /dev/ssl error")
@@ -930,6 +911,7 @@ def test_loungemesh_security_improvements(test_setup):
     assert adapter.pinned_ip == pinned_target_ip
 
     s = requests.Session()
+    s.trust_env = False
     s.mount("https://", adapter)
     s.mount("http://", adapter)
 
@@ -1140,6 +1122,8 @@ def test_loungemesh_room_settings_host_only(test_setup):
         "notes": False,
         "whiteboard": False,
         "spatial_chat": False,
+        "chat": False,
+        "poll": False,
     }
 
 

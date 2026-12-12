@@ -168,6 +168,8 @@ def load_speaker_event_names(event, user_ids) -> dict:
 
     Users without an event name are left out. Removed profiles map to a
     placeholder, so callers never fall back to the account name for them.
+    When several profiles exist for one user, the newest row wins. A newest
+    row with no name is left out.
     """
     user_ids = list(user_ids)
     if not user_ids:
@@ -175,14 +177,25 @@ def load_speaker_event_names(event, user_ids) -> dict:
     from .profile import REMOVED_SPEAKER_NAME, SpeakerProfile
 
     with scope(event=event):
-        rows = SpeakerProfile.objects.filter(event=event, user_id__in=user_ids).values_list(
-            'user_id', 'display_name', 'removed_at'
+        rows = (
+            SpeakerProfile.objects.filter(event=event, user_id__in=user_ids)
+            .order_by('pk')
+            .values_list('user_id', 'display_name', 'removed_at')
         )
-        return {
-            user_id: str(REMOVED_SPEAKER_NAME) if removed_at else display_name
-            for user_id, display_name, removed_at in rows
-            if removed_at or display_name
-        }
+        # The last row for a user is the newest. A blank newest name is omitted
+        # so callers fall back to the account name instead of an older profile.
+        # The removed-speaker label stays lazy until the mail is rendered in
+        # the recipient's language.
+        newest = {}
+        for user_id, display_name, removed_at in rows:
+            newest[user_id] = (display_name, removed_at)
+        names = {}
+        for user_id, (display_name, removed_at) in newest.items():
+            if removed_at:
+                names[user_id] = REMOVED_SPEAKER_NAME
+            elif isinstance(display_name, str) and display_name.strip():
+                names[user_id] = display_name.strip()
+        return names
 
 
 class Submission(GenerateCode, PretalxModel):
@@ -944,15 +957,39 @@ class Submission(GenerateCode, PretalxModel):
             return []
         return self.current_slots
 
-    @cached_property
+    @property
     def speaker_event_names(self) -> dict:
         """Each speaker's name for this event, keyed by user id.
 
         Speakers without an event name are left out. Removed profiles map to
-        a placeholder. Exports fill this for many submissions at once with
-        :func:`load_speaker_event_names`.
+        a placeholder. A bulk send can preload the map; otherwise one query
+        is cached on this submission.
         """
-        return load_speaker_event_names(self.event, [speaker.pk for speaker in self.speakers.all()])
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            # Keep this beside the instance cache. A mail preload must not
+            # replace the map the schedule export stored for later pages.
+            token = id(preloaded)
+            cached_view = self.__dict__.get('_preloaded_speaker_name_view')
+            if cached_view is None or cached_view[0] != token:
+                speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+                filtered = {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+                cached_view = (token, filtered)
+                self.__dict__['_preloaded_speaker_name_view'] = cached_view
+            return cached_view[1]
+        # Schedule export seeds this cache for the whole grid. The previous
+        # cached_property stored the same map under ``speaker_event_names``.
+        cached = self.__dict__.get('_speaker_event_name_cache')
+        if cached is None and isinstance(self.__dict__.get('speaker_event_names'), dict):
+            cached = self.__dict__['speaker_event_names']
+        if cached is None:
+            speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+            cached = load_speaker_event_names(self.event, speaker_ids)
+            self.__dict__['_speaker_event_name_cache'] = cached
+        return cached
 
     def speaker_event_name(self, speaker, *, account_fallback=True) -> str:
         """The speaker's name for this event.
@@ -960,19 +997,27 @@ class Submission(GenerateCode, PretalxModel):
         Falls back to the account's display name, or with
         ``account_fallback=False`` to the account name only, never the email.
         """
-        name = self.speaker_event_names.get(speaker.pk)
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            name = preloaded.get(speaker.pk)
+        else:
+            name = self.speaker_event_names.get(speaker.pk)
         if name is not None:
             return name
         return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
 
-    @cached_property
+    @property
     def display_speaker_names(self):
         """Helper method for a consistent speaker name display.
 
         Uses each speaker's name for this event, falling back to the account name.
+        The removed-speaker label is translated when this string is built.
         """
         names = (self.speaker_event_name(speaker) for speaker in self.speakers.all())
-        return ', '.join(name for name in names if name)
+        return ', '.join(str(name) for name in names if name)
 
     @property
     def display_title(self):
@@ -1263,12 +1308,13 @@ class Submission(GenerateCode, PretalxModel):
         if not _from:
             raise ValueError('Please enter a sender for this invitation.')
 
-        subject = phrases.cfp.invite_subject.format(speaker=_from.get_display_name())
+        speaker_name = load_speaker_event_names(self.event, [_from.pk]).get(_from.pk) or _from.get_display_name()
+        subject = phrases.cfp.invite_subject.format(speaker=speaker_name)
         text = phrases.cfp.invite_text.format(
             event=self.event.name,
             title=self.title,
             url=self.urls.accept_invitation.full(),
-            speaker=_from.get_display_name(),
+            speaker=speaker_name,
         )
 
         address = (to or '').strip().lower()

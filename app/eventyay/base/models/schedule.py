@@ -979,30 +979,35 @@ class Schedule(PretalxModel):
         to be sent on schedule release."""
 
         mails = []
-        for speaker, data in self.speakers_concerned.items():
-            locale = speaker.get_locale_for_event(self.event)
-            notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
-            slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
-            submissions = [slot.submission for slot in slots]
-            mails.append(
-                self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
-                    user=speaker,
-                    event=self.event,
-                    context_kwargs={'user': speaker},
-                    context={'notifications': notifications},
-                    commit=save,
-                    locale=locale,
-                    submissions=submissions,
-                    attachments=[
-                        {
-                            'name': f'{slot.frab_slug}.ics',
-                            'content': slot.full_ical().serialize(),
-                            'content_type': 'text/calendar',
-                        }
-                        for slot in slots
-                    ],
+        concerned = self.speakers_concerned
+        # Local import: mail context imports schedule notifications.
+        from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
+
+        with preloaded_speaker_names(speaker_names_for(self.event, concerned)):
+            for speaker, data in concerned.items():
+                locale = speaker.get_locale_for_event(self.event)
+                notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
+                slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
+                submissions = [slot.submission for slot in slots]
+                mails.append(
+                    self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
+                        user=speaker,
+                        event=self.event,
+                        context_kwargs={'user': speaker},
+                        context={'notifications': notifications},
+                        commit=save,
+                        locale=locale,
+                        submissions=submissions,
+                        attachments=[
+                            {
+                                'name': f'{slot.frab_slug}.ics',
+                                'content': slot.full_ical().serialize(),
+                                'content_type': 'text/calendar',
+                            }
+                            for slot in slots
+                        ],
+                    )
                 )
-            )
         return mails
 
     generate_notifications.alters_data = True

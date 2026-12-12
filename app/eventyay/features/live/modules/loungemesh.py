@@ -11,7 +11,6 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.base.services.loungemesh import (
     get_available_loungemesh_servers,
     get_loungemesh_server,
-    is_event_accessible_for_role,
     issue_join_url,
     normalize_server_url,
     resolve_loungemesh_role,
@@ -82,30 +81,15 @@ class LoungeMeshModule(BaseModule):
 
         return platform_user, session_key
 
-    def _resolve_role_and_access_sync(self, is_organizer_area: bool):
+    def _resolve_role_sync(self, is_organizer_area: bool):
         platform_user, session_key = self._resolve_platform_user_and_session_sync()
-        role = resolve_loungemesh_role(
+        return resolve_loungemesh_role(
             self.consumer.event,
             self.consumer.user,
             is_organizer_area=is_organizer_area,
             platform_user=platform_user,
             session_key=session_key,
         )
-        is_host_user = (
-            resolve_loungemesh_role(
-                self.consumer.event,
-                self.consumer.user,
-                is_organizer_area=True,
-                platform_user=platform_user,
-                session_key=session_key,
-            )
-            == "host"
-        )
-        accessible, reason = is_event_accessible_for_role(
-            self.consumer.event,
-            "host" if is_host_user else role,
-        )
-        return role, accessible, reason
 
     def _get_join_url_sync(self, role):
         with scope(event=self.consumer.event):
@@ -166,28 +150,7 @@ class LoungeMeshModule(BaseModule):
             )
 
         is_organizer_area = bool(getattr(self.consumer, "is_organizer", False))
-        role, accessible, reason = await database_sync_to_async(self._resolve_role_and_access_sync)(
-            is_organizer_area
-        )
-        if not accessible:
-            log_event(
-                'video',
-                'connection.room_url',
-                OUTCOME_FAILURE,
-                error_code=f'event_{reason}',
-                event_id=getattr(self.consumer.event, 'pk', None),
-                backend='loungemesh',
-            )
-            if reason == "not_started":
-                raise ConsumerException(
-                    "loungemesh.event_not_started",
-                    "This event has not started yet. Attendees may only join during scheduled event hours.",
-                )
-            else:
-                raise ConsumerException(
-                    "loungemesh.event_ended",
-                    "This event has ended.",
-                )
+        role = await database_sync_to_async(self._resolve_role_sync)(is_organizer_area)
 
         url = await self._get_join_url(role)
         if not url:

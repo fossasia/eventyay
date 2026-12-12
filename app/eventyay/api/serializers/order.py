@@ -56,6 +56,14 @@ from eventyay.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.consts import SizeKey
 from eventyay.multidomain.urlreverse import build_absolute_uri
+from eventyay.plugins.badges.utils import (
+    get_badge_bundle_option_choices,
+    get_badge_field_display_values,
+    get_badge_field_overrides,
+    get_badge_hidden_fields,
+    get_badge_layout_for_position,
+    position_has_printable_badge,
+)
 
 
 class CompatibleCountryField(serializers.Field):
@@ -266,22 +274,30 @@ class OrderDownloadsField(serializers.Field):
         responses = register_ticket_outputs.send(instance.event)
         for receiver, response in responses:
             provider = response(instance.event)
-            if provider.is_enabled:
-                res.append(
-                    {
-                        'output': provider.identifier,
-                        'url': reverse(
-                            'api-v1:order-download',
-                            kwargs={
-                                'organizer': instance.event.organizer.slug,
-                                'event': instance.event.slug,
-                                'code': instance.code,
-                                'output': provider.identifier,
-                            },
-                            request=request,
-                        ),
-                    }
-                )
+            if provider.identifier == 'badge':
+                if 'eventyay.plugins.badges' not in instance.event.plugins:
+                    continue
+                if not any(
+                    position_has_printable_badge(instance.event, pos) for pos in instance.positions_with_tickets
+                ):
+                    continue
+            elif not provider.is_enabled:
+                continue
+            res.append(
+                {
+                    'output': provider.identifier,
+                    'url': reverse(
+                        'api-v1:order-download',
+                        kwargs={
+                            'organizer': instance.event.organizer.slug,
+                            'event': instance.event.slug,
+                            'code': instance.code,
+                            'output': provider.identifier,
+                        },
+                        request=request,
+                    ),
+                }
+            )
         return res
 
 
@@ -304,16 +320,14 @@ class PositionDownloadsField(serializers.Field):
         responses = register_ticket_outputs.send(instance.order.event)
         for receiver, response in responses:
             provider = response(instance.order.event)
-            if not provider.is_enabled:
-                continue
-            if provider.identifier != 'badge' and not instance.generate_ticket:
-                continue
             if provider.identifier == 'badge':
-                from eventyay.plugins.badges.utils import get_badge_layout_for_position
-
+                if not has_badges_plugin:
+                    continue
                 layout = get_badge_layout_for_position(instance.order.event, instance)
                 if not layout:
                     continue
+            elif not provider.is_enabled or not instance.generate_ticket:
+                continue
             entry = {
                 'output': provider.identifier,
                 'url': reverse(
@@ -594,13 +608,6 @@ class CheckinListOrderPositionSerializer(OrderPositionSerializer):
     def get_badge_customization(self, obj):
         if 'eventyay.plugins.badges' not in obj.order.event.plugins:
             return None
-        from eventyay.plugins.badges.utils import (
-            get_badge_bundle_option_choices,
-            get_badge_field_display_values,
-            get_badge_field_overrides,
-            get_badge_hidden_fields,
-            get_badge_layout_for_position,
-        )
 
         layout = get_badge_layout_for_position(obj.order.event, obj)
         if not layout or not layout.allow_customization:
