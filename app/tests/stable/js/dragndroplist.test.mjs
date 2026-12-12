@@ -28,7 +28,7 @@ console.error = () => {}
 
 // The file has no package.json declaring it a module, so load its source as an ES module.
 const source = await readFile(new URL('../../../eventyay/static/pretixcontrol/js/ui/dragndroplist.js', import.meta.url), 'utf8')
-const { createLock, createOrderSaver } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { createDragState, createKeyHandler, createLock, createOrderSaver } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -152,7 +152,7 @@ test('a failure drops orders queued behind it instead of sending them', { timeou
     const done = drop(sortable, save, ['b', 'a', 'c'])
     await settle()
     drop(sortable, save, ['c', 'b', 'a'])
-    requests[0].resolve({ ok: false, status: 500 })
+    requests[0].resolve({ ok: false, status: 404 })
     await done
 
     assert.equal(requests.length, 1)
@@ -191,12 +191,14 @@ test('a save the server stored but answered too late for keeps the new order and
     assert.equal(requests.length, 1)
 })
 
-test('network errors and gateway errors are unknown outcomes, Django errors are rejections', { timeout: 5000 }, async () => {
+test('no response and 5xx are unknown outcomes; 4xx and redirects are rejections', { timeout: 5000 }, async () => {
     const outcomes = [
         [(request) => request.reject(new TypeError('Failed to fetch')), UNCONFIRMED, false],
         [(request) => request.resolve({ ok: false, status: 504 }), UNCONFIRMED, false],
         [(request) => request.resolve({ ok: false, status: 502 }), UNCONFIRMED, false],
-        [(request) => request.resolve({ ok: false, status: 500 }), MESSAGE, true],
+        [(request) => request.resolve({ ok: false, status: 500 }), UNCONFIRMED, false],
+        [(request) => request.resolve({ ok: true, status: 200, redirected: true }), MESSAGE, true],
+        [(request) => request.resolve({ ok: false, status: 404 }), MESSAGE, true],
         [(request) => request.resolve({ ok: false, status: 403 }), MESSAGE, true],
     ]
     for (const [answer, message, rolledBack] of outcomes) {
@@ -250,35 +252,120 @@ test('a late first commit cannot overwrite a newer order, and a reload reconcile
     assert.deepEqual(alerts, [])
 })
 
-test('an unknown outcome locks every list that posts to the same URL', { timeout: 5000 }, async () => {
+function twoLists() {
     const lock = createLock()
     const customer = fakeSortable(['order_email', 'order_phone'])
     const attendee = fakeSortable(['company', '1', '2'])
     lock.lists.push(customer, attendee)
-    const saveCustomer = createOrderSaver(URL_, customer, lock)
-    const saveAttendee = createOrderSaver(URL_, attendee, lock)
+    return {
+        customer,
+        attendee,
+        saveCustomer: createOrderSaver(URL_, customer, lock),
+        saveAttendee: createOrderSaver(URL_, attendee, lock),
+    }
+}
+
+test('lists that share a URL send one request at a time, in the order of the drops', { timeout: 5000 }, async () => {
+    const { customer, attendee, saveCustomer, saveAttendee } = twoLists()
 
     const attendeeDone = drop(attendee, saveAttendee, ['1', 'company', '2'])
-    await settle()
-    drop(attendee, saveAttendee, ['2', '1', 'company'])
     const customerDone = drop(customer, saveCustomer, ['order_phone', 'order_email'])
     await settle()
-    assert.equal(requests.length, 2)
+    assert.equal(requests.length, 1, 'the second list waits for the first')
 
-    requests[1].reject(timeout())
-    await customerDone
+    requests[0].resolve({ ok: true, status: 200 })
+    await settle()
+    assert.equal(requests.length, 2)
+    assert.deepEqual(requests[1].ids, ['order_phone', 'order_email'])
+    requests[1].resolve({ ok: true, status: 200 })
+    await Promise.all([attendeeDone, customerDone])
+})
+
+test('an unknown outcome locks every list that posts to the same URL', { timeout: 5000 }, async () => {
+    const { customer, attendee, saveCustomer, saveAttendee } = twoLists()
+
+    const attendeeDone = drop(attendee, saveAttendee, ['1', 'company', '2'])
+    const customerDone = drop(customer, saveCustomer, ['order_phone', 'order_email'])
+    await settle()
+    requests[0].reject(timeout())
+    await Promise.all([attendeeDone, customerDone])
+
     for (const sortable of [customer, attendee]) {
         assert.equal(sortable.options.disabled, true)
         assert.ok(sortable.handles.every((handle) => handle.disabled && !handle.draggable))
     }
-
-    // The attendee list's request in flight completes, but its queued order is not sent.
-    requests[0].resolve({ ok: true, status: 200 })
-    await attendeeDone
     await drop(attendee, saveAttendee, ['company', '1', '2'])
     await settle()
-    assert.equal(requests.length, 2)
+    assert.equal(requests.length, 1, 'neither the queued request nor a later drop is sent')
     assert.deepEqual(alerts, [UNCONFIRMED])
+})
+
+test('a rollback waits for a drag in progress, and that drop is not saved', { timeout: 5000 }, async () => {
+    const sortable = fakeSortable(['a', 'b', 'c'])
+    const drag = createDragState()
+    const save = createOrderSaver(URL_, sortable, createLock(), drag)
+
+    const done = drop(sortable, save, ['b', 'c', 'a'])
+    await settle()
+    // The user starts dragging another row, which puts Sortable's ghost in the list.
+    drag.start()
+    sortable.order = ['b', 'c', 'a', 'c']
+    requests[0].resolve({ ok: false, status: 403 })
+    await settle()
+    assert.deepEqual(sortable.sorted, [], 'rows are not re-sorted under the drag')
+
+    // Sortable removes the ghost, fires onSort, then onEnd.
+    drop(sortable, save, ['c', 'b', 'a'])
+    drag.end()
+    await done
+
+    assert.deepEqual(sortable.order, ['a', 'b', 'c'])
+    assert.equal(requests.length, 1, 'the drop made during the rollback is not sent')
+    assert.deepEqual(alerts, [MESSAGE])
+})
+
+function fakeRows(names) {
+    const order = [...names]
+    const row = (name) => ({
+        name,
+        get previousElementSibling() {
+            const index = order.indexOf(name)
+            return index > 0 ? row(order[index - 1]) : null
+        },
+        get nextElementSibling() {
+            const index = order.indexOf(name)
+            return index < order.length - 1 ? row(order[index + 1]) : null
+        },
+        insertAdjacentElement(position, moved) {
+            order.splice(order.indexOf(moved.name), 1)
+            order.splice(order.indexOf(name) + (position === 'afterend' ? 1 : 0), 0, moved.name)
+        },
+    })
+    return { order, row }
+}
+
+test('arrow keys on a handle move the row, keep focus and save', { timeout: 5000 }, () => {
+    const { order, row } = fakeRows(['a', 'b', 'c'])
+    let saves = 0
+    let focused = 0
+    let prevented = 0
+    const onKey = createKeyHandler(() => saves++)
+    const press = (key, name) => {
+        const handle = { closest: () => row(name), focus: () => focused++ }
+        onKey({ key, target: { closest: () => handle }, preventDefault: () => prevented++ })
+    }
+
+    press('ArrowUp', 'c')
+    assert.deepEqual(order, ['a', 'c', 'b'])
+    press('ArrowDown', 'a')
+    assert.deepEqual(order, ['c', 'a', 'b'])
+    assert.deepEqual([saves, focused, prevented], [2, 2, 2])
+
+    press('ArrowUp', 'c')
+    press('ArrowDown', 'b')
+    press('Enter', 'a')
+    assert.deepEqual(order, ['c', 'a', 'b'])
+    assert.deepEqual([saves, focused, prevented], [2, 2, 4], 'the page does not scroll at either end')
 })
 
 test('rejections roll back and keep the list usable; only unknown outcomes lock it', { timeout: 5000 }, async () => {
