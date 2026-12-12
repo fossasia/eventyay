@@ -513,6 +513,19 @@ td > .dl-horizontal {
     width: 1.28571em;
 }
 
+/* Spacing and drag placeholder for [data-dnd-url] lists; the handle itself is common/css/_drag_handle.css. */
+[data-dnd-url] .dragsort-handle {
+    margin-right: 0.25rem;
+}
+.dnd-sort-label {
+    display: flex;
+    align-items: center;
+}
+.dnd-sort-ghost {
+    opacity: 0.5;
+    background-color: var(--color-grey-ultralight, #f8f8f8);
+}
+
 ul.pagination {
     margin-bottom: 0;
 }

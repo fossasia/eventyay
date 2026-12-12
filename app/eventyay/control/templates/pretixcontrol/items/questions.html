@@ -29,27 +29,31 @@
                 <th class="iconcol"></th>
                 <th>{% trans "Products" %}</th>
                 <th class="action-col-2"></th>
-                <th class="action-col-2"></th>
             </tr>
             </thead>
             <tbody data-dnd-url="{% url "control:event.products.questions.reorder" organizer=request.event.organizer.slug event=request.event.slug %}">
             {% for q in questions %}
                 <tr data-dnd-id="{{ q.id }}">
                     <td class="list-name-cell">
-                        <strong>
-                            {% if q.pk %}
-                                {% if q.type == "DES" %}
-                                    <a href="{% url "control:event.products.descriptions.edit" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
-                                {% else %}
-                                    <a href="{% url "control:event.products.questions.show" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
-                                {% endif %}
-                            {% endif %}
-                            {{ q.question|rich_text_snippet }}
-                            {% if q.pk %}
-                                </a>
-                            {% endif %}
-                        </strong><br>
-                        <small class="text-muted">{{ q.identifier }}</small>
+                        <div class="dnd-sort-label">
+                            {% include 'common/includes/drag_handle.html' %}
+                            <div>
+                                <strong>
+                                    {% if q.pk %}
+                                        {% if q.type == "DES" %}
+                                            <a href="{% url "control:event.products.descriptions.edit" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
+                                        {% else %}
+                                            <a href="{% url "control:event.products.questions.show" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
+                                        {% endif %}
+                                    {% endif %}
+                                    {{ q.question|rich_text_snippet }}
+                                    {% if q.pk %}
+                                        </a>
+                                    {% endif %}
+                                </strong><br>
+                                <small class="text-muted">{{ q.identifier }}</small>
+                            </div>
+                        </div>
                     </td>
                     <td data-label="{% trans 'Type' %}">
                         {% if q.pk %}
@@ -86,8 +90,6 @@
                         {% else %}
                             <small>{% trans "All admission products" %}</small>
                         {% endif %}
-                    </td>
-                    <td class="dnd-container">
                     </td>
                     <td class="list-actions text-right flip" data-label="{% trans 'Actions' %}">
                         {% if q.pk %}
