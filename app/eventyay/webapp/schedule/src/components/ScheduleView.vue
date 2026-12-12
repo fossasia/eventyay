@@ -788,7 +788,7 @@ export default {
 		inset: 0
 		width: 100vw
 		height: 100vh
-		z-index: 10000
+		z-index: 20000
 	.print-event-title
 		display: none
 	.schedule-content

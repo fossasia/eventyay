@@ -464,6 +464,14 @@ article .pretalx-session .pretalx-session-info .abstract {
   }
 }
 
+html.schedule-is-fullscreen .presale-sticky-tabs-wrap,
+html.schedule-is-fullscreen .site-notice-top,
+html.schedule-is-fullscreen .site-notice-bottom,
+html.schedule-is-fullscreen #event-nonpublic,
+html.schedule-is-fullscreen #event-testmode {
+  display: none;
+}
+
 @media print {
   header,
   footer,

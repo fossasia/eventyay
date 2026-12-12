@@ -2142,7 +2142,7 @@ export default {
 		width: 100vw
 		height: 100vh
 		max-width: 100vw
-		z-index: 10000
+		z-index: 20000
 	.print-event-title
 		display: none
 	&.grid-schedule

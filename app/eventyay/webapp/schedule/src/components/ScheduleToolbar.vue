@@ -705,6 +705,7 @@ export default {
 		document.removeEventListener('keydown', this.onFullscreenKeydown)
 		window.removeEventListener('beforeprint', this.onBeforePrint)
 		window.removeEventListener('afterprint', this.onAfterPrint)
+		this.setFullscreenDocumentState(false)
 		this.setPrintFullscreenState(false)
 		if (this._stackedToolbarMq && this._onStackedToolbarMqChange) {
 			if (typeof this._stackedToolbarMq.removeEventListener === 'function') {
@@ -909,13 +910,20 @@ export default {
 		selectedCount(group) {
 			return group.data.filter(i => i.selected).length
 		},
+		setFullscreenDocumentState(active) {
+			if (typeof document !== 'undefined' && document.documentElement) {
+				document.documentElement.classList.toggle('schedule-is-fullscreen', Boolean(active))
+			}
+		},
 		toggleFullscreen() {
 			this.isFullscreen = !this.isFullscreen
+			this.setFullscreenDocumentState(this.isFullscreen)
 			this.$emit('fullscreen-change', this.isFullscreen)
 		},
 		onFullscreenKeydown(event) {
 			if (event.key === 'Escape' && this.isFullscreen) {
 				this.isFullscreen = false
+				this.setFullscreenDocumentState(false)
 				this.$emit('fullscreen-change', false)
 			}
 		},
