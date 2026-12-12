@@ -256,6 +256,8 @@ export default {
 <style lang="stylus">
 .c-sidebar-addons
 	margin-top: 24px
+	padding-top: 16px
+	border-top: 1px solid $clr-grey-300
 	display: flex
 	flex-direction: column
 	gap: 8px
