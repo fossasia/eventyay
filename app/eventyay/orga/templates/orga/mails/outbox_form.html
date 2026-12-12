@@ -1,6 +1,7 @@
 {% extends "orga/mails/base.html" %}
 {% load i18n %}
 {% load rich_text %}
+{% load speaker_names %}
 {% load timezone %}
 
 {% block extra_title %}{% translate "Mail Editor" %} :: {% endblock extra_title %}
@@ -46,9 +47,9 @@
                         <div class="col col-md-9">
                             {% for user in form.instance.to_users.all %}
                                 {% if user in request.event.submitters %}
-                                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=user.code %}">{{ user }}</a>
+                                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=user.code %}">{% event_speaker_name user %}</a>
                                 {% else %}
-                                    {{ user }}{% endif %}{% if not forloop.last %},
+                                    {% event_speaker_name user %}{% endif %}{% if not forloop.last %},
                                     {% endif %}
                             {% endfor %}
                         </div>

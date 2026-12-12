@@ -35,6 +35,7 @@ from eventyay.orga.forms.review import (
     TagsForm,
 )
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
+from eventyay.orga.speaker_names import prime_event_speaker_names
 from eventyay.orga.utils.speakers import (
     get_submission_answers,
     get_submission_speakers,
@@ -399,6 +400,10 @@ class BulkReview(EventPermissionRequired, TemplateView):
         # Do NOT use len() here! It yields a different result.
         result['missing_reviews'] = missing_reviews.count()
         result['next_submission'] = missing_reviews[0] if missing_reviews else None
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for submission in self.submissions for speaker in submission.speakers.all()],
+        )
         return result
 
     @context

@@ -918,7 +918,19 @@ class SubmissionFilterForm(forms.Form):
 
         search = self.cleaned_data.get('q')
         if search:
-            qs = Filterable.handle_search(qs, search, self.search_fields)
+            filters = [Q(**{field: search}) for field in self.search_fields]
+            if 'speakers__fullname__icontains' in self.search_fields:
+                filters.append(
+                    Q(
+                        speakers__profiles__event=self.event,
+                        speakers__profiles__display_name__icontains=search,
+                    )
+                )
+            if filters:
+                combined = filters[0]
+                for extra in filters[1:]:
+                    combined |= extra
+                qs = qs.filter(combined)
 
         qs = self._filter_question(
             qs,
