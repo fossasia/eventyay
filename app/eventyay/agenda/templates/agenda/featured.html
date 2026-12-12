@@ -36,7 +36,7 @@
             {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback='schedule/pretalx-schedule.js' %}
 
             {% with event_tz=request.event.settings.timezone|default:request.event.timezone %}
-            <pretalx-schedule event-url="{{ request.event.urls.base }}" version="{{ schedule_page_version|default:'' }}" locale="{{ request.LANGUAGE_CODE }}" timezone="{{ event_tz }}" format="list" is-featured-page style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}" disable-auto-scroll></pretalx-schedule>
+            <pretalx-schedule event-url="{{ request.event.urls.base }}" event-name="{{ request.event.name|event_localize }}" version="{{ schedule_page_version|default:'' }}" locale="{{ request.LANGUAGE_CODE }}" timezone="{{ event_tz }}" format="list" is-featured-page style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}" disable-auto-scroll></pretalx-schedule>
             {% endwith %}
             <noscript class="d-block">
                 <div class="alert alert-info m-4">

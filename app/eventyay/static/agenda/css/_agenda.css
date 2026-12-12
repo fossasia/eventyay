@@ -466,7 +466,8 @@ article .pretalx-session .pretalx-session-info .abstract {
 
 @media print {
   header,
-  footer {
+  footer,
+  .presale-sticky-tabs-wrap {
     display: none;
   }
   .container {

@@ -666,7 +666,7 @@ export default {
 	},
 	mounted() {
 		document.addEventListener('click', this.outsideClick, true)
-		document.addEventListener('fullscreenchange', this.onFullscreenChange)
+		document.addEventListener('keydown', this.onFullscreenKeydown)
 		window.addEventListener('beforeprint', this.onBeforePrint)
 		window.addEventListener('afterprint', this.onAfterPrint)
 		if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -702,7 +702,7 @@ export default {
 	},
 	beforeUnmount() {
 		document.removeEventListener('click', this.outsideClick, true)
-		document.removeEventListener('fullscreenchange', this.onFullscreenChange)
+		document.removeEventListener('keydown', this.onFullscreenKeydown)
 		window.removeEventListener('beforeprint', this.onBeforePrint)
 		window.removeEventListener('afterprint', this.onAfterPrint)
 		this.setPrintFullscreenState(false)
@@ -910,18 +910,14 @@ export default {
 			return group.data.filter(i => i.selected).length
 		},
 		toggleFullscreen() {
-			const target = this.fullscreenTarget || this.$el.closest('.pretalx-schedule') || document.documentElement
-			if (!document.fullscreenElement) {
-				target.requestFullscreen?.().catch(err => {
-					console.error('Fullscreen request failed:', err)
-				})
-			} else {
-				document.exitFullscreen?.()
-			}
-		},
-		onFullscreenChange() {
-			this.isFullscreen = !!document.fullscreenElement
+			this.isFullscreen = !this.isFullscreen
 			this.$emit('fullscreen-change', this.isFullscreen)
+		},
+		onFullscreenKeydown(event) {
+			if (event.key === 'Escape' && this.isFullscreen) {
+				this.isFullscreen = false
+				this.$emit('fullscreen-change', false)
+			}
 		},
 		setPrintFullscreenState(active) {
 			if (typeof document !== 'undefined' && document.documentElement) {

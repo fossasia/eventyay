@@ -1,5 +1,6 @@
 <template lang="pug">
-.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-printing-fullscreen': isPrintingFullscreen }]")
+.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-fullscreen': isFullscreen, 'is-printing-fullscreen': isPrintingFullscreen }]")
+	.print-event-title(v-if="resolvedEventName") {{ resolvedEventName }}
 	template(v-if="scheduleUnavailable")
 		.schedule-unavailable
 			.info-message {{ noScheduleMessage }}
@@ -59,6 +60,7 @@
 			:preparePrint="preparePrint",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@fullscreen-change="isFullscreen = $event",
 			@print-fullscreen-change="isPrintingFullscreen = $event",
 			@print-state-change="onPrintStateChange($event)",
 			@goToNow="goToNow")
@@ -179,6 +181,10 @@ export default {
 	components: { FavButton, LinearSchedule, GridScheduleWrapper, Session, SessionModal, ScheduleToolbar, SpeakersList, FeaturedSpeakers, SpeakerDetail, TalkDetail, ListPagination },
 	props: {
 		eventUrl: String,
+		eventName: {
+			type: String,
+			default: ''
+		},
 		locale: String,
 		format: {
 			type: String,
@@ -350,6 +356,7 @@ export default {
 			modalContent: null,
 			scheduleMeta: null,
 			sessionsMode: false,
+			isFullscreen: false,
 			isPrinting: false,
 			isPrintingFullscreen: false,
 			searchQuery: '',
@@ -385,6 +392,16 @@ export default {
 		}
 	},
 	computed: {
+		resolvedEventName () {
+			if (this.eventName) return this.eventName
+			const title = this.schedule?.title
+			if (title) return getLocalizedString(title)
+			if (this.scheduleMeta?.event_name) return this.scheduleMeta.event_name
+			if (typeof document !== 'undefined' && document.title) {
+				return document.title.replace(/\s*-\s*[^-]+$/, '').trim()
+			}
+			return ''
+		},
 		isShiftMode () {
 			return isShiftSchedule(this.schedule)
 		},
@@ -2112,6 +2129,16 @@ export default {
 		fullscreen-root()
 	&:-webkit-full-screen
 		fullscreen-root()
+	&.is-fullscreen
+		fullscreen-root()
+		position: fixed
+		inset: 0
+		width: 100vw
+		height: 100vh
+		max-width: 100vw
+		z-index: 10000
+	.print-event-title
+		display: none
 	&.grid-schedule
 		overflow-x: clip
 		margin: 0 auto
@@ -2195,11 +2222,21 @@ export default {
 	.pretalx-schedule
 		height: auto !important
 		overflow: visible !important
+		.print-event-title
+			display: block
+			font-size: 20px
+			font-weight: 700
+			margin: 0 0 8px
+			padding: 0 0 6px
+			border-bottom: 2px solid #333
 		&:fullscreen,
+		&.is-fullscreen,
 		&.is-printing-fullscreen
+			position: static
 			padding: 0
 			margin: 0
 			width: 100%
+			height: auto
 			max-width: 100%
 		.days
 			position: static !important
