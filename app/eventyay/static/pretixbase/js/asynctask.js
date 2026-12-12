@@ -292,7 +292,8 @@ $(function () {
 var waitingDialog = {
     show: function (message) {
         "use strict";
-        $("#loadingmodal").find("h3").html(message);
+        const headline = document.querySelector("#loadingmodal h3");
+        if (headline) headline.textContent = message;
         $("#loadingmodal .progress").hide();
         $("body").addClass("loading");
     },

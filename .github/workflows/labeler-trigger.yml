@@ -1,9 +1,7 @@
 name: Pull Request Labeler trigger
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    branches: [dev, main]
+  workflow_dispatch:
 
 permissions: {}
 
