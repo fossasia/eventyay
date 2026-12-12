@@ -182,6 +182,8 @@ class CfPSettingsForm(CfPGeneralSettingsForm):
             'job_title',
             'organization',
             'avatar',
+            'avatar_source',
+            'avatar_license',
             'social_links',
         ]
         for attribute in self.length_fields:

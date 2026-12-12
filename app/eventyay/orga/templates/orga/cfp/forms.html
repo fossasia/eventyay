@@ -1105,7 +1105,13 @@
                             </td>
                             <td>{{ sform.cfp_avatar_source_min_length.as_field_group }}</td>
                             <td>{{ sform.cfp_avatar_source_max_length.as_field_group }}</td>
-                            <td></td>
+                            <td class="text-center">
+                                <label class="toggle-switch" aria-label="{% translate 'Toggle public state for Speaker photo source' %}">
+                                    <input type="checkbox" name="{{ sform.cfp_public_avatar_source.html_name }}" {% if sform.cfp_public_avatar_source.value %}checked{% endif %}
+                                        aria-label="{% translate 'Public toggle for Speaker photo source' %}">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </td>
                             <td class="text-center">{{ field_counts.avatar_source }}</td>
                             <td class="text-right">
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_source' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo source' %}">
@@ -1147,7 +1153,13 @@
                             </td>
                             <td>{{ sform.cfp_avatar_license_min_length.as_field_group }}</td>
                             <td>{{ sform.cfp_avatar_license_max_length.as_field_group }}</td>
-                            <td></td>
+                            <td class="text-center">
+                                <label class="toggle-switch" aria-label="{% translate 'Toggle public state for Speaker photo license' %}">
+                                    <input type="checkbox" name="{{ sform.cfp_public_avatar_license.html_name }}" {% if sform.cfp_public_avatar_license.value %}checked{% endif %}
+                                        aria-label="{% translate 'Public toggle for Speaker photo license' %}">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </td>
                             <td class="text-center">{{ field_counts.avatar_license }}</td>
                             <td class="text-right">
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_license' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo license' %}">
