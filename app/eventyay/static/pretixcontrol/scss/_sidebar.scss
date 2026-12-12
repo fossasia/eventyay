@@ -33,7 +33,6 @@ body.sidebar-minimized {
   .sidebar {
     width: $sidebar-minimized-width;
     overflow: hidden;
-    transition: none;
 
     .nav>li {
       >a {
@@ -85,6 +84,16 @@ body.sidebar-minimized {
 
   #page-wrapper {
     margin-left: $sidebar-minimized-width;
+  }
+}
+
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  .sidebar {
+    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  #page-wrapper {
+    transition: margin-left 0.2s cubic-bezier(0.4, 0, 0.2, 1), margin-right 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
@@ -163,6 +172,9 @@ body:not(.sidebar-minimized) #page-wrapper {
     overflow-y: auto;
     box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);
     height: calc(100vh - var(--navbar-height, 50px));
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    }
 
     .nav>li {
       height: 41px;
