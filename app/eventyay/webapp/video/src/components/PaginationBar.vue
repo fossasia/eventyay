@@ -35,18 +35,15 @@
 					strong(v-if="pageSize === size") {{ size }}
 					template(v-else) {{ size }}
 </template>
-<script>
-export default {
-	name: 'PaginationBar',
-	props: {
-		page: { type: Number, required: true },
-		totalPages: { type: Number, required: true },
-		total: { type: Number, required: true },
-		pageSize: { type: Number, required: true },
-		loading: Boolean
-	},
-	emits: ['update:page', 'update:pageSize']
-}
+<script setup>
+defineProps({
+	page: { type: Number, required: true },
+	totalPages: { type: Number, required: true },
+	total: { type: Number, required: true },
+	pageSize: { type: Number, required: true },
+	loading: Boolean
+})
+defineEmits(['update:page', 'update:pageSize'])
 </script>
 <style lang="stylus">
 .c-pagination-bar

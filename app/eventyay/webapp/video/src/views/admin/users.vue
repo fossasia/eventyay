@@ -305,6 +305,8 @@ export default {
 				if (updatedUser && row) {
 					row.moderation_state = updatedUser.moderation_state
 				}
+				// A list requested before the action would bring back the old state.
+				if (this.loading) await this.loadUsers()
 			} catch (e) {
 				console.error('Failed to refresh user moderation state:', e)
 			}

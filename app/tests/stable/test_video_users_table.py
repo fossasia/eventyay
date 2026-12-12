@@ -109,7 +109,8 @@ def test_sort_by_id_and_moderation_state(event, three_users):
 def test_defaults_to_most_recently_active_first(event, three_users):
     expected = [three_users.bob, three_users.alice, three_users.blank]
     assert ids(table(event)) == expected
-    assert ids(table(event, order_by='password')) == expected
+    for invalid in ('password', None, ['name'], {'name': 'asc'}):
+        assert ids(table(event, order_by=invalid)) == expected
 
 
 @pytest.mark.django_db
@@ -160,23 +161,47 @@ def test_search_matches_every_supported_field(event):
 
 
 @pytest.mark.django_db
-def test_search_ignores_cancelled_orders(event):
-    make_video_user(event, 'Grace', email='grace@example.invalid', token_id=encode_email('grace@example.invalid'))
-    position = make_paid_ticket(event, 'grace@example.invalid', 'GONE1')
-    Order.objects.filter(pk=position.order_id).update(status=Order.STATUS_CANCELED)
+def test_search_finds_ticket_of_user_without_stored_email(event):
+    """Older video users only have the hash of their order email as token."""
+    target = make_video_user(event, 'Grace', token_id=encode_email('grace@example.invalid'))
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
 
-    assert table(event, search='GONE1')['total'] == 0
+    for term in ('GRACE1', position.secret):
+        (row,) = table(event, search=term)['results']
+        assert (int(row['id']), row['order_code']) == (target.pk, 'GRACE1')
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('ineligible', ['order canceled', 'order pending', 'position canceled', 'add-on'])
+def test_search_ignores_tickets_the_table_does_not_show(event, ineligible):
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GONE1')
+    make_video_user(event, 'By email', email='grace@example.invalid', token_id=encode_email('grace@example.invalid'))
+    make_video_user(event, 'By ticket', token_id=position.pseudonymization_id)
+    assert table(event, search=position.secret)['total'] == 2
+
+    if ineligible == 'order canceled':
+        Order.objects.filter(pk=position.order_id).update(status=Order.STATUS_CANCELED)
+    elif ineligible == 'order pending':
+        Order.objects.filter(pk=position.order_id).update(status=Order.STATUS_PENDING)
+    elif ineligible == 'position canceled':
+        OrderPosition.objects.filter(pk=position.pk).update(canceled=True)
+    else:
+        parent = make_paid_ticket(event, 'parent@example.invalid', 'PARENT')
+        OrderPosition.objects.filter(pk=position.pk).update(addon_to=parent)
+
+    assert table(event, search=position.secret)['total'] == 0
 
 
 @pytest.mark.django_db
 def test_row_contains_admin_fields_but_no_private_profile_keys(event):
+    last_login = now() - timedelta(hours=3)
     make_video_user(
         event,
         'Grace',
         company='Navy Labs',
         email='grace@example.invalid',
         token_id=encode_email('grace@example.invalid'),
-        last_login=now(),
+        last_login=last_login,
         traits=['vip'],
     )
     position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
@@ -186,7 +211,7 @@ def test_row_contains_admin_fields_but_no_private_profile_keys(event):
     assert row['organization'] == 'Navy Labs'
     assert (row['order_code'], row['ticket_code']) == ('GRACE1', position.secret)
     assert row['badges'] == ['VIP']
-    assert row['last_login']
+    assert row['last_login'] == last_login.isoformat()
     assert 'contact_email' not in row['profile']
 
 
@@ -218,10 +243,12 @@ def test_nameless_users_stay_hidden_in_the_shared_user_search(event):
 @pytest.mark.django_db
 def test_query_count_does_not_grow_with_page_size(event):
     """Accounts without a ticket used to cost one extra order query each."""
+    expected_emails = {}
     for i in range(100):
         email = f'user{i}@example.invalid'
         User.objects.create_user(email=email, password='x')
-        make_video_user(event, f'user {i}', token_id=encode_email(email))
+        user = make_video_user(event, f'user {i}', token_id=encode_email(email))
+        expected_emails[str(user.pk)] = email
 
     counts = []
     for page_size in (25, 100):
@@ -229,7 +256,7 @@ def test_query_count_does_not_grow_with_page_size(event):
         with CaptureQueriesContext(connection) as queries:
             result = table(event, page_size=page_size)
         assert len(result['results']) == page_size
-        assert all(row['email'] for row in result['results'])
+        assert all(row['email'] == expected_emails[row['id']] for row in result['results'])
         counts.append(len(queries))
     assert counts[0] == counts[1]
 

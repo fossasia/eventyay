@@ -1198,22 +1198,14 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
-def admin_user_search_q(event_id, search_term):
+def admin_user_search_q(search_term):
     """Admin-only user search; the queryset must be annotated with ``id_text``."""
-    with scopes_disabled():
-        matching_tokens = set(
-            OrderPosition.objects.filter(
-                Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
-                order__event_id=event_id,
-            ).values_list("pseudonymization_id", flat=True)
-        )
     return (
         Q(token_id__icontains=search_term)
         | Q(email__icontains=search_term)
         | Q(profile__contact_email__icontains=search_term)
         | Q(wikimedia_username__icontains=search_term)
         | Q(id_text__istartswith=search_term)
-        | Q(token_id__in=[t for t in matching_tokens if t])
     )
 
 
@@ -1264,7 +1256,17 @@ def list_users(
 
         if include_admin_info:
             qs = qs.annotate(id_text=Cast('id', output_field=CharField()))
-            conditions.append(admin_user_search_q(event_id, search_term))
+            conditions.append(admin_user_search_q(search_term))
+
+            with scopes_disabled():
+                matching_tokens = set(
+                    OrderPosition.objects.filter(
+                        Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
+                        order__event_id=event_id,
+                    ).values_list("pseudonymization_id", flat=True)
+                )
+            if matching_tokens:
+                conditions.append(Q(token_id__in=[t for t in matching_tokens if t]))
 
         qs = qs.filter(reduce(operator.or_, conditions))
 
@@ -1351,6 +1353,27 @@ USER_TABLE_ORDER_FIELDS = {
 }
 
 
+def paid_ticket_search_q(event_id, search_term):
+    """Match users by the code of a paid ticket, the same way the table finds their ticket."""
+    with scopes_disabled():
+        tickets = OrderPosition.objects.filter(
+            Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
+            order__event_id=event_id,
+            order__status=Order.STATUS_PAID,
+            addon_to__isnull=True,
+            canceled=False,
+        ).values_list("pseudonymization_id", "order__email")
+        tokens = set()
+        emails = set()
+        for pseudonymization_id, email in tickets:
+            if pseudonymization_id:
+                tokens.add(pseudonymization_id)
+            if email:
+                emails.add(email.strip().lower())
+                tokens.update(_order_email_hash_keys(email))
+    return Q(token_id__in=tokens) | Q(contact_email__in=emails)
+
+
 class UserTableResult(TypedDict):
     results: list[dict[str, Any]]
     total: int
@@ -1383,7 +1406,7 @@ def list_users_table(
     """One page of the organizer users table, including users without a display name."""
     if page_size not in USER_TABLE_PAGE_SIZES:
         page_size = USER_TABLE_PAGE_SIZES[0]
-    if order_by not in USER_TABLE_ORDER_FIELDS:
+    if not isinstance(order_by, str) or order_by not in USER_TABLE_ORDER_FIELDS:
         order_by = USER_TABLE_DEFAULT_ORDER_BY
 
     qs = User.objects.filter(
@@ -1406,24 +1429,11 @@ def list_users_table(
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
 
     if search:
-        with scopes_disabled():
-            ticket_emails = (
-                OrderPosition.objects.filter(
-                    Q(secret__icontains=search) | Q(order__code__icontains=search),
-                    order__event_id=event_id,
-                    order__email__isnull=False,
-                    order__status=Order.STATUS_PAID,
-                    addon_to__isnull=True,
-                    canceled=False,
-                )
-                .order_by()
-                .values(lower_email=Lower("order__email"))
-            )
         qs = qs.annotate(id_text=Cast("id", output_field=CharField())).filter(
             Q(name_text__icontains=search)
             | Q(organization__icontains=search)
-            | Q(contact_email__in=ticket_emails)
-            | admin_user_search_q(event_id, search)
+            | admin_user_search_q(search)
+            | paid_ticket_search_q(event_id, search)
         )
 
     ordering = USER_TABLE_ORDER_FIELDS[order_by]
