@@ -112,7 +112,7 @@ class ScheduleData(BaseExporter):
             event, {speaker.pk for submission in submissions for speaker in submission.speakers.all()}
         )
         for submission in submissions:
-            submission.__dict__['speaker_event_names'] = {
+            submission.__dict__['_speaker_event_name_cache'] = {
                 speaker.pk: names[speaker.pk] for speaker in submission.speakers.all() if speaker.pk in names
             }
         data = {
