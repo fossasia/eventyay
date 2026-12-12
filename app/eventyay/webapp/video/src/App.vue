@@ -64,6 +64,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { getSavedSidebarCollapsed, saveSidebarCollapsed } from 'lib/sidebarState'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -147,7 +148,7 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			sidebarCollapsed: typeof window !== 'undefined' ? localStorage.getItem('sidebarCollapsed') === '1' : false,
+			savedSidebarCollapsed: getSavedSidebarCollapsed(),
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
@@ -212,6 +213,11 @@ export default {
 		},
 		isOrganizerArea() {
 			return Boolean(window.eventyay?.isOrganizerArea || this.isAdminRoute)
+		},
+		sidebarCollapsed() {
+			// Without a saved choice, organizer pages start collapsed like Home, Tickets and Talks,
+			// and attendees keep the expanded rooms list.
+			return this.savedSidebarCollapsed ?? this.isAdminRoute
 		},
 		// TODO since this is used EVERYWHERE, use provide/inject?
 		modules() {
@@ -454,12 +460,8 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				this.sidebarCollapsed = !this.sidebarCollapsed
-				try {
-					localStorage.setItem('sidebarCollapsed', this.sidebarCollapsed ? '1' : '')
-				} catch (e) {
-					// ignore
-				}
+				this.savedSidebarCollapsed = !this.sidebarCollapsed
+				saveSidebarCollapsed(this.savedSidebarCollapsed)
 			}
 		},
 		onGlobalPointerDown(event) {
