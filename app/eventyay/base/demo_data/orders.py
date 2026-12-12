@@ -41,8 +41,16 @@ def create_orders(event, size, ticket_choices, fake_names, rng):
     with scope(organizer=event.organizer, event=event):
         checkin_list = event.checkin_lists.first()
         for number in range(1, size.orders + 1):
-            created = current - dt.timedelta(days=rng.randint(0, 60), minutes=rng.randint(0, 24 * 60 - 1))
             status = rng.choices(STATUS_CHOICES, weights=STATUS_WEIGHTS)[0]
+            # Orders expire 14 days after they are placed. Pending orders are recent, so they have not expired yet;
+            # expired orders are older than that.
+            if status == Order.STATUS_PENDING:
+                age_days = rng.randint(0, 12)
+            elif status == Order.STATUS_EXPIRED:
+                age_days = rng.randint(15, 60)
+            else:
+                age_days = rng.randint(0, 60)
+            created = current - dt.timedelta(days=age_days, minutes=rng.randint(0, 24 * 60 - 1))
             email = f'buyer-{number}@{domain}'
             chosen = [
                 rng.choice(ticket_choices)

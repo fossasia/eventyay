@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django_scopes import scopes_disabled
+from django_scopes import scope
 
 from eventyay.base.demo_data.event import DemoEventExists, create_demo_event, delete_demo_event
 from eventyay.base.demo_data.orders import create_orders
@@ -97,7 +97,7 @@ class Command(BaseCommand):
             self.stdout.write(f'Created {size.orders} orders with {order_counts["positions"]} attendees.')
             # Accepting or rejecting proposals queues e-mails to the (fake) speakers. Drop them, so that nothing is
             # waiting in the outbox and nothing can be sent by accident.
-            with scopes_disabled():
+            with scope(event=event):
                 QueuedMail.objects.filter(event=event).delete()
 
         elapsed = time.monotonic() - started

@@ -70,7 +70,14 @@ def test_seed_creates_complete_small_event():
         )
         assert first_start == event.date_from
         assert event.schedules.filter(version__isnull=False).exists()
-        assert TalkSlot.objects.filter(schedule__event=event, room__isnull=False).exists()
+        assert TalkSlot.objects.filter(
+            schedule__event=event, schedule__version__isnull=False, room__isnull=False, is_visible=True
+        ).exists()
+        assert event.tickets_published
+
+        # Pending orders have not expired yet, expired orders have.
+        assert all(order.expires > now() for order in Order.objects.filter(event=event, status=Order.STATUS_PENDING))
+        assert all(order.expires < now() for order in Order.objects.filter(event=event, status=Order.STATUS_EXPIRED))
 
         # All order states appear.
         statuses = set(Order.objects.filter(event=event).values_list('status', flat=True))
@@ -117,12 +124,18 @@ def test_seed_reset_replaces_demo_event_and_keeps_other_events():
     run_seed('--size', 'small')
     with scopes_disabled():
         first_proposals = Submission.all_objects.filter(event__slug='demo-small').count()
+        first_event_id = Event.objects.get(slug='demo-small').pk
 
     run_seed('--size', 'small', '--reset')
 
     with scopes_disabled():
         assert Event.objects.filter(slug='demo-small').count() == 1
-        assert Submission.all_objects.filter(event__slug='demo-small').count() == first_proposals
+        # A new event replaced the old one, and the old event's data is gone.
+        new_event = Event.objects.get(slug='demo-small')
+        assert new_event.pk != first_event_id
+        assert not Submission.all_objects.filter(event_id=first_event_id).exists()
+        assert not Order.objects.filter(event_id=first_event_id).exists()
+        assert Submission.all_objects.filter(event=new_event).count() == first_proposals
         assert Event.objects.filter(pk=other_event.pk).exists()
         # Speakers of the replaced event were deleted with it, not duplicated.
         assert User.objects.filter(email__endswith='@demo-small.demo.example.org').count() == (SMALL.speakers)

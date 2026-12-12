@@ -67,6 +67,7 @@ def create_demo_event(organizer, slug: str, name: str) -> Event:
             is_public=True,
             live=True,
             talks_published=True,
+            tickets_published=True,
             email=f'info@{event_domain(slug)}',
         )
         # Exporting the schedule as HTML on every release is slow and useless for demo data.
