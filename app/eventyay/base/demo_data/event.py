@@ -1,6 +1,7 @@
 import datetime as dt
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
@@ -32,16 +33,25 @@ def delete_demo_event(organizer, slug: str) -> bool:
         event = Event.objects.filter(organizer=organizer, slug=slug).first()
         if event is None:
             return False
+        event_id = event.pk
         event.delete_all_orders(really=True)
         event.delete_sub_objects()
         event.delete()
-        User.objects.filter(email__endswith=f'@{event_domain(slug)}').delete()
+        # Someone may have added a demo speaker to another event by hand. Keep such accounts, so that the other
+        # event does not lose its speaker.
+        used_elsewhere = Q(profiles__isnull=False) & ~Q(profiles__event_id=event_id) | Q(
+            submissions__isnull=False
+        ) & ~Q(submissions__event_id=event_id)
+        demo_users = User.objects.filter(email__endswith=f'@{event_domain(slug)}')
+        demo_users.exclude(pk__in=demo_users.filter(used_elsewhere).values('pk')).delete()
     return True
 
 
 def create_demo_event(organizer, slug: str, name: str) -> Event:
     """Create an empty, public, live demo event that starts in about a month and lasts three days."""
     check_slug(slug)
+    # Raises ValidationError for slugs that the event URLs cannot match, for example with a slash.
+    Event._meta.get_field('slug').run_validators(slug)
     start = (now() + dt.timedelta(days=30)).replace(hour=9, minute=0, second=0, microsecond=0)
     with scopes_disabled():
         if Event.objects.filter(organizer=organizer, slug=slug).exists():
@@ -56,6 +66,7 @@ def create_demo_event(organizer, slug: str, name: str) -> Event:
             locale='en',
             is_public=True,
             live=True,
+            talks_published=True,
             email=f'info@{event_domain(slug)}',
         )
         # Exporting the schedule as HTML on every release is slow and useless for demo data.

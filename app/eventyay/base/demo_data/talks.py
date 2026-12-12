@@ -40,7 +40,7 @@ SPECIAL_TITLES = [
 SCHEDULE_DAY_MINUTES = 9 * 60
 
 
-def _title(fake, rng):
+def make_title(fake, rng):
     roll = rng.random()
     if roll < 0.05:
         # Very long, but still within the 200 characters the title field allows.
@@ -50,13 +50,16 @@ def _title(fake, rng):
     return fake.catch_phrase()
 
 
-def _create_speakers(event, size, fake_names, fake_en, rng):
+def create_speakers(event, size, fake_names, fake_en, rng):
     domain = event_domain(event.slug)
     speakers = []
     with scopes_disabled():
         for number in range(1, size.speakers + 1):
-            user = User.objects.create_user(
-                email=f'speaker-{number}@{domain}', password=None, fullname=fake_names.name(), locale='en'
+            email = f'speaker-{number}@{domain}'
+            fullname = fake_names.name()
+            # The account can survive a reset if it is also used in another event (see delete_demo_event).
+            user = User.objects.filter(email=email).first() or User.objects.create_user(
+                email=email, password=None, fullname=fullname, locale='en'
             )
             speakers.append(user)
     with scope(event=event):
@@ -69,7 +72,7 @@ def _create_speakers(event, size, fake_names, fake_en, rng):
     return speakers
 
 
-def _apply_state(submission, state):
+def apply_state(submission, state):
     if state == SubmissionStates.ACCEPTED:
         submission.accept()
     elif state == SubmissionStates.CONFIRMED:
@@ -89,7 +92,7 @@ def create_talks(event, size, reviewers, fake_names, fake_en, rng):
 
     Returns a dict with counters for the summary.
     """
-    speakers = _create_speakers(event, size, fake_names, fake_en, rng)
+    speakers = create_speakers(event, size, fake_names, fake_en, rng)
     counts = {state: 0 for state in STATE_WEIGHTS}
 
     with scope(event=event):
@@ -108,11 +111,11 @@ def create_talks(event, size, reviewers, fake_names, fake_en, rng):
 
         states = list(STATE_WEIGHTS)
         weights = list(STATE_WEIGHTS.values())
-        for _ in range(size.proposals):
+        for number in range(size.proposals):
             submission_type = rng.choices(types, weights=TYPE_WEIGHTS)[0]
             submission = Submission.objects.create(
                 event=event,
-                title=_title(fake_en, rng),
+                title=make_title(fake_en, rng),
                 submission_type=submission_type,
                 track=rng.choice(tracks),
                 # Some proposals have no abstract, as the field is optional.
@@ -125,8 +128,9 @@ def create_talks(event, size, reviewers, fake_names, fake_en, rng):
             chosen = rng.sample(speakers, 2) if rng.random() < 0.15 and len(speakers) > 1 else [rng.choice(speakers)]
             submission.speakers.add(*chosen)
 
-            state = rng.choices(states, weights=weights)[0]
-            _apply_state(submission, state)
+            # The first proposals get one of each state, so that every state is always present.
+            state = states[number] if number < len(states) else rng.choices(states, weights=weights)[0]
+            apply_state(submission, state)
             counts[state] += 1
 
             if state != SubmissionStates.WITHDRAWN:
@@ -138,15 +142,16 @@ def create_talks(event, size, reviewers, fake_names, fake_en, rng):
                         text=fake_en.sentence() if rng.random() < 0.6 else '',
                     )
 
-        counts['scheduled'] = _build_schedule(event, rooms)
+        counts['scheduled'] = build_schedule(event, rooms)
     return counts
 
 
-def _build_schedule(event, rooms):
+def build_schedule(event, rooms):
     """Put confirmed sessions into rooms, one after another, then release the schedule."""
     wip = event.wip_schedule
-    start = event.datetime_from
-    days = max((event.datetime_to.date() - event.datetime_from.date()).days + 1, 1)
+    # Sessions start at the event's start time each day, not at midnight (which event.datetime_from would give).
+    start = event.date_from
+    days = max((event.date_to.date() - event.date_from.date()).days + 1, 1)
     next_free = {room.pk: 0 for room in rooms}  # minutes since the start of the first day
     scheduled = 0
 

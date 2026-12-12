@@ -66,6 +66,7 @@ def create_orders(event, size, ticket_choices, fake_names, rng):
                 positions.append(
                     OrderPosition.objects.create(
                         order=order,
+                        positionid=len(positions) + 1,
                         product=product,
                         variation=variation,
                         price=price,
@@ -82,21 +83,22 @@ def create_orders(event, size, ticket_choices, fake_names, rng):
             counts[STATUS_NAMES[status]] += 1
             counts['positions'] += len(positions)
 
+            # Half of the canceled orders were refunded. The others keep their confirmed payment.
+            refunded = total > 0 and status == Order.STATUS_CANCELED and rng.random() < 0.5
+            payment = None
             if total > 0 and status in (Order.STATUS_PAID, Order.STATUS_CANCELED):
-                OrderPayment.objects.create(
+                payment = OrderPayment.objects.create(
                     order=order,
                     local_id=1,
-                    state=OrderPayment.PAYMENT_STATE_CONFIRMED
-                    if status == Order.STATUS_PAID
-                    else OrderPayment.PAYMENT_STATE_REFUNDED,
+                    state=OrderPayment.PAYMENT_STATE_REFUNDED if refunded else OrderPayment.PAYMENT_STATE_CONFIRMED,
                     amount=total,
                     provider='manual',
                     payment_date=created + dt.timedelta(hours=2),
                 )
-            # Half of the canceled orders were refunded.
-            if total > 0 and status == Order.STATUS_CANCELED and rng.random() < 0.5:
+            if refunded:
                 OrderRefund.objects.create(
                     order=order,
+                    payment=payment,
                     local_id=1,
                     state=OrderRefund.REFUND_STATE_DONE,
                     source=OrderRefund.REFUND_SOURCE_ADMIN,

@@ -5,7 +5,7 @@ from eventyay.base.models import Organizer, Team, User
 from .presets import DEMO_DOMAIN, DEMO_ORGANIZER_NAME, DEMO_ORGANIZER_SLUG, organizer_user_email
 
 
-def _get_or_create_user(email: str, fullname: str, password: str) -> User:
+def get_or_create_user(email: str, fullname: str, password: str) -> User:
     user = User.objects.filter(email=email).first()
     if user is None:
         user = User.objects.create_user(email=email, password=password, fullname=fullname, locale='en')
@@ -24,7 +24,7 @@ def create_organizer_and_team(password: str, reviewers: int):
     with scopes_disabled():
         organizer, _ = Organizer.objects.get_or_create(slug=DEMO_ORGANIZER_SLUG, defaults={'name': DEMO_ORGANIZER_NAME})
 
-        admin = _get_or_create_user(organizer_user_email(), 'Demo Organizer', password)
+        admin = get_or_create_user(organizer_user_email(), 'Demo Organizer', password)
         admin_team, _ = Team.objects.get_or_create(
             organizer=organizer,
             name='Demo organizers',
@@ -54,7 +54,7 @@ def create_organizer_and_team(password: str, reviewers: int):
         )
         reviewer_users = []
         for number in range(1, reviewers + 1):
-            reviewer = _get_or_create_user(f'demo-reviewer-{number}@{DEMO_DOMAIN}', f'Demo Reviewer {number}', password)
+            reviewer = get_or_create_user(f'demo-reviewer-{number}@{DEMO_DOMAIN}', f'Demo Reviewer {number}', password)
             review_team.members.add(reviewer)
             reviewer_users.append(reviewer)
 
@@ -64,7 +64,7 @@ def create_organizer_and_team(password: str, reviewers: int):
             name='Demo support (read only)',
             defaults={'all_events': True, 'can_view_orders': True, 'can_view_vouchers': True},
         )
-        support = _get_or_create_user(f'demo-support@{DEMO_DOMAIN}', 'Demo Support', password)
+        support = get_or_create_user(f'demo-support@{DEMO_DOMAIN}', 'Demo Support', password)
         support_team.members.add(support)
 
     return organizer, admin, reviewer_users
