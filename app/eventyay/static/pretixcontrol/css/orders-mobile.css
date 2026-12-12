@@ -53,6 +53,13 @@
     position: relative;
   }
 
+  #page-wrapper .orders-table.table-flip tbody td.orders-user-cell,
+  #page-wrapper .orders-table.table-flip tbody td.orders-email-cell {
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   #page-wrapper .orders-table.table-flip tbody td.list-select {
     position: absolute;
     top: 0.85rem;
