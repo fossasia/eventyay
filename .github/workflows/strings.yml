@@ -12,6 +12,9 @@ on:
       - 'doc/**'
       - 'app/eventyay/locale/**'
 
+permissions:
+  contents: read
+
 jobs:
   compile:
     runs-on: ubuntu-latest

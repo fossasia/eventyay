@@ -1252,6 +1252,11 @@ a.event-public-text-link:visited {
   word-break: break-word;
 }
 
+/* "powered by eventyay" sits below the footer menu */
+footer .footer-attribution {
+  margin-top: 8px;
+}
+
 @media (max-width: 768px) {
   /* Generic mobile table flip layout */
   .table-flip {

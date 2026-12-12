@@ -1,5 +1,4 @@
 import logging
-import textwrap
 import urllib
 
 from django.contrib import messages
@@ -11,7 +10,6 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 from django.views.generic import (
     DetailView,
     FormView,
@@ -32,6 +30,7 @@ from eventyay.base.models import (
     Submission,
     SubmissionStates,
 )
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
@@ -39,6 +38,7 @@ from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.person.forms import SpeakerProfileForm
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
@@ -189,66 +189,86 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def get_permission_object(self):
         return self.get_object()
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        submission = self.object
+        other_speakers = [s for s in submission.speakers.all() if s.pk != self.request.user.pk]
+        ctx['other_speaker_names'] = ', '.join(
+            name for speaker in other_speakers if (name := submission.speaker_event_name(speaker))
+        )
+        return ctx
+
+    def _queue_withdraw_orga_mails(self, locked, *, remaining_speaker_names=''):
+        extra_context = build_withdraw_orga_extra_context(
+            locked.event,
+            locked,
+            self.request.user,
+            remaining_speaker_names=remaining_speaker_names,
+        )
+        return locked.event.create_orga_notice_mails(
+            MailTemplateRoles.SUBMISSION_WITHDRAWN,
+            context_kwargs={'user': self.request.user, 'submission': locked},
+            submission=locked,
+            extra_context=extra_context,
+        )
+
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            # Lock, persist any orga notice with the withdraw, then deliver after
-            # commit so a broker failure cannot drop the notice or leave the
-            # proposal stuck in accepted.
+            # Lock, persist any notices with the withdraw, then deliver after
+            # commit so a broker failure cannot drop a notice or leave stale state.
             pending_mails = []
+            removed_only_self = False
             with scope(event=request.event), transaction.atomic():
                 locked = (
                     Submission.objects.select_for_update(of=('self',))
                     .select_related('event')
+                    .prefetch_related('speakers')
                     .filter(pk=obj.pk)
                     .first()
                 )
-                if locked is None:
+                is_confirmed = locked is not None and locked.state == SubmissionStates.CONFIRMED
+                speakers = list(locked.speakers.all()) if locked is not None else []
+                is_current_speaker = any(s.pk == request.user.pk for s in speakers)
+                can_withdraw_locked = (
+                    locked is not None
+                    and is_current_speaker
+                    and (
+                        is_confirmed
+                        or SubmissionStates.WITHDRAWN
+                        in SubmissionStates.valid_next_states.get(locked.state, ())
+                    )
+                )
+                if not can_withdraw_locked:
                     messages.error(self.request, phrases.cfp.submission_not_withdrawn)
                     return redirect(
                         'cfp:event.user.submissions',
                         organizer=self.request.event.organizer.slug,
                         event=self.request.event.slug,
                     )
-                if SubmissionStates.WITHDRAWN not in SubmissionStates.valid_next_states.get(
-                    locked.state, ()
-                ):
-                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
-                    return redirect(
-                        'cfp:event.user.submissions',
-                        organizer=self.request.event.organizer.slug,
-                        event=self.request.event.slug,
+                if is_confirmed:
+                    remaining_speakers = [s for s in speakers if s.pk != request.user.pk]
+                    remaining_names = ', '.join(
+                        name for s in remaining_speakers if (name := locked.speaker_event_name(s))
                     )
-                if locked.state == SubmissionStates.ACCEPTED:
-                    with override(locked.event.locale):
-                        template = _(
-                            textwrap.dedent(
-                                """
-                Hi,
-
-                this is your content system at {event_dashboard}.
-                Your accepted talk “{title}” by {speakers} was just withdrawn by {user}.
-                You can find details at {url}.
-
-                Best regards,
-                eventyay
-                """
-                            )
-                        )
-                    pending_mails = locked.event.create_orga_mails(
-                        template,
-                        title=locked.title,
-                        speakers=locked.display_speaker_names,
-                        user=request.user.get_display_name(),
-                        event_dashboard=request.event.orga_urls.base.full(),
-                        url=locked.orga_urls.edit.full(),
-                    )
-                locked.withdraw(person=request.user)
+                    pending_mails = self._queue_withdraw_orga_mails(locked, remaining_speaker_names=remaining_names)
+                    if remaining_speakers:
+                        locked.remove_speaker(request.user, orga=False, user=request.user)
+                        removed_only_self = True
+                    else:
+                        locked.withdraw(person=request.user, force=True)
+                else:
+                    if locked.state in (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED):
+                        pending_mails = self._queue_withdraw_orga_mails(locked)
+                    locked.withdraw(person=request.user)
                 obj = locked
 
             if pending_mails:
                 obj.event.deliver_orga_mails(pending_mails)
-            messages.success(self.request, phrases.cfp.submission_withdrawn)
+            if removed_only_self:
+                messages.success(self.request, _('You have been removed from this session.'))
+            else:
+                messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
         return redirect(
