@@ -156,8 +156,13 @@ const initNavOverflow = () => {
     rafId = null;
 
     if (overflowMenu.open) {
-      needsReflowAfterClose = true;
-      return;
+      if (scrollContainer.clientWidth === lastWidth) {
+        needsReflowAfterClose = true;
+        return;
+      }
+      // The bar changed width under the open menu; close it so the tabs
+      // re-measure instead of sliding under the header controls.
+      overflowMenu.open = false;
     }
 
     const width = scrollContainer.clientWidth;
