@@ -512,3 +512,74 @@ def test_profile_menu_plugin_links_follow_dropdown_order():
         ('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
         ('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
     ]
+
+
+@pytest.mark.django_db
+def test_kiosk_visibility_persists_without_account_sync(event):
+    kiosk = User.objects.create(
+        event=event,
+        type=User.UserType.KIOSK,
+        token_id='kiosk-1',
+        show_publicly=False,
+        profile={'display_name': 'Hall Kiosk'},
+    )
+
+    kiosk.show_publicly = True
+    publish_video_visibility(kiosk)
+    kiosk.refresh_from_db()
+    assert kiosk.show_publicly is True
+
+    kiosk.show_publicly = False
+    publish_video_visibility(kiosk)
+    kiosk.refresh_from_db()
+    assert kiosk.show_publicly is False
+
+
+@pytest.mark.django_db
+def test_visibility_updates_increment_profile_revision_and_strip_from_public_profile(
+    event, django_capture_on_commit_callbacks
+):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='revision-user@example.com',
+            password=None,
+            fullname='Revision User',
+        )
+    persona = _video_user(
+        event,
+        encode_email(account.email),
+        'Stage One',
+        account.email,
+        show_publicly=False,
+    )
+
+    sent = []
+
+    class FakeLayer:
+        async def group_send(self, group, message):
+            sent.append((group, message))
+
+    with patch('eventyay.base.services.user.get_channel_layer', return_value=FakeLayer()):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks_one:
+            persona.show_publicly = True
+            publish_video_visibility(persona)
+        with django_capture_on_commit_callbacks(execute=False) as callbacks_two:
+            persona.show_publicly = False
+            publish_video_visibility(persona)
+
+        # Even if callbacks fire out of order, both read the latest committed state
+        # and carry monotonic profile_revision numbers.
+        for callback in callbacks_two:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+        for callback in callbacks_one:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+
+    account.refresh_from_db()
+    assert 'video_profile_revision' not in public_profile(account.profile)
+    assert account.profile['video_profile_revision'] == 2
+    assert len(sent) == 2
+    revisions = [msg['data']['profile_revision'] for _, msg in sent]
+    assert revisions == [2, 1]
+    assert all(msg['data']['show_publicly'] is False for _, msg in sent)

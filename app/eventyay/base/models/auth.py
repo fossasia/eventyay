@@ -225,7 +225,8 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 
 # Profile keys only visible to admins (exposed via admin fields, not the public profile).
 # video_show_publicly is the account-level copy of the video visibility flag.
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email', 'video_show_publicly'})
+# video_profile_revision is an internal monotonic counter for ordering client updates.
+PRIVATE_PROFILE_KEYS = frozenset({'contact_email', 'video_show_publicly', 'video_profile_revision'})
 
 
 def public_profile(profile):

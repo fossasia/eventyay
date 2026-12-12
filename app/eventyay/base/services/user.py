@@ -913,6 +913,7 @@ def _store_canonical_public_identity(platform_user, identity):
     stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
     if profile == stored:
         return
+    profile["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
     platform_user.profile = profile
     platform_user.save(update_fields=["profile"])
 
@@ -970,18 +971,24 @@ def _persona_update_payload(user, account_name):
     )
 
 
-def _schedule_persona_refresh(user, account_name):
+def _schedule_persona_refresh(user, account_name, revision=None):
     """Tell connected clients after commit so they do not reload a stale row."""
-    user.refresh_from_db(fields=["profile", "show_publicly", "client_state"])
-    user._account_fullname = account_name or ""
-    payload = _persona_update_payload(user, account_name)
-    group = GROUP_USER.format(id=user.pk)
+    user_pk = user.pk
+    group = GROUP_USER.format(id=user_pk)
 
     def send():
         layer = get_channel_layer()
         if layer is None:
             return
         try:
+            with scopes_disabled():
+                fresh_user = User.objects.filter(pk=user_pk).select_related("event").first()
+            if fresh_user is None:
+                return
+            fresh_user._account_fullname = account_name or ""
+            payload = _persona_update_payload(fresh_user, account_name)
+            if revision is not None:
+                payload["profile_revision"] = revision
             async_to_sync(layer.group_send)(
                 group,
                 {
@@ -1006,8 +1013,10 @@ def _fanout_public_identity(platform_user, identity, current=None, personas=None
             changed = True
     if changed or notify_all:
         account_name = (platform_user.fullname or "").strip()
+        stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+        revision = int(stored.get("video_profile_revision") or 0)
         for user in ordered:
-            _schedule_persona_refresh(user, account_name)
+            _schedule_persona_refresh(user, account_name, revision=revision)
     return ordered
 
 
@@ -1077,7 +1086,11 @@ def publish_video_visibility(video_user):
     The caller has already stored the requested flag. Connected clients are
     notified so another open video area does not keep the previous flag.
     """
-    if video_user is None or video_user.type != User.UserType.PERSON or not video_user.event_id:
+    if video_user is None:
+        return video_user
+    if video_user.type != User.UserType.PERSON or not video_user.event_id:
+        if video_user.pk:
+            video_user.save(update_fields=["show_publicly"])
         return video_user
     with atomic():
         platform_user = platform_user_for_video_user(video_user)
@@ -1092,15 +1105,17 @@ def publish_video_visibility(video_user):
         stored = dict(platform_user.profile or {})
         if stored.get("video_show_publicly") is not show:
             stored["video_show_publicly"] = show
+            stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
             platform_user.profile = stored
             platform_user.save(update_fields=["profile"])
         account_name = (platform_user.fullname or "").strip()
         video_user._account_fullname = account_name
+        revision = int(stored.get("video_profile_revision") or 0)
         for user in _account_personas(platform_user, video_user):
             if user.id != video_user.id and bool(user.show_publicly) != show:
                 user.show_publicly = show
                 user.save(update_fields=["show_publicly"])
-            _schedule_persona_refresh(user, account_name)
+            _schedule_persona_refresh(user, account_name, revision=revision)
     return video_user
 
 

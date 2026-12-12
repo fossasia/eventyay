@@ -675,6 +675,13 @@ export default new Vuex.Store({
 			room.schedule_data = schedule_data
 		},
 		'api::user.updated'({state, dispatch}, update) {
+			if (
+				update?.profile_revision != null &&
+				state.user?.profile_revision != null &&
+				update.profile_revision < state.user.profile_revision
+			) {
+				return
+			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
 			state.user = Object.assign({}, state.user, update)
 			dispatch('chat/updateUser', {id: state.user.id, update})
