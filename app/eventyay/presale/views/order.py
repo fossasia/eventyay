@@ -139,7 +139,11 @@ def record_video_join_checkin(event, position, include_pending):
 class OrderDetailMixin(NoSearchIndexViewMixin):
     @cached_property
     def order(self):
-        order = self.request.event.orders.filter(code=self.kwargs['order']).select_related('event').first()
+        order = (
+            self.request.event.orders.filter(code=self.kwargs['order'])
+            .select_related('event', 'event__organizer')
+            .first()
+        )
         if order:
             if order.secret.lower() == self.kwargs['secret'].lower():
                 return order
@@ -173,6 +177,7 @@ class OrderPositionDetailMixin(NoSearchIndexViewMixin):
             .select_related(
                 'order',
                 'order__event',
+                'order__event__organizer',
                 'product',
                 'product__category',
                 'variation',
@@ -206,8 +211,31 @@ class OrderPositionDetailMixin(NoSearchIndexViewMixin):
             },
         )
 
+def is_order_owner(request, order, position=None) -> bool:
+    user_email = (request.user.email or '').lower()
+    allowed_emails = {(order.email or '').lower()}
+
+    if position and position.attendee_email:
+        allowed_emails.add(position.attendee_email.lower())
+
+    allowed_emails.discard('')
+    return not allowed_emails or user_email in allowed_emails
+
+
+def is_order_organizer(request, order) -> bool:
+    if not request.user.is_authenticated:
+        return False
+    return request.user.has_event_permission(
+        order.event.organizer,
+        order.event,
+        'can_view_orders',
+        request=request,
+    )
+
+
 class OrderProtectedActionMixin:
     allow_guest_access = True
+    allow_organizer_access = False
 
     def dispatch(self, request, *args, **kwargs):
         self.request = request
@@ -223,16 +251,8 @@ class OrderProtectedActionMixin:
                 return super().dispatch(request, *args, **kwargs)
             return redirect(build_login_url_with_next(request.get_full_path()))
 
-        if order:
-            user_email = (request.user.email or '').lower()
-            allowed_emails = {(order.email or '').lower()}
-
-            if position and position.attendee_email:
-                allowed_emails.add(position.attendee_email.lower())
-
-            allowed_emails.discard('')
-
-            if allowed_emails and user_email not in allowed_emails:
+        if order and not is_order_owner(request, order, position):
+            if not (self.allow_organizer_access and is_order_organizer(request, order)):
                 raise PermissionDenied(_('You are not authorized to access this order.'))
 
         return super().dispatch(request, *args, **kwargs)
@@ -400,6 +420,7 @@ def assign_position_download_buttons(event, positions, download_buttons):
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, CartMixin, TicketPageMixin, TemplateView):
     template_name = 'pretixpresale/event/order.html'
+    allow_organizer_access = True
 
     def get(self, request, *args, **kwargs):
         self.kwargs = kwargs
@@ -519,12 +540,21 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         ctx['viewer_email'] = self.request.user.email if self.request.user.is_authenticated else ''
         ctx['can_modify_order'] = self.order.is_modification_allowed_by(ctx.get('viewer_email'))
 
+        if self.request.user.is_authenticated and not is_order_owner(self.request, self.order):
+            ctx['can_pay'] = False
+            ctx['can_generate_invoice'] = False
+            ctx['can_modify_order'] = False
+            ctx['user_change_allowed'] = False
+            ctx['user_cancel_allowed'] = False
+            ctx['user_partial_cancel_allowed'] = False
+
         return ctx
 
 
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPositionDetailMixin, CartMixin, TicketPageMixin, TemplateView):
     template_name = 'pretixpresale/event/position.html'
+    allow_organizer_access = True
 
     def get(self, request, *args, **kwargs):
         self.kwargs = kwargs
@@ -1300,6 +1330,8 @@ class OrderCancelDo(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin,
 @method_decorator(xframe_options_exempt, 'dispatch')
 @method_decorator(xframe_options_exempt, 'dispatch')
 class AnswerDownload(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, View):
+    allow_organizer_access = True
+
     def get(self, request, *args, **kwargs):
         answid = kwargs.get('answer')
         token = request.GET.get('token', '')
@@ -1429,6 +1461,7 @@ class OrderDownloadMixin:
 
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderDownload(OrderProtectedActionMixin, OrderDownloadMixin, EventViewMixin, OrderDetailMixin, AsyncAction, View):
+    allow_organizer_access = True
     task = generate
     known_errortypes = ['OrderError']
 
@@ -1452,6 +1485,7 @@ class OrderDownload(OrderProtectedActionMixin, OrderDownloadMixin, EventViewMixi
 
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderPositionDownload(OrderProtectedActionMixin, OrderDownloadMixin, EventViewMixin, OrderPositionDetailMixin, AsyncAction, View):
+    allow_organizer_access = True
     task = generate
     known_errortypes = ['OrderError']
 
@@ -1477,6 +1511,8 @@ class OrderPositionDownload(OrderProtectedActionMixin, OrderDownloadMixin, Event
 
 @method_decorator(xframe_options_exempt, 'dispatch')
 class InvoiceDownload(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, View):
+    allow_organizer_access = True
+
     def get(self, request, *args, **kwargs):
         if not self.order:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
