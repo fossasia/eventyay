@@ -24,7 +24,7 @@ export const definition = {
 }
 
 export function renderSvg(random, userProfile, config) {
-	const initials = userProfile.display_name
+	const initials = (userProfile.display_name || '')
 		.split(' ')
 		.map((n) => n[0])
 		.join('')

@@ -2,14 +2,15 @@ import operator
 from collections import namedtuple
 from datetime import timedelta
 from functools import reduce
+from typing import Any, TypedDict
 
 from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db.models import CharField, Exists, OuterRef, Q
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Lower
+from django.db.models import CharField, Exists, F, OuterRef, Q, TextField, Value
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf
 from django.db.transaction import atomic
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -371,27 +372,33 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
     user.save(update_fields=["profile"])
 
 
-def _latest_paid_ticket_row_for_email(event_id, email):
-    """Return the latest paid ticket row for an order email on this event."""
-    normalized = (email or "").strip()
-    if not normalized:
-        return None
+def latest_paid_ticket_rows_by_email(event_id, emails):
+    """Map each lowercased order email to its latest paid ticket row on this event."""
+    if not emails:
+        return {}
+    email_conditions = reduce(
+        operator.or_, (Q(order__email__iexact=e) for e in emails), Q()
+    )
+    result = {}
     with scopes_disabled():
-        pos = (
+        rows = (
             OrderPosition.objects.filter(
+                email_conditions,
                 order__event_id=event_id,
-                order__email__iexact=normalized,
                 order__status=Order.STATUS_PAID,
                 addon_to__isnull=True,
                 canceled=False,
             )
             .select_related("order")
             .order_by("-order__datetime", "positionid")
-            .first()
         )
-    if not pos:
-        return None
-    return _make_ticket_row(pos.order.code, pos.secret, pos.order.email)
+        for pos in rows:
+            key = (pos.order.email or "").strip().lower()
+            if key and key not in result:
+                result[key] = _make_ticket_row(
+                    pos.order.code, pos.secret, pos.order.email
+                )
+    return result
 
 
 def build_admin_ticket_rows_by_token(event_id, token_ids):
@@ -486,30 +493,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
             for t in need_hash
             if t.upper() in hash_to_email
         ]
-        emails = list(dict.fromkeys(resolved))
-        positions_by_email = {}
-        if emails:
-            email_conditions = reduce(
-                operator.or_, (Q(order__email__iexact=e) for e in emails), Q()
-            )
-            with scopes_disabled():
-                rows = (
-                    OrderPosition.objects.filter(
-                        email_conditions,
-                        order__event_id=event_id,
-                        order__status=Order.STATUS_PAID,
-                        addon_to__isnull=True,
-                        canceled=False,
-                    )
-                    .select_related("order")
-                    .order_by("order__email", "-order__datetime", "positionid")
-                )
-                for pos in rows:
-                    key = (pos.order.email or "").strip().lower()
-                    if key and key not in positions_by_email:
-                        positions_by_email[key] = _make_ticket_row(
-                            pos.order.code, pos.secret, pos.order.email
-                        )
+        positions_by_email = latest_paid_ticket_rows_by_email(
+            event_id, list(dict.fromkeys(resolved))
+        )
         for t in need_hash:
             email = hash_to_email.get(t.upper())
             if not email:
@@ -528,13 +514,17 @@ def build_admin_ticket_lookups(event_id, token_ids):
     account_by_token = (
         resolve_account_fields_by_token_ids(unresolved) if unresolved else {}
     )
-    for token in unresolved:
-        email = (_ticket_lookup(account_by_token, token).get("email") or "").strip()
-        if not email:
-            continue
-        row = _latest_paid_ticket_row_for_email(event_id, email)
+    email_by_token = {
+        token: (_ticket_lookup(account_by_token, token).get("email") or "").strip()
+        for token in unresolved
+    }
+    rows_by_email = latest_paid_ticket_rows_by_email(
+        event_id, list(dict.fromkeys(e for e in email_by_token.values() if e))
+    )
+    for token, email in email_by_token.items():
+        row = rows_by_email.get(email.lower())
         if row:
-            ticket_by_token[token] = row
+            ticket_by_token[token] = dict(row)
             _cache_email_hash_hits(event_id, email)
     return ticket_by_token, account_by_token
 
@@ -1208,6 +1198,17 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
+def admin_user_search_q(search_term):
+    """Admin-only user search; the queryset must be annotated with ``id_text``."""
+    return (
+        Q(token_id__icontains=search_term)
+        | Q(email__icontains=search_term)
+        | Q(profile__contact_email__icontains=search_term)
+        | Q(wikimedia_username__icontains=search_term)
+        | Q(id_text__istartswith=search_term)
+    )
+
+
 @database_sync_to_async
 def list_users(
     event_id,
@@ -1254,14 +1255,8 @@ def list_users(
             )
 
         if include_admin_info:
-            conditions.append(Q(token_id__icontains=search_term))
-            conditions.append(
-                Q(email__icontains=search_term) | Q(profile__contact_email__icontains=search_term)
-            )
-            conditions.append(Q(wikimedia_username__icontains=search_term))
-
             qs = qs.annotate(id_text=Cast('id', output_field=CharField()))
-            conditions.append(Q(id_text__istartswith=search_term))
+            conditions.append(admin_user_search_q(search_term))
 
             with scopes_disabled():
                 matching_tokens = set(
@@ -1344,6 +1339,150 @@ def list_users(
             "results": [],
             "isLastPage": True,
         }
+
+
+USER_TABLE_PAGE_SIZES = (25, 50, 100)
+USER_TABLE_DEFAULT_ORDER_BY = "last_active"
+USER_TABLE_ORDER_FIELDS = {
+    "id": F("id"),
+    "name": Lower("name_text"),
+    "organization": Lower("organization"),
+    "email": F("contact_email"),
+    "last_active": F("last_login"),
+    "moderation_state": F("moderation_state"),
+}
+
+
+def paid_ticket_search_q(event_id, search_term):
+    """Match users by the code of a paid ticket, the same way the table finds their ticket."""
+    with scopes_disabled():
+        tickets = OrderPosition.objects.filter(
+            Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
+            order__event_id=event_id,
+            order__status=Order.STATUS_PAID,
+            addon_to__isnull=True,
+            canceled=False,
+        ).values_list("pseudonymization_id", "order__email")
+        tokens = set()
+        emails = set()
+        for pseudonymization_id, email in tickets:
+            if pseudonymization_id:
+                tokens.add(pseudonymization_id)
+            if email:
+                emails.add(email.strip().lower())
+                tokens.update(_order_email_hash_keys(email))
+    return Q(token_id__in=tokens) | Q(contact_email__in=emails)
+
+
+class UserTableResult(TypedDict):
+    results: list[dict[str, Any]]
+    total: int
+    page: int
+    total_pages: int
+    page_size: int
+
+
+def profile_text(*path):
+    """Text value at ``path`` in ``User.profile``, with blank strings as NULL."""
+    *parents, key = path
+    source = "profile"
+    for parent in parents:
+        source = KeyTransform(parent, source)
+    return NullIf(KeyTextTransform(key, source), Value("", output_field=TextField()))
+
+
+@database_sync_to_async
+def list_users_table(
+    event_id,
+    page=1,
+    page_size=USER_TABLE_PAGE_SIZES[0],
+    search="",
+    order_by=USER_TABLE_DEFAULT_ORDER_BY,
+    order="desc",
+    trait_badges_map=None,
+    include_banned=False,
+    include_private=False,
+) -> UserTableResult:
+    """One page of the organizer users table, including users without a display name."""
+    if page_size not in USER_TABLE_PAGE_SIZES:
+        page_size = USER_TABLE_PAGE_SIZES[0]
+    if not isinstance(order_by, str) or order_by not in USER_TABLE_ORDER_FIELDS:
+        order_by = USER_TABLE_DEFAULT_ORDER_BY
+
+    qs = User.objects.filter(
+        event_id=event_id,
+        deleted=False,
+        type=User.UserType.PERSON,
+    ).annotate(
+        name_text=profile_text("display_name"),
+        organization=profile_text("fields", "company"),
+        contact_email=Lower(
+            Coalesce(
+                profile_text("contact_email"),
+                NullIf(Cast("email", TextField()), Value("", output_field=TextField())),
+            )
+        ),
+    )
+    if not include_private:
+        qs = qs.filter(show_publicly=True)
+    if not include_banned:
+        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
+
+    if search:
+        qs = qs.annotate(id_text=Cast("id", output_field=CharField())).filter(
+            Q(name_text__icontains=search)
+            | Q(organization__icontains=search)
+            | admin_user_search_q(search)
+            | paid_ticket_search_q(event_id, search)
+        )
+
+    ordering = USER_TABLE_ORDER_FIELDS[order_by]
+    if order == "asc":
+        qs = qs.order_by(ordering.asc(nulls_last=True), "id")
+    else:
+        qs = qs.order_by(ordering.desc(nulls_last=True), "-id")
+
+    paginator = Paginator(
+        qs.values(
+            "id",
+            "profile",
+            "traits",
+            "last_login",
+            "moderation_state",
+            "token_id",
+            "email",
+            "wikimedia_username",
+            "organization",
+        ),
+        page_size,
+    )
+    # Pages past the end fall back to the last page, e.g. after users were deleted.
+    current = paginator.get_page(page)
+    rows = list(current.object_list)
+    admin_fields_by_id = _resolve_admin_fields_for_users(event_id, rows)
+    return {
+        "results": [
+            {
+                "id": str(u["id"]),
+                "profile": public_profile(u["profile"]) or {},
+                "organization": u["organization"],
+                "last_login": u["last_login"].isoformat() if u["last_login"] else None,
+                "badges": sorted(
+                    {
+                        badge
+                        for trait, badge in (trait_badges_map or {}).items()
+                        if trait in (u["traits"] or [])
+                    }
+                ),
+                **admin_fields_by_id[u["id"]],
+            }
+            for u in rows
+        ],
+        "total": paginator.count,
+        "page": current.number,
+        "total_pages": paginator.num_pages,
+        "page_size": page_size,
+    }
 
 
 async def user_broadcast(event_type, data, user_id, socket_id):
