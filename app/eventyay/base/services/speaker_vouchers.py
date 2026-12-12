@@ -3,7 +3,6 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import timedelta
 from typing import TypedDict
-from urllib.parse import urlencode
 
 from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
@@ -13,6 +12,7 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.email import voucher_redeem_url
 from eventyay.base.models import Event, QueuedMail, SpeakerProfile, SubmissionStates, User, Voucher
 from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.base.models.speaker_voucher import (
@@ -27,7 +27,6 @@ from eventyay.common.exceptions import SendMailException
 from eventyay.core.tasks import EventTask
 from eventyay.helpers.models import modelcopy
 from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
-from eventyay.multidomain.urlreverse import build_absolute_uri
 
 
 logger = logging.getLogger(__name__)
@@ -56,11 +55,6 @@ class SpeakerSummaryCounts(TypedDict):
     eligible: int
     remaining: int
     total: int
-
-
-def voucher_redeem_url(event: Event, code: str) -> str:
-    redeem_base = build_absolute_uri(event, 'presale:event.redeem')
-    return f'{redeem_base}?{urlencode({"voucher": code})}'
 
 
 def speaker_has_email(profile: SpeakerProfile) -> bool:

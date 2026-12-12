@@ -270,7 +270,7 @@ def expand_email_preview_placeholders(
     if base_parameters is None:
         base_parameters = _preview_parameters(html_body, preview_context)
     with language(resolved_locale, event.settings.region):
-        context_dict = build_email_preview_context(event, list(base_parameters))
+        context_dict = build_email_preview_context(event, list(base_parameters), shared_event_values=True)
         expanded = escape_stray_braces(html_body).format_map(context_dict)
         return expand_email_variable_chips(expanded, dict(context_dict))
 
@@ -356,11 +356,12 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
-def build_email_preview_context(event, base_parameters: list[str]):
+def build_email_preview_context(event, base_parameters: list[str], shared_event_values: bool = False):
     """Build sendmail preview context, keeping HTML placeholder samples intact."""
     from django.utils.translation import gettext
 
     from eventyay.base.email import get_available_placeholders as get_base_placeholders
+    from eventyay.base.email import shared_event_placeholder_names
     from eventyay.mail.context import get_available_placeholders as get_talk_placeholders
     from eventyay.base.services.mail import TolerantDict
 
@@ -374,6 +375,9 @@ def build_email_preview_context(event, base_parameters: list[str]):
     talk_placeholders = get_talk_placeholders(event, list(base_parameters))
         
     all_placeholders = {**base_placeholders, **talk_placeholders}
+    if shared_event_values:
+        shared = shared_event_placeholder_names()
+        all_placeholders.update({key: placeholder for key, placeholder in base_placeholders.items() if key in shared})
 
     for key, placeholder in all_placeholders.items():
         sample = placeholder.render_sample(event)

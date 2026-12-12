@@ -31,6 +31,28 @@ class LazyDate:
         return date_format(self.value, 'SHORT_DATE_FORMAT')
 
 
+class LazyEventDate:
+    def __init__(self, value):
+        self.value = value
+
+    def __format__(self, format_spec):
+        return self.__str__()
+
+    def __str__(self):
+        return date_format(self.value, 'DATE_FORMAT')
+
+
+class LazyEventDateRange:
+    def __init__(self, event):
+        self.event = event
+
+    def __format__(self, format_spec):
+        return self.__str__()
+
+    def __str__(self):
+        return self.event.get_date_range_display()
+
+
 class LazyExpiresDate:
     def __init__(self, expires):
         self.value = expires
