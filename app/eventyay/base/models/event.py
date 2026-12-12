@@ -2463,7 +2463,6 @@ class Event(
                     skip_queue=False,
                     commit=True,
                     locale=self.locale,
-                    scheduled_at=scheduled_at,
                     submissions=submission_list,
                     is_system_notice=True,
                 )
