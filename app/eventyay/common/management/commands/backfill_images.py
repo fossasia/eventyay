@@ -16,9 +16,12 @@ import shutil
 from contextlib import nullcontext
 
 from django.conf import settings
+from django.core.exceptions import FieldDoesNotExist
 from django.core.files.storage import default_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import FileField, Model
+from django.db.models.constants import LOOKUP_SEP
 from django.utils import timezone
 from django_scopes import scopes_disabled
 
@@ -33,7 +36,13 @@ from eventyay.base.models import (
     Submission,
     User,
 )
-from eventyay.common.image import invalidate_speaker_avatar_caches, is_svg_filename, process_image
+from eventyay.base.signals import register_image_backfill_targets
+from eventyay.common.image import (
+    get_thumbnail_field_names,
+    invalidate_speaker_avatar_caches,
+    is_svg_filename,
+    process_image,
+)
 from eventyay.helpers.image_optimize import QUESTION_IMAGE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
@@ -49,6 +58,111 @@ IMAGE_TARGETS = {
     'question_answer': (Answer, 'answer_file', False, True),
     'ticket_question_answer': (QuestionAnswer, 'file', False, True),
 }
+
+
+def get_image_targets():
+    """Return core's image targets plus the ones installed plugins register."""
+    targets = dict(IMAGE_TARGETS)
+    registered_fields = {_stored_field(*target[:2]) for target in targets.values()}
+    for receiver, response in register_image_backfill_targets.send_robust(sender=None):
+        if isinstance(response, Exception):
+            # One broken plugin shouldn't stop core and other plugins' images from being processed.
+            logger.error('Could not load image backfill targets from %r', receiver, exc_info=response)
+            continue
+        # None is logged too: it usually means a receiver forgot to return its targets.
+        if not isinstance(response, dict):
+            logger.warning(
+                'Ignoring image backfill targets from %r: expected a dict, got %s',
+                receiver,
+                type(response).__name__,
+            )
+            continue
+        for name, target in response.items():
+            if not isinstance(name, str) or not name:
+                # argparse hands --model values over as strings, so such a target could never be selected.
+                logger.warning(
+                    'Ignoring image backfill target %r from %r: the name is not a non-empty string', name, receiver
+                )
+                continue
+            if name in targets or name == 'settings':
+                logger.warning('Ignoring image backfill target %r from %r: the name is already taken', name, receiver)
+                continue
+            problem = _plugin_target_problem(target)
+            if problem:
+                logger.warning('Ignoring image backfill target %r from %r: %s', name, receiver, problem)
+                continue
+            stored_field = _stored_field(*target[:2])
+            if stored_field in registered_fields:
+                # Processing the same field twice would re-encode an image that is still over the threshold.
+                logger.warning(
+                    'Ignoring image backfill target %r from %r: %s.%s is already processed',
+                    name,
+                    receiver,
+                    stored_field[0].__name__,
+                    stored_field[1],
+                )
+                continue
+            targets[name] = target
+            registered_fields.add(stored_field)
+    return targets
+
+
+def _stored_field(model, field_name):
+    """Identify a field by the model that declares it, so proxies and subclasses match their parent."""
+    field = model._meta.get_field(field_name)
+    return field.model, field.name
+
+
+def _parent_link_path(model, ancestor):
+    """Return the lookup path from ``model`` to the row ``ancestor`` keeps its own columns on.
+
+    Under multi-table inheritance the child's primary key doubles as the parent link only
+    when Django promoted that link, so a child declaring its own key needs the link followed
+    explicitly. ``_meta.get_ancestor_link()`` hands back one hop at a time, so a chain of
+    parents has to be walked. Returns None when ``ancestor`` isn't above ``model``.
+    """
+    parts = []
+    # A proxy has no parent links of its own; the concrete model it stands for does.
+    current = model._meta.concrete_model
+    # Every hop moves one level up a finite inheritance chain, so the walk terminates.
+    while current is not ancestor:
+        link = current._meta.get_ancestor_link(ancestor)
+        if link is None:
+            return None
+        parts.append(link.name)
+        current = link.related_model
+    return LOOKUP_SEP.join(parts) if parts else None
+
+
+def _plugin_target_problem(target):
+    """Return why a plugin's target can't be processed, or None if it can."""
+    if not isinstance(target, tuple) or len(target) not in (3, 4):
+        return 'expected a (model, field_name, generate_thumbnail[, raster_only]) tuple'
+    model, field_name = target[:2]
+    # Model itself passes issubclass() but has no _meta, so it's rejected along with non-models.
+    if not isinstance(model, type) or not issubclass(model, Model) or model is Model:
+        return f'{model!r} is not a model'
+    if model._meta.abstract:
+        return f'{model.__name__} is abstract'
+    if not isinstance(field_name, str):
+        return f'field name {field_name!r} is not a string'
+    try:
+        field = model._meta.get_field(field_name)
+    except FieldDoesNotExist:
+        return f'{model.__name__} has no field {field_name!r}'
+    if not isinstance(field, FileField):
+        return f'{model.__name__}.{field_name} is not a file field'
+    if target[2]:
+        # Thumbnails are written to companion fields named after the image field.
+        for name in get_thumbnail_field_names(field_name):
+            try:
+                thumbnail_field = model._meta.get_field(name)
+            except FieldDoesNotExist:
+                return f'{model.__name__} has no {name!r} field to store thumbnails in'
+            if not isinstance(thumbnail_field, FileField):
+                return f'{model.__name__}.{name} is not a file field'
+    return None
+
 
 SETTINGS_KEYS = [
     'logo_image',
@@ -94,6 +208,8 @@ class Command(BaseCommand):
     help = 'Compress stored raster images larger than a threshold and regenerate thumbnails.'
 
     def add_arguments(self, parser):
+        # Collected once per run, so handle() processes exactly the targets --model accepted.
+        self.image_targets = get_image_targets()
         parser.add_argument(
             '--dry-run',
             action='store_true',
@@ -113,7 +229,7 @@ class Command(BaseCommand):
         parser.add_argument(
             '--model',
             action='append',
-            choices=list(IMAGE_TARGETS.keys()) + ['settings'],
+            choices=list(self.image_targets.keys()) + ['settings'],
             help='Only process specific models. Can be specified multiple times.',
         )
 
@@ -141,7 +257,9 @@ class Command(BaseCommand):
             if backup_abs == media_abs or backup_abs.startswith(media_abs + os.sep):
                 raise CommandError(f'--backup-dir ({backup_abs}) must not be inside MEDIA_ROOT ({media_abs}).')
                 
-        models_to_process = options.get('model') or list(IMAGE_TARGETS.keys()) + ['settings']
+        # add_arguments() fills this when the command runs through call_command() or the CLI.
+        image_targets = getattr(self, 'image_targets', None) or get_image_targets()
+        models_to_process = options.get('model') or list(image_targets.keys()) + ['settings']
 
         min_bytes = min_size_kb * 1024
         stats = {'compressed': 0, 'failed': 0, 'skipped': 0, 'dry_run': 0}
@@ -159,7 +277,37 @@ class Command(BaseCommand):
             lock = transaction.atomic() if model else nullcontext()
             with lock:
                 if model:
-                    instance = model.objects.select_for_update().filter(pk=pk).first()
+                    declaring_model = model._meta.get_field(field_name).model
+                    if declaring_model._meta.db_table != model._meta.db_table:
+                        # A field inherited from a multi-table parent is stored on the parent's row,
+                        # which locking the child row alone doesn't cover. The child's own primary key
+                        # is the parent's only when Django promoted the parent link, so a child that
+                        # declares its own key has to be followed through the link instead.
+                        link_path = _parent_link_path(model, declaring_model)
+                        if link_path is None:
+                            logger.warning(
+                                'Not locking the %s row for %s pk=%s: no parent link to follow',
+                                declaring_model.__name__,
+                                model.__name__,
+                                pk,
+                            )
+                        else:
+                            parent_pk = model._base_manager.filter(pk=pk).values_list(link_path, flat=True).first()
+                            # exists() would drop the FOR UPDATE clause, so the row itself is fetched.
+                            parent_locked = parent_pk is not None and list(
+                                declaring_model._base_manager.select_for_update(of=('self',))
+                                .filter(pk=parent_pk)
+                                .values_list('pk', flat=True)
+                            )
+                            if not parent_locked:
+                                # The row holding the file is gone, so there is nothing left to compress.
+                                stats['skipped'] += 1
+                                return
+                    # Lock only this row: a model's default ordering can join nullable relations
+                    # (Product orders by category__position), which FOR UPDATE can't lock.
+                    # The base manager is used here and in the scan below because a plugin's default
+                    # manager may hide rows whose files still need compressing.
+                    instance = model._base_manager.select_for_update(of=('self',)).filter(pk=pk).first()
                     if not instance:
                         stats['skipped'] += 1
                         return
@@ -227,12 +375,12 @@ class Command(BaseCommand):
 
         with scopes_disabled():
             # 1. Process regular models
-            for model_key, target in IMAGE_TARGETS.items():
+            for model_key, target in image_targets.items():
                 if model_key not in models_to_process:
                     continue
                 model, field_name, generate_thumbnail, *target_options = target
                 raster_only = bool(target_options and target_options[0])
-                queryset = model.objects.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
+                queryset = model._base_manager.exclude(**{f'{field_name}__isnull': True}).exclude(**{field_name: ''})
                 for instance in queryset.iterator(chunk_size=200):
                     image = getattr(instance, field_name)
                     success = process_image_field(

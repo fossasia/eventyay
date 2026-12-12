@@ -663,6 +663,13 @@ All plugins that are installed may send fields for the global settings form, as
 an OrderedDict of (setting name, form field).
 """
 
+register_image_backfill_targets = django.dispatch.Signal()
+"""
+Sent by the ``backfill_images`` management command to collect plugin image fields.
+Receivers return ``{name: target}`` with targets shaped like that command's
+``IMAGE_TARGETS``. The full contract is in ``.agents/context/plugin-ecosystem.md``.
+"""
+
 order_fee_calculation = EventPluginSignal()
 """
 Arguments: ``positions``, ``invoice_address``, ``meta_info``, ``total``, ``gift_cards``
