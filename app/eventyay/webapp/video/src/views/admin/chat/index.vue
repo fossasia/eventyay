@@ -13,7 +13,7 @@
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="channels")
 		.header
 			.drag
 			.name {{ $t('Name') }}
@@ -27,13 +27,12 @@
 				:disabled="!!search",
 				v-show="isChannelVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
@@ -71,6 +70,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected']),
 		...mapGetters(['hasPermission']),
 		canCreate() {
 			return this.hasPermission('world:rooms.create.chat')

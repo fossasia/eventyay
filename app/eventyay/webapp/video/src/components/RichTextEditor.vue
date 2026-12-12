@@ -33,7 +33,7 @@ bunt-input-outline-container.c-rich-text-editor(ref="outline", :label="label")
 	.editor-mount(ref="editorMount")
 	input(type="file", ref="imageInput", accept="image/png, image/gif, image/jpeg, image/webp, image/bmp, image/x-icon", style="display:none", @change="handleImageUpload")
 	.uploading(v-if="uploading")
-		bunt-progress-circular(size="huge")
+		bunt-progress-circular(size="small", role="status", :aria-label="$t('Loading')")
 	error-dialog(
 		v-if="showErrorDialog"
 		:title="$t('Upload failed')"

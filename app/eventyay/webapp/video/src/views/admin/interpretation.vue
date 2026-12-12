@@ -3,8 +3,7 @@
 	.ui-page-header
 		h1 {{ $t('Interpretation') }}
 		organiser-module-nav
-	bunt-progress-circular(size="huge", v-if="!isReady")
-	.unauthorized-notice(v-else-if="!hasAccess")
+	.unauthorized-notice(v-if="isReady && !hasAccess")
 		p {{ $t('You do not have permission to view interpretation settings.') }}
 	.unauthorized-notice(v-else-if="!isPluginEnabled")
 		p {{ $t('The interpretation plugin is not enabled for this event.') }}

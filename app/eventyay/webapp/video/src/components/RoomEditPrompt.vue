@@ -3,8 +3,7 @@ prompt.c-room-edit-prompt(:scrollable="false", @close="$emit('close')")
 	.content
 		.prompt-header
 			h2 {{ promptTitle }}
-		bunt-progress-circular(v-if="loading", size="large")
-		.error(v-else-if="error")
+		.error(v-if="!loading && error")
 			p {{ error }}
 			bunt-button(@click="fetchConfig") {{ $t('Retry') }}
 		template(v-else-if="config")

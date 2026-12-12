@@ -20,7 +20,7 @@
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="rooms")
 		.header
 			.drag
 			.name {{ $t('Name') }}
@@ -35,13 +35,12 @@
 				:disabled="!!search",
 				v-show="isRoomVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
@@ -80,6 +79,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected']),
 		...mapGetters(['eventRouting', 'hasPermission']),
 	},
 	methods: {

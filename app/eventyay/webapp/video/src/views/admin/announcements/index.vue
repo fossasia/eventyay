@@ -5,7 +5,10 @@
 		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
-	.page-content(v-if="announcements")
+	.error(v-if="loadError")
+		span {{ $t('Failed to load announcements.') }}
+		bunt-button(@click="reloadAnnouncements") {{ $t('Retry') }}
+	.page-content(v-else-if="announcements")
 		.announcements-list
 			.header
 				.state {{ $t('state') }}
@@ -17,7 +20,6 @@
 					.text {{ announcement.text }}
 					.show-until {{ announcement.show_until ? announcement.show_until.format('LLL') : '' }}
 		router-view(:announcements="rawAnnouncements")
-	bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 // TODO
@@ -32,11 +34,14 @@ export default {
 	components: { OrganiserModuleNav },
 	data() {
 		return {
-			rawAnnouncements: null
+			rawAnnouncements: null,
+			loadError: false,
+			_unwatchConnected: null,
+			_isUnmounted: false
 		}
 	},
 	computed: {
-		...mapState(['now']),
+		...mapState(['now', 'connected']),
 		announcements() {
 			if (!this.rawAnnouncements) return null
 			return this.rawAnnouncements.map(announcement => {
@@ -62,7 +67,44 @@ export default {
 		}
 	},
 	async created() {
-		this.rawAnnouncements = (await api.call('announcement.list'))
+		await this.reloadAnnouncements()
+		if (!this.rawAnnouncements && !this.loadError) {
+			this.watchConnectedForLoad()
+		}
+	},
+	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
+	},
+	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.rawAnnouncements && !this.loadError) {
+						this.reloadAnnouncements()
+					}
+				}
+			)
+		},
+		async reloadAnnouncements() {
+			if (this._isUnmounted) return
+			this.loadError = false
+			try {
+				this.rawAnnouncements = await api.call('announcement.list')
+				this.clearConnectedWatcher()
+			} catch (error) {
+				if (this._isUnmounted) return
+				console.error('Failed to load announcements', error)
+				this.loadError = true
+			}
+		}
 	}
 }
 </script>

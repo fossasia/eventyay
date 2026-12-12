@@ -1,14 +1,8 @@
 <template lang="pug">
 .c-bbb-call-frame(:class="[`size-${size}`]")
-	.loading-state(v-if="loading")
-		bunt-progress-circular(size="huge", :page="true")
-		span.loading-text {{ $t('Joining meeting…') }}
-	.error-state(v-else-if="error")
-		.mdi.mdi-alert-circle-outline.state-icon--error
-		p.error-title {{ $t('Could not join meeting room.') }}
-		p.error-detail(v-if="errorMsg") {{ errorMsg }}
-		bunt-button.retry-btn(@click="joinBBB") {{ $t('Retry') }}
-	.bbb-viewport(v-show="!loading && !error && joinUrl")
+	call-connection-state(v-if="loading && !error", mode="connecting", :size="size")
+	call-connection-state(v-else-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="joinBBB")
+	.bbb-viewport(v-show="!error && joinUrl")
 		iframe.bbb-iframe(
 			ref="iframeEl",
 			:src="joinUrl",
@@ -23,9 +17,12 @@
 <script>
 import api from 'lib/api'
 import {logOperational} from 'lib/operationalLog'
+import { isIframeShowingBrowserError } from 'lib/iframeEmbed'
+import CallConnectionState from 'components/CallConnectionState'
 
 export default {
 	name: 'BBBCallFrame',
+	components: { CallConnectionState },
 	props: {
 		room: {
 			type: Object,
@@ -82,7 +79,6 @@ export default {
 				const response = await api.call('bbb.room_url', { room: this.room.id })
 				if (response?.url) {
 					this.joinUrl = response.url
-					this.$emit('connected')
 					logOperational({action: 'bbb.join', outcome: 'success', backend: 'bbb'})
 				} else {
 					throw new Error('No join URL returned')
@@ -100,7 +96,13 @@ export default {
 			}
 		},
 		onIframeLoaded() {
+			if (this.error) return
+			if (isIframeShowingBrowserError(this.$refs.iframeEl)) {
+				this.onIframeError()
+				return
+			}
 			this.loading = false
+			this.$emit('connected')
 			logOperational({action: 'iframe.load', outcome: 'success', backend: 'bbb'})
 		},
 		onIframeError() {
@@ -108,6 +110,7 @@ export default {
 			this.error = true
 			this.errorMsg = this.$t('Meeting server is currently unavailable.')
 			logOperational({action: 'iframe.error', outcome: 'failure', backend: 'bbb', error_code: 'iframe_error'})
+			this.$emit('error', new Error('iframe_error'))
 		},
 		cleanupMedia() {
 			if (this.$refs.iframeEl) {
@@ -134,42 +137,7 @@ export default {
 	flex-direction: column
 	position: relative
 	overflow: hidden
-	background-color: #1e293b
-
-	.loading-state, .error-state
-		flex: auto
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.loading-text
-			font-size: 16px
-			color: #94a3b8
-			font-weight: 500
-
-		.state-icon--error
-			font-size: 48px
-			color: #ef4444
-
-		.error-title
-			font-size: 18px
-			font-weight: 600
-			color: #f8fafc
-			margin: 0
-
-		.error-detail
-			font-size: 14px
-			color: #94a3b8
-			margin: 0
-
-		.retry-btn
-			background-color: #2185d0
-			color: #ffffff
-			border-radius: 6px
+	background-color: #111827
 
 	.bbb-viewport
 		flex: auto
@@ -184,7 +152,5 @@ export default {
 			height: 100%
 			display: block
 
-	&.size-tiny
-		.loading-state, .error-state
-			display: none
+
 </style>
