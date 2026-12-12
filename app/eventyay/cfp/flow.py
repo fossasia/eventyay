@@ -859,17 +859,22 @@ class UserStep(GenericFlowStep, FormFlowStep):
         return context
 
     def done(self, request, draft=False):
-        if not getattr(request.user, 'is_authenticated', False):
+        was_authenticated = request.user.is_authenticated
+
+        if not was_authenticated:
             form = self.get_form(from_storage=True)
             form.is_valid()
             uid = form.save()
             request.user = User.objects.filter(pk=uid).first()
+
         # This should never happen
         if not request.user or not request.user.is_active:  # pragma: no cover
             raise ValidationError(
                 _('There was an error when logging in. Please contact the organizer for further help.'),
             )
-        login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
+
+        if not was_authenticated:
+            login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
 
     @property
     def label(self):

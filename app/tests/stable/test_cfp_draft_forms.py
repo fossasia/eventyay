@@ -15,7 +15,7 @@ from eventyay.base.models import (
     TalkQuestionVariant,
 )
 from eventyay.cfp.forms.cfp import CfPFormMixin
-from eventyay.cfp.flow import BaseCfPStep, GenericFlowStep
+from eventyay.cfp.flow import BaseCfPStep, GenericFlowStep, UserStep
 from eventyay.cfp.views.user import SubmissionsEditView
 from eventyay.common.forms.widgets import SlidesWidget
 from eventyay.person.forms import SpeakerProfileForm
@@ -487,3 +487,41 @@ def test_info_form_requires_submission_type_existing_error(event):
     assert len(form.errors['submission_type']) == 1
     error = form.errors.as_data()['submission_type'][0]
     assert error.code == 'invalid_choice'
+
+
+@pytest.mark.django_db
+def test_user_step_does_not_login_already_authenticated_user():
+    step = UserStep(SimpleNamespace())
+    request = SimpleNamespace(
+        user=SimpleNamespace(is_authenticated=True, is_active=True),
+    )
+
+    with patch('eventyay.cfp.flow.login') as mocked_login:
+        step.done(request)
+
+    mocked_login.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_user_step_logs_in_newly_registered_user(user):
+    step = UserStep(SimpleNamespace())
+    form = SimpleNamespace(
+        is_valid=lambda: True,
+        save=lambda: user.pk,
+    )
+    request = SimpleNamespace(
+        user=SimpleNamespace(is_authenticated=False),
+    )
+
+    with (
+        patch.object(step, 'get_form', return_value=form),
+        patch('eventyay.cfp.flow.login') as mocked_login,
+    ):
+        step.done(request)
+
+    assert request.user.pk == user.pk
+    mocked_login.assert_called_once_with(
+        request,
+        request.user,
+        backend='django.contrib.auth.backends.ModelBackend',
+    )
