@@ -21,7 +21,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: 360px;
+  max-width: min(360px, 100%);
   min-width: 0;
   color: var(--color-primary);
   padding: 0 !important;

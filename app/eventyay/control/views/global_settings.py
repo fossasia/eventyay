@@ -112,7 +112,13 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
 
     def form_valid(self, form):
         form.save()
-        messages.success(self.request, _('Your changes have been saved.'))
+        if getattr(form, 'failed_image_uploads', None):
+            messages.error(
+                self.request,
+                _('Could not save the uploaded image. Your previous image has been kept; please try again.'),
+            )
+        else:
+            messages.success(self.request, _('Your changes have been saved.'))
         return super().form_valid(form)
 
     def form_invalid(self, form):

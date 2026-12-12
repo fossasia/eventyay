@@ -128,6 +128,8 @@ class GlobalSettingsForm(SettingsForm):
         existing_platform_translations = extract_platform_name_translations(
             self.initial.get('platform_name')
         )
+        self.initial_platform_name_translations = dict(existing_platform_translations)
+        self.failed_image_uploads: list[str] = []
         self.initial['platform_name'] = (
             LazyI18nString(existing_platform_translations) if existing_platform_translations else None
         )
@@ -749,7 +751,33 @@ class GlobalSettingsForm(SettingsForm):
 
         return data
 
+    def merge_platform_name_translations(self) -> None:
+        """Merge only per-locale edits from this submission into the latest stored translations."""
+        if 'platform_name' not in self.cleaned_data:
+            return
+        submitted = extract_platform_name_translations(self.cleaned_data.get('platform_name'))
+        initial = getattr(self, 'initial_platform_name_translations', {})
+        latest = extract_platform_name_translations(
+            GlobalSettingsObject().settings.get('platform_name', as_type=LazyI18nString)
+        )
+        merged = dict(latest)
+        for locale in set(initial) | set(submitted):
+            old_val = initial.get(locale)
+            new_val = submitted.get(locale)
+            if new_val == old_val:
+                continue
+            if new_val:
+                merged[locale] = new_val
+            else:
+                merged.pop(locale, None)
+        self.cleaned_data['platform_name'] = LazyI18nString(merged) if merged else None
+
     def save(self):
+        self.merge_platform_name_translations()
+        self.failed_image_uploads = []
+        previous_files: dict[str, str] = {}
+        saved_files: dict[str, str] = {}
+
         for image_field in ('seo_social_image', 'platform_icon'):
             current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
             new_value = self.cleaned_data.get(image_field)
@@ -765,23 +793,48 @@ class GlobalSettingsForm(SettingsForm):
                     saved_path = default_storage.save(stored_name, new_value)
                 except OSError:
                     logger.exception('Could not store uploaded image for %s', image_field)
+                    self.failed_image_uploads.append(image_field)
                     self.cleaned_data[image_field] = current_value
                 else:
                     self.cleaned_data[image_field] = f'file://{saved_path}'
+                    saved_files[image_field] = saved_path
                     if current_file and current_file != saved_path:
-                        try:
-                            default_storage.delete(current_file)
-                        except OSError:
-                            logger.warning('Could not delete previous image %s for %s', current_file, image_field)
+                        previous_files[image_field] = current_file
             elif new_value is False:
                 self.cleaned_data[image_field] = None
                 if current_file:
-                    try:
-                        default_storage.delete(current_file)
-                    except OSError:
-                        logger.warning('Could not delete cleared image %s for %s', current_file, image_field)
+                    previous_files[image_field] = current_file
 
-        return super().save()
+        persisted = False
+        try:
+            result = super().save()
+            persisted = True
+        finally:
+            if not persisted:
+                for image_field, saved_path in saved_files.items():
+                    try:
+                        default_storage.delete(saved_path)
+                    except OSError:
+                        logger.warning('Could not clean up unsaved image %s for %s', saved_path, image_field)
+
+        fresh_settings = GlobalSettingsObject().settings
+        for image_field in set(previous_files) | set(saved_files):
+            winning_raw = fresh_settings.get(image_field, as_type=str, default='') or ''
+            winning_file = get_file_url_path(winning_raw)
+            saved_path = saved_files.get(image_field)
+            if saved_path and saved_path != winning_file:
+                try:
+                    default_storage.delete(saved_path)
+                except OSError:
+                    logger.warning('Could not delete superseded upload %s for %s', saved_path, image_field)
+            prev_file = previous_files.get(image_field)
+            if prev_file and prev_file != winning_file:
+                try:
+                    default_storage.delete(prev_file)
+                except OSError:
+                    logger.warning('Could not delete replaced image %s for %s', prev_file, image_field)
+
+        return result
 
 
 class GlobalTicketingSettingsForm(SettingsForm):

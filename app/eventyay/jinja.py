@@ -31,6 +31,7 @@ jj_filters = {
 
 
 def environment(**options) -> Environment:
+    options.setdefault('autoescape', True)
     env = Environment(**options)
     # This method is from `jinja2.ext.i18n`
     env.install_gettext_translations(django.utils.translation, newstyle=True)

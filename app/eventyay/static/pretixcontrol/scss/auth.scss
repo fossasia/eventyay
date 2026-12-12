@@ -26,6 +26,41 @@ body.auth-page nav.navbar .navbar-header > .navbar-brand {
     height: auto;
     max-width: 100%;
 }
+.auth-platform-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 1.5vh auto 0;
+    max-width: 420px;
+    color: #2185d0;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: none;
+
+    &:hover,
+    &:focus {
+        color: #1b6ba8;
+        text-decoration: none;
+    }
+
+    .auth-platform-brand-icon {
+        display: block;
+        height: 44px;
+        width: auto;
+        max-width: 180px;
+        object-fit: contain;
+        flex-shrink: 0;
+    }
+
+    .auth-platform-brand-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
 .form-signin {
 	@extend .well;
 

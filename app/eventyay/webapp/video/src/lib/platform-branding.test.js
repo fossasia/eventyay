@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
 	DEFAULT_PLATFORM_NAME,
+	formatVideoDocumentTitle,
 	resolvePlatformIconUrl,
 	resolvePlatformName,
 } from './platform-branding.js'
@@ -57,4 +58,17 @@ test('resolvePlatformIconUrl prefers configured iconUrl and otherwise resolves d
 	)
 	assert.equal(resolvePlatformIconUrl(null, ''), '/eventyay-logo.svg')
 	assert.equal(resolvePlatformIconUrl({}, '/org/evt/video/'), '/org/evt/video/eventyay-logo.svg')
+})
+
+test('formatVideoDocumentTitle retains localized platform name with event and room titles', () => {
+	assert.equal(
+		formatVideoDocumentTitle('Open Summit', '', 'Open Tech Hub'),
+		'Open Summit :: Open Tech Hub'
+	)
+	assert.equal(
+		formatVideoDocumentTitle('Open Summit', 'Main Stage', 'Open Tech Hub'),
+		'Open Summit | Main Stage :: Open Tech Hub'
+	)
+	assert.equal(formatVideoDocumentTitle('', '', 'Open Tech Hub'), 'Open Tech Hub')
+	assert.equal(formatVideoDocumentTitle('Open Tech Hub', '', 'Open Tech Hub'), 'Open Tech Hub')
 })

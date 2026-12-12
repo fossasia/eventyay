@@ -3,7 +3,7 @@
 <html lang='{{ html_locale() }}'{% if is_rtl() %} dir='rtl' class='rtl'{% endif %}>
 <head>
   <meta charset='utf-8'>
-  <title>{% block head_title %}{% endblock head_title %} :: {{ resolved_platform_name }}</title>
+  <title>{% block head_title %}{% endblock head_title %} :: {{ resolved_platform_name|e }}</title>
   <meta name='viewport' content='width=device-width, initial-scale=1'>
   <meta name='theme-color' content='#2185d0'>
 
@@ -45,9 +45,9 @@
   <div class='page-wrapper'>
     <nav class="navbar navbar-inverse navbar-static-top allauth-navbar" role="navigation">
       <div class="navbar-header">
-        <a class="navbar-brand flex items-center w-auto px-4" href="{{ url_for('presale:index') }}" title="{{ resolved_platform_name }}" aria-label="{{ resolved_platform_name }}">
-          <img src="{{ platform_icon_url() }}" alt="" class="navbar-brand-icon" />
-          <span class="navbar-brand-text" dir="auto">{{ resolved_platform_name }}</span>
+        <a class="navbar-brand flex items-center w-auto px-4" href="{{ url_for('presale:index') }}" title="{{ resolved_platform_name|e }}" aria-label="{{ resolved_platform_name|e }}">
+          <img src="{{ platform_icon_url()|e }}" alt="" class="navbar-brand-icon" />
+          <span class="navbar-brand-text" dir="auto">{{ resolved_platform_name|e }}</span>
         </a>
       </div>
     </nav>

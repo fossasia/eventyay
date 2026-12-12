@@ -14,8 +14,9 @@
 {% endblock bootstrap_theme %}
 
 {% block branding %}
+    {% static 'common/img/icons/icon.svg' as default_api_icon_url %}
     <a class="navbar-brand" rel="nofollow" href="#" title="{{ platform_name|default:'eventyay' }} API">
-        <img loading="lazy" src="{% if platform_icon_url %}{{ platform_icon_url }}{% else %}{% static 'common/img/icons/icon.svg' %}{% endif %}" alt="" class="navbar-brand-icon">
+        <img loading="lazy" src="{{ platform_icon_url|default:default_api_icon_url }}" alt="" class="navbar-brand-icon">
         <span class="navbar-brand-text" dir="auto">{{ platform_name|default:'eventyay' }} API</span>
     </a>
 {% endblock branding %}

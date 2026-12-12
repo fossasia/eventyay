@@ -176,7 +176,7 @@ export default {
 			min-width: 0
 			flex: 1 1 auto
 		.logo
-			flex: none
+			flex: 0 1 auto
 			height: 40px
 			max-width: 340px
 			min-width: 0
@@ -319,8 +319,15 @@ export default {
 @media (max-width: 600px)
 	#standalone-app > .standalone-header
 		padding: 0 8px
-		.logo img
-			max-width: 100px
+		.logo
+			flex: 0 1 auto
+			max-width: 50%
+			gap: 6px
+			img
+				max-width: 96px
+				height: 26px
+			.brand-text
+				font-size: 15px
 		.identity
 			gap: 8px
 			.meta-divider

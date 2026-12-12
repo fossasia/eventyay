@@ -1,5 +1,31 @@
 const normalizeLocale = (value) => String(value || '').trim().toLowerCase().replaceAll('_', '-')
 
+const LOCALE_ALIASES = {
+  ja: 'ja-jp',
+  'ja-jp': 'ja',
+  fa: 'fa-ir',
+  'fa-ir': 'fa',
+  ua: 'uk',
+  uk: 'ua',
+}
+
+const buildLocaleCandidates = (code) => {
+  const normalized = normalizeLocale(code)
+  if (!normalized) return []
+  const candidates = [normalized]
+  const alias = LOCALE_ALIASES[normalized]
+  if (alias && !candidates.includes(alias)) {
+    candidates.push(alias)
+  }
+  if (normalized.includes('-')) {
+    const base = normalized.split('-')[0]
+    if (base && !candidates.includes(base)) {
+      candidates.push(base)
+    }
+  }
+  return candidates
+}
+
 const initPlatformBrandingSettings = () => {
   const panel = document.querySelector('[data-platform-branding-settings]')
   if (!panel) return
@@ -45,17 +71,28 @@ const initPlatformBrandingSettings = () => {
   let activeLocale = effectiveDefault
   let previewLoadToken = 0
 
+  const resolvePreviewEntry = () => {
+    const candidateGroups = [
+      buildLocaleCandidates(activeLocale),
+      buildLocaleCandidates(effectiveDefault),
+      ['en'],
+    ]
+    for (const group of candidateGroups) {
+      for (const candidate of group) {
+        const val = (inputByLocale.get(candidate)?.value || '').trim()
+        if (val) {
+          return { text: val, locale: candidate }
+        }
+      }
+    }
+    return { text: fallbackName, locale: '' }
+  }
+
   const updatePreviewName = () => {
     if (!previewNameEl) return
-    const activeInput = inputByLocale.get(activeLocale)
-    const defaultInput = inputByLocale.get(effectiveDefault)
-    const activeVal = (activeInput?.value || '').trim()
-    const defaultVal = (defaultInput?.value || '').trim()
-    const resolved = activeVal || defaultVal || fallbackName
+    const { text: resolved, locale: resolvedLocale } = resolvePreviewEntry()
     previewNameEl.textContent = resolved
-    const isPreviewRtl =
-      (activeVal && rtlLocales.has(activeLocale)) ||
-      (!activeVal && defaultVal && rtlLocales.has(effectiveDefault))
+    const isPreviewRtl = Boolean(resolvedLocale && rtlLocales.has(resolvedLocale))
     previewNameEl.setAttribute('dir', isPreviewRtl ? 'rtl' : 'auto')
     if (previewBarEl) {
       previewBarEl.setAttribute('dir', isPreviewRtl ? 'rtl' : 'ltr')

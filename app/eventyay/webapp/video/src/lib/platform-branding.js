@@ -83,3 +83,24 @@ export function resolvePlatformIconUrl(branding, basePath = '') {
 	const trimmedBase = normalizedBase.endsWith('/') ? normalizedBase.slice(0, -1) : normalizedBase
 	return `${trimmedBase}/${DEFAULT_PLATFORM_ICON}`
 }
+
+export function formatVideoDocumentTitle(eventTitle, roomName, platformName) {
+	const brand = String(platformName || '').trim() || DEFAULT_PLATFORM_NAME
+	const eventPart = String(eventTitle || '').trim()
+	const roomPart = String(roomName || '').trim()
+	const parts = []
+	if (eventPart) {
+		parts.push(eventPart)
+	}
+	if (roomPart) {
+		parts.push(roomPart)
+	}
+	if (parts.length === 0) {
+		return brand
+	}
+	const prefix = parts.join(' | ')
+	if (prefix === brand) {
+		return brand
+	}
+	return `${prefix} :: ${brand}`
+}

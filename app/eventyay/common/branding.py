@@ -4,6 +4,7 @@ import json
 import re
 from typing import TypedDict
 
+from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as DefusedElementTree
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -246,7 +247,10 @@ def get_video_platform_branding(
 
 def validate_platform_icon(uploaded_file) -> None:
     """Validate an uploaded platform icon for format integrity and SVG security."""
-    validate_image(uploaded_file)
+    try:
+        validate_image(uploaded_file)
+    except DefusedXmlException as exc:
+        raise ValidationError(_('This SVG file contains disallowed content and cannot be uploaded.')) from exc
 
     filename = getattr(uploaded_file, 'name', '')
     if not is_svg_filename(filename):
@@ -260,6 +264,8 @@ def validate_platform_icon(uploaded_file) -> None:
 
     try:
         root = DefusedElementTree.fromstring(content)
+    except DefusedXmlException as exc:
+        raise ValidationError(_('This SVG file contains disallowed content and cannot be uploaded.')) from exc
     except DefusedElementTree.ParseError as exc:
         raise ValidationError(
             _('Upload a valid SVG image. The file you uploaded was either not an SVG or a corrupted SVG.')

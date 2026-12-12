@@ -65,9 +65,17 @@
     </div>
 <div class="container">
     {% block logo %}
-    <a href="{% url 'auth.login' %}">
-        <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" class="logo"/>
+    {% static 'pretixbase/img/eventyay-icon.svg' as default_auth_icon_url %}
+    {% if platform_branding.has_custom_icon or platform_branding.translations %}
+    <a href="{% url 'auth.login' %}" class="auth-platform-brand" aria-label="{{ platform_name|default:INSTANCE_NAME }}">
+        <img src="{{ platform_icon_url|default:default_auth_icon_url }}" alt="" class="auth-platform-brand-icon"/>
+        <span class="auth-platform-brand-name" dir="auto">{{ platform_name|default:INSTANCE_NAME }}</span>
     </a>
+    {% else %}
+    <a href="{% url 'auth.login' %}">
+        <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" alt="{{ platform_name|default:INSTANCE_NAME }}" class="logo"/>
+    </a>
+    {% endif %}
     {% endblock %}
     {% include 'common/includes/flash_messages.html' %}
     {% comment %} {% if request.user.is_hijacked %}

@@ -63,6 +63,9 @@ import OrganiserSidebar from 'components/OrganiserSidebar'
 import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
+import config from 'config'
+import i18n from 'i18n'
+import { formatVideoDocumentTitle, resolvePlatformName } from 'lib/platform-branding'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
@@ -343,6 +346,9 @@ export default {
 		world: 'worldChange',
 		rooms: 'roomListChange',
 		room: 'roomChange',
+		userLocale() {
+			this.updateDocumentTitle(this.room)
+		},
 		call: 'callChange',
 		roomFatalErrors: {
 			handler() {
@@ -482,9 +488,16 @@ export default {
 		isOrganizerRouteName(name) {
 			return typeof name === 'string' && (name.startsWith('admin') || name === 'organizer' || name === 'room:manage')
 		},
+		updateDocumentTitle(room = this.room) {
+			const branding = (typeof window !== 'undefined' && window.eventyay?.platformBranding) || config?.platformBranding || null
+			const locale = this.userLocale || i18n.resolvedLanguage || 'en'
+			const platformName = resolvePlatformName(branding, locale)
+			const eventTitle = this.world?.title || window.eventyay?.eventTitle || ''
+			document.title = formatVideoDocumentTitle(eventTitle, room?.name || '', platformName)
+		},
 		worldChange() {
 			// initial connect
-			document.title = this.world.title
+			this.updateDocumentTitle(this.room)
 		},
 		callChange() {
 			if (this.call) {
@@ -496,11 +509,7 @@ export default {
 			// HACK find out why this is triggered often
 			if (newRoom === oldRoom) return
 			// TODO non-room urls
-			let title = this.world.title
-			if (newRoom?.name) {
-				title += ` | ${newRoom.name}`
-			}
-			document.title = title
+			this.updateDocumentTitle(newRoom)
 			if (this.hasFatalError(newRoom)) {
 				this.$store.dispatch('changeRoom', newRoom)
 				this.backgroundRoom = null

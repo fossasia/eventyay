@@ -363,9 +363,16 @@ class VideoSPAView(View):
 
             payload = escape_json_for_script(json.dumps(injected, cls=EventyayJSONEncoder))
             extra_script = f'<script>window.eventyay={payload}</script>'
+            event_title = str(event.name).strip()
+            brand_name = platform_branding['name']
+            page_title = (
+                f'{event_title} :: {brand_name}'
+                if event_title and event_title != brand_name
+                else brand_name
+            )
             html_content = re.sub(
                 r'<title>[^<]*</title>',
-                lambda _match: f'<title>{html.escape(platform_branding["name"])}</title>',
+                lambda _match: f'<title>{html.escape(page_title)}</title>',
                 html_content,
                 count=1,
                 flags=re.IGNORECASE,

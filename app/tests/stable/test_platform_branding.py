@@ -223,6 +223,16 @@ def test_platform_icon_valid_upload_and_reset(filename, payload, content_type):
             b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/track.png"/></svg>',
             'image/svg+xml',
         ),
+        (
+            'dtd.svg',
+            b'<!DOCTYPE svg [<!ENTITY x "hello">]><svg xmlns="http://www.w3.org/2000/svg"><text>&x;</text></svg>',
+            'image/svg+xml',
+        ),
+        (
+            'entity.svg',
+            b'<!ENTITY x "hello"><svg xmlns="http://www.w3.org/2000/svg"/>',
+            'image/svg+xml',
+        ),
         ('fake.png', b'not a real png image', 'image/png'),
         ('bad.html', b'<html><body>nope</body></html>', 'text/html'),
     ],
@@ -235,7 +245,8 @@ def test_platform_icon_rejects_invalid_or_malicious_files(filename, payload, con
 
 
 @pytest.mark.django_db
-def test_platform_icon_storage_error_preserves_existing_icon():
+def test_platform_icon_storage_error_preserves_existing_icon_and_reports_error(client, staff_user):
+    start_staff_session(client, staff_user)
     initial_upload = SimpleUploadedFile('initial.png', make_image_bytes('PNG'), content_type='image/png')
     init_form = GlobalSettingsForm(data=base_global_settings_post_data(), files={'platform_icon': initial_upload})
     assert init_form.is_valid(), init_form.errors
@@ -246,18 +257,85 @@ def test_platform_icon_storage_error_preserves_existing_icon():
     original_path = original_value[7:]
 
     replacement = SimpleUploadedFile('replacement.png', make_image_bytes('PNG'), content_type='image/png')
-    fail_form = GlobalSettingsForm(data=base_global_settings_post_data(), files={'platform_icon': replacement})
-    assert fail_form.is_valid(), fail_form.errors
-
     with (
         patch('django.core.files.storage.default_storage.save', side_effect=OSError('Disk full')),
         patch('django.core.files.storage.default_storage.delete') as mock_delete,
     ):
-        fail_form.save()
+        resp = client.post(
+            reverse('eventyay_admin:admin.global.settings'),
+            {**base_global_settings_post_data(), 'platform_icon': replacement},
+            follow=True,
+        )
         mock_delete.assert_not_called()
 
+    assert resp.status_code == 200
     assert default_storage.exists(original_path)
     assert gs.settings.get('platform_icon', as_type=str) == original_value
+    assert 'Could not save the uploaded image' in resp.content.decode('utf-8')
+
+
+@pytest.mark.django_db
+def test_platform_icon_failed_persistence_retains_old_file_and_cleans_up_new_upload():
+    initial_upload = SimpleUploadedFile('initial.png', make_image_bytes('PNG'), content_type='image/png')
+    init_form = GlobalSettingsForm(data=base_global_settings_post_data(), files={'platform_icon': initial_upload})
+    assert init_form.is_valid(), init_form.errors
+    init_form.save()
+
+    gs = GlobalSettingsObject()
+    original_path = gs.settings.get('platform_icon', as_type=str)[7:]
+
+    replacement = SimpleUploadedFile('replacement.png', make_image_bytes('PNG'), content_type='image/png')
+    form = GlobalSettingsForm(data=base_global_settings_post_data(), files={'platform_icon': replacement})
+    assert form.is_valid(), form.errors
+
+    with (
+        patch('eventyay.base.forms.SettingsForm.save', side_effect=RuntimeError('DB write failed')),
+        pytest.raises(RuntimeError, match='DB write failed'),
+    ):
+        form.save()
+
+    assert default_storage.exists(original_path)
+    new_stored = form.cleaned_data['platform_icon'][7:]
+    assert new_stored != original_path
+    assert not default_storage.exists(new_stored)
+
+
+@pytest.mark.django_db
+def test_concurrent_locale_edits_merge_without_overwriting():
+    gs = GlobalSettingsObject()
+    gs.settings.set('platform_name', LazyI18nString({'en': 'Initial Name'}))
+
+    base_form = GlobalSettingsForm()
+    locales = list(base_form.fields['platform_name'].widget.enabled_locales)
+    en_key = f'platform_name_{locales.index("en")}'
+    de_key = f'platform_name_{locales.index("de")}'
+    fr_key = f'platform_name_{locales.index("fr")}'
+
+    # Two admins load forms from the same initial snapshot and edit different locales
+    form_a = GlobalSettingsForm(
+        data=base_global_settings_post_data(**{en_key: 'Initial Name', de_key: 'Deutscher Name'})
+    )
+    form_b = GlobalSettingsForm(
+        data=base_global_settings_post_data(**{en_key: 'Initial Name', fr_key: 'Nom Francais'})
+    )
+    assert form_a.is_valid(), form_a.errors
+    assert form_b.is_valid(), form_b.errors
+
+    form_a.save()
+    form_b.save()
+
+    assert get_platform_name(lang='en') == 'Initial Name'
+    assert get_platform_name(lang='de') == 'Deutscher Name'
+    assert get_platform_name(lang='fr') == 'Nom Francais'
+
+
+@pytest.mark.django_db
+def test_jinja_account_template_escapes_configured_platform_name():
+    gs = GlobalSettingsObject()
+    gs.settings.set('platform_name', LazyI18nString({'en': '<script>alert(1)</script>'}))
+    rendered = render_to_string('account/base.jinja')
+    assert '<script>alert(1)</script>' not in rendered
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in rendered
 
 
 @pytest.mark.django_db
@@ -349,3 +427,11 @@ def test_platform_branding_consistent_across_components_and_languages(client, st
         assert injected['platformBranding']['iconUrl'] == expected_icon_url
         assert injected['platformBranding']['translations']['en'] == 'FOSS Events'
         assert injected['platformBranding']['translations']['ar'] == 'فعاليات مفتوحة'
+
+        # Verify auth page uses configured custom platform icon rather than hardcoded eventyay-logo.svg
+        anon_client = client.__class__()
+        auth_resp = anon_client.get(reverse('auth.login'))
+        assert auth_resp.status_code == 200
+        auth_html = auth_resp.content.decode('utf-8')
+        assert expected_icon_url in auth_html
+        assert 'eventyay-logo.svg' not in auth_html

@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -141,12 +142,23 @@ class AppView(View):
             # terminated, Django won't know and we'll get an OperationalError. We just silently re-try
             # once, since Django will then use a new connection.
             event = get_object_or_404(Event, domain=event_domain)
+        platform_branding = get_video_platform_branding(
+            lang=get_request_ui_language(request) or event.locale
+        )
+        event_title = str(event.title or event.name).strip()
+        brand_name = platform_branding["name"]
+        page_title = (
+            f"{event_title} :: {brand_name}"
+            if event_title and event_title != brand_name
+            else brand_name
+        )
         source = sh.source
         source = re.sub(
             "<title>[^<]*</title>",
-            f"<title>{event.title}</title>",
+            lambda _match: f"<title>{html.escape(page_title)}</title>",
             source,
-            re.IGNORECASE | re.MULTILINE,
+            count=1,
+            flags=re.IGNORECASE | re.MULTILINE,
         )
         source = source.replace(
             "<body>",
@@ -177,9 +189,7 @@ class AppView(View):
                             "mux": event.config.get("mux", {}),
                             "eventUrl": str(event.urls.base),
                             "platformHomeUrl": settings.SITE_URL or "/",
-                            "platformBranding": get_video_platform_branding(
-                                lang=get_request_ui_language(request) or event.locale
-                            ),
+                            "platformBranding": platform_branding,
                             "eventDates": {
                                 "date_from": event.date_from.isoformat() if event.date_from else None,
                                 "date_to": event.date_to.isoformat() if event.date_to else None,
