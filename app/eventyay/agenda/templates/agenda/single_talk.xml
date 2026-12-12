@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8' ?>
 {% load xmlescape %}
 {% load presale_locale %}
+{% load speaker_names %}
 <schedule>
   {% for slot in talk_slots %}
   <event guid='{{ slot.uuid }}' id='{{ slot.submission.id }}'>
@@ -16,7 +17,7 @@
     <track>{% if slot.submission.track %}{{ slot.submission.track.name|event_localize }}{% endif %}</track>
     {% if slot.submission.urls.image %}<logo>{{ slot.submission.urls.image }}</logo>{% endif %}
     <persons>
-      {% for person in slot.submission.speakers.all %}<person id='{{ person.id }}'>{{ person.get_display_name|xmlescape }}</person>{% endfor %}
+      {% for person in slot.submission.speakers.all %}<person id='{{ person.id }}'>{{ person|event_speaker_name:slot.submission|xmlescape }}</person>{% endfor %}
     </persons>
     {% if slot.submission.content_locale %}<language>{{ slot.submission.content_locale }}</language>{% endif %}
     {% if slot.submission.description %}<description>{{ slot.submission.description|event_localize|xmlescape }}</description>{% endif %}

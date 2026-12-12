@@ -86,11 +86,13 @@
     }
 }
 
+.product-row.simple,
 .item-with-variations > .headline,
 .product-row.variation-compact {
     display: grid;
-    grid-template-columns: minmax(0, 8fr) minmax(5.5rem, 2fr) minmax(3.75rem, 2fr);
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(9rem, auto) minmax(7rem, 16.6667%);
+    align-items: start;
+    column-gap: 12px;
     width: 100%;
 
     > .clearfix {
@@ -114,7 +116,6 @@
     > .price {
         grid-column: 2;
         text-align: right;
-        padding-right: 8px;
     }
 
     > .variation-toggle-box,
@@ -122,20 +123,36 @@
         grid-column: 3;
         text-align: right;
     }
+
+    > .variation-toggle-box,
+    > .availability-box.available {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+    }
+}
+
+.product-row .input-product-count {
+    width: 100%;
+    height: $input-height-base;
+    border-radius: $input-border-radius;
+    display: block;
+    text-align: center;
 }
 
 .item-with-variations > .headline {
-    padding-bottom: 4px;
+    padding-bottom: 6px;
 
     &::-webkit-details-marker {
         display: none;
     }
 
-    h4,
-    h4 a {
-        font-size: 14px;
+    .product-description h4,
+    .product-description h4 a {
+        font-size: inherit;
         font-weight: bold;
         color: $brand-primary;
+        color: var(--color-primary, #{$brand-primary});
     }
 
     .price {
@@ -144,34 +161,28 @@
     }
 }
 
+.item-with-variations.item-with-variations--permanent > .product-row.headline .product-description h4 {
+    font-size: inherit;
+    font-weight: bold;
+    color: var(--color-text, #{$text-color});
+}
+
 .product-row.variation-compact {
-    // Keep the name and "N currently available" packed at the top when the price is two lines.
-    align-items: start;
+    align-items: center;
     position: relative;
-    padding: 4px 0 4px 22px;
+    padding: 6px 8px;
     border-top-color: transparent;
+    border-radius: var(--size-border-radius, #{$border-radius-base});
     color: var(--color-text, #0d0f10);
 
-    // Elbow aims at the variant name (first line), not mid-row — quota text
-    // under the name must not pull the branch into the gap below the name.
-    &::before {
-        content: '';
-        position: absolute;
-        top: -2px;
-        left: 4px;
-        width: 14px;
-        height: 14px;
-        border-left: 2px solid $brand-primary;
-        border-bottom: 2px solid $brand-primary;
-    }
+    &.variation-active {
+        background-color: rgba($brand-primary, 0.06);
+        background-color: color-mix(in srgb, var(--color-primary, #{$brand-primary}) 6%, transparent);
 
-    &:not(:last-child)::after {
-        content: '';
-        position: absolute;
-        top: 12px;
-        bottom: -2px;
-        left: 4px;
-        border-left: 2px solid $brand-primary;
+        h5,
+        h5 label {
+            font-weight: 700;
+        }
     }
 
     .price {
@@ -179,30 +190,38 @@
         color: var(--color-text, #0d0f10);
     }
 
-    // Discounted: crossed-out Original above, Default price bold success (match classic)
+    // Discounted: crossed-out comparison price and current price on the same line
     .price del {
-        display: block;
+        display: inline;
+        margin-right: 0.4rem;
         font-size: 14px;
         font-weight: normal;
-        color: $text-muted; // #767676
-        line-height: 1.2;
+        color: $text-muted;
+        color: var(--color-text-muted, #{$text-muted});
     }
 
     .price ins {
-        display: block;
-        font-size: 18px;
+        display: inline;
+        font-size: 15px;
         font-weight: bold;
         color: $brand-success;
+        color: var(--color-success, #{$brand-success});
         text-decoration: none;
-        line-height: 1.2;
     }
 
     .price .variation-price-inline {
-        white-space: normal;
+        display: inline-flex;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+        align-items: baseline;
+        gap: 0 0.5rem;
+        white-space: nowrap;
     }
 
     .price small {
-        display: none;
+        display: block;
+        font-size: 85%;
+        color: inherit;
     }
 
     h5 {
@@ -219,14 +238,19 @@
         color: inherit;
     }
 
-    // Ended / upcoming only: muted name + price (sold-out keeps normal colours)
+    // Upcoming / sold out: compact, normal weight, muted colours
     &.variation-upcoming,
-    &.variation-expired {
+    &.variation-sold-out {
+        padding-top: 3px;
+        padding-bottom: 3px;
+
         h5,
         h5 label,
         h5 span,
         .price {
-            color: #767676;
+            font-weight: normal;
+            color: $text-muted;
+            color: var(--color-text-muted, #{$text-muted});
         }
     }
 
@@ -263,14 +287,22 @@
 }
 
 .variation-sales-date {
-    font-size: 12px;
-    font-weight: 500;
-    color: #767676;
+    font-size: 13px;
+    font-weight: normal;
+    color: $text-muted;
+    color: var(--color-text-muted, #{$text-muted});
     white-space: nowrap;
 }
 
 .variation-sales-date--active {
-    color: #2e7d32;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: rgba($brand-success, 0.12);
+    background-color: color-mix(in srgb, var(--color-success, #{$brand-success}) 12%, transparent);
+    color: $brand-success;
+    color: var(--color-success-text-dark, var(--color-success, #{$brand-success}));
 }
 
 .product-row.variation-compact .availability-box--compact {
@@ -328,19 +360,17 @@
     }
 }
 
-.input-product-count--compact {
-    width: 3.5em;
-    max-width: 56px;
-    height: 28px;
-    padding: 1px 4px;
-    display: inline-block;
-}
-
 @media (max-width: $screen-xs-max) {
+    .product-row.simple,
     .item-with-variations > .headline,
     .product-row.variation-compact {
-        grid-template-columns: minmax(0, 1fr) minmax(4.5rem, auto) minmax(3.25rem, auto);
+        grid-template-columns: minmax(0, 1fr) auto minmax(4.5rem, auto);
         column-gap: 8px;
+    }
+
+    .product-row.variation-compact .price .variation-price-inline {
+        flex-wrap: wrap;
+        white-space: normal;
     }
 }
 
@@ -362,7 +392,7 @@
 .item-with-variations .product-row.headline, .product-row.simple {
     border-top: 2px solid $table-border-color;
 }
-.item-with-variations:last-child {
+article:last-child > .item-with-variations {
     border-bottom: 2px solid $table-border-color;
 }
 

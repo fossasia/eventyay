@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Event, User
+from eventyay.base.models import Event, SpeakerProfile, User
 from eventyay.base.services.talkimport import (
     _normalize_avatar_url,
     _set_external_avatar_url,
@@ -75,24 +75,29 @@ def _make_mock_response(data: bytes) -> MagicMock:
     return resp
 
 
+def _new_profile(event, email, fullname):
+    with scopes_disabled():
+        user = User.objects.create_user(email=email, password='test', fullname=fullname)
+        return SpeakerProfile.objects.create(user=user, event=event)
+
+
+def _imported(event, email):
+    with scopes_disabled():
+        user = User.objects.get(email=email)
+        return user, SpeakerProfile.objects.get(user=user, event=event)
+
+
 # --- Unit tests for _set_external_avatar_url ---
 
 
 @pytest.mark.django_db
-def test_set_external_avatar_url_downloads_image():
-    """When the URL is reachable, the image is downloaded and saved to user.avatar."""
-    with scopes_disabled():
-        user = User.objects.create_user(
-            email='download@test.com',
-            password='test',
-            fullname='Download Test',
-        )
-
-    fake_png = b'\x89PNG\r\n\x1a\n' + b'\x00' * 100
-    mock_response = _make_mock_response(fake_png)
+def test_set_external_avatar_url_downloads_image(_event):
+    """When the URL is reachable, the image becomes this event's speaker photo."""
+    profile = _new_profile(_event, 'download@test.com', 'Download Test')
+    mock_response = _make_mock_response(b'\x89PNG\r\n\x1a\n' + b'\x00' * 100)
 
     with patch('eventyay.base.services.talkimport.requests.get', return_value=mock_response) as mock_get:
-        fields = _set_external_avatar_url(user, 'https://example.com/avatars/test.png')
+        fields = _set_external_avatar_url(profile, 'https://example.com/avatars/test.png')
 
     mock_get.assert_called_once_with(
         'https://example.com/avatars/test.png',
@@ -100,21 +105,16 @@ def test_set_external_avatar_url_downloads_image():
         allow_redirects=False,
         stream=True,
     )
-    assert 'avatar' in fields
-    assert user.avatar
-    assert user.avatar.name.startswith('avatars/')
-    assert user.avatar.name.endswith('.png')
+    assert fields == ['photo']
+    assert profile.photo.name.startswith('speaker_photos/')
+    assert profile.photo.name.endswith('.png')
+    assert not profile.user.avatar
 
 
 @pytest.mark.django_db
-def test_set_external_avatar_url_fallback_on_download_failure():
+def test_set_external_avatar_url_fallback_on_download_failure(_event):
     """When download fails, store the external URL in user.profile as fallback."""
-    with scopes_disabled():
-        user = User.objects.create_user(
-            email='fallback@test.com',
-            password='test',
-            fullname='Fallback Test',
-        )
+    profile = _new_profile(_event, 'fallback@test.com', 'Fallback Test')
 
     import requests as req
 
@@ -122,28 +122,25 @@ def test_set_external_avatar_url_fallback_on_download_failure():
         'eventyay.base.services.talkimport.requests.get',
         side_effect=req.exceptions.ConnectionError('Connection refused'),
     ):
-        fields = _set_external_avatar_url(user, 'https://dead-server.example.com/avatar.jpg')
+        fields = _set_external_avatar_url(profile, 'https://dead-server.example.com/avatar.jpg')
 
-    assert 'profile' in fields
-    assert user.profile['avatar']['url'] == 'https://dead-server.example.com/avatar.jpg'
-    assert not user.avatar
+    assert fields == []
+    profile.user.refresh_from_db()
+    assert profile.user.external_avatar_url == 'https://dead-server.example.com/avatar.jpg'
+    assert not profile.photo
 
 
 @pytest.mark.django_db
-def test_set_external_avatar_url_skips_existing_avatar():
-    """If user already has a local avatar, skip downloading."""
+def test_set_external_avatar_url_keeps_existing_event_photo(_event):
+    """If this event already has a speaker photo, skip downloading."""
     from django.core.files.base import ContentFile
 
+    profile = _new_profile(_event, 'existing@test.com', 'Existing Photo')
     with scopes_disabled():
-        user = User.objects.create_user(
-            email='existing@test.com',
-            password='test',
-            fullname='Existing Avatar',
-        )
-        user.avatar.save('existing.png', ContentFile(b'fake image'), save=True)
+        profile.photo.save('existing.png', ContentFile(b'fake image'), save=True)
 
     with patch('eventyay.base.services.talkimport.requests.get') as mock_get:
-        fields = _set_external_avatar_url(user, 'https://example.com/new-avatar.png')
+        fields = _set_external_avatar_url(profile, 'https://example.com/new-avatar.png')
 
     mock_get.assert_not_called()
     assert fields == []
@@ -159,23 +156,16 @@ def test_set_external_avatar_url_invalid_url_returns_empty(input_url):
 
 
 @pytest.mark.django_db
-def test_set_external_avatar_url_handles_unknown_extension():
+def test_set_external_avatar_url_handles_unknown_extension(_event):
     """URLs without a recognisable image extension default to .jpg."""
-    with scopes_disabled():
-        user = User.objects.create_user(
-            email='noext@test.com',
-            password='test',
-            fullname='No Extension',
-        )
-
-    fake_img = b'\xff\xd8\xff' + b'\x00' * 100
-    mock_response = _make_mock_response(fake_img)
+    profile = _new_profile(_event, 'noext@test.com', 'No Extension')
+    mock_response = _make_mock_response(b'\xff\xd8\xff' + b'\x00' * 100)
 
     with patch('eventyay.base.services.talkimport.requests.get', return_value=mock_response):
-        fields = _set_external_avatar_url(user, 'https://example.com/api/avatar?id=123')
+        fields = _set_external_avatar_url(profile, 'https://example.com/api/avatar?id=123')
 
-    assert 'avatar' in fields
-    assert user.avatar.name.endswith('.jpg')
+    assert fields == ['photo']
+    assert profile.photo.name.endswith('.jpg')
 
 
 # --- Integration tests for import_speaker_records with avatar ---
@@ -196,6 +186,7 @@ def test_import_speaker_records_downloads_avatar(_event):
         {
             'email': 'speaker1@example.com',
             'full_name': 'Test Speaker',
+            'biography': 'Bio',
             'avatar_url': 'https://example.com/photo.png',
         },
     ]
@@ -209,10 +200,9 @@ def test_import_speaker_records_downloads_avatar(_event):
     assert result['created'] == 1
     assert result['skipped'] == 0
 
-    with scopes_disabled():
-        user = User.objects.get(email='speaker1@example.com')
-        assert user.avatar
-        assert user.has_avatar
+    user, profile = _imported(_event, 'speaker1@example.com')
+    assert profile.has_own_photo
+    assert not user.avatar
 
 
 @pytest.mark.django_db
@@ -229,6 +219,7 @@ def test_import_speaker_records_fallback_avatar(_event):
         {
             'email': 'speaker2@example.com',
             'full_name': 'Fallback Speaker',
+            'biography': 'Bio',
             'avatar_url': 'https://dead-server.example.com/photo.png',
         },
     ]
@@ -260,6 +251,7 @@ def test_import_speaker_records_no_avatar(_event):
         {
             'email': 'speaker3@example.com',
             'full_name': 'No Avatar Speaker',
+            'biography': 'Bio',
         },
     ]
 
@@ -270,36 +262,3 @@ def test_import_speaker_records_no_avatar(_event):
         user = User.objects.get(email='speaker3@example.com')
         assert not user.avatar
         assert not user.has_avatar
-
-
-@pytest.mark.django_db
-def test_import_speaker_records_process_image_called_after_save(_event):
-    """process_image is called AFTER user.save, not before."""
-    fake_png = b'\x89PNG\r\n\x1a\n' + b'\x00' * 100
-    mock_response = _make_mock_response(fake_png)
-
-    with scopes_disabled():
-        acting_user = User.objects.create_user(
-            email='orga4@example.com', password='test', fullname='Organiser'
-        )
-
-    records = [
-        {
-            'email': 'speaker4@example.com',
-            'full_name': 'Process Image Speaker',
-            'avatar_url': 'https://example.com/photo.png',
-        },
-    ]
-
-    with (
-        patch('eventyay.base.services.talkimport.requests.get', return_value=mock_response),
-        patch.object(User, 'process_image') as mock_process,
-    ):
-        import_speaker_records(_event, records, acting_user)
-
-    mock_process.assert_called_once_with('avatar', generate_thumbnail=True)
-
-    # Verify user was saved to DB with avatar field
-    with scopes_disabled():
-        user = User.objects.get(email='speaker4@example.com')
-        assert user.avatar  # avatar path persisted in DB

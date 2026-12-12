@@ -145,16 +145,19 @@ const renderRecipients = (body, recipients) => {
         item.className = "list-group-item"
         const name = document.createElement("strong")
         name.textContent = recipient.name || recipient.email || ""
-        const email = document.createElement("span")
-        email.className = "text-muted ml-2"
-        email.textContent = recipient.email || ""
-        item.append(name, email)
-        ;(recipient.submissions || []).forEach((submission) => {
-            const line = document.createElement("div")
-            line.className = "text-muted"
-            line.textContent = `${submission.title} (${submission.state})`
-            item.appendChild(line)
-        })
+        item.append(name)
+        if (recipient.email && recipient.email !== recipient.name) {
+            const email = document.createElement("span")
+            email.className = "text-muted ml-2"
+            email.textContent = recipient.email
+            item.append(email)
+        }
+            ; (recipient.submissions || []).forEach((submission) => {
+                const line = document.createElement("div")
+                line.className = "text-muted"
+                line.textContent = `${submission.title} (${submission.state})`
+                item.appendChild(line)
+            })
         if (recipient.directly_selected) {
             const line = document.createElement("div")
             line.className = "text-muted"
@@ -255,6 +258,11 @@ const initRecipientPreview = () => {
     if (window.jQuery) {
         window.jQuery('.mail-composer select').on('select2:open', function () {
             window.jQuery('body > .select2-container.select2-container--open').addClass('mail-composer-dropdown')
+        })
+        window.jQuery(form).on('select2:select select2:unselect', 'select', () => {
+            invalidateCount()
+            window.clearTimeout(timer)
+            timer = window.setTimeout(refreshCount, 300)
         })
     }
 

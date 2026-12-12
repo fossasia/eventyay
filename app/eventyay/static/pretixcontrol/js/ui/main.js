@@ -637,7 +637,7 @@ var form_handlers = function (el) {
         $s.select2({
             theme: "bootstrap",
             delay: 100,
-            allowClear: !$s.prop("required"),
+            allowClear: !$s.prop("required") && $s.attr('data-select2-format') !== 'attendee',
             width: '100%',
             language: $("body").attr("data-select2-locale"),
             placeholder: $(this).attr("data-placeholder"),
@@ -656,6 +656,21 @@ var form_handlers = function (el) {
                 if (!res.id) {
                     return res.text;
                 }
+                if ($s.attr('data-select2-format') === 'attendee') {
+                    var result = document.createElement('span');
+                    result.className = 'attendee-result';
+                    var primary = document.createElement('span');
+                    primary.className = 'attendee-result__primary';
+                    primary.textContent = res.attendee_name || res.email || res.text;
+                    var secondary = document.createElement('span');
+                    secondary.className = 'attendee-result__secondary';
+                    var orderLabel = gettext('Order');
+                    secondary.textContent = res.attendee_name
+                        ? res.email + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type
+                        : gettext('No name') + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type;
+                    result.append(primary, secondary);
+                    return result;
+                }
                 var $ret = $("<span>").append(
                     $("<span>").addClass("primary").append($("<div>").text(res.text).html())
                 );
@@ -668,6 +683,22 @@ var form_handlers = function (el) {
                 }
                 return $ret;
             },
+            templateSelection: function (res) {
+                if ($s.attr('data-select2-format') !== 'attendee' || !res.id) {
+                    return res.text;
+                }
+                if (!res.order_code && !res.ticket_type) {
+                    return res.text;
+                }
+                var parts = [res.attendee_name || res.email || res.text];
+                if (res.order_code) {
+                    parts.push(res.order_code);
+                }
+                if (res.ticket_type) {
+                    parts.push(res.ticket_type);
+                }
+                return parts.join(' · ');
+            },
         }).on("select2:select", function () {
             // Allow continuing to select
             if ($s.prop("multiple")) {
@@ -676,6 +707,56 @@ var form_handlers = function (el) {
                 }, 50);
             }
         });
+
+        if ($s.attr('data-select2-format') === 'attendee' && $s.prop('multiple')) {
+            var $searchField = $s.next('.select2-container').find('.select2-search__field');
+            var $searchContainer = $searchField.parent();
+            var sizeAttendeeSearch = function () {
+                var selected = $s.val() || [];
+                if (selected.length === 0) {
+                    $searchContainer.css({ flex: '1 0 100%', width: '100%' });
+                } else {
+                    $searchContainer.css({ flex: '1 1 6em', width: 'auto' });
+                }
+
+                if ($searchField.val() === '') {
+                    $searchField[0].style.width = selected.length === 0 ? '100%' : '6em';
+                }
+            };
+
+            $searchField.on('input', sizeAttendeeSearch);
+            $s.on('select2:open select2:close select2:select select2:unselect change', function () {
+                window.requestAnimationFrame(sizeAttendeeSearch);
+            });
+            sizeAttendeeSearch();
+
+            $s.next('.select2-container')[0].addEventListener('keydown', function (event) {
+                if (event.key !== 'Backspace' || event.target !== $searchField[0]) {
+                    return;
+                }
+
+                var selected = $s.val() || [];
+                if (selected.length === 0) {
+                    return;
+                }
+
+                var selectedData = $s.select2('data');
+                var lastSelected = selectedData[selectedData.length - 1];
+                var searchText = $searchField.val();
+                if (searchText !== '' && (!lastSelected || searchText !== lastSelected.text)) {
+                    return;
+                }
+
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                $s.val(selected.slice(0, -1));
+                $searchField.val('');
+                $s.trigger('change');
+                $s[0].dispatchEvent(new Event('change', { bubbles: true }));
+                $searchField[0].dispatchEvent(new Event('input', { bubbles: true }));
+                sizeAttendeeSearch();
+            }, true);
+        }
     });
 
     el.find('[data-model-select2=event]').each(function () {
@@ -1258,9 +1339,25 @@ $(function () {
 });
 
 $(function () {
-    $('form[method=post]').filter(function () {
+    var $forms = $('form[method=post]').filter(function () {
        return $(this).find("button:not([type=button]), input[type=submit]").length > 0;
-    }).areYouSure( {'message': gettext('You have unsaved changes!')});
+    });
+    $forms.areYouSure({'message': gettext('You have unsaved changes!')});
+
+    // Date pickers, dropdowns, and section toggles still adjust fields after
+    // the first snapshot. Take that settled state as the baseline unless the
+    // organizer has already edited the form.
+    var userEdited = false;
+    $forms.on('input.unsavedBaseline change.unsavedBaseline', function (event) {
+        if (event.originalEvent && event.originalEvent.isTrusted) {
+            userEdited = true;
+        }
+    });
+    window.setTimeout(function () {
+        if (!userEdited) {
+            $forms.trigger('reinitialize.areYouSure');
+        }
+    }, 0);
 
     // Move preview modal to body to avoid z-index and nesting issues
     if ($("#preview-modal").length) {

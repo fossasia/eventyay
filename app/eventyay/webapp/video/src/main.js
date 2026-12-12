@@ -17,7 +17,7 @@ import scrollbarDirective from './components/directives/scrollbar'
 import 'styles/global.styl'
 import '@mdi/font/css/materialdesignicons.css'
 // import '@pretalx/schedule/style'
-import i18n, { init as i18nInit } from 'i18n'
+import i18n, { getRequestedLanguage, init as i18nInit } from 'i18n'
 import { emojiPlugin } from 'lib/emoji'
 import features from 'features'
 import config from 'config'
@@ -139,7 +139,7 @@ async function init({ token, inviteToken }) {
     console.error('[VUE] ', info, vm, error)
   }
 
-  store.commit('setUserLocale', i18n.language || i18n.resolvedLanguage || config.defaultLocale || config.locale || 'en')
+  store.commit('setUserLocale', getRequestedLanguage() || i18n.language || config.defaultLocale || config.locale || 'en')
   store.dispatch('updateUserTimezone', localStorage.userTimezone || moment.tz.guess())
 
   if (activeToken) {

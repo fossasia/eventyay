@@ -222,6 +222,20 @@ function initRefundChooser() {
         }
     });
 
+    let submitted = false;
+    form.addEventListener('submit', (event) => {
+        // A second click would post the same refund again; the server rejects it, but only after a round-trip.
+        if (submitted) {
+            event.preventDefault();
+            return;
+        }
+        submitted = true;
+    });
+    // Re-arm the form when the browser restores this page from its back/forward cache.
+    window.addEventListener('pageshow', () => {
+        submitted = false;
+    });
+
     syncUI();
 }
 

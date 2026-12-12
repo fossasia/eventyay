@@ -2,13 +2,14 @@
 .c-admin-kiosk-new
 	.ui-page-header
 		h1 {{ $t('New kiosk') }}
+		organiser-module-nav
 	.scroll-wrapper(v-scrollbar.y="")
 		.ui-form-body
 			bunt-input(name="name", v-model="profile.display_name", :label="$t('Name')", :validation="v$.profile.display_name")
 			bunt-select(v-model="profile.room_id", :label="$t('Room')", name="room", :options="rooms", option-label="name", :validation="v$.profile.room_id")
 	.ui-form-actions
+		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
 		bunt-button.btn-save(@click="save", :loading="saving", :error-message="error") {{ $t('create') }}
-		.errors {{ validationErrors.join(', ') }}
 </template>
 <script>
 import { useVuelidate } from '@vuelidate/core'
@@ -16,9 +17,10 @@ import api from 'lib/api'
 import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: {},
+	components: { OrganiserModuleNav },
 	mixins: [ValidationErrorsMixin],
 	setup:() => ({v$:useVuelidate()}),
 	data() {

@@ -2,7 +2,8 @@
 .c-auditlog
 	.ui-page-header
 		h1 {{ $t('Logs') }}
-		.actions
+		organiser-module-nav
+		.header-filters
 			.search-bar
 				bunt-progress-circular.search-spinner(v-if="loading", size="18", role="status", :aria-label="$t('Loading')")
 				i.mdi.mdi-magnify.search-icon(v-else)
@@ -14,7 +15,7 @@
 					autocomplete="off",
 					:aria-label="$t('Search log')"
 				)
-				.scope-toggle
+				.scope-toggle(role="group", :aria-label="$t('Search scope')")
 					button.btn-scope(
 						type="button",
 						:class="{active: searchScope === 'all'}",
@@ -51,7 +52,7 @@
 		RecycleScroller.tbody.bunt-scrollbar(
 			v-else,
 			:items="displayedEntries",
-			:item-size="38",
+			:item-size="rowHeight",
 			key-field="id",
 			v-scrollbar.y=""
 		)
@@ -74,55 +75,40 @@
 					.type(:title="entry.type") {{ entry.type }}
 					.data(:title="formatData(entry.data)") {{ formatData(entry.data) }}
 	.pagination-bar(v-if="entries !== null && !error")
-		.record-info
-			span(v-if="searchScope === 'page' && search.trim()") {{ $t('Showing') }} {{ displayedEntries.length }} {{ $t('matches on this page (of') }} {{ totalRecords }} {{ $t('total)') }}
-			span(v-else-if="totalRecords > 0") {{ $t('Showing') }} {{ recordRangeStart }}–{{ recordRangeEnd }} {{ $t('of') }} {{ totalRecords }} {{ $t('records') }}
-			span(v-else) {{ $t('0 records') }}
-		.pagination-controls
-			.page-size-selector
-				span.label {{ $t('Per page:') }}
-				.select-wrapper
-					select.select-page-size(
-						v-model.number="pageSize",
-						@change="onPageSizeChange",
-						:aria-label="$t('Records per page')"
+		nav.pagination-container
+			ul.pagination
+				li(v-if="totalPages > 1 && currentPage > 1")
+					button.page-link(
+						type="button",
+						:disabled="loading",
+						@click="goToPage(currentPage - 1)",
+						:aria-label="$t('Previous page')"
 					)
-						option(:value="20") 20
-						option(:value="50") 50
-						option(:value="100") 100
-						option(:value="200") 200
-					svg.select-arrow(viewBox="0 0 12 12", width="10", height="10", aria-hidden="true")
-						path(d="M2.5 4.5L6 8L9.5 4.5", fill="none", stroke="currentColor", stroke-width="1.5", stroke-linecap="round", stroke-linejoin="round")
-			.nav-buttons
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage <= 1 || loading",
-					@click="goToPage(1)",
-					:title="$t('First page')",
-					:aria-label="$t('First page')"
-				) «
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage <= 1 || loading",
-					@click="goToPage(currentPage - 1)",
-					:title="$t('Previous page')",
-					:aria-label="$t('Previous page')"
-				) ‹
-				span.page-indicator {{ $t('Page') }} {{ currentPage }} {{ $t('of') }} {{ totalPages }}
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage >= totalPages || loading",
-					@click="goToPage(currentPage + 1)",
-					:title="$t('Next page')",
-					:aria-label="$t('Next page')"
-				) ›
-				button.btn-nav(
-					type="button",
-					:disabled="currentPage >= totalPages || loading",
-					@click="goToPage(totalPages)",
-					:title="$t('Last page')",
-					:aria-label="$t('Last page')"
-				) »
+						span «
+				li.page-current
+					span.page-link
+						template(v-if="searchScope === 'page' && search.trim()") {{ displayedEntries.length }} {{ $t('matches on this page') }} ({{ totalRecords }} {{ $t('total') }})
+						template(v-else-if="totalRecords > 0") {{ $t('Page') }} {{ currentPage }} {{ $t('of') }} {{ totalPages }} ({{ totalRecords }} {{ $t('elements') }})
+						template(v-else) 0 {{ $t('elements') }}
+				li(v-if="totalPages > 1 && currentPage < totalPages")
+					button.page-link(
+						type="button",
+						:disabled="loading",
+						@click="goToPage(currentPage + 1)",
+						:aria-label="$t('Next page')"
+					)
+						span »
+			.clearfix.page-size-links
+				small {{ $t('Show per page:') }}
+				template(v-for="(size, index) in [25, 50, 100]", :key="size")
+					span.page-size-sep(v-if="index > 0") |
+					button.page-size-link(
+						type="button",
+						:class="{active: pageSize === size}",
+						@click="pageSize = size; onPageSizeChange()"
+					)
+						strong(v-if="pageSize === size") {{ size }}
+						template(v-else) {{ size }}
 	teleport(to="body")
 		transition(name="prompt")
 			prompt.details-prompt(v-if="detailsPrompt != null", @close="detailsPrompt = null")
@@ -149,11 +135,12 @@ import api from 'lib/api'
 import moment from 'moment'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt },
+	components: { Avatar, Prompt, OrganiserModuleNav },
 	data() {
 		return {
 			moment,
@@ -193,6 +180,9 @@ export default {
 		},
 		recordRangeEnd() {
 			return Math.min(this.currentPage * this.pageSize, this.totalRecords)
+		},
+		rowHeight() {
+			return this.$mq?.below?.m ? 44 : 38
 		}
 	},
 	watch: {
@@ -327,164 +317,141 @@ export default {
 @import 'flex-table'
 
 .c-auditlog
-	flex: auto
+	flex: 1 1 0
 	display: flex
 	flex-direction: column
 	min-height: 0
+	max-height: 100%
+	overflow: hidden
 	background-color: $clr-white
 
 	.ui-page-header
 		h1
-			font-size: 20px
-			font-weight: 600
-			color: #0f172a
 			margin: 0
-			flex: 0 0 auto
+			flex: 1 1 auto
+			min-width: 0
 
-		.actions
-			display: flex
-			align-items: center
-			margin-left: auto
-			flex-wrap: nowrap
+		.search-bar
+			max-width: 100%
+			gap: 6px
+			padding-right: 4px
+			+above('m')
+				width: 480px
+			+below('m')
+				width: 100%
 
-			.search-bar
-				display: flex
+			.scope-toggle
+				display: inline-flex
 				align-items: center
-				width: 380px
-				max-width: 100%
-				height: 34px
-				border: 1px solid #cbd5e1
-				border-radius: 6px
-				background-color: #ffffff
+				background-color: #f1f5f9
+				padding: 2px
+				border-radius: 3px
+				flex: none
+				width: auto
+				max-width: none
+				height: 28px
 				box-sizing: border-box
-				padding: 2px 2px 2px 8px
-				transition: border-color 0.15s ease, box-shadow 0.15s ease
+				+below('m')
+					.btn-scope
+						padding: 0 8px
+						font-size: 11px
 
-				&:focus-within
-					border-color: $clr-primary
-					box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.15)
-
-				.search-icon
-					font-size: 18px
-					color: #94a3b8
-					margin-right: 4px
-					flex: none
-					line-height: 1
-					pointer-events: none
-					width: 18px
-					height: 18px
+				.btn-scope
+					border: none
+					background: transparent
+					padding: 0 10px
+					font-size: 12px
+					font-weight: 500
+					color: #666666
+					cursor: pointer
+					border-radius: 2px
+					transition: background-color 0.15s ease, color 0.15s ease
+					white-space: nowrap
+					line-height: 18px
 					display: inline-flex
 					align-items: center
 					justify-content: center
-
-				.search-spinner
-					margin-right: 4px
-					flex: none
-					width: 18px
-					height: 18px
-
-				.search-input
-					flex: 1 1 auto
-					min-width: 0
 					height: 100%
-					border: none
-					outline: none
-					background: transparent
-					padding: 0 4px
-					font-size: 12.5px
-					color: #1e293b
+					min-width: 0
 
-					&::placeholder
-						color: #94a3b8
+					&:hover:not(.active)
+						color: #333333
+						background-color: rgba(0, 0, 0, 0.04)
 
-				.scope-toggle
-					display: inline-flex
-					align-items: center
-					background-color: #f1f5f9
-					padding: 2px
-					border-radius: 4px
-					flex: none
-					height: 26px
-					box-sizing: border-box
-
-					.btn-scope
-						border: none
-						background: transparent
-						padding: 2px 8px
-						font-size: 11.5px
-						font-weight: 500
-						color: #64748b
-						cursor: pointer
-						border-radius: 3px
-						transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease
-						white-space: nowrap
-						line-height: 18px
-						display: inline-flex
-						align-items: center
-						justify-content: center
-
-						&:hover:not(.active)
-							color: #0f172a
-							background-color: rgba(255, 255, 255, 0.6)
-
-						&.active
-							background: #ffffff
-							color: $clr-primary
-							font-weight: 500
-							box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
-
-	@media (max-width: 560px)
-		.ui-page-header
-			height: auto
-			min-height: 56px
-			flex-wrap: wrap
-			padding-top: 8px
-			padding-bottom: 8px
-
-			.actions
-				flex: 1 1 100%
-				min-width: 0
-				margin-left: 0
-
-				.search-bar
-					width: 100%
+					&.active
+						background: #ffffff
+						color: var(--color-primary, #2185d0)
+						font-weight: 600
+						box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
 
 	.auditlog-list
 		flex-table()
 		position: relative
 		min-height: 0
-		flex: 1
+		flex: 1 1 0
 		overflow-x: auto
 		overflow-y: hidden
+		-webkit-overflow-scrolling: touch
 		font-size: 12.5px
+		+below('m')
+			padding-left: 16px
+			padding-right: 16px
 
 		> .header, .tbody .table-row
 			height: 38px
 			line-height: 38px
 			width: 100%
+			min-width: 720px
 			box-sizing: border-box
+			+below('m')
+				height: 44px
+				line-height: 44px
+				min-width: 640px
 
 		> .header > *, .tbody .table-row > *
-			padding: 0 10px
+			padding: 0 12px
 			box-sizing: border-box
 
 		.header
-			background-color: $clr-grey-50
-			border-bottom: 1px solid #e2e8f0
+			background-color: #ffffff
+			border-bottom: 2px solid #e7e7e7
+			font-weight: 700
+			font-size: 14px
+			color: #333333
+			flex: none
 
+		.tbody.vue-recycle-scroller,
 		.tbody
 			flex: 1 1 0
 			min-height: 0
-			height: 100%
-			width: 100%
+			height: 0
+			min-width: 720px
+			overflow-x: hidden
 			overflow-y: auto
+			scrollbar-width: thin
+			scrollbar-color: #c1c1c1 transparent
+			+below('m')
+				min-width: 640px
+
+			&::-webkit-scrollbar
+				width: 8px
+			&::-webkit-scrollbar-track
+				background: transparent
+			&::-webkit-scrollbar-thumb
+				background: #c1c1c1
+				border-radius: 4px
+				&:hover
+					background: #a8a8a8
+
 			.vue-recycle-scroller__item-wrapper
 				width: 100%
 			.vue-recycle-scroller__item-view
 				width: 100%
 			.logentry.table-row
 				width: 100%
+				max-width: none
 				box-sizing: border-box
+				min-width: 0
 
 		.logentry
 			cursor: pointer
@@ -503,10 +470,10 @@ export default {
 				user-select: none
 				display: flex
 				align-items: center
-				gap: 4px
+				gap: 6px
 				background: transparent
 				border: none
-				padding: 0 10px
+				padding: 0 12px
 				font-size: inherit
 				font-family: inherit
 				font-weight: inherit
@@ -523,21 +490,24 @@ export default {
 				.sort-indicator
 					font-size: 10px
 					opacity: 0.8
+					flex: none
 
 		.user
 			width: 170px
 			flex: 0 0 170px
 			display: flex
 			align-items: center
+			gap: 8px
 
 			.avatar
 				width: 22px
 				height: 22px
 				flex-shrink: 0
-				margin: 0 6px 0 0
+				margin: 0
 
 			.name
 				flex: auto
+				min-width: 0
 				ellipsis()
 
 				&.empty-user
@@ -553,7 +523,7 @@ export default {
 
 		.data
 			flex: 1 1 auto
-			min-width: 0
+			min-width: 160px
 			ellipsis()
 			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace
 			font-size: 12px
@@ -579,114 +549,144 @@ export default {
 					themed-button-secondary()
 
 	.pagination-bar
-		display: flex
-		align-items: center
-		justify-content: space-between
-		padding: 6px 16px
-		border-top: 1px solid #e2e8f0
-		background-color: #f8fafc
-		font-size: 12.5px
-		color: #475569
 		flex: none
-		flex-wrap: wrap
-		gap: 12px
+		display: flex
+		justify-content: center
+		padding: 12px 44px 16px 44px
+		background-color: transparent
+		border-top: none
+		+below('m')
+			padding: 12px 16px 16px 16px
 
-		.record-info
-			font-weight: 500
 
-		.pagination-controls
+		.pagination-container
 			display: flex
+			flex-direction: column
 			align-items: center
-			gap: 16px
-			flex-wrap: wrap
+			text-align: center
+			gap: 6px
+			margin: 0 0 4px 0
+			width: auto
 
-			.page-size-selector
-				display: flex
-				align-items: center
-				gap: 8px
+		.pagination
+			display: inline-flex
+			align-items: stretch
+			list-style: none
+			margin: 0
+			padding: 0
+			border-radius: 4px
+			font-size: 0
 
-				.label
-					color: #64748b
-					font-size: 12.5px
-					font-weight: 500
+			> li
+				display: inline-flex
+				vertical-align: middle
 
-				.select-wrapper
-					position: relative
-					display: inline-flex
-					align-items: center
-
-					.select-page-size
-						appearance: none
-						-webkit-appearance: none
-						-moz-appearance: none
-						height: 28px
-						line-height: 28px
-						padding: 0 26px 0 10px
-						border: 1px solid #cbd5e1
-						border-radius: 4px
-						background-color: #ffffff
-						font-size: 12.5px
-						font-weight: 600
-						color: #334155
-						cursor: pointer
-						outline: none
-						transition: border-color 0.15s ease, box-shadow 0.15s ease
-
-						&:hover
-							background-color: #f8fafc
-							border-color: #94a3b8
-
-						&:focus
-							border-color: $clr-primary
-							box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.15)
-
-					.select-arrow
-						position: absolute
-						right: 8px
-						pointer-events: none
-						color: #64748b
-
-			.nav-buttons
-				display: flex
-				align-items: center
-				gap: 4px
-
-				.btn-nav
-					min-width: 28px
-					height: 28px
+				> .page-link,
+				> button.page-link,
+				> span.page-link
 					display: inline-flex
 					align-items: center
 					justify-content: center
-					border: 1px solid #cbd5e1
-					border-radius: 4px
-					background: #ffffff
-					color: #334155
-					font-size: 13px
-					font-weight: 600
+					box-sizing: border-box
+					height: 32px
+					min-height: 32px
+					max-height: 32px
+					padding: 0 12px
+					margin: 0 0 0 -1px
+					border: 1px solid #dddddd
+					background-color: #ffffff
+					color: #337ab7
+					font-size: 14px
+					font-weight: normal
+					font-family: inherit
+					line-height: 20px
+					text-decoration: none
 					cursor: pointer
-					transition: all 0.15s ease
+					appearance: none
+					border-radius: 0
+					outline: none
 
 					&:hover:not(:disabled)
-						background: #f1f5f9
-						border-color: #94a3b8
-						color: #0f172a
+						background-color: #eeeeee
+						color: #23527c
+						z-index: 2
 
 					&:disabled
-						opacity: 0.35
+						color: #777777
 						cursor: not-allowed
+						background-color: #ffffff
 
-				.page-indicator
-					font-size: 12.5px
-					font-weight: 500
-					color: #475569
-					padding: 0 4px
-					white-space: nowrap
+				&:first-child > .page-link,
+				&:first-child > button.page-link,
+				&:first-child > span.page-link
+					margin-left: 0
+					border-top-left-radius: 4px
+					border-bottom-left-radius: 4px
+
+				&:last-child > .page-link,
+				&:last-child > button.page-link,
+				&:last-child > span.page-link
+					border-top-right-radius: 4px
+					border-bottom-right-radius: 4px
+
+				&.page-current > .page-link,
+				&.page-current > span.page-link
+					background-color: #ffffff
+					color: #777777
+					cursor: default
+					z-index: 1
+
+		.page-size-links
+			display: flex
+			align-items: center
+			justify-content: center
+			flex-wrap: wrap
+			gap: 4px
+			font-size: 12px
+			color: #555555
+			line-height: 1.5
+			clear: both
+
+			small
+				margin-right: 4px
+				font-size: 12px
+				color: #555555
+
+			.page-size-sep
+				color: #999999
+				margin: 0 2px
+
+			.page-size-link
+				appearance: none
+				border: none
+				background: transparent
+				padding: 0
+				color: #337ab7
+				font-size: 12px
+				cursor: pointer
+				text-decoration: none
+				line-height: inherit
+
+				&:hover
+					color: #23527c
+					text-decoration: underline
+
+				&.active,
+				&:has(strong)
+					color: #333333
+					cursor: default
+					text-decoration: none
+					pointer-events: none
+
+				strong
+					font-weight: 700
+					color: #333333
 
 .details-prompt
 	.prompt-wrapper
-		width: 640px !important
-		max-width: min(640px, 94vw) !important
-		max-height: calc(100vh - 48px) !important
+		width: 640px
+		max-width: min(640px, 94vw)
+		max-height: calc(100vh - 48px)
 		display: flex
 		flex-direction: column
 		border-radius: 8px
@@ -695,7 +695,7 @@ export default {
 	.content
 		display: flex
 		flex-direction: column
-		padding: 24px 28px !important
+		padding: 24px 28px
 		gap: 16px
 		overflow-y: auto
 		min-height: 0

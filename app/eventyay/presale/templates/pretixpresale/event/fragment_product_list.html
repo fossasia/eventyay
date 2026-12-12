@@ -19,11 +19,19 @@
         {% for product in tup.1 %}
             {% if product.has_variations %}
                 <article>
-                <details class="item-with-variations" {% if event.settings.show_variations_expanded %}open{% endif %}
+                {% if event.settings.show_variations_expanded %}
+                <div class="item-with-variations item-with-variations--permanent"
+                     id="item-{{ product.id }}"
+                     data-variation-max-total="{{ product.effective_max_per_order|default_if_none:'' }}"
+                     data-product-name="{{ product.name|event_localize|force_escape }}">
+                    <div class="row-fluid product-row headline">
+                {% else %}
+                <details class="item-with-variations"
                          id="item-{{ product.id }}"
                          data-variation-max-total="{{ product.effective_max_per_order|default_if_none:'' }}"
                          data-product-name="{{ product.name|event_localize|force_escape }}">
                     <summary class="row-fluid product-row headline">
+                {% endif %}
                         <div class="col-md-8 col-xs-12">
                             {% if product.picture %}
                                 <a href="{{ product.picture.url }}" class="productpicture"
@@ -37,9 +45,13 @@
                             {% endif %}
                             <div class="product-description {% if product.picture %}with-picture{% endif %}">
                                 <h4>
-                                    <a data-toggle="variations">
+                                    {% if event.settings.show_variations_expanded %}
                                         {{ product.name|event_localize }}
-                                    </a>
+                                    {% else %}
+                                        <a data-toggle="variations">
+                                            {{ product.name|event_localize }}
+                                        </a>
+                                    {% endif %}
                                 </h4>
                                 {% if product.description %}
                                     <div class="product-description">
@@ -64,6 +76,7 @@
                             {% endif %}
                             </div>
                         </div>
+                        {% if not event.settings.show_variations_expanded %}
                         <div class="col-md-2 col-xs-6 price">
                             {% if product.free_price %}
                                 {% blocktrans trimmed with price=product.min_price|money:event.currency %}
@@ -86,19 +99,20 @@
                                data-hide-label="{% trans 'Hide variants' %}">
                                 <span class="variation-toggle-caret" aria-hidden="true"></span>
                                 <span class="variation-toggle-label">
-                                    {% if event.settings.show_variations_expanded %}
-                                        {% trans "Hide variants" %}
-                                    {% else %}
-                                        {% trans "Show variants" %}
-                                    {% endif %}
+                                    {% trans "Show variants" %}
                                 </span>
                             </a>
                         </div>
+                        {% endif %}
                         <div class="clearfix"></div>
+                {% if event.settings.show_variations_expanded %}
+                    </div>
+                {% else %}
                     </summary>
+                {% endif %}
                     <div id="item-{{ product.id }}-variations" class="variations variation-list {% if not event.settings.show_variations_expanded %}variations-collapsed{% endif %}">
                         {% for var in product.available_variations %}
-                            <article class="row-fluid product-row variation variation-option variation-compact{% if var.sales_state == 'upcoming' %} variation-upcoming{% elif var.sales_state == 'expired' %} variation-expired{% elif var.sales_state == 'sold_out' %} variation-sold-out{% endif %}">
+                            <article class="row-fluid product-row variation variation-option variation-compact{% if var.sales_state == 'active' %} variation-active{% elif var.sales_state == 'upcoming' %} variation-upcoming{% elif var.sales_state == 'sold_out' %} variation-sold-out{% endif %}">
                                 <div class="col-md-8 col-xs-12">
                                     <div class="variation-heading">
                                         <h5>
@@ -118,14 +132,12 @@
                                             <span class="variation-sales-date">
                                                 {% blocktrans trimmed with date=var.sales_date_display %}From {{ date }}{% endblocktrans %}
                                             </span>
-                                        {% elif var.sales_state == 'expired' %}
-                                            <span class="variation-sales-date">{% trans "Ended" %}</span>
                                         {% endif %}
-                                        {% if product.do_show_quota_left and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
+                                        {% if product.do_show_quota_left and var.sales_state != 'upcoming' %}
                                             {% include "pretixpresale/event/fragment_quota_left.html" with avail=var.cached_availability %}
                                         {% endif %}
                                     </div>
-                                    {% if var.sales_state != 'expired' and var.sales_state != 'upcoming' and var.description %}
+                                    {% if var.sales_state != 'upcoming' and var.description %}
                                         <div class="variation-description">
                                             {{ var.description|event_localize|rich_text }}
                                         </div>
@@ -133,7 +145,7 @@
                                 </div>
                                 <div class="col-md-2 col-xs-6 price">
                                     <span class="variation-price-inline">
-                                    {% if var.original_price and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
+                                    {% if var.original_price and var.sales_state != 'upcoming' %}
                                         {% if event.settings.display_net_prices %}
                                             <del>{{ var.original_price.net|money:event.currency }}</del>
                                         {% else %}
@@ -163,27 +175,29 @@
                                     {% else %}
                                         {{ var.display_price.gross|money:event.currency }}
                                     {% endif %}
-                                    {% if var.original_price and var.sales_state != 'expired' and var.sales_state != 'upcoming' %}
+                                    {% if var.original_price and var.sales_state != 'upcoming' %}
                                         </ins>
                                     {% endif %}
                                     </span>
-                                    {% if product.includes_mixed_tax_rate %}
-                                        {% if event.settings.display_net_prices %}
-                                            <small>{% trans "plus taxes" %}</small>
-                                        {% else %}
-                                            <small>{% trans "incl. taxes" %}</small>
+                                    {% if var.sales_state == 'active' %}
+                                        {% if product.includes_mixed_tax_rate %}
+                                            {% if event.settings.display_net_prices %}
+                                                <small>{% trans "plus taxes" %}</small>
+                                            {% else %}
+                                                <small>{% trans "incl. taxes" %}</small>
+                                            {% endif %}
+                                        {% elif var.display_price.rate and var.display_price.gross and event.settings.display_net_prices %}
+                                            <small>{% blocktrans trimmed with rate=var.display_price.rate|floatformat:-2 name=var.display_price.name %}
+                                                <strong>plus</strong> {{ rate }}% {{ name }}
+                                            {% endblocktrans %}</small>
+                                        {% elif var.display_price.rate and var.display_price.gross %}
+                                            <small>{% blocktrans trimmed with rate=var.display_price.rate|floatformat:-2 name=var.display_price.name %}
+                                                incl. {{ rate }}% {{ name }}
+                                            {% endblocktrans %}</small>
                                         {% endif %}
-                                    {% elif var.display_price.rate and var.display_price.gross and event.settings.display_net_prices %}
-                                        <small>{% blocktrans trimmed with rate=var.display_price.rate|floatformat:-2 name=var.display_price.name %}
-                                            <strong>plus</strong> {{ rate }}% {{ name }}
-                                        {% endblocktrans %}</small>
-                                    {% elif var.display_price.rate and var.display_price.gross %}
-                                        <small>{% blocktrans trimmed with rate=var.display_price.rate|floatformat:-2 name=var.display_price.name %}
-                                            incl. {{ rate }}% {{ name }}
-                                        {% endblocktrans %}</small>
                                     {% endif %}
                                 </div>
-                                {% if var.sales_state != 'upcoming' and var.sales_state != 'expired' %}
+                                {% if var.sales_state != 'upcoming' %}
                                     {% if product.require_voucher %}
                                         <div class="col-md-2 col-xs-6 availability-box unavailable">
                                             <small>
@@ -202,7 +216,7 @@
                                                            title="{% blocktrans with product=product.name|event_localize var=var.value|event_localize %}Amount of {{ product }} – {{ var }} to order{% endblocktrans %}">
                                                     </label>
                                             {% else %}
-                                                <input type="number" class="form-control input-product-count input-product-count--compact" placeholder="0" min="0"
+                                                <input type="number" class="form-control input-product-count" placeholder="0" min="0"
                                                        {% if not ev.presale_is_running %}disabled{% endif %}
                                                        max="{{ var.order_max }}"
                                                        pattern="\d*"
@@ -219,7 +233,11 @@
                             </article>
                         {% endfor %}
                     </div>
+                {% if event.settings.show_variations_expanded %}
+                </div>
+                {% else %}
                 </details>
+                {% endif %}
                 </article>
             {% else %}
                 <article class="row-fluid product-row simple" id="item-{{ product.id }}">

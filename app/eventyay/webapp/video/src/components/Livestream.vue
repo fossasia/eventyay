@@ -572,6 +572,11 @@ export default {
 		flex: auto
 		min-height: 0
 		height: 100%	/* required by Safari */
+		video
+			width: 100%
+			height: 100%
+			object-fit: contain
+			background-color: $clr-black
 	.controls
 		position: absolute
 		top: 0
@@ -804,10 +809,11 @@ export default {
 		display: flex
 		justify-content: center
 		align-items: center
-		background-color: $clr-blue-grey-200
+		background-color: $clr-black
 		overflow: hidden
 		.offline-message
 			font-size: 36px
+			color: $clr-primary-text-dark
 		.offline-image
 			height: 100%
 			width: 100%

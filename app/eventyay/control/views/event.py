@@ -77,6 +77,7 @@ from eventyay.base.services.event_anonymization import (
 )
 from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.services.invoices import build_preview_invoice_pdf
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.base.templatetags.rich_text import (
     expand_email_preview_placeholders,
@@ -1080,7 +1081,7 @@ class TicketSettingsPreview(EventPermissionRequiredMixin, View):
                 return provider
 
     def get(self, request, *args, **kwargs):
-        if not self.output:
+        if not self.output or not self.output.preview_allowed:
             messages.error(request, _('You requested an invalid ticket output type.'))
             return redirect(self.get_error_url())
 
@@ -1118,8 +1119,6 @@ class TicketSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if provider.identifier == 'badge':
-                continue
             if provider.is_enabled:
                 context['any_enabled'] = True
                 break
@@ -1197,8 +1196,6 @@ class TicketSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if provider.identifier == 'badge':
-                continue
             provider.form = ProviderForm(
                 obj=self.request.event,
                 settingspref=f'ticketoutput_{provider.identifier}_',
@@ -1334,7 +1331,6 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['event'] = self.request.event
-        kwargs['run'] = self.run
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -1381,6 +1377,7 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
 
     def form_valid(self, form):
         event = self.request.event
+        keep_trash = bool(GlobalSettingsObject().settings.ticketing_retention_allow_trash)
         with transaction.atomic():
             # Two requests must not both pass the admission check, so they queue up on the event row first.
             Event.objects.select_for_update().filter(pk=event.pk).first()
@@ -1389,7 +1386,7 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                 defaults={
                     'trigger': EventAnonymizationRun.Trigger.MANUAL,
                     'requested_by': self.request.user,
-                    'keep_trash': form.cleaned_data.get('keep_trash', False),
+                    'keep_trash': keep_trash,
                 },
             )
             if not created:
@@ -1400,8 +1397,8 @@ class EventAnonymize(EventAnonymizationAccessMixin, FormView):
                     )
                     return redirect(self.get_success_url())
                 update_fields = ['status', 'started', 'error', 'finished']
-                if can_change_run_keep_trash(run) and 'keep_trash' in form.cleaned_data:
-                    run.keep_trash = form.cleaned_data['keep_trash']
+                if can_change_run_keep_trash(run):
+                    run.keep_trash = keep_trash
                     update_fields.append('keep_trash')
                     if not run.keep_trash or not snapshot_is_live(run):
                         run.snapshot_key = ''

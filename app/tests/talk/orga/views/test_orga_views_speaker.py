@@ -188,7 +188,6 @@ def test_speaker_profile_photo_labels_with_cached_defaults(
         "avatar": "Speaker photo",
         "avatar_source": "Speaker photo source",
         "avatar_license": "Speaker photo license",
-        "get_gravatar": "Retrieve speaker photo via gravatar",
     }
     with override("en"):
         configuration = []
@@ -217,8 +216,7 @@ def test_speaker_profile_photo_labels_with_cached_defaults(
         )
         for name, expected_label in expected_labels.items():
             assert str(form.fields[name].label) == expected_label
-        assert "your speaker photo" in str(form.fields["get_gravatar"].help_text)
-        assert "profile picture" not in str(form.fields["get_gravatar"].help_text)
+        assert "get_gravatar" not in form.fields
 
 
 @pytest.mark.django_db
@@ -228,13 +226,13 @@ def test_speaker_profile_photo_preserves_custom_labels_and_help(speaker, event, 
     help_text = LazyI18nString({"en": "Use your own photo.", "de": "Eigenes Foto verwenden."})
     configuration = [
         {"key": "avatar", "label": label},
-        {"key": "get_gravatar", "help_text": help_text},
+        {"key": "avatar_source", "help_text": help_text},
     ]
     with scope(event=event), override(locale):
         form = SpeakerProfileForm(user=speaker, event=event, field_configuration=configuration)
         assert str(form.fields["avatar"].label) == label.data[locale]
-        assert help_text.data[locale] in str(form.fields["get_gravatar"].help_text)
-        assert form.fields["get_gravatar"].original_help_text is help_text
+        assert help_text.data[locale] in str(form.fields["avatar_source"].help_text)
+        assert form.fields["avatar_source"].original_help_text is help_text
     assert label.data == {"en": "Your headshot", "de": "Ihr Porträt"}
 
 
@@ -1025,7 +1023,6 @@ def test_orga_can_create_speaker_and_link_existing_session(orga_client, event, s
             "fullname": "Linked Speaker",
             "email": "linked.speaker@example.org",
             "biography": "New biography text",
-            "link_existing_session": "on",
             "existing_session_id": submission.pk,
         },
         follow=True,
@@ -1038,25 +1035,6 @@ def test_orga_can_create_speaker_and_link_existing_session(orga_client, event, s
         assert profile is not None
         submission.refresh_from_db()
         assert profile.user in submission.speakers.all()
-
-
-@pytest.mark.django_db
-def test_orga_link_flag_without_session_does_not_create_speaker(orga_client, event):
-    response = orga_client.post(
-        event.orga_urls.new_speaker,
-        data={
-            "fullname": "Conflict Speaker",
-            "email": "conflict@example.org",
-            "biography": "New biography text",
-            "link_existing_session": "on",
-        },
-    )
-    assert response.status_code == 200
-    assert "Please select an existing session to link." in response.text
-    with scope(event=event):
-        assert not SpeakerProfile.objects.filter(
-            event=event, user__email="conflict@example.org"
-        ).exists()
 
 
 @pytest.mark.django_db

@@ -421,6 +421,23 @@ def test_speaker_profile_form_not_strict_allows_missing_required_fields(event, u
     assert 'email' not in form.errors
     assert 'avatar' not in form.errors
 
+
+@pytest.mark.django_db
+def test_speaker_profile_form_requires_photo_without_gravatar_alternative(event, user):
+    event.cfp.fields['avatar']['visibility'] = 'required'
+    event.cfp.save()
+
+    form = SpeakerProfileForm(
+        data={'fullname': 'Test User', 'biography': 'Bio'},
+        event=event,
+        user=user,
+    )
+
+    assert not form.is_valid()
+    assert form.errors['avatar'] == ['Please provide a speaker photo!']
+    assert 'get_gravatar' not in form.fields
+
+
 @pytest.mark.django_db
 def test_info_form_requires_submission_type_in_not_strict_mode(event):
     # Ensure there are multiple submission types so the field isn't disabled
