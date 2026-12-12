@@ -837,6 +837,15 @@ nav.navbar details.dropdown .dropdown-content {
   margin-top: 8px;
 }
 
+.navbar-top-links details.dropdown .dropdown-content form,
+.navbar-inverse details.dropdown .dropdown-content form,
+nav.navbar details.dropdown .dropdown-content form {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
 .navbar-top-links details.dropdown .dropdown-content .dropdown-item,
 .navbar-top-links details.dropdown .dropdown-content a.dropdown-item,
 .navbar-top-links details.dropdown .dropdown-content button.dropdown-item,
@@ -860,6 +869,17 @@ nav.navbar details.dropdown .dropdown-content button.dropdown-item {
   white-space: nowrap;
   color: var(--dropdown-item-accent, var(--color-primary, #2185d0));
   text-decoration: none;
+}
+
+.navbar-top-links details.dropdown .dropdown-content button.dropdown-item,
+.navbar-inverse details.dropdown .dropdown-content button.dropdown-item,
+nav.navbar details.dropdown .dropdown-content button.dropdown-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: start;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .navbar-top-links details.dropdown .dropdown-content .dropdown-item:hover,

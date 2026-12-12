@@ -1,36 +1,101 @@
 /**
- * Live word counter for CfP fields that have a word limit.
+ * Live character and word counter for CfP fields that have a length limit.
  *
  * common/forms/mixins.py marks those fields with data-word-counter-*
- * attributes. Words are counted like count_words() there, so the number
- * shown here is the number the server validates.
+ * attributes. Characters and words are counted like count_chars() and
+ * count_words() there, so the number shown here is the number the server
+ * validates.
  */
 
 const SELECTOR = '[data-word-counter-text]'
 const NEAR_LIMIT_RATIO = 0.9
 
-// Same tag set as WORD_BREAK_TAGS in common/forms/mixins.py.
-const WORD_BREAK_TAGS = new Set([
-  'blockquote', 'br', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+// Same tag sets as BLOCK_BREAK_TAGS / WORD_BREAK_TAGS in common/forms/mixins.py.
+const BLOCK_BREAK_TAGS = new Set([
+  'blockquote', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
   'li', 'ol', 'p', 'pre', 'table', 'td', 'th', 'title', 'tr', 'ul',
 ])
+const WORD_BREAK_TAGS = new Set([...BLOCK_BREAK_TAGS, 'br'])
 
-// The characters Python's str.split() splits on, which differ slightly from JS \s.
+// The characters Python's str.split() and str.strip() treat as whitespace,
+// which differ slightly from JS \s and String.prototype.trim() (e.g. U+0085, U+FEFF).
 const WHITESPACE_RE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/
+const WHITESPACE_CHAR_RE = new RegExp(`^${WHITESPACE_RE.source.slice(0, -1)}$`)
 
-function visibleText(html) {
+function stripPythonWhitespace(text) {
+  let start = 0
+  let end = text.length
+  while (start < end && WHITESPACE_CHAR_RE.test(text[start])) start += 1
+  while (end > start && WHITESPACE_CHAR_RE.test(text[end - 1])) end -= 1
+  return text.slice(start, end)
+}
+
+function visibleText(html, preserveBreaks = false) {
   // DOMParser builds an inert document: no scripts run and nothing is fetched.
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const parts = []
+  let needsBreak = false
+  const blockHasContent = []
+  const flushBreak = () => {
+    if (needsBreak && parts.length > 0) {
+      parts.push('\n')
+      needsBreak = false
+    }
+  }
+  const markBreak = () => {
+    if (parts.length > 0 && !parts[parts.length - 1].endsWith('\n')) {
+      needsBreak = true
+    }
+  }
   const walk = (node) => {
     for (const child of node.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
-        parts.push(child.data)
+        if (preserveBreaks) {
+          if (child.data && blockHasContent.length > 0) {
+            blockHasContent[blockHasContent.length - 1] = true
+          }
+          flushBreak()
+          parts.push(child.data.replace(/\r\n/g, '\n'))
+        } else {
+          parts.push(child.data)
+        }
       } else if (child.nodeType === Node.ELEMENT_NODE) {
-        const breaksWords = WORD_BREAK_TAGS.has(child.localName)
-        if (breaksWords) parts.push(' ')
-        walk(child)
-        if (breaksWords) parts.push(' ')
+        const tag = child.localName
+        if (preserveBreaks) {
+          if (tag === 'br') {
+            if (blockHasContent.length > 0) {
+              blockHasContent[blockHasContent.length - 1] = true
+            }
+            flushBreak()
+            parts.push('\n')
+          } else {
+            const isBlock = BLOCK_BREAK_TAGS.has(tag)
+            if (isBlock) {
+              if (blockHasContent.length > 0) {
+                blockHasContent[blockHasContent.length - 1] = true
+              }
+              blockHasContent.push(false)
+              markBreak()
+            }
+            walk(child)
+            if (isBlock) {
+              const hasContent = blockHasContent.pop()
+              if (!hasContent) {
+                if (parts.length > 0) {
+                  if (needsBreak) parts.push('\n')
+                  needsBreak = true
+                }
+              } else {
+                markBreak()
+              }
+            }
+          }
+        } else {
+          const breaksWords = WORD_BREAK_TAGS.has(tag)
+          if (breaksWords) parts.push(' ')
+          walk(child)
+          if (breaksWords) parts.push(' ')
+        }
       }
     }
   }
@@ -40,13 +105,25 @@ function visibleText(html) {
   return parts.join('')
 }
 
+function countChars(value, isHtml) {
+  if (!value) return 0
+  const normalized = stripPythonWhitespace(value)
+  if (isHtml) {
+    const text = visibleText(normalized, true)
+    return stripPythonWhitespace(text) ? Array.from(text).length : 0
+  }
+  return Array.from(normalized.replace(/\r\n/g, '\n')).length
+}
+
 function countWords(value, isHtml) {
   const text = isHtml ? visibleText(value || '') : value || ''
   return text.split(WHITESPACE_RE).filter(Boolean).length
 }
 
 function render(field, counter) {
-  const count = countWords(field.value, 'tiptapProfile' in field.dataset)
+  const isHtml = 'tiptapProfile' in field.dataset
+  const unit = field.dataset.wordCounterUnit || 'words'
+  const count = unit === 'chars' ? countChars(field.value, isHtml) : countWords(field.value, isHtml)
   const max = Number(field.dataset.wordCounterMax) || 0
   const min = Number(field.dataset.wordCounterMin) || 0
   counter.textContent = field.dataset.wordCounterText.replace('{count}', count)
