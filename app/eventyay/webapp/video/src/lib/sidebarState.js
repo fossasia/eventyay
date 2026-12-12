@@ -46,3 +46,23 @@ export function saveSidebarCollapsed(area, collapsed) {
 export function resolveSidebarCollapsed(area, saved) {
 	return saved ?? AREAS[area].collapsedByDefault
 }
+
+/** Organizer routes use the shared organizer state, every other route the attendee one. */
+export function getSidebarArea(isOrganizerRoute) {
+	return isOrganizerRoute ? 'organizer' : 'attendee'
+}
+
+export function loadSavedSidebarState() {
+	return {
+		organizer: getSavedSidebarCollapsed('organizer'),
+		attendee: getSavedSidebarCollapsed('attendee')
+	}
+}
+
+/** Flips the sidebar of one area, saves the choice in `saved` and storage, and returns it. */
+export function toggleSidebarCollapsed(saved, area) {
+	const collapsed = !resolveSidebarCollapsed(area, saved[area])
+	saved[area] = collapsed
+	saveSidebarCollapsed(area, collapsed)
+	return collapsed
+}

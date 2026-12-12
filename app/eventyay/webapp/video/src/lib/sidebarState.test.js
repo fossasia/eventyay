@@ -1,6 +1,13 @@
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { getSavedSidebarCollapsed, resolveSidebarCollapsed, saveSidebarCollapsed } from './sidebarState.js'
+import {
+	getSavedSidebarCollapsed,
+	getSidebarArea,
+	loadSavedSidebarState,
+	resolveSidebarCollapsed,
+	saveSidebarCollapsed,
+	toggleSidebarCollapsed
+} from './sidebarState.js'
 
 let store
 
@@ -58,4 +65,42 @@ test('storage failures fall back to the default and are logged', (t) => {
 	assert.equal(getSavedSidebarCollapsed('organizer'), null)
 	assert.doesNotThrow(() => saveSidebarCollapsed('organizer', true))
 	assert.equal(warn.mock.callCount(), 2)
+})
+
+// What App.vue shows for the current route, from the state it loaded at startup.
+function shownState(saved, isOrganizerRoute) {
+	const area = getSidebarArea(isOrganizerRoute)
+	return resolveSidebarCollapsed(area, saved[area])
+}
+
+test('the Video organizer area shows the state saved by Home, Tickets or Talks', () => {
+	store.set('sidebar-minimized', 'false')
+	assert.equal(shownState(loadSavedSidebarState(), true), false)
+
+	store.set('sidebar-minimized', 'true')
+	assert.equal(shownState(loadSavedSidebarState(), true), true)
+})
+
+test('toggling in the Video organizer area is what the other organizer pages load next', () => {
+	store.set('sidebar-minimized', 'false')
+	const saved = loadSavedSidebarState()
+
+	assert.equal(toggleSidebarCollapsed(saved, getSidebarArea(true)), true)
+	assert.equal(shownState(saved, true), true)
+	assert.equal(store.get('sidebar-minimized'), 'true')
+
+	assert.equal(toggleSidebarCollapsed(saved, getSidebarArea(true)), false)
+	assert.equal(store.get('sidebar-minimized'), 'false')
+	assert.equal(store.has('sidebarCollapsed'), false)
+})
+
+test('the attendee rooms list keeps its own state next to the organizer one', () => {
+	store.set('sidebar-minimized', 'true')
+	const saved = loadSavedSidebarState()
+
+	assert.equal(shownState(saved, false), false)
+	assert.equal(toggleSidebarCollapsed(saved, getSidebarArea(false)), true)
+	assert.equal(store.get('sidebarCollapsed'), '1')
+	assert.equal(store.get('sidebar-minimized'), 'true')
+	assert.equal(shownState(saved, true), true)
 })

@@ -64,7 +64,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
-import { getSavedSidebarCollapsed, resolveSidebarCollapsed, saveSidebarCollapsed } from 'lib/sidebarState'
+import { getSidebarArea, loadSavedSidebarState, resolveSidebarCollapsed, toggleSidebarCollapsed } from 'lib/sidebarState'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -148,10 +148,7 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			savedSidebarCollapsed: {
-				organizer: getSavedSidebarCollapsed('organizer'),
-				attendee: getSavedSidebarCollapsed('attendee')
-			},
+			savedSidebarCollapsed: loadSavedSidebarState(),
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
@@ -220,7 +217,7 @@ export default {
 		sidebarArea() {
 			// The organizer area shares its sidebar state with Home, Tickets and Talks;
 			// the attendee rooms list keeps its own.
-			return this.isAdminRoute ? 'organizer' : 'attendee'
+			return getSidebarArea(this.isAdminRoute)
 		},
 		sidebarCollapsed() {
 			return resolveSidebarCollapsed(this.sidebarArea, this.savedSidebarCollapsed[this.sidebarArea])
@@ -466,10 +463,7 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				const area = this.sidebarArea
-				const collapsed = !this.sidebarCollapsed
-				this.savedSidebarCollapsed[area] = collapsed
-				saveSidebarCollapsed(area, collapsed)
+				toggleSidebarCollapsed(this.savedSidebarCollapsed, this.sidebarArea)
 			}
 		},
 		onGlobalPointerDown(event) {
