@@ -586,6 +586,20 @@ class TestCoSpeakerInviteHardening:
             assert expected_subject in outbound.subject
             assert outbound.body == expected_body
 
+    def test_invite_uses_the_event_speaker_name(self, event, submission, user):
+        with scope(event=event):
+            user.fullname = 'Ana Account'
+            user.save(update_fields=['fullname'])
+            profile, _created = user.profiles.get_or_create(event=event)
+            profile.display_name = 'Ana at A'
+            profile.save(update_fields=['display_name'])
+            invitation = submission.send_invite(to='carol@example.org', _from=user)
+
+        assert 'Ana at A' in invitation.mail.subject
+        assert 'Ana at A' in invitation.mail.text
+        assert 'Ana Account' not in invitation.mail.subject
+        assert 'Ana Account' not in invitation.mail.text
+
     def test_co_speaker_counting_and_cap(self, event, submission, user):
         with scope(event=event):
             assert submission.confirmed_co_speakers_count == 0
