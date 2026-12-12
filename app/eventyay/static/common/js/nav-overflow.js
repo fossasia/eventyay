@@ -155,6 +155,7 @@ const initNavOverflow = () => {
   const reflow = () => {
     rafId = null;
 
+    let focusedInMore = null;
     if (overflowMenu.open) {
       if (scrollContainer.clientWidth === lastWidth) {
         needsReflowAfterClose = true;
@@ -162,6 +163,9 @@ const initNavOverflow = () => {
       }
       // The bar changed width under the open menu; close it so the tabs
       // re-measure instead of sliding under the header controls.
+      if (overflowItems.contains(document.activeElement)) {
+        focusedInMore = document.activeElement;
+      }
       overflowMenu.open = false;
     }
 
@@ -200,6 +204,13 @@ const initNavOverflow = () => {
     scrollContainer.classList.remove(MEASURING_CLASS);
     scrollContainer.classList.add(READY_CLASS);
     needsReflowAfterClose = false;
+
+    if (focusedInMore) {
+      // Moving the focused link drops focus to <body>; keep it on a visible control.
+      const target =
+        focusedInMore.parentNode === scrollContainer ? focusedInMore : overflowTrigger;
+      target.focus();
+    }
   };
 
   const scheduleReflow = () => {
