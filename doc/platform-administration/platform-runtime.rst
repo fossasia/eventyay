@@ -114,6 +114,36 @@ The :doc:`management command reference </reference/management-commands>`
 contains the commands available to operators, including migration, rebuild,
 periodic-task, and diagnostic commands.
 
+Start the application from a source checkout
+--------------------------------------------
+
+Run the following commands as the Eventyay service account. For each process,
+use the checkout's ``app/`` directory, activate its virtual environment,
+and select the production configuration::
+
+    cd /path/to/eventyay/app
+    . .venv/bin/activate
+    export EVY_RUNNING_ENVIRONMENT=production
+
+Start the web application on the loopback interface behind the local
+reverse proxy::
+
+    gunicorn eventyay.config.wsgi:application --bind 127.0.0.1:8000
+
+Start the Celery worker and scheduler as separate processes::
+
+    celery -A eventyay worker -l info
+    celery -A eventyay beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+
+If the deployment serves WebSockets, start the ASGI server on the port used
+by the reverse proxy::
+
+    daphne -b 127.0.0.1 -p 8001 --proxy-headers eventyay.config.asgi:application
+
+Use a process supervisor to keep these services running. Configure it with
+the same working directory, virtual environment, and environment variables
+for every process. Supervisor setup depends on your operating system.
+
 Persistent data and generated files
 -----------------------------------
 
