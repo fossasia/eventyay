@@ -1,13 +1,20 @@
-{% load i18n %}
+{% load i18n presale_locale %}
 <nav id="event-nav" class="header-nav">
     <div class="navigation">
         <div class="navigation-title">
-            <h2{% if header_title_sync %} data-ajax-sync="{{ header_title_sync }}"{% endif %}>{{ header_title }}{% if header_title_extra %} {{ header_title_extra|safe }}{% endif %}</h2>
+            {% if header_subtitle or header_subtitle_detail %}
+                <h2 class="dashboard-header-title">{{ header_title }}{% if header_title_extra %} {{ header_title_extra|safe }}{% endif %}</h2>
+                <div class="text-muted dashboard-header-extra">
+                    {% if header_subtitle %}{{ header_subtitle }}{% else %}{{ request.event.name|event_localize }} &middot; {{ header_subtitle_detail }}{% endif %}
+                </div>
+            {% else %}
+                <h2{% if header_title_sync %} data-ajax-sync="{{ header_title_sync }}"{% endif %}>{{ header_title }}{% if header_title_extra %} {{ header_title_extra|safe }}{% endif %}</h2>
+            {% endif %}
         </div>
         {% if header_component_link %}
             {% include header_component_link %}
         {% else %}
-            {% include "orga/event/component_link.html" %}
+            {% include 'orga/event/component_link.html' %}
         {% endif %}
     </div>
 </nav>
