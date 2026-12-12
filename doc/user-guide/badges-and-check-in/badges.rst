@@ -16,4 +16,4 @@ free slots instead of leaving a blank gap.
 * **Adapt content to container width** is turned on for fields when they join a flow group, so long text shrinks to the slot width. You can turn it off per field.
 * **Lock position** keeps an object (for example a QR code) in place so it is not used as a packing slot.
 
-Stacked text fields close empty gaps automatically and keep their own font size. Join an explicit flow group to choose direction, lock objects, turn on slot-style adoption, and enable width autofit.
+Stacked text fields close empty gaps automatically and keep their own font size. The default attendee badge layout (name, job title, company) uses this behavior without an explicit flow group. Join an explicit flow group to choose direction, lock objects, turn on slot-style adoption, and enable width autofit.
