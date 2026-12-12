@@ -1163,6 +1163,7 @@ CELERY_TASK_ROUTES = {
     'eventyay.api.webhooks.*': {'queue': 'notifications'},
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.bulk_refunds.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
     'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
     'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
