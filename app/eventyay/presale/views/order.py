@@ -12,12 +12,13 @@ from urllib.parse import urlparse, urlunparse
 
 import jwt
 from django import forms
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Sum
+from django.db.models import Count, Exists, Max, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
 from django.http import (
     FileResponse,
@@ -32,8 +33,9 @@ from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
+from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_exempt
-from django.views.generic import TemplateView, View
+from django.views.generic import ListView, TemplateView, View
 
 from eventyay.base.models import (
     CachedTicket,
@@ -86,6 +88,7 @@ from eventyay.base.views.tasks import AsyncAction
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
+from eventyay.presale.event_orders import buyer_order_preview, buyer_orders, event_orders_url
 from eventyay.presale.forms.checkout import InvoiceAddressForm, QuestionsForm
 from eventyay.presale.forms.order import OrderPositionChangeForm
 from eventyay.presale.signals import question_form_fields_overrides
@@ -158,6 +161,48 @@ class OrderDetailMixin(NoSearchIndexViewMixin):
             'presale:event.order',
             kwargs={'order': self.order.code, 'secret': self.order.secret},
         )
+
+
+@method_decorator(never_cache, name='dispatch')
+class EventOrdersView(NoSearchIndexViewMixin, LoginRequiredMixin, EventViewMixin, ListView):
+    template_name = 'pretixpresale/event/orders.html'
+    context_object_name = 'orders'
+    paginate_by = 25
+
+    def get_login_url(self):
+        return build_login_url_with_next(self.request.get_full_path())
+
+    @cached_property
+    def order_snapshot(self):
+        # Bound a visit to the orders already present when its first page was loaded.
+        through = self.request.GET.get('through')
+        if through is None:
+            return buyer_orders(self.request, self.request.event).aggregate(latest=Max('pk'))['latest']
+        try:
+            latest = int(through)
+        except ValueError:
+            raise Http404() from None
+        if not 0 <= latest < 2**63:
+            raise Http404()
+        return latest
+
+    def get_queryset(self):
+        return buyer_orders(self.request, self.request.event).filter(pk__lte=self.order_snapshot or 0).annotate(
+            pcnt=Count('all_positions', filter=Q(all_positions__canceled=False)),
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['order_snapshot'] = self.order_snapshot
+        return context
+
+    def get(self, request, *args, **kwargs):
+        orders = buyer_order_preview(request, request.event)
+        if not orders:
+            raise Http404()
+        if len(orders) == 1:
+            return redirect(event_orders_url(request.event, orders[0]))
+        return super().get(request, *args, **kwargs)
 
 
 class OrderPositionDetailMixin(NoSearchIndexViewMixin):
@@ -405,7 +450,19 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         self.kwargs = kwargs
         if not self.order:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
+        if getattr(request, 'read_only_order_history', False):
+            context = {
+                'event': request.event,
+                'order': self.order,
+                'cart': self.get_cart(answers=True, queryset=self.order_cart_positions(), order=self.order),
+            }
+            if len(buyer_order_preview(request, request.event)) > 1:
+                context['event_orders_url'] = event_orders_url(request.event)
+            return self.render_to_response(context)
         return super().get(request, *args, **kwargs)
+
+    def order_cart_positions(self):
+        return self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule')
 
     @cached_property
     def download_buttons(self):
@@ -431,10 +488,12 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if self.request.user.is_authenticated and len(buyer_order_preview(self.request, self.request.event)) > 1:
+            ctx['event_orders_url'] = event_orders_url(self.request.event)
         ctx['cart'] = self.get_cart(
             answers=True,
             downloads=ctx['can_download'],
-            queryset=self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule'),
+            queryset=self.order_cart_positions(),
             order=self.order,
         )
         assign_position_download_buttons(

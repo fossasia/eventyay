@@ -28,6 +28,15 @@
 {% endblock %}
 {% block content %}
 <main>
+    {% if event_orders_url %}
+        <p><a href="{{ event_orders_url }}">{% translate "Back to event orders" %}</a></p>
+    {% endif %}
+    {% if request.read_only_order_history %}
+        <h2>{% translate "Order details" %} {{ order.code }}</h2>
+        {% include 'pretixpresale/event/fragment_order_status.html' %}
+        <p>{% translate "Ticket sales are currently unavailable. You can still view your order details here." %}</p>
+        {% include 'pretixpresale/event/fragment_cart.html' with download=False editable=False read_only_history=True %}
+    {% else %}
     {% if "thanks" in request.GET or "paid" in request.GET %}
         {% if order.require_approval %}
             <div class="thank-you thank-you-pending">
@@ -553,6 +562,7 @@
             {% endif %}
             </ul>
         </div>
+    {% endif %}
     {% endif %}
 </main>
 {% endblock %}

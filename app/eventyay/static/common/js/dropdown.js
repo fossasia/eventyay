@@ -70,6 +70,13 @@ const ensureGlobalListeners = function() {
 
     document.addEventListener('keydown', function(event) {
         if (event.key !== 'Escape' && event.key !== 'Esc') return;
+        const focusedDropdown = event.target.closest('.event-hub[open], .nav-overflow-menu[open]');
+        if (focusedDropdown) {
+            event.preventDefault();
+            focusedDropdown.open = false;
+            focusedDropdown.querySelector('summary').focus();
+            return;
+        }
         closeAllDropdowns();
     });
 };

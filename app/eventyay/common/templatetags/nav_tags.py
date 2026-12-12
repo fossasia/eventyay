@@ -5,9 +5,63 @@ from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from i18nfield.strings import LazyI18nString
 
+from eventyay.common.permissions import user_has_cfp_submissions
+from eventyay.presale.event_orders import allows_public_order_history, buyer_order_preview, event_orders_url
+from eventyay.presale.utils import can_access_ticket_shop
 from eventyay.talk_rules.agenda import is_wip_agenda_url
 
+
 register = template.Library()
+
+
+register.simple_tag(event_orders_url)
+
+
+@register.simple_tag(takes_context=True)
+def event_hub_items(context, event):
+    request = context.get('request')
+    if not request or not event or context.get('is_html_export') or not request.user.is_authenticated:
+        return []
+
+    match = request.resolver_match
+    view_name = match.view_name if match else ''
+    items = []
+    if allows_public_order_history(event) or (
+        event.user_can_view_tickets(request.user, request=request) and can_access_ticket_shop(request)
+    ):
+        orders = buyer_order_preview(request, event)
+        if orders:
+            items.append({
+                'label': _('Event orders'),
+                'icon': 'fa-shopping-cart',
+                'url': event_orders_url(event, orders[0] if len(orders) == 1 else None),
+                'active': view_name.startswith('presale:event.order'),
+            })
+
+    if user_has_cfp_submissions(request, event):
+        items.extend([
+            {
+                'label': _('My proposals'),
+                'icon': 'fa-sticky-note-o',
+                'url': event.urls.user_submissions,
+                'active': view_name.startswith('cfp:event.user.submission'),
+            },
+            {
+                'label': _('Speaker profile'),
+                'icon': 'fa-address-card-o',
+                'url': event.urls.user,
+                'active': view_name == 'cfp:event.user.view',
+            },
+            {
+                'label': _('Speaker emails'),
+                'icon': 'fa-envelope',
+                'url': event.urls.user_mails,
+                'active': view_name == 'cfp:event.user.mails',
+            },
+        ])
+    if items:
+        request.event_hub_rendered = True
+    return items
 
 MENU_LABEL_DEFAULTS = {
     'menu_label_tickets': _('Tickets'),

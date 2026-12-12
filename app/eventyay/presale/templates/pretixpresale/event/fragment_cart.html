@@ -117,9 +117,13 @@
                                 {% if q.answer %}
                                     {% if q.answer.file %}
                                         <span class="fa fa-file" aria-hidden="true"></span>
-                                        <a href="{{ q.answer.frontend_file_url }}?token={% answer_token request q.answer %}">
+                                        {% if read_only_history %}
                                             {{ q.answer.file_name }}
-                                        </a>
+                                        {% else %}
+                                            <a href="{{ q.answer.frontend_file_url }}?token={% answer_token request q.answer %}">
+                                                {{ q.answer.file_name }}
+                                            </a>
+                                        {% endif %}
                                     {% elif q.type == "M" %}
                                         {{ q.answer|rich_text_snippet }}
                                     {% else %}

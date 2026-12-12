@@ -128,6 +128,7 @@ event_patterns = [
         eventyay.presale.views.user.ResendLinkView.as_view(),
         name='event.resend_link',
     ),
+    path('orders/', eventyay.presale.views.order.EventOrdersView.as_view(), name='event.order.list'),
     re_path(
         r'^order/(?P<order>[^/]+)/(?P<secret>[A-Za-z0-9]+)/open/(?P<hash>[a-z0-9]+)/$',
         eventyay.presale.views.order.OrderOpen.as_view(),

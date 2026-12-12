@@ -30,13 +30,15 @@ const initNavOverflow = () => {
 
   const overflowItems = overflowMenu.querySelector('.nav-overflow-items');
   const overflowTrigger = overflowMenu.querySelector('.nav-overflow-trigger');
+  const hub = scrollContainer.querySelector('.event-hub');
+  const hubPanel = hub?.querySelector('.event-hub-items');
   if (!overflowItems || !overflowTrigger) {
     scrollContainer.classList.add(READY_CLASS);
     return;
   }
 
   const allTabs = [];
-  scrollContainer.querySelectorAll(':scope > .header-tab').forEach((tab, index) => {
+  scrollContainer.querySelectorAll(':scope > .header-tab, :scope > .event-hub').forEach((tab, index) => {
     tab.dataset.navIndex = String(index);
     allTabs.push(tab);
   });
@@ -55,7 +57,14 @@ const initNavOverflow = () => {
     return parseFloat(style.marginLeft) + parseFloat(style.marginRight);
   };
 
+  const closeNestedHub = () => {
+    if (hub?.parentNode === overflowItems) {
+      hub.open = false;
+    }
+  };
+
   const restoreTabs = () => {
+    closeNestedHub();
     allTabs.forEach((tab) => {
       if (tab.parentNode !== scrollContainer) {
         scrollContainer.insertBefore(tab, overflowMenu);
@@ -65,7 +74,7 @@ const initNavOverflow = () => {
 
   const updateActiveState = () => {
     const activeChild = overflowItems.querySelector(
-      '.header-tab.active, .header-tab.underline'
+      '.header-tab.active, .header-tab.underline, .event-hub.active'
     );
     const inMore = Boolean(activeChild);
     overflowTrigger.classList.toggle('active', inMore);
@@ -113,6 +122,15 @@ const initNavOverflow = () => {
     panel.classList.add('nav-overflow-positioned');
   };
 
+  const positionHub = () => {
+    hubPanel.style.translate = '';
+    if (hub.open && hub.parentNode === scrollContainer) {
+      const { left, right } = hubPanel.getBoundingClientRect();
+      const offset = Math.max(0, 8 - left) - Math.max(0, right - window.innerWidth + 8);
+      hubPanel.style.translate = `${offset}px`;
+    }
+  };
+
   const measureWidths = () => {
     restoreTabs();
     overflowMenu.hidden = true;
@@ -155,7 +173,12 @@ const initNavOverflow = () => {
   const reflow = () => {
     rafId = null;
 
-    if (overflowMenu.open) {
+    if (overflowMenu.open || (hub?.open && hub.parentNode === scrollContainer)) {
+      if (overflowMenu.open) {
+        positionDropdown();
+      } else {
+        positionHub();
+      }
       needsReflowAfterClose = true;
       return;
     }
@@ -171,6 +194,7 @@ const initNavOverflow = () => {
 
     scrollContainer.classList.add(MEASURING_CLASS);
 
+    const hubHadFocus = hub?.parentNode === scrollContainer && hub.contains(document.activeElement);
     const measured = measureWidths();
     lastWidth = measured.containerWidth;
 
@@ -194,6 +218,9 @@ const initNavOverflow = () => {
     applyCutoff(cutoffIndex);
     scrollContainer.classList.remove(MEASURING_CLASS);
     scrollContainer.classList.add(READY_CLASS);
+    if (hubHadFocus && hub.parentNode === overflowItems) {
+      overflowTrigger.focus();
+    }
     needsReflowAfterClose = false;
   };
 
@@ -204,15 +231,28 @@ const initNavOverflow = () => {
     rafId = requestAnimationFrame(reflow);
   };
 
+  if (hub) {
+    hub.addEventListener('toggle', () => {
+      positionHub();
+      if (!hub.open && needsReflowAfterClose) {
+        lastWidth = null;
+        scheduleReflow();
+      }
+    });
+  }
+
   overflowMenu.addEventListener('toggle', () => {
     if (overflowMenu.open) {
       requestAnimationFrame(() => {
         positionDropdown();
         requestAnimationFrame(positionDropdown);
       });
-    } else if (needsReflowAfterClose) {
-      lastWidth = null;
-      scheduleReflow();
+    } else {
+      closeNestedHub();
+      if (needsReflowAfterClose) {
+        lastWidth = null;
+        scheduleReflow();
+      }
     }
   });
 
