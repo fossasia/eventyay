@@ -102,3 +102,37 @@ export function getActivityUserIds(entries) {
 	}
 	return [...ids]
 }
+
+/**
+ * Builds the table rows of "Recent video activity". The reference links to the room or
+ * user page only when the organizer may open it.
+ */
+export function buildActivityRows(entries, { t, localize, formatTime, rooms, usersById, canEditRooms, canViewUsers }) {
+	return entries.map(entry => {
+		const activity = describeActivity(entry, t)
+		const row = {
+			id: entry.id,
+			when: formatTime(entry.timestamp),
+			userName: entry.user?.profile?.display_name || '-',
+			category: activity.category,
+			badge: getCategoryBadge(activity.category, t),
+			message: activity.message,
+			reference: null,
+			link: null
+		}
+		if (activity.roomId) {
+			const room = rooms.find(r => String(r.id) === activity.roomId)
+			row.reference = localize(room?.name || activity.roomName) || null
+			if (room && row.reference && canEditRooms) {
+				row.link = { name: 'admin:rooms:item', params: { roomId: room.id } }
+			}
+		} else if (activity.userId) {
+			const user = usersById[activity.userId]
+			row.reference = user?.profile?.display_name || null
+			if (user && row.reference && canViewUsers) {
+				row.link = { name: 'admin:user', params: { userId: user.id } }
+			}
+		}
+		return row
+	})
+}

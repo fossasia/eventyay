@@ -1,11 +1,14 @@
 <template lang="pug">
 //- Same layout as "Recent talk activity" on the Talks dashboard.
-section.c-recent-video-activity(v-if="rows.length")
+section.c-recent-video-activity(v-if="rows.length || loadFailed")
 	.activity-heading
 		h2.activity-title
 			i.mdi.mdi-history(aria-hidden="true")
 			span {{ $t('Recent video activity') }}
-	.activity-table-wrap
+	.activity-error(v-if="!rows.length", role="alert")
+		span {{ $t('Recent video activity could not be loaded.') }}
+		button.activity-retry(type="button", :disabled="loading", @click="load") {{ $t('Retry') }}
+	.activity-table-wrap(v-else)
 		table.activity-table
 			thead
 				tr
@@ -29,103 +32,76 @@ section.c-recent-video-activity(v-if="rows.length")
 					td.activity-msg {{ row.message }}
 	router-link.activity-view-all(:to="{name: 'admin:logs'}") {{ $t('View all activity >') }}
 </template>
-<script>
-import { mapState, mapGetters } from 'vuex'
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useStore } from 'vuex'
 import api from 'lib/api'
 import moment from 'lib/timetravelMoment'
-import { describeActivity, getActivityUserIds, getCategoryBadge } from 'lib/videoActivity'
+import { localize, translate } from 'i18n'
+import { buildActivityRows, getActivityUserIds } from 'lib/videoActivity'
 
 const RECENT_ACTIVITY_LIMIT = 10
 
-export default {
-	name: 'RecentVideoActivity',
-	data() {
-		return {
-			entries: null,
-			usersById: {},
-			loading: false
-		}
-	},
-	computed: {
-		...mapState(['connected', 'rooms']),
-		...mapGetters(['hasPermission', 'isAdminMode']),
-		canEditRooms() {
-			return this.hasPermission('room:update') || this.isAdminMode
-		},
-		canViewUsers() {
-			return this.hasPermission('world:users.list') || this.isAdminMode
-		},
-		rows() {
-			if (!this.entries) return []
-			const t = (key, params) => this.$t(key, params)
-			return this.entries.map(entry => {
-				const activity = describeActivity(entry, t)
-				const row = {
-					id: entry.id,
-					when: moment(entry.timestamp).format('MMM D, HH:mm'),
-					userName: entry.user?.profile?.display_name || '-',
-					category: activity.category,
-					badge: getCategoryBadge(activity.category, t),
-					message: activity.message,
-					reference: null,
-					link: null
-				}
-				if (activity.roomId) {
-					const room = (this.rooms || []).find(r => String(r.id) === activity.roomId)
-					row.reference = this.$localize(room?.name || activity.roomName) || null
-					if (room && row.reference && this.canEditRooms) {
-						row.link = { name: 'admin:rooms:item', params: { roomId: room.id } }
-					}
-				} else if (activity.userId) {
-					const user = this.usersById[activity.userId]
-					row.reference = user?.profile?.display_name || null
-					if (user && row.reference && this.canViewUsers) {
-						row.link = { name: 'admin:user', params: { userId: user.id } }
-					}
-				}
-				return row
-			})
-		}
-	},
-	watch: {
-		connected(connected) {
-			if (connected) this.load()
-		}
-	},
-	created() {
-		this.load()
-	},
-	methods: {
-		async load() {
-			if (!this.connected || this.loading) return
-			this.loading = true
-			try {
-				const res = await api.call('event.auditlog.list', {
-					page: 1,
-					page_size: RECENT_ACTIVITY_LIMIT,
-					order: 'desc'
-				})
-				const entries = (res?.results || []).slice(0, RECENT_ACTIVITY_LIMIT)
-				await this.loadUsers(entries)
-				this.entries = entries
-			} catch (error) {
-				console.error('Failed to load recent video activity', error)
-			} finally {
-				this.loading = false
-			}
-		},
-		async loadUsers(entries) {
-			const ids = getActivityUserIds(entries)
-			if (!ids.length) return
-			try {
-				this.usersById = (await api.call('user.fetch', { ids })) || {}
-			} catch (error) {
-				// Names are only shown as a reference; the rows still say what happened.
-				console.warn('Failed to load users for recent video activity', error)
-			}
-		}
+const store = useStore()
+const entries = ref(null)
+const usersById = ref({})
+const loading = ref(false)
+const loadFailed = ref(false)
+
+const isAdminMode = computed(() => store.getters.isAdminMode)
+const rows = computed(() => buildActivityRows(entries.value || [], {
+	t: translate,
+	localize,
+	formatTime: timestamp => moment(timestamp).format('MMM D, HH:mm'),
+	rooms: store.state.rooms || [],
+	usersById: usersById.value,
+	canEditRooms: store.getters.hasPermission('room:update') || isAdminMode.value,
+	canViewUsers: store.getters.hasPermission('world:users.list') || isAdminMode.value
+}))
+
+async function loadUsers(list) {
+	const ids = getActivityUserIds(list)
+	if (!ids.length) return
+	try {
+		usersById.value = (await api.call('user.fetch', { ids })) || {}
+	} catch (error) {
+		// Names are only shown as a reference; the rows still say what happened.
+		console.warn('Failed to load users for recent video activity', error)
 	}
 }
+
+async function load() {
+	if (!store.state.connected || loading.value) return
+	loading.value = true
+	try {
+		const res = await api.call('event.auditlog.list', {
+			page: 1,
+			page_size: RECENT_ACTIVITY_LIMIT,
+			order: 'desc'
+		})
+		const list = (res?.results || []).slice(0, RECENT_ACTIVITY_LIMIT)
+		await loadUsers(list)
+		entries.value = list
+		loadFailed.value = false
+	} catch (error) {
+		console.error('Failed to load recent video activity', error)
+		loadFailed.value = true
+	} finally {
+		loading.value = false
+	}
+}
+
+// Catch up on activity recorded while the organizer was in another tab.
+function onVisibilityChange() {
+	if (document.visibilityState === 'visible') load()
+}
+
+watch(() => store.state.connected, connected => {
+	if (connected) load()
+})
+document.addEventListener('visibilitychange', onVisibilityChange)
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibilityChange))
+load()
 </script>
 <style lang="stylus">
 .c-recent-video-activity
@@ -232,6 +208,31 @@ export default {
 		&.type-chat
 			background-color: #fff7ed
 			color: #ea580c
+
+	.activity-error
+		display: flex
+		align-items: center
+		flex-wrap: wrap
+		gap: 12px
+		padding: 12px 0
+		font-size: 13px
+		color: #6c757d
+
+	.activity-retry
+		padding: 4px 12px
+		border: 1px solid #2185d0
+		border-radius: 4px
+		background-color: #ffffff
+		color: #2185d0
+		font-size: 12.5px
+		font-weight: 500
+		cursor: pointer
+
+		&:hover:not(:disabled)
+			background-color: #e8f1fb
+		&:disabled
+			opacity: 0.6
+			cursor: default
 
 	.activity-ref
 		color: #2185d0
