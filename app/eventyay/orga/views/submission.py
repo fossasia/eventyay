@@ -19,6 +19,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.utils import feedgenerator
 from django.utils.functional import cached_property
+from django.utils.html import strip_tags
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext, gettext_lazy as _
 from django.views.generic import FormView, ListView, TemplateView, UpdateView, View
@@ -53,6 +54,7 @@ from eventyay.base.services.etherpad import (
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.talkimport import import_submissions
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.cfp.flow import get_flow_field_texts
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.session_video import (
@@ -109,7 +111,37 @@ from eventyay.talk_rules.submission import (
 from eventyay.talk_rules.tracks import apply_track_limit, user_has_track_limits
 
 
-class SubmissionViewMixin(PermissionRequired):
+class SessionVideosContextMixin:
+    @cached_property
+    def _session_videos_texts(self):
+        return get_flow_field_texts(self.request.event, 'session_videos', self.request.LANGUAGE_CODE)
+
+    @context
+    def session_videos_label(self):
+        return self._session_videos_texts.label
+
+    @context
+    def session_videos_help_text(self):
+        return self._session_videos_texts.help_text
+
+    @context
+    def session_videos_has_custom_help_text(self):
+        return self._session_videos_texts.has_custom_help_text
+
+    @context
+    def session_videos_column_label(self):
+        if self._session_videos_texts.has_custom_label:
+            return self._session_videos_texts.label
+        return gettext('Video')
+
+    @context
+    def session_videos_tooltip(self):
+        if self._session_videos_texts.has_custom_help_text:
+            return strip_tags(self._session_videos_texts.help_text)
+        return gettext('Add a YouTube, Vimeo, or Wikimedia Commons link shown as an embed on the public session page.')
+
+
+class SubmissionViewMixin(SessionVideosContextMixin, PermissionRequired):
     # Deleted sessions are hidden from organiser views by default. Read-only views
     # and state changes (which can restore a deleted session) opt in explicitly.
     include_deleted = False
@@ -1170,7 +1202,7 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
         return ctx
 
 
-class SubmissionList(EventPermissionRequired, BaseSubmissionList):
+class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSubmissionList):
     template_name = 'orga/submission/list.html'
     permission_required = 'base.orga_list_submission'
     paginate_by = 25
