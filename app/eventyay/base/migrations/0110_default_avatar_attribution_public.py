@@ -54,7 +54,7 @@ def make_avatar_attribution_public(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('base', '0108_question_remove_identifier_hidden_help_text'),
+        ('base', '0109_queuedmail_is_system_notice'),
     ]
 
     operations = [

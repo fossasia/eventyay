@@ -291,7 +291,7 @@ def test_speaker_photo_source_and_license_public_visibility(event):
 
 
 def test_avatar_attribution_public_migration_backfill(event):
-    migration = import_module('eventyay.base.migrations.0109_default_avatar_attribution_public')
+    migration = import_module('eventyay.base.migrations.0110_default_avatar_attribution_public')
     fields = deepcopy(event.cfp.fields)
     fields['avatar_source']['public'] = False
     fields['avatar_license']['public'] = False
