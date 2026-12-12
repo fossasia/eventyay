@@ -89,9 +89,10 @@ def start_staff_session(client, staff_user):
 
 @pytest.mark.django_db
 def test_organizer_with_view_orders_permission_can_view_order_and_position_pages(organizer, event):
-    order, position = create_order_fixture(organizer, event)
     orga_user = User.objects.create_user('orga-viewer@example.com', 'testpass123')
-    with scope(organizer=organizer):
+    order, position = create_order_fixture(organizer, event, attendee_email=orga_user.email)
+    with scope(organizer=organizer, event=event):
+        event.settings.set('allow_modifications', 'attendee')
         team = Team.objects.create(
             organizer=organizer,
             name='Order Viewers',
@@ -115,6 +116,7 @@ def test_organizer_with_view_orders_permission_can_view_order_and_position_pages
     assert 'View in backend' in body
     assert 'Pay now' not in body
     assert 'Change order' not in body
+    assert 'Change details' not in body
     assert 'Cancel order' not in body
     assert 'Cancel selected tickets' not in body
 

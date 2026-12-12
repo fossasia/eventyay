@@ -543,6 +543,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         if self.request.user.is_authenticated and not is_order_owner(self.request, self.order):
             ctx['can_pay'] = False
             ctx['can_generate_invoice'] = False
+            ctx['can_modify_order'] = False
             ctx['user_change_allowed'] = False
             ctx['user_cancel_allowed'] = False
             ctx['user_partial_cancel_allowed'] = False
