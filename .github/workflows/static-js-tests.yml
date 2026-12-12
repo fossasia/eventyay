@@ -1,0 +1,34 @@
+# node:test suites for the legacy scripts in app/eventyay/static/ (no browser, no network).
+
+name: Static JS tests
+
+on:
+  pull_request:
+    paths:
+      - "app/eventyay/static/**/*.js"
+      - "app/tests/js/**"
+      - ".github/workflows/static-js-tests.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "app/eventyay/static/**/*.js"
+      - "app/tests/js/**"
+      - ".github/workflows/static-js-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Cancel stale runs for the same PR; keep branch pushes per commit.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - run: node --test app/tests/js/*.test.mjs
