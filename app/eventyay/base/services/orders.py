@@ -6,7 +6,6 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from celery.exceptions import MaxRetriesExceededError
-from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
@@ -39,7 +38,6 @@ from eventyay.base.i18n import (
     get_language_without_region,
     language,
 )
-from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import (
     CartPosition,
@@ -67,6 +65,7 @@ from eventyay.base.models.orders import (
 from eventyay.base.models.organizer import TeamAPIToken
 from eventyay.base.models.product import ProductBundle, ProductMetaValue
 from eventyay.base.models.tax import TaxRule
+from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import BasePaymentProvider, PaymentException
 from eventyay.base.reldate import RelativeDateWrapper
 from eventyay.base.secrets import assign_ticket_secret
@@ -980,11 +979,18 @@ def _create_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     p = None
     sales_channel = get_all_sales_channels()[sales_channel]
 
     with transaction.atomic():
+        # The primary email can change between submitting checkout and running this task.
+        if account_id is not None and not User.objects.select_for_update().filter(
+            pk=account_id, email=email or consts.EVENTYAY_EMAIL_NONE_VALUE
+        ).exists():
+            raise OrderError(_('Your account email changed during checkout. Please review your order and try again.'))
+
         # Determine if this order should be treated as a test mode order
         # Check both public test mode and private test mode (for tickets specifically)
         effective_testmode = event.testmode or event.private_testmode_tickets_enabled
@@ -1167,6 +1173,7 @@ def _perform_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     if payment_provider:
         pprov = event.get_payment_providers().get(payment_provider)
@@ -1261,6 +1268,7 @@ def _perform_order(
             sales_channel=sales_channel,
             gift_cards=gift_cards,
             shown_total=shown_total,
+            account_id=account_id,
         )
 
         free_order_flow = (
@@ -2684,6 +2692,7 @@ def perform_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     with language(locale):
         try:
@@ -2699,6 +2708,7 @@ def perform_order(
                     sales_channel,
                     gift_cards,
                     shown_total,
+                    account_id=account_id,
                 )
             except LockTimeoutException:
                 self.retry()

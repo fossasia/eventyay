@@ -292,14 +292,24 @@ dialog.speaker-voucher-confirm-dialog:not([open]) {
 
 @media (max-width: 991px) {
   .speaker-vouchers-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .speaker-vouchers-page .form-group.row.speaker-voucher-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .speaker-vouchers-page .speaker-voucher-row > .col-md-3,
+  .speaker-vouchers-page .speaker-voucher-row > .col-md-9 {
+    flex: 0 0 auto;
+    max-width: 100%;
+    width: 100%;
+    min-width: 0;
+    margin-right: 0;
   }
 
   .speaker-vouchers-page .speaker-voucher-row > .col-md-3 {
-    flex: 0 0 100%;
-    max-width: 100%;
-    width: 100%;
-    margin-right: 0;
     margin-bottom: 0.25rem;
   }
 
@@ -311,6 +321,17 @@ dialog.speaker-voucher-confirm-dialog:not([open]) {
   .speaker-voucher-batch-row .form-control {
     width: 100%;
     flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .speaker-voucher-batch-create {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .speaker-voucher-email-subject {
+    overflow-wrap: anywhere;
   }
 }
 
