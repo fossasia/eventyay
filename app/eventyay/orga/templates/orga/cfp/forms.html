@@ -135,6 +135,10 @@
                         </tr>
                     </thead>
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
+                        {# Introductory text #}
+                        {% translate 'Settings for Proposal information introductory text' as info_intro_aria_label %}
+                        {% include 'orga/cfp/intro_text_row.html' with intro=step_intros.info step_id='info' aria_label=info_intro_aria_label %}
+
                         <tr dragsort-id="title">
                             <th>
                                 <div class="font-weight-bold">{% translate "Title" %}</div>
@@ -837,6 +841,10 @@
                         </tr>
                     </thead>
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
+                        {# Introductory text #}
+                        {% translate 'Settings for Speaker information introductory text' as profile_intro_aria_label %}
+                        {% include 'orga/cfp/intro_text_row.html' with intro=step_intros.profile step_id='profile' aria_label=profile_intro_aria_label %}
+
                         {# Full name #}
                         {% with field=sform.cfp_ask_fullname %}
                         <tr dragsort-id="fullname">

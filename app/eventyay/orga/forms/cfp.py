@@ -10,7 +10,13 @@ from django.utils.translation import override
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nFormField, I18nFormMixin, I18nModelForm, I18nTextInput, I18nTextarea
 from i18nfield.strings import LazyI18nString
-from eventyay.cfp.flow import get_field_default, get_flow_field_entry
+from eventyay.cfp.flow import (
+    get_field_default,
+    get_flow_field_entry,
+    get_flow_step_entry,
+    get_flow_step_texts,
+    get_step_default,
+)
 from eventyay.common.forms.fields import I18nRichTextFormField
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.base.models import (
@@ -1013,6 +1019,75 @@ class ReminderFilterForm(QuestionFilterForm):
         self.fields['questions'].queryset = self.get_question_queryset()
 
 
+def _sanitize_i18n_rich_text(val):
+    if not val:
+        return val
+    if isinstance(val, LazyI18nString):
+        return LazyI18nString({k: sanitize_rich_text(v) if v else v for k, v in val.data.items()})
+    if isinstance(val, dict):
+        return {k: sanitize_rich_text(v) if v else v for k, v in val.items()}
+    return sanitize_rich_text(str(val))
+
+
+def _init_i18n_field_initial(stored_value, locales, primary_locale, default_fn, attr, *, allow_empty=False):
+    has_non_empty = False
+    if isinstance(stored_value, LazyI18nString):
+        has_non_empty = any(bool(stored_value.data.get(loc)) for loc in locales)
+    elif isinstance(stored_value, dict):
+        has_non_empty = any(bool(stored_value.get(loc)) for loc in locales)
+    elif isinstance(stored_value, str):
+        has_non_empty = bool(stored_value)
+
+    result = {}
+    for loc in locales:
+        val = None
+        if stored_value is not None:
+            if isinstance(stored_value, LazyI18nString):
+                if loc in stored_value.data:
+                    val = stored_value.data[loc]
+            elif isinstance(stored_value, dict):
+                if loc in stored_value:
+                    val = stored_value[loc]
+            elif isinstance(stored_value, str):
+                if loc == primary_locale:
+                    val = stored_value
+        if (val is None) if (allow_empty or has_non_empty) else (not val):
+            val = default_fn(attr, loc)
+        result[loc] = val
+    return LazyI18nString(result)
+
+
+def _merge_i18n_flow_entry(entry_dict, key, submitted, locales, default_fn, attr, *, sanitize=False):
+    existing = entry_dict.get(key) or {}
+    if isinstance(existing, LazyI18nString):
+        existing = copy.deepcopy(existing.data)
+    elif not isinstance(existing, dict):
+        fallback_loc = locales[0] if locales else 'en'
+        existing = {fallback_loc: str(existing)}
+    else:
+        existing = copy.deepcopy(existing)
+
+    submitted_data = (
+        submitted.data
+        if isinstance(submitted, LazyI18nString)
+        else (submitted if isinstance(submitted, dict) else {})
+    )
+    for loc in locales:
+        if loc in submitted_data:
+            val = submitted_data[loc]
+            existing[loc] = sanitize_rich_text(val) if (sanitize and val) else val
+
+    defaults = {}
+    for loc in locales:
+        default_val = default_fn(attr, loc)
+        defaults[loc] = sanitize_rich_text(default_val) if (sanitize and default_val) else default_val
+
+    if existing == defaults:
+        entry_dict.pop(key, None)
+    else:
+        entry_dict[key] = existing
+
+
 class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
     label = I18nFormField(
         label=_('Field label / title'),
@@ -1025,22 +1100,9 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         widget_kwargs={'attrs': {'rows': '2'}},
         required=False,
     )
+
     def clean_help_text(self):
-        val = self.cleaned_data.get('help_text')
-        if not val:
-            return val
-        if isinstance(val, LazyI18nString):
-            sanitized = {
-                k: sanitize_rich_text(v) if v else v
-                for k, v in val.data.items()
-            }
-            return LazyI18nString(sanitized)
-        if isinstance(val, dict):
-            return {
-                k: sanitize_rich_text(v) if v else v
-                for k, v in val.items()
-            }
-        return sanitize_rich_text(str(val))
+        return _sanitize_i18n_rich_text(self.cleaned_data.get('help_text'))
 
     def __init__(self, *args, event, field_key, **kwargs):
         self.event = event
@@ -1051,45 +1113,14 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
         _, field_data = get_flow_field_entry(event, field_key, create=False)
         field_data = field_data or {}
 
-        stored_label = field_data.get('label')
-        stored_help_text = field_data.get('help_text')
-
-        label_data = {}
-        help_text_data = {}
         primary_locale = getattr(event, 'primary_locale', None) or (locales[0] if locales else 'en')
-        for loc in locales:
-            val = None
-            if stored_label is not None:
-                if isinstance(stored_label, LazyI18nString):
-                    if loc in stored_label.data:
-                        val = stored_label.data[loc]
-                elif isinstance(stored_label, dict):
-                    if loc in stored_label:
-                        val = stored_label[loc]
-                elif isinstance(stored_label, str):
-                    if loc == primary_locale:
-                        val = stored_label
-            if not val:
-                val = get_field_default(field_key, 'label', loc)
-            label_data[loc] = val
-
-            ht_val = None
-            if stored_help_text is not None:
-                if isinstance(stored_help_text, LazyI18nString):
-                    if loc in stored_help_text.data:
-                        ht_val = stored_help_text.data[loc]
-                elif isinstance(stored_help_text, dict):
-                    if loc in stored_help_text:
-                        ht_val = stored_help_text[loc]
-                elif isinstance(stored_help_text, str):
-                    if loc == primary_locale:
-                        ht_val = stored_help_text
-            if ht_val is None:
-                ht_val = get_field_default(field_key, 'help_text', loc)
-            help_text_data[loc] = ht_val
-
-        self.initial['label'] = LazyI18nString(label_data)
-        self.initial['help_text'] = LazyI18nString(help_text_data)
+        default_fn = lambda attr, loc: get_field_default(field_key, attr, loc)
+        self.initial['label'] = _init_i18n_field_initial(
+            field_data.get('label'), locales, primary_locale, default_fn, 'label', allow_empty=False
+        )
+        self.initial['help_text'] = _init_i18n_field_initial(
+            field_data.get('help_text'), locales, primary_locale, default_fn, 'help_text', allow_empty=True
+        )
 
     def save(self):
         with transaction.atomic():
@@ -1156,4 +1187,63 @@ class CfPBuiltinFieldSettingsForm(I18nFormMixin, forms.Form):
             self.event.__dict__.pop('cfp_flow', None)
             if self.field_key == 'session_videos':
                 sync_session_video_question_texts(self.event)
+
+
+class CfPStepIntroSettingsForm(I18nFormMixin, forms.Form):
+    title = I18nFormField(
+        label=_('Heading'),
+        widget=I18nTextInput,
+        required=True,
+    )
+    text = I18nFormField(
+        label=_('Introductory text'),
+        widget=I18nTextarea,
+        widget_kwargs={'attrs': {'rows': '3'}},
+        required=False,
+    )
+
+    def clean_text(self):
+        return _sanitize_i18n_rich_text(self.cleaned_data.get('text'))
+
+    def __init__(self, *args, event, step_id, **kwargs):
+        self.event = event
+        self.step_id = step_id
+        locales = event.locales
+        super().__init__(*args, locales=locales, **kwargs)
+
+        _, step_data = get_flow_step_entry(event, step_id)
+        primary_locale = getattr(event, 'primary_locale', None) or (locales[0] if locales else 'en')
+        resolved_texts = {loc: get_flow_step_texts(event, step_id, loc) for loc in locales}
+
+        def intro_fallback_fn(attr, loc):
+            return resolved_texts[loc][0 if attr == 'title' else 1]
+
+        self.initial['title'] = _init_i18n_field_initial(
+            step_data.get('title'), locales, primary_locale, intro_fallback_fn, 'title', allow_empty=False
+        )
+        self.initial['text'] = _init_i18n_field_initial(
+            step_data.get('text'), locales, primary_locale, intro_fallback_fn, 'text', allow_empty=True
+        )
+
+    def save(self):
+        default_fn = lambda attr, loc: get_step_default(self.step_id, attr, loc)
+        with transaction.atomic():
+            locked_cfp = self.event.cfp.__class__.objects.select_for_update().get(pk=self.event.cfp.pk)
+            self.event.cfp = locked_cfp
+            config, step_data = get_flow_step_entry(self.event, self.step_id)
+            _merge_i18n_flow_entry(
+                step_data, 'title', self.cleaned_data['title'], self.event.locales, default_fn, 'title'
+            )
+            _merge_i18n_flow_entry(
+                step_data,
+                'text',
+                self.cleaned_data['text'],
+                self.event.locales,
+                default_fn,
+                'text',
+                sanitize=True,
+            )
+            locked_cfp.settings['flow'] = config
+            locked_cfp.save(update_fields=['settings'])
+            self.event.__dict__.pop('cfp_flow', None)
 
