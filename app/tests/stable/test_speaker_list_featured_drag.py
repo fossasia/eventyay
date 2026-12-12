@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from bs4 import BeautifulSoup
 from django.test import Client
 from django.utils import timezone
 from django_scopes import scope
@@ -136,6 +137,10 @@ ACTIVE_HANDLE = "class='dragsort-button dragsort-handle'"
 DISABLED_HANDLE = "class='dragsort-handle disabled'"
 
 
+def _speaker_rows(response):
+    return BeautifulSoup(response.content, 'html.parser').select('tr[dragsort-id]')
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize('params', [{}, {'readiness': 'featured'}])
 def test_speaker_list_uses_vertical_drag_handle_on_the_left(orga_client, event, params):
@@ -151,8 +156,12 @@ def test_speaker_list_uses_vertical_drag_handle_on_the_left(orga_client, event, 
     assert DISABLED_HANDLE not in body
     assert 'fa-arrows' not in body
     assert 'btn-primary dragsort-button' not in body
-    first_row = body[body.index('dragsort-id=') :]
-    assert first_row.index(ACTIVE_HANDLE) < first_row.index('speaker-list-name-cell')
+    rows = _speaker_rows(response)
+    assert len(rows) == 2
+    for row in rows:
+        handle_cell, name_cell = row.find_all('td', recursive=False)[:2]
+        assert handle_cell.select_one('button.dragsort-handle[draggable="true"]')
+        assert 'speaker-list-name-cell' in name_cell['class']
 
 
 @pytest.mark.django_db
@@ -180,8 +189,15 @@ def test_speaker_list_drag_handle_is_disabled_outside_position_order(orga_client
     assert response.status_code == 200
     assert body.count(DISABLED_HANDLE) == 2
     assert ACTIVE_HANDLE not in body
-    assert 'draggable="true"' not in body
     assert 'dragsort-url' not in body
+    rows = _speaker_rows(response)
+    assert len(rows) == 2
+    for row in rows:
+        handle = row.select_one('.dragsort-handle')
+        assert handle.name == 'span'
+        assert not handle.has_attr('tabindex')
+        assert not handle.select('a, button, input, [tabindex]')
+        assert not row.select('[draggable]')
 
 
 @pytest.mark.django_db
