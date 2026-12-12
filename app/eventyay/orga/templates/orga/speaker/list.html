@@ -75,6 +75,9 @@
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
                 <tr>
+                    {% if can_update_speaker %}
+                        <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
+                    {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
                         <th class="checkbox-column text-center">
                             <div class="form-check d-inline-block">
@@ -124,6 +127,16 @@
             <tbody{% if is_manual_order %} dragsort-url="{{ dragsort_url }}"{% endif %}>
                 {% for profile in speakers %}
                     <tr dragsort-id="{{ profile.pk }}">
+                        {% if can_update_speaker %}
+                            <td class="dragsort-handle-column">
+                                {% if is_manual_order %}
+                                    {% blocktranslate trimmed with name=profile.get_display_name asvar move_label %}Move {{ name }}{% endblocktranslate %}
+                                    {% include 'common/includes/drag_handle.html' with label=move_label %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% endif %}
+                            </td>
+                        {% endif %}
                         {% if speaker_vouchers_enabled and can_update_speaker %}
                             <td class="checkbox-column text-center">
                                 <div class="form-check d-inline-block">
@@ -252,17 +265,12 @@
                                     {% endif %}
                                 {% endif %}
                             {% endif %}
-                            {% if can_update_speaker and is_manual_order %}
-                                <button draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate "Move item" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
-                            {% endif %}
                             </div>
                         </td>
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="{% if speaker_vouchers_enabled and can_update_speaker %}8{% elif speaker_vouchers_enabled %}7{% else %}6{% endif %}">{% translate "No submitters found." %}</td>
+                        <td colspan="{% if speaker_vouchers_enabled and can_update_speaker %}9{% elif speaker_vouchers_enabled or can_update_speaker %}7{% else %}6{% endif %}">{% translate "No submitters found." %}</td>
                     </tr>
                 {% endfor %}
             </tbody>

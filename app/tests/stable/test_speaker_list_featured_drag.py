@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from bs4 import BeautifulSoup
 from django.test import Client
 from django.utils import timezone
 from django_scopes import scope
@@ -130,6 +131,90 @@ def test_featured_filter_drag_saves_order_when_positions_are_missing(orga_client
         assert bea.position == 0
         assert bea.is_featured is False
         assert _public_names(event) == ['Cy', 'Ada', 'Bea']
+
+
+ACTIVE_HANDLE = "class='dragsort-button dragsort-handle'"
+DISABLED_HANDLE = "class='dragsort-handle disabled'"
+
+
+def _speaker_rows(response):
+    return BeautifulSoup(response.content, 'html.parser').select('tr[dragsort-id]')
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('params', [{}, {'readiness': 'featured'}])
+def test_speaker_list_uses_vertical_drag_handle_on_the_left(orga_client, event, params):
+    with scope(event=event):
+        _speaker(event, 'ada@example.org', 'Ada', featured=True, position=0)
+        _speaker(event, 'cy@example.org', 'Cy', featured=True, position=1)
+
+    response = orga_client.get(event.orga_urls.speakers, params)
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert body.count(ACTIVE_HANDLE) == 2
+    assert body.count("class='dragsort-handle-icon'") == 2
+    assert DISABLED_HANDLE not in body
+    assert 'fa-arrows' not in body
+    assert 'btn-primary dragsort-button' not in body
+    rows = _speaker_rows(response)
+    assert len(rows) == 2
+    for row in rows:
+        handle_cell, name_cell = row.find_all('td', recursive=False)[:2]
+        assert handle_cell.select_one('button.dragsort-handle[draggable="true"]')
+        assert 'speaker-list-name-cell' in name_cell['class']
+
+
+@pytest.mark.django_db
+def test_speaker_list_drag_handle_label_uses_event_name(orga_client, event):
+    with scope(event=event):
+        profile = _speaker(event, 'ada@example.org', 'Account Ada', featured=False, position=0)
+        profile.display_name = 'Event Ada'
+        profile.save(update_fields=['display_name'])
+
+    response = orga_client.get(event.orga_urls.speakers)
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert "aria-label='Move Event Ada'" in body
+    assert 'Move Account Ada' not in body
+
+
+@pytest.mark.django_db
+def test_speaker_list_drag_handle_is_disabled_outside_position_order(orga_client, event):
+    with scope(event=event):
+        _speaker(event, 'ada@example.org', 'Ada', featured=False, position=1)
+        _speaker(event, 'bea@example.org', 'Bea', featured=False, position=0)
+
+    response = orga_client.get(event.orga_urls.speakers, {'sort': 'user__fullname'})
+    body = response.content.decode()
+    assert response.status_code == 200
+    assert body.count(DISABLED_HANDLE) == 2
+    assert ACTIVE_HANDLE not in body
+    assert 'dragsort-url' not in body
+    rows = _speaker_rows(response)
+    assert len(rows) == 2
+    for row in rows:
+        handle = row.select_one('.dragsort-handle')
+        assert handle.name == 'span'
+        assert not handle.has_attr('tabindex')
+        assert not handle.select('a, button, input, [tabindex]')
+        assert not row.select('[draggable]')
+
+
+@pytest.mark.django_db
+def test_speaker_list_drag_order_survives_reload(orga_client, event):
+    with scope(event=event):
+        ada = _speaker(event, 'ada@example.org', 'Ada', featured=False, position=0)
+        bea = _speaker(event, 'bea@example.org', 'Bea', featured=False, position=1)
+        cy = _speaker(event, 'cy@example.org', 'Cy', featured=False, position=2)
+
+    assert _list_names(orga_client.get(event.orga_urls.speakers)) == ['Ada', 'Bea', 'Cy']
+
+    saved = orga_client.post(event.orga_urls.speakers, {'order': f'{cy.pk},{ada.pk},{bea.pk}'})
+    assert saved.status_code == 204
+
+    reloaded = orga_client.get(event.orga_urls.speakers)
+    assert _list_names(reloaded) == ['Cy', 'Ada', 'Bea']
+    assert reloaded.content.decode().count(ACTIVE_HANDLE) == 3
 
 
 @pytest.mark.django_db
