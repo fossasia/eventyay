@@ -11,7 +11,11 @@
 }
 
 @media (min-width: 769px) {
-  .organiser-form-fields .cfp-option-table thead th:first-child,
+  .organiser-form-fields.cfp-forms-page .cfp-option-table thead th:first-child {
+    width: 36px;
+  }
+
+  .organiser-form-fields.cfp-forms-page .cfp-option-table thead th:nth-child(2),
   .organiser-form-fields .cfp-option-table tbody th {
     text-align: right;
     vertical-align: middle;
@@ -173,6 +177,42 @@
 
 .organiser-form-fields thead.drag-indicator.insert-after {
   box-shadow: 0 2px var(--color-primary);
+}
+
+.organiser-form-fields .cfp-option-table .drag-handle-col,
+.organiser-form-fields .cfp-option-table .drag-handle-cell {
+  width: 36px;
+  padding-left: 4px;
+  padding-right: 4px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.organiser-form-fields .organizer-form-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted, #6c757d);
+  cursor: row-resize;
+  user-select: none;
+  border-radius: var(--size-border-radius, 3px);
+}
+
+.organiser-form-fields .organizer-form-drag-handle:hover,
+.organiser-form-fields .organizer-form-drag-handle:focus-visible {
+  color: var(--color-text, #212529);
+  background-color: var(--color-grey-lighter, rgba(0, 0, 0, 0.05));
+}
+
+.organiser-form-fields tr.dragging .organizer-form-drag-handle {
+  transform: none;
+  cursor: grabbing;
+  opacity: 0.4;
 }
 
 .organiser-form-fields .cfp-forms-new-field-actions {
