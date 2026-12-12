@@ -14,10 +14,12 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.entitlements import EntitlementDecision
-from eventyay.base.models import LogEntry, MailTemplate, MailTemplateRoles, QueuedMail, User
+from eventyay.base.models import DraftReminderBatch, MailTemplate, MailTemplateRoles, QueuedMail, User
+from eventyay.base.models.draft_reminder import DraftReminderRecipientStatus
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
+from eventyay.common.tasks import send_draft_reminder_batch
 from eventyay.orga.forms.mails import DraftRemindersForm, MailDetailForm, WriteSessionMailForm
 
 
@@ -1652,27 +1654,12 @@ class TestConcurrentDraftReminders(TransactionTestCase):
         release_first = Event()
 
         def check_allowance(organizer, capability, *, event, quantity):
-            with scope(event=event):
-                used = sum(
-                    json.loads(data)["quantity"]
-                    for data in LogEntry.objects.filter(
-                        event=event, action_type="test.email.usage",
-                    ).values_list("data", flat=True)
-                )
             if not first_check.is_set():
                 first_check.set()
                 assert release_first.wait(timeout=10)
             else:
                 second_check.set()
-            return EntitlementDecision(allowed=used + quantity <= 1)
-
-        def persist_usage(organizer, capability, *, event, quantity, **kwargs):
-            # A database-backed receiver keeps the concurrency test independent of Business.
-            with scope(event=event):
-                LogEntry.objects.create(
-                    content_object=event, event=event, action_type="test.email.usage",
-                    data=json.dumps({"quantity": quantity}),
-                )
+            return EntitlementDecision(allowed=quantity <= 1)
 
         def send_reminders():
             client = Client()
@@ -1688,8 +1675,7 @@ class TestConcurrentDraftReminders(TransactionTestCase):
 
         with (
             patch("eventyay.orga.views.mails.check_entitlement", side_effect=check_allowance),
-            patch("eventyay.orga.views.mails.record_usage", side_effect=persist_usage),
-            patch.object(QueuedMail, "send"),
+            patch("eventyay.orga.views.mails.send_draft_reminder_batch.apply_async"),
             ThreadPoolExecutor(max_workers=2) as executor,
         ):
             futures = [executor.submit(send_reminders) for _ in range(2)]
@@ -1702,7 +1688,7 @@ class TestConcurrentDraftReminders(TransactionTestCase):
             assert sorted(future.result(timeout=10) for future in futures) == [200, 302]
 
         with scope(event=event):
-            assert LogEntry.objects.filter(event=event, action_type="test.email.usage").count() == 1
+            assert DraftReminderBatch.all_objects.filter(event=event).count() == 1
             assert not QueuedMail.objects.exists()
 
 
@@ -1711,46 +1697,56 @@ class TestConcurrentDraftReminders(TransactionTestCase):
 def test_draft_reminders_release_unsent_usage_after_partial_failure(
     orga_client, event, submission, speaker, other_speaker, fail_at,
 ):
-    """A second dispatch failure retains usage for the first successful reminder."""
+    """Confirmed reminder deliveries are recorded while failed deliveries are not charged."""
     with scope(event=event):
         submission.state = SubmissionStates.DRAFT
         submission.save()
         submission.speakers.add(other_speaker)
     djmail.outbox = []
-    original_to_mail = MailTemplate.to_mail
+    original_send = QueuedMail.send
     dispatch_count = 0
 
-    def dispatch(template, *args, **kwargs):
+    def dispatch(mail_obj, *args, **kwargs):
         nonlocal dispatch_count
         dispatch_count += 1
         if dispatch_count == fail_at:
             raise SendMailException("Reminder failed")
-        return original_to_mail(template, *args, **kwargs)
+        return original_send(mail_obj, *args, **kwargs)
 
     with patch(
         "eventyay.orga.views.mails.check_entitlement",
         return_value=EntitlementDecision(allowed=True),
-    ), patch("eventyay.orga.views.mails.record_usage") as mock_record, patch.object(
-        MailTemplate, "to_mail", new=dispatch,
-    ), pytest.raises(SendMailException, match="Reminder failed"):
-        orga_client.post(
+    ), patch("eventyay.common.tasks.record_usage") as mock_record, patch.object(
+        QueuedMail, "send", autospec=True, side_effect=dispatch,
+    ), patch(
+        "eventyay.orga.views.mails.send_draft_reminder_batch.apply_async",
+        side_effect=lambda args: send_draft_reminder_batch(*args),
+    ):
+        response = orga_client.post(
             _draft_reminders_url(event),
             data={"subject_0": "Reminder", "text_0": "Please submit your draft."},
         )
 
-    assert len(djmail.outbox) == fail_at - 1
-    reservation, release = [call.kwargs for call in mock_record.call_args_list]
-    assert reservation["quantity"] == 2
-    assert release["quantity"] == -(3 - fail_at)
-    assert release["source_id"] == reservation["source_id"]
-    assert release["idempotency_key"] == reservation["idempotency_key"] + "_release"
+    assert response.status_code == 302
+    assert len(djmail.outbox) == 1
     with scope(event=event):
+        batch = DraftReminderBatch.objects.get()
+        assert batch.sent_count == 1
+        assert batch.failed_count == 1
+        assert batch.recipients.filter(status=DraftReminderRecipientStatus.SENT).count() == 1
+        assert batch.recipients.filter(status=DraftReminderRecipientStatus.FAILED).count() == 1
         assert not QueuedMail.objects.exists()
+
+    mock_record.assert_called_once()
+    recorded = mock_record.call_args.kwargs
+    assert recorded["quantity"] == 1
+    assert recorded["source_id"] == batch.uuid.hex
+    assert recorded["idempotency_key"] == f"bulk_mail_draft_reminders_{batch.uuid.hex}"
 
 
 @pytest.mark.django_db
 def test_draft_reminders_usage_failure_prevents_dispatch(orga_client, event, submission, speaker):
-    """A failed usage receiver must not queue reminders that a retry could duplicate."""
+    """Failed enqueue prevents dispatch and billing, and billing failure stays retryable without resend."""
     with scope(event=event):
         submission.state = SubmissionStates.DRAFT
         submission.save()
@@ -1758,15 +1754,21 @@ def test_draft_reminders_usage_failure_prevents_dispatch(orga_client, event, sub
     with patch(
         "eventyay.orga.views.mails.check_entitlement",
         return_value=EntitlementDecision(allowed=True),
-    ), patch(
-        "eventyay.orga.views.mails.record_usage", side_effect=RuntimeError("Usage unavailable"),
-    ), pytest.raises(RuntimeError, match="Usage unavailable"):
-        orga_client.post(
+    ), patch("eventyay.common.tasks.record_usage") as mock_record, patch(
+        "eventyay.orga.views.mails.send_draft_reminder_batch.apply_async",
+        side_effect=RuntimeError("Broker unavailable"),
+    ):
+        response = orga_client.post(
             _draft_reminders_url(event),
             data={"subject_0": "Reminder", "text_0": "Please submit your draft."},
         )
+    assert response.status_code == 302
     assert djmail.outbox == []
+    mock_record.assert_not_called()
     with scope(event=event):
+        batch = DraftReminderBatch.objects.get()
+        assert batch.reconciled is True
+        assert batch.failed_count == 1
         assert not QueuedMail.objects.exists()
 
 

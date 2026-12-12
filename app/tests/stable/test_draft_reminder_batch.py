@@ -1,0 +1,1051 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.core import mail as djmail
+from django.core.cache import cache
+from django.urls import reverse
+from django.utils.timezone import now
+from django_scopes import scope, scopes_disabled
+
+from eventyay.base.entitlements import EntitlementDecision
+from eventyay.base.models import Submission, SubmissionStates, SubmissionType, User
+from eventyay.base.models.draft_reminder import (
+    DraftReminderBatch,
+    DraftReminderBatchStatus,
+    DraftReminderRecipient,
+    DraftReminderRecipientStatus,
+)
+from eventyay.base.models.mail import QueuedMail
+from eventyay.base.signals import entitlement_usage_recorded
+from eventyay.common.exceptions import SendMailException
+from eventyay.common.mail import send_mail_now
+from eventyay.common.tasks import (
+    finalize_draft_reminder_batch,
+    reconcile_draft_reminder_batch_allowance,
+    recover_draft_reminder_batches,
+    send_draft_reminder_batch,
+)
+from eventyay.core.management.commands.cleanup import Command as CleanupCommand
+from eventyay.orga.forms.mails import DraftRemindersForm
+
+
+@pytest.fixture
+def speaker_user(db):
+    return User.objects.create_user(
+        email='speaker@example.com',
+        password='testpass123',
+        fullname='Speaker User',
+        locale='en',
+    )
+
+
+@pytest.fixture
+def other_speaker(db):
+    return User.objects.create_user(
+        email='speaker2@example.com',
+        password='testpass123',
+        fullname='Second Speaker',
+        locale='en',
+    )
+
+
+def make_draft_submission(event, speaker, title='Draft Talk'):
+    with scope(event=event):
+        sub_type = event.submission_types.first()
+        if not sub_type:
+            sub_type = SubmissionType.objects.create(event=event, name='Talk')
+        sub = Submission.objects.create(
+            event=event,
+            title=title,
+            submission_type=sub_type,
+            state=SubmissionStates.DRAFT,
+        )
+        sub.speakers.add(speaker)
+        return sub
+
+
+@pytest.mark.django_db
+def test_batch_creation_and_privacy_guarantee(event, speaker_user, user):
+    """Batches and recipients must only store relational IDs, never plaintext emails or outbox rows."""
+    sub = make_draft_submission(event, speaker_user)
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder Subject', 'text_0': 'Please submit your talk {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    assert batch is not None
+    assert batch.status == DraftReminderBatchStatus.PENDING
+    assert batch.total_count == 1
+    assert str(batch.subject) == 'Reminder Subject'
+    assert batch.created_by == user
+
+    with scope(event=event):
+        recipient = batch.recipients.first()
+        assert recipient is not None
+        assert recipient.submission == sub
+        assert recipient.user == speaker_user
+        assert recipient.status == DraftReminderRecipientStatus.PENDING
+        assert DraftReminderRecipient.objects.filter(batch=batch).count() == 1
+    # Ensure no plaintext email addresses are stored in recipient columns
+    field_names = {f.name for f in DraftReminderRecipient._meta.get_fields()}
+    assert field_names == {'id', 'batch', 'submission', 'user', 'status', 'sent_at', 'error'}
+    for f in DraftReminderRecipient._meta.fields:
+        assert 'email' not in f.name.lower()
+        assert 'recipient' not in f.name.lower()
+
+    # Ensure no rows were added to the visible QueuedMail outbox
+    with scopes_disabled():
+        assert QueuedMail.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_batch_send_success_and_no_outbox_leak(event, speaker_user, user):
+    """A batch task sends reminders directly without creating outbox rows and records completion."""
+    make_draft_submission(event, speaker_user)
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Finish draft', 'text_0': 'Reminder for {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    djmail.outbox = []
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.completed_at is not None
+        assert batch.sent_count == 1
+        assert batch.failed_count == 0
+        assert batch.skipped_count == 0
+        assert batch.reconciled is True
+
+        recipient = batch.recipients.first()
+        assert recipient.status == DraftReminderRecipientStatus.SENT
+        assert recipient.sent_at is not None
+
+        # Verify email was sent via SMTP
+        assert len(djmail.outbox) == 1
+        assert djmail.outbox[0].to == [speaker_user.email]
+
+        # Verify privacy: no QueuedMail outbox records created
+        assert QueuedMail.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_batch_skips_non_draft_submissions(event, speaker_user, other_speaker, user):
+    """Submissions that are no longer in DRAFT state must be marked SKIPPED without sending."""
+    sub1 = make_draft_submission(event, speaker_user, title='Still Draft')
+    sub2 = make_draft_submission(event, other_speaker, title='Already Submitted')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+        # Transition sub2 to SUBMITTED before batch runs
+        sub2.state = SubmissionStates.SUBMITTED
+        sub2.save()
+
+    djmail.outbox = []
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 1
+        assert batch.skipped_count == 1
+        assert batch.failed_count == 0
+
+        r1 = batch.recipients.get(submission=sub1)
+        assert r1.status == DraftReminderRecipientStatus.SENT
+        assert r1.sent_at is not None
+
+        r2 = batch.recipients.get(submission=sub2)
+        assert r2.status == DraftReminderRecipientStatus.SKIPPED
+        assert r2.sent_at is None
+
+        # Only 1 email was sent
+        assert len(djmail.outbox) == 1
+        assert djmail.outbox[0].to == [speaker_user.email]
+
+
+@pytest.mark.django_db
+def test_batch_crash_recovery_and_deduplication(event, speaker_user, other_speaker, user):
+    """Re-executing an interrupted batch only sends remaining PENDING recipients without duplicate sends."""
+    sub1 = make_draft_submission(event, speaker_user, title='Talk 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Talk 2')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    # Simulate an interruption: recipient 1 was already marked SENT before a worker crash
+    with scopes_disabled():
+        r1 = batch.recipients.get(submission=sub1)
+        r1.status = DraftReminderRecipientStatus.SENT
+        r1.sent_at = now()
+        r1.save()
+        batch.sent_count = 1
+        batch.status = DraftReminderBatchStatus.SENDING
+        batch.save()
+
+    djmail.outbox = []
+    # Resume the batch
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 2
+
+        # Only recipient 2 was sent during this run (no duplicate for recipient 1)
+        assert len(djmail.outbox) == 1
+        assert djmail.outbox[0].to == [other_speaker.email]
+
+        r2 = batch.recipients.get(submission=sub2)
+        assert r2.status == DraftReminderRecipientStatus.SENT
+        assert r2.sent_at is not None
+
+
+@pytest.mark.django_db
+def test_batch_skips_removed_speakers(event, speaker_user, user):
+    """If a speaker is removed from a draft proposal before the batch runs, they must be marked SKIPPED."""
+    sub = make_draft_submission(event, speaker_user, title='Draft with removed speaker')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+        # Remove the speaker from the draft proposal
+        sub.speakers.remove(speaker_user)
+
+    djmail.outbox = []
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 0
+        assert batch.skipped_count == 1
+        assert len(djmail.outbox) == 0
+
+        recipient = batch.recipients.first()
+        assert recipient.status == DraftReminderRecipientStatus.SKIPPED
+
+
+@pytest.mark.django_db
+def test_allowance_reconciliation_releases_unsent_quota(event, speaker_user, other_speaker, user):
+    """Confirmed reminder deliveries are recorded once while skipped reminders are not charged."""
+    make_draft_submission(event, speaker_user, title='Draft 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Draft 2')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+        # Transition sub2 so it is skipped
+        sub2.state = SubmissionStates.SUBMITTED
+        sub2.save()
+
+    recorded_signals = []
+
+    def signal_receiver(sender, **kwargs):
+        recorded_signals.append((sender, kwargs))
+
+    entitlement_usage_recorded.connect(signal_receiver)
+    try:
+        send_draft_reminder_batch(batch.pk)
+    finally:
+        entitlement_usage_recorded.disconnect(signal_receiver)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.reconciled is True
+
+    # Total was 2, sent was 1, skipped was 1 -> only the 1 confirmed delivery is billed
+    assert len(recorded_signals) == 1
+    sender, kwargs = recorded_signals[0]
+    assert sender == event.organizer
+    assert kwargs['capability'] == 'email.bulk.monthly'
+    assert kwargs['quantity'] == 1
+    assert kwargs['unit'] == 'emails'
+    assert kwargs['source_type'] == 'bulk_email'
+    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+    assert kwargs['metadata']['batch_uuid'] == batch.uuid.hex
+
+    # Re-running reconciliation on an already-reconciled batch is an idempotent no-op
+    with patch('eventyay.common.tasks.record_usage') as mock_record2:
+        reconcile_draft_reminder_batch_allowance(batch)
+        mock_record2.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_cleanup_draft_reminder_batches(event, user):
+    """The cleanup command purges completed/failed batches older than retention, preserving pending batches."""
+    with scopes_disabled():
+        # Completed batch older than 7 days, reconciled -> should be deleted
+        b_old_completed = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Old Completed',
+            text='text',
+            status=DraftReminderBatchStatus.COMPLETED,
+            reconciled=True,
+            created_at=now() - timedelta(days=8),
+        )
+        # Failed batch older than 7 days, reconciled -> should be deleted
+        b_old_failed = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Old Failed',
+            text='text',
+            status=DraftReminderBatchStatus.FAILED,
+            reconciled=True,
+            created_at=now() - timedelta(days=8),
+        )
+        # Failed batch older than 7 days but UNRECONCILED -> must NOT be deleted yet!
+        b_old_unreconciled = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Old Unreconciled',
+            text='text',
+            status=DraftReminderBatchStatus.FAILED,
+            reconciled=False,
+            created_at=now() - timedelta(days=8),
+        )
+        # Pending/sending batch older than 7 days -> should NOT be deleted
+        b_old_pending = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Old Pending',
+            text='text',
+            status=DraftReminderBatchStatus.PENDING,
+            reconciled=True,
+            created_at=now() - timedelta(days=8),
+        )
+        # Completed batch younger than 7 days -> should NOT be deleted
+        b_recent_completed = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Recent Completed',
+            text='text',
+            status=DraftReminderBatchStatus.COMPLETED,
+            reconciled=True,
+            created_at=now() - timedelta(days=2),
+        )
+        # Abandoned unreconciled batch older than 24h that was PENDING
+        # -> should be terminalized to FAILED and reconciled
+        b_abandoned = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Abandoned',
+            text='text',
+            status=DraftReminderBatchStatus.PENDING,
+            total_count=5,
+            sent_count=2,
+            reconciled=False,
+            created_at=now() - timedelta(hours=36),
+        )
+
+    def mock_reconcile(batch):
+        if batch.pk == b_old_unreconciled.pk:
+            raise RuntimeError('Temporary reconciliation failure')
+        batch.reconciled = True
+        batch.save(update_fields=['reconciled'])
+
+    with patch(
+        'eventyay.common.tasks.reconcile_draft_reminder_batch_allowance',
+        side_effect=mock_reconcile,
+    ):
+        CleanupCommand().handle()
+
+    with scopes_disabled():
+        assert not DraftReminderBatch.objects.filter(pk=b_old_completed.pk).exists()
+        assert not DraftReminderBatch.objects.filter(pk=b_old_failed.pk).exists()
+        assert DraftReminderBatch.objects.filter(pk=b_old_unreconciled.pk).exists()
+        assert DraftReminderBatch.objects.filter(pk=b_old_pending.pk).exists()
+        assert DraftReminderBatch.objects.filter(pk=b_recent_completed.pk).exists()
+        b_abandoned.refresh_from_db()
+        assert b_abandoned.status == DraftReminderBatchStatus.FAILED
+        assert b_abandoned.reconciled is True
+
+
+@pytest.mark.django_db
+def test_smtp_failure_privacy_and_error_handling(event, speaker_user, user, caplog):
+    """When SMTP rejects delivery, the error is sanitized, email is NEVER logged, and quota is refunded once."""
+    make_draft_submission(event, speaker_user, title='Draft with delivery rejection')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    import logging
+    from smtplib import SMTPRecipientsRefused
+
+    def raise_smtp_refused(*args, **kwargs):
+        raise SMTPRecipientsRefused({speaker_user.email: (550, b'User unknown')})
+
+    recorded_signals = []
+
+    def signal_receiver(sender, **kwargs):
+        recorded_signals.append((sender, kwargs))
+
+    entitlement_usage_recorded.connect(signal_receiver)
+    try:
+        with caplog.at_level(logging.DEBUG):
+            with patch('django.core.mail.backends.locmem.EmailBackend.send_messages', side_effect=raise_smtp_refused):
+                send_draft_reminder_batch(batch.pk)
+
+        with scopes_disabled():
+            batch.refresh_from_db()
+            assert batch.status == DraftReminderBatchStatus.FAILED
+            assert batch.sent_count == 0
+            assert batch.failed_count == 1
+            assert batch.reconciled is True
+
+            recipient = batch.recipients.first()
+            assert recipient.status == DraftReminderRecipientStatus.FAILED
+            # Error detail must not expose the user's email address
+            assert speaker_user.email not in recipient.error
+            assert 'delivery failed' in recipient.error
+
+        # Assert privacy: the log output must NEVER contain the recipient's plaintext email
+        assert speaker_user.email not in caplog.text
+
+        # Assert zero quota charged when all reminders failed permanently (sent_count == 0)
+        assert len(recorded_signals) == 0
+
+        # Re-running reconciliation is idempotent and emits no usage charge
+        reconcile_draft_reminder_batch_allowance(batch)
+        assert len(recorded_signals) == 0
+    finally:
+        entitlement_usage_recorded.disconnect(signal_receiver)
+
+
+@pytest.mark.django_db
+def test_termination_between_dispatch_and_accounting(event, speaker_user, other_speaker, user):
+    """If process terminates during SENDING before commit, expired claim becomes UNCONFIRMED and is not resent."""
+    sub1 = make_draft_submission(event, speaker_user, title='Talk 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Talk 2')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    # Simulate crash window: recipient 1 was claimed and transitioned to SENDING,
+    # worker died before confirming delivery or rolling back.
+    with scopes_disabled():
+        r1 = batch.recipients.get(submission=sub1)
+        r1.status = DraftReminderRecipientStatus.SENDING
+        r1.sent_at = now() - timedelta(minutes=10)
+        r1.save(update_fields=['status', 'sent_at'])
+        batch.status = DraftReminderBatchStatus.SENDING
+        batch.save(update_fields=['status'])
+
+    djmail.outbox = []
+    recorded_signals = []
+
+    def signal_receiver(sender, **kwargs):
+        recorded_signals.append((sender, kwargs))
+
+    entitlement_usage_recorded.connect(signal_receiver)
+    try:
+        # Replay / recovery runs
+        send_draft_reminder_batch(batch.pk)
+    finally:
+        entitlement_usage_recorded.disconnect(signal_receiver)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        # Only recipient 2 is confirmed SENT; expired r1 is preserved as UNCONFIRMED without inflating sent_count
+        assert batch.sent_count == 1
+        assert batch.reconciled is True
+
+        # Verify duplicate safety: only recipient 2 was sent over SMTP during replay;
+        # recipient 1 was NOT sent again and NOT counted as confirmed SENT!
+        assert len(djmail.outbox) == 1
+        assert djmail.outbox[0].to == [other_speaker.email]
+        assert batch.recipients.get(submission=sub1).status == DraftReminderRecipientStatus.UNCONFIRMED
+        assert batch.recipients.get(submission=sub2).status == DraftReminderRecipientStatus.SENT
+
+    assert len(recorded_signals) == 1
+    assert recorded_signals[0][1]['quantity'] == 1
+
+
+@pytest.mark.django_db
+def test_allowance_reconciliation_receiver_failure_and_retry(event, speaker_user, other_speaker, user):
+    """If entitlement usage receiver fails, batch remains unreconciled and cleanup retries successfully."""
+    make_draft_submission(event, speaker_user, title='Draft 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Draft 2')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+        sub2.state = SubmissionStates.SUBMITTED
+        sub2.save()
+
+    # 1. Receiver failure during batch reconciliation
+    failing_calls = [True]
+
+    def failing_receiver(sender, **kwargs):
+        if failing_calls[0]:
+            raise RuntimeError('Billing service unavailable')
+
+    entitlement_usage_recorded.connect(failing_receiver)
+    try:
+        send_draft_reminder_batch(batch.pk)
+    finally:
+        entitlement_usage_recorded.disconnect(failing_receiver)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        # Batch completed delivery, but reconciliation failed
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 1
+        assert batch.reconciled is False
+
+    # 2. Cleanup command runs and retries the failed reconciliation
+    failing_calls[0] = False  # Service recovered
+    # Backdate batch so cleanup considers it eligible for retry (>24h)
+    with scopes_disabled():
+        batch.created_at = now() - timedelta(hours=25)
+        batch.save(update_fields=['created_at'])
+
+    CleanupCommand().handle()
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.reconciled is True
+
+
+@pytest.mark.django_db
+def test_batch_usage_across_accounting_period_boundary(event, speaker_user, other_speaker, user):
+    """Deferred accounting records only confirmed deliveries and never emits cross-month negative refunds."""
+    make_draft_submission(event, speaker_user, title='Draft 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Draft 2')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+        # Skip sub2 so only 1 reminder actually sends
+        sub2.state = SubmissionStates.SUBMITTED
+        sub2.save()
+
+    # Backdate batch creation into a previous accounting period (e.g. 40 days ago)
+    past_date = now() - timedelta(days=40)
+    with scopes_disabled():
+        batch.created_at = past_date
+        batch.save(update_fields=['created_at'])
+
+    recorded_signals = []
+
+    def signal_receiver(sender, **kwargs):
+        recorded_signals.append((sender, kwargs))
+
+    entitlement_usage_recorded.connect(signal_receiver)
+    try:
+        send_draft_reminder_batch(batch.pk)
+    finally:
+        entitlement_usage_recorded.disconnect(signal_receiver)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.reconciled is True
+        assert batch.sent_count == 1
+        assert batch.skipped_count == 1
+
+    # Confirmed deliveries are recorded positively once with zero negative cross-month refund
+    assert len(recorded_signals) == 1
+    sender, kwargs = recorded_signals[0]
+    assert sender == event.organizer
+    assert kwargs['capability'] == 'email.bulk.monthly'
+    assert kwargs['quantity'] == 1
+    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+    assert kwargs['metadata']['sent_count'] == 1
+    assert kwargs['metadata']['batch_created_at'] == past_date.isoformat()
+
+
+@pytest.mark.django_db
+def test_submission_deletion_preserves_delivery_record(event, speaker_user, user):
+    """Deleting a submission after delivery does not destroy recipient delivery state or cause quota refund."""
+    sub = make_draft_submission(event, speaker_user)
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.sent_count == 1
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+
+    # Delete the submission
+    with scope(event=event):
+        sub.delete()
+
+    with scopes_disabled():
+        recipient = batch.recipients.first()
+        # Delivery record is preserved (submission set to NULL)
+        assert recipient is not None
+        assert recipient.submission is None
+        assert recipient.status == DraftReminderRecipientStatus.SENT
+
+        # Re-running reconciliation preserves the delivered count and bills positive quantity=1 idempotently
+        recorded_signals = []
+
+        def signal_receiver(sender, **kwargs):
+            recorded_signals.append((sender, kwargs))
+
+        entitlement_usage_recorded.connect(signal_receiver)
+        try:
+            batch.reconciled = False
+            batch.save(update_fields=['reconciled'])
+            reconcile_draft_reminder_batch_allowance(batch)
+        finally:
+            entitlement_usage_recorded.disconnect(signal_receiver)
+
+        assert batch.sent_count == 1
+        assert len(recorded_signals) == 1
+        assert recorded_signals[0][1]['quantity'] == 1
+        assert recorded_signals[0][1]['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+
+
+@pytest.mark.django_db
+def test_in_flight_worker_with_live_lease_prevents_premature_batch_finalization(event, speaker_user, user):
+    """When a recipient has an active delivery lease, another worker returns early without finalizing."""
+    make_draft_submission(event, speaker_user)
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    # Recipient has an active live lease (claimed 30 seconds ago)
+    with scopes_disabled():
+        r = batch.recipients.first()
+        r.status = DraftReminderRecipientStatus.SENDING
+        r.sent_at = now() - timedelta(seconds=30)
+        r.save(update_fields=['status', 'sent_at'])
+        batch.status = DraftReminderBatchStatus.SENDING
+        batch.save(update_fields=['status'])
+
+    djmail.outbox = []
+    # Another worker runs: sees no pending recipients, lease is live, returns early
+    send_draft_reminder_batch(batch.pk)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        # Batch remains in SENDING status; not prematurely completed or reconciled
+        assert batch.status == DraftReminderBatchStatus.SENDING
+        assert batch.reconciled is False
+        assert len(djmail.outbox) == 0
+
+
+@pytest.mark.django_db
+def test_cleanup_skips_batches_with_active_live_leases(event, user):
+    """Cleanup command skips batches where workers have active live delivery leases."""
+    with scopes_disabled():
+        batch_live = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Live in-flight',
+            text='text',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=2,
+            sent_count=0,
+            reconciled=False,
+            created_at=now() - timedelta(hours=30),
+        )
+        r_live = DraftReminderRecipient.objects.create(
+            batch=batch_live,
+            user=user,
+            status=DraftReminderRecipientStatus.SENDING,
+            sent_at=now() - timedelta(seconds=45),
+        )
+
+        batch_expired = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Abandoned expired',
+            text='text',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=2,
+            sent_count=0,
+            reconciled=False,
+            created_at=now() - timedelta(hours=30),
+        )
+        r_expired = DraftReminderRecipient.objects.create(
+            batch=batch_expired,
+            user=user,
+            status=DraftReminderRecipientStatus.SENDING,
+            sent_at=now() - timedelta(minutes=15),
+        )
+
+    with patch('eventyay.common.tasks.reconcile_draft_reminder_batch_allowance') as mock_rec:
+        CleanupCommand().handle()
+        # Only the batch with expired lease is reconciled and terminalized
+        mock_rec.assert_called_once()
+        assert mock_rec.call_args[0][0].pk == batch_expired.pk
+
+    with scopes_disabled():
+        batch_live.refresh_from_db()
+        assert batch_live.status == DraftReminderBatchStatus.SENDING
+        assert batch_live.reconciled is False
+        r_live.refresh_from_db()
+        assert r_live.status == DraftReminderRecipientStatus.SENDING
+
+        batch_expired.refresh_from_db()
+        assert batch_expired.status == DraftReminderBatchStatus.FAILED
+        assert batch_expired.sent_count == 0
+        r_expired.refresh_from_db()
+        assert r_expired.status == DraftReminderRecipientStatus.UNCONFIRMED
+
+
+def test_send_draft_reminder_batch_celery_worker_loss_settings():
+    """Task enables both acks_late and reject_on_worker_lost so worker death redelivers."""
+    assert send_draft_reminder_batch.acks_late is True
+    assert send_draft_reminder_batch.reject_on_worker_lost is True
+
+
+@pytest.mark.django_db
+def test_batch_skips_blank_email_recipients_without_charging_quota(event, user):
+    """Recipients whose user lacks a valid email address are skipped without SMTP send or billing."""
+    blank_speaker = User.objects.create_user(
+        email='   ',
+        password='testpass123',
+        fullname='Blank Email Speaker',
+        locale='en',
+    )
+    make_draft_submission(event, blank_speaker, title='Blank Email Talk')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    djmail.outbox = []
+    with patch('eventyay.common.tasks.record_usage') as mock_record:
+        send_draft_reminder_batch(batch.pk)
+        mock_record.assert_not_called()
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 0
+        assert batch.skipped_count == 1
+        assert batch.reconciled is True
+        assert batch.recipients.first().status == DraftReminderRecipientStatus.SKIPPED
+        assert djmail.outbox == []
+
+
+@pytest.mark.django_db
+def test_send_mail_now_treats_zero_backend_return_as_failure(event, speaker_user, user):
+    """When the mail backend returns 0 messages sent, send_mail_now raises and recipient is marked FAILED."""
+    make_draft_submission(event, speaker_user, title='Zero Send Talk')
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    with (
+        patch('django.core.mail.backends.locmem.EmailBackend.send_messages', return_value=0),
+        pytest.raises(SendMailException, match='did not send any message'),
+    ):
+        send_mail_now(
+            to=[speaker_user.email],
+            subject='Test',
+            body='Body',
+            html=None,
+            event=event.pk,
+        )
+
+    with (
+        patch('django.core.mail.backends.locmem.EmailBackend.send_messages', return_value=0),
+        patch('eventyay.common.tasks.record_usage') as mock_record,
+    ):
+        send_draft_reminder_batch(batch.pk)
+        mock_record.assert_not_called()
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.FAILED
+        assert batch.sent_count == 0
+        assert batch.failed_count == 1
+        assert batch.recipients.first().status == DraftReminderRecipientStatus.FAILED
+
+
+@pytest.mark.django_db
+def test_batch_finalization_guard_skips_already_terminal_batch(event, speaker_user, user):
+    """Finalization returns None if another worker or cleanup already terminalized the batch."""
+    make_draft_submission(event, speaker_user)
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Terminalized',
+            text='Body',
+            status=DraftReminderBatchStatus.FAILED,
+            total_count=1,
+            failed_count=1,
+            completed_at=now(),
+            reconciled=True,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.FAILED,
+        )
+
+    with scope(event=event):
+        result = finalize_draft_reminder_batch(batch.pk)
+        assert result is None
+        batch.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.FAILED
+
+
+@pytest.mark.django_db
+def test_retry_exhaustion_preserves_live_lease_and_completed_batch(event, speaker_user, other_speaker, user):
+    """Exhaustion must not clobber live SENDING claims, promotes expired claims to UNCONFIRMED, and guards terminal batches."""
+    with scope(event=event):
+        sub_live = make_draft_submission(event, speaker_user, title='Live')
+        sub_expired = make_draft_submission(event, other_speaker, title='Expired')
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch_live = form.save(created_by=user)
+        r_live = batch_live.recipients.get(submission=sub_live)
+        r_live.status = DraftReminderRecipientStatus.SENDING
+        r_live.sent_at = now() - timedelta(seconds=20)
+        r_live.save(update_fields=['status', 'sent_at'])
+        r_pending = batch_live.recipients.get(submission=sub_expired)
+        r_pending.status = DraftReminderRecipientStatus.PENDING
+        r_pending.save(update_fields=['status'])
+        batch_live.status = DraftReminderBatchStatus.SENDING
+        batch_live.save(update_fields=['status'])
+
+    with scope(event=event):
+        # 1. Exhaustion respects live SENDING lease and leaves batch open
+        assert (
+            finalize_draft_reminder_batch(
+                batch_live.pk,
+                terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                mark_pending_failed=True,
+            )
+            is None
+        )
+        batch_live.refresh_from_db()
+        assert batch_live.status == DraftReminderBatchStatus.SENDING
+        r_live.refresh_from_db()
+        assert r_live.status == DraftReminderRecipientStatus.SENDING
+
+        # 2. Once lease expires, exhaustion marks expired claim UNCONFIRMED (not SENT/FAILED) and PENDING FAILED
+        r_live.sent_at = now() - timedelta(minutes=10)
+        r_live.save(update_fields=['sent_at'])
+        finalized = finalize_draft_reminder_batch(
+            batch_live.pk,
+            terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+            mark_pending_failed=True,
+        )
+        assert finalized is not None
+        assert finalized.status == DraftReminderBatchStatus.FAILED
+        assert finalized.sent_count == 0
+        assert finalized.failed_count == 1
+        r_live.refresh_from_db()
+        r_pending.refresh_from_db()
+        assert r_live.status == DraftReminderRecipientStatus.UNCONFIRMED
+        assert r_pending.status == DraftReminderRecipientStatus.FAILED
+
+        # 3. Exhaustion guard does not overwrite an already-COMPLETED batch
+        completed = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Done',
+            text='Body',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=1,
+            sent_count=1,
+            reconciled=True,
+        )
+        assert (
+            finalize_draft_reminder_batch(
+                completed.pk,
+                terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                mark_pending_failed=True,
+            )
+            is None
+        )
+        completed.refresh_from_db()
+        assert completed.status == DraftReminderBatchStatus.COMPLETED
+
+
+@pytest.mark.django_db
+def test_periodic_recovery_resumes_stalled_batches_and_retries_reconciliation(event, speaker_user, other_speaker, user):
+    """Periodic recovery re-enqueues stalled PENDING batches, finalizes expired SENDING, and retries reconciliation."""
+    cache.clear()
+    with scope(event=event):
+        sub1 = make_draft_submission(event, speaker_user, title='Stalled Pending')
+        sub2 = make_draft_submission(event, other_speaker, title='Stalled Expired')
+
+        stalled_pending = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Stalled Pending',
+            text='text',
+            status=DraftReminderBatchStatus.PENDING,
+            total_count=1,
+            created_at=now() - timedelta(minutes=10),
+        )
+        DraftReminderRecipient.objects.create(
+            batch=stalled_pending,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+
+        stalled_expired = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Stalled Expired',
+            text='text',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=1,
+            created_at=now() - timedelta(minutes=10),
+        )
+        r_exp = DraftReminderRecipient.objects.create(
+            batch=stalled_expired,
+            submission=sub2,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.SENDING,
+            sent_at=now() - timedelta(minutes=10),
+        )
+
+        unreconciled_completed = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Unreconciled',
+            text='text',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=1,
+            sent_count=1,
+            reconciled=False,
+            created_at=now() - timedelta(minutes=2),
+        )
+        DraftReminderRecipient.objects.create(
+            batch=unreconciled_completed,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=now() - timedelta(minutes=2),
+        )
+
+    with (
+        patch('eventyay.common.tasks.send_draft_reminder_batch.apply_async') as mock_apply,
+        patch('eventyay.common.tasks.record_usage') as mock_record,
+    ):
+        recover_draft_reminder_batches(sender=None)
+
+    mock_apply.assert_called_once_with(args=[stalled_pending.pk])
+    mock_record.assert_called_once()
+    assert mock_record.call_args.kwargs['quantity'] == 1
+    assert mock_record.call_args.kwargs['source_id'] == unreconciled_completed.uuid.hex
+
+    with scopes_disabled():
+        stalled_expired.refresh_from_db()
+        r_exp.refresh_from_db()
+        unreconciled_completed.refresh_from_db()
+        assert stalled_expired.status == DraftReminderBatchStatus.FAILED
+        assert stalled_expired.sent_count == 0
+        assert stalled_expired.reconciled is True
+        assert r_exp.status == DraftReminderRecipientStatus.UNCONFIRMED
+        assert unreconciled_completed.reconciled is True
+
+
+@pytest.mark.django_db
+def test_compose_draft_reminders_counts_in_flight_batches_against_allowance(
+    organizer_client, event, team, speaker_user, other_speaker
+):
+    """In-flight un-reconciled batches count toward remaining organizer allowance in ComposeDraftReminders."""
+    with scope(organizer=event.organizer, event=event):
+        team.can_change_submissions = True
+        team.save(update_fields=['can_change_submissions'])
+        make_draft_submission(event, speaker_user, title='Draft 1')
+        in_flight_batch = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Existing',
+            text='Body',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=1,
+            reconciled=False,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=in_flight_batch,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+
+    url = reverse(
+        'orga:mails.compose.draft_reminders',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+
+    def check_limit(organizer, capability, *, event, quantity):
+        return EntitlementDecision(allowed=quantity <= 1, message='Quota exceeded')
+
+    with (
+        patch('eventyay.orga.views.mails.check_entitlement', side_effect=check_limit) as mock_check,
+        patch('eventyay.orga.views.mails.send_draft_reminder_batch.apply_async') as mock_apply,
+    ):
+        response = organizer_client.post(
+            url,
+            data={'subject_0': 'Second batch', 'text_0': 'Submit {submission_title}.'},
+        )
+
+    assert response.status_code == 200
+    assert mock_check.call_args.kwargs['quantity'] == 2
+    mock_apply.assert_not_called()
+

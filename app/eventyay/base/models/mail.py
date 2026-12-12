@@ -1,4 +1,3 @@
-import functools
 import logging
 from collections import defaultdict
 from copy import deepcopy
@@ -690,7 +689,7 @@ class QueuedMail(PretalxModel):
         return get_prefixed_subject(event, self.subject)
 
     @transaction.atomic
-    def send(self, requestor=None, orga: bool = True, synchronous: bool = False):
+    def send(self, requestor=None, orga: bool = True, synchronous: bool = False, sensitive: bool = False):
         """Sends an email.
 
         :param requestor: The user issuing the command. Used for logging.
@@ -748,7 +747,7 @@ class QueuedMail(PretalxModel):
             'attachments': self.attachments,
         }
         if synchronous:
-            send_mail_now(**mail_kwargs)
+            send_mail_now(**mail_kwargs, sensitive=sensitive)
         else:
             mail_send_task.apply_async(kwargs=mail_kwargs, ignore_result=True)
         log_event('mail', 'mail.outbox', OUTCOME_SUCCESS, event_id=self.event.pk if has_event else None, object_id=self.pk, recipient_count=len(to))
