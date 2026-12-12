@@ -204,6 +204,11 @@ def test_send_orga_mail_skips_when_no_recipients(event, organizer):
 @pytest.mark.django_db
 def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, client):
     with scope(event=event):
+        user.fullname = 'Ana Account'
+        user.save(update_fields=['fullname'])
+        profile, _created = user.profiles.get_or_create(event=event)
+        profile.display_name = 'Ana at B'
+        profile.save(update_fields=['display_name'])
         stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
         submission = Submission.objects.create(
             event=event,
@@ -234,7 +239,10 @@ def test_accepted_withdraw_persists_and_delivers_orga_notice(event, team, user, 
     with scope(event=event):
         submission.refresh_from_db()
         assert submission.state == SubmissionStates.WITHDRAWN
-        assert QueuedMail.objects.filter(event=event, to=user.email, sent__isnull=True).exists()
+        notice = QueuedMail.objects.filter(event=event, text__contains='withdrawn by', sent__isnull=True).get()
+        assert notice.to == user.email
+        assert 'withdrawn by Ana at B' in notice.text
+        assert 'Ana Account' not in notice.text
 
 
 @pytest.mark.django_db

@@ -17,6 +17,7 @@ from django_context_decorator import context
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer
 from eventyay.base.models.mail import MailTemplate, QueuedMail, get_prefixed_subject
+from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import language
@@ -823,13 +824,15 @@ class ComposeSessionMailRecipients(EventPermissionRequired, View):
         if not form.is_valid():
             return JsonResponse({'error': form.errors}, status=400)
 
+        entries = list(form.get_recipients())
+        event_names = load_speaker_event_names(request.event, {entry['user'].pk for entry in entries})
         recipients = {}
-        for entry in form.get_recipients():
+        for entry in entries:
             user = entry['user']
             recipient = recipients.setdefault(
                 user.pk,
                 {
-                    'name': user.get_display_name(),
+                    'name': str(event_names.get(user.pk) or user.get_display_name() or ''),
                     'email': user.email or '',
                     'submissions': [],
                     'directly_selected': False,
