@@ -22,6 +22,17 @@ application variables from ``.env`` to the Eventyay services, where they
 override the production TOML defaults. See the :ref:`configuration reference
 <config>` for settings and secret-file options.
 
+Create the first administrator
+------------------------------
+
+After the Compose services are running and migrations have finished, create
+an administrator from the deployment directory::
+
+    docker compose exec web python manage.py create_admin_user
+
+Enter the email address and choose a strong, unique password when prompted.
+Use those credentials to sign in at ``/control/`` on your Eventyay domain.
+
 .. _docker_plugininstall:
 
 Install a plugin

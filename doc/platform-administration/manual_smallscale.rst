@@ -2,9 +2,22 @@ Small-scale manual deployment
 =============================
 
 A manual deployment runs Eventyay from a source checkout on one host. Set
-up Python 3.12, PostgreSQL, Redis, Node.js, and the system dependencies
-listed in the repository's ``deb-packages.txt``. If you prefer to use
+up Python 3.12, `uv`_, PostgreSQL, Redis, Node.js with npm, GNU Make,
+and the system dependencies listed in the repository's
+``deb-packages.txt``. If you prefer to use
 containers, see :ref:`dockersmallscale`.
+
+Prepare PostgreSQL
+------------------
+
+Create a login role and a database for the example below. On a host that
+provides a ``postgres`` operating-system account, run::
+
+    sudo -u postgres createuser --pwprompt eventyay
+    sudo -u postgres createdb --owner=eventyay eventyay
+
+Enter a unique password at the prompt. Supply the same password in the
+Eventyay configuration as described below.
 
 Configuration
 -------------
@@ -66,4 +79,5 @@ environment as Eventyay. Apply any required migrations, rebuild assets if
 the plugin supplies them, and restart the processes that load the plugin.
 See `plugins and extensions`_ for available plugins.
 
+.. _uv: https://docs.astral.sh/uv/getting-started/installation/
 .. _plugins and extensions: https://github.com/fossasia/eventyay#plugins-and-extensions
