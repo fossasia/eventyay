@@ -51,7 +51,7 @@ def format_variation_sales_date(dt, tz, *, until=False, include_year=False) -> s
 
 
 def daterange(df, dt):
-    lng = get_language()
+    lng = get_language() or ''
 
     if lng.startswith('de'):
         if df.year == dt.year and df.month == dt.month and df.day == dt.day:
