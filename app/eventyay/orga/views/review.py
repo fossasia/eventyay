@@ -192,6 +192,14 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
 
         return self.sort_queryset(submissions)
 
+    @context
+    def current_sort(self) -> str:
+        sort_key = self.request.GET.get('sort') or ''
+        allowed = {'count', '-count'}
+        if self.can_see_all_reviews:
+            allowed.update({'score', '-score'})
+        return sort_key if sort_key in allowed else ''
+
     def sort_queryset(self, qs):
         order_prevalence = {
             'default': ('is_assigned', 'state', 'current_score', 'code'),
@@ -199,7 +207,7 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
             'my_score': ('user_score', 'current_score', 'state', 'code'),
             'count': ('review_nonnull_count', 'code'),
         }
-        ordering = self.request.GET.get('sort', 'default')
+        ordering = self.request.GET.get('sort') or 'default'
         reverse = True
         if ordering.startswith('-'):
             reverse = False

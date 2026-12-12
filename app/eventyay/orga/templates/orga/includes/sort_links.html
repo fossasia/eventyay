@@ -1,0 +1,1 @@
+{% for option in sort_options %}{% include 'orga/includes/sort_link.html' with href=option.href icon=option.icon label=option.label is_active=option.is_active %}{% if not forloop.last %} {% endif %}{% endfor %}

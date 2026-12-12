@@ -2,6 +2,7 @@
 
 {% load compress %}
 {% load i18n %}
+{% load orga_sort %}
 {% load static %}
 
 {% block create_button_label %}{% translate "New track" %}{% endblock create_button_label %}
@@ -45,18 +46,15 @@
                 <tr>
                     <th>
                         {% translate 'Track' %}
-                        {% include 'orga/includes/sort_link.html' with key='name' icon='up' label=_('Sort by track (a-z)') %}
-                        {% include 'orga/includes/sort_link.html' with key='-name' icon='down' label=_('Sort by track (z-a)') %}
+                        {% sort_links 'name' _('track') 'text' %}
                     </th>
                     <th>
                         {% translate 'Color' %}
-                        {% include 'orga/includes/sort_link.html' with key='color' icon='up' label=_('Sort by color (a-z)') %}
-                        {% include 'orga/includes/sort_link.html' with key='-color' icon='down' label=_('Sort by color (z-a)') %}
+                        {% sort_links 'color' _('color') 'text' %}
                     </th>
                     <th class="numeric">
                         {% translate 'Proposals' %}
-                        {% include 'orga/includes/sort_link.html' with key='-proposals' icon='down' label=_('Sort by proposals (high to low)') %}
-                        {% include 'orga/includes/sort_link.html' with key='proposals' icon='up' label=_('Sort by proposals (low to high)') %}
+                        {% sort_links 'proposals' _('proposals') 'number' %}
                     </th>
                     <th></th>
                 </tr>

@@ -3,6 +3,7 @@
 {% load compress %}
 {% load staff_session %}
 {% load i18n %}
+{% load orga_sort %}
 {% load rules %}
 {% load static %}
 
@@ -85,39 +86,33 @@
                     {% endif %}
                     <th class="speaker-list-name-cell">
                         {% translate "Name" %}
-                        <a href="{% querystring sort='speaker_name' page=None %}" class="sort-link{% if current_sort == 'speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='-speaker_name' page=None %}" class="sort-link{% if current_sort == '-speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'speaker_name' _('name') 'text' %}
                     </th>
                     <th class="numeric">
                         {% translate "Accepted Proposals" %}
-                        <a href="{% querystring sort='-accepted_submission_count' page=None %}" class="sort-link{% if current_sort == '-accepted_submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by accepted proposals (high to low)' %}" aria-label="{% translate 'Sort by accepted proposals (high to low)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='accepted_submission_count' page=None %}" class="sort-link{% if current_sort == 'accepted_submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by accepted proposals (low to high)' %}" aria-label="{% translate 'Sort by accepted proposals (low to high)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}
                     </th>
                     <th class="numeric">
                         {% translate "Proposals" %}
-                        <a href="{% querystring sort='-submission_count' page=None %}" class="sort-link{% if current_sort == '-submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by proposals (high to low)' %}" aria-label="{% translate 'Sort by proposals (high to low)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='submission_count' page=None %}" class="sort-link{% if current_sort == 'submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by proposals (low to high)' %}" aria-label="{% translate 'Sort by proposals (low to high)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'submission_count' _('proposals') 'number' %}
                     </th>
                     <th class="text-center">
                         {% translate "Featured" %}
                         {% if can_update_speaker %}
                             <i class="fa fa-question-circle" data-toggle="tooltip" title="{% translate 'Show this speaker in the list of featured speakers.' %}"></i>
-                            <a href="{% querystring sort='-is_featured' page=None %}" class="sort-link{% if current_sort == '-is_featured' %} sort-active{% endif %}" title="{% translate 'Sort featured speakers first' %}" aria-label="{% translate 'Sort featured speakers first' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                            <a href="{% querystring sort='is_featured' page=None %}" class="sort-link{% if current_sort == 'is_featured' %} sort-active{% endif %}" title="{% translate 'Sort non-featured speakers first' %}" aria-label="{% translate 'Sort non-featured speakers first' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                            {% sort_links 'is_featured' _('featured') 'boolean' up_label=_('Sort non-featured speakers first') down_label=_('Sort featured speakers first') %}
                         {% endif %}
                     </th>
                     <th>{% translate "Sessions" %}</th>
                     {% if speaker_vouchers_enabled %}
                         <th>
                             {% translate "Voucher" %}
-                            <a href="{% querystring sort='voucher_sort' page=None %}" class="sort-link{% if current_sort == 'voucher_sort' %} sort-active{% endif %}" title="{% translate 'Sort by voucher status' %}" aria-label="{% translate 'Sort by voucher status' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                            <a href="{% querystring sort='-voucher_sort' page=None %}" class="sort-link{% if current_sort == '-voucher_sort' %} sort-active{% endif %}" title="{% translate 'Sort by voucher status (reverse)' %}" aria-label="{% translate 'Sort by voucher status (reverse)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                            {% sort_links 'voucher_sort' _('voucher status') 'boolean' up_key='-voucher_sort' down_key='voucher_sort' up_label=_('Sort by voucher status (reverse)') down_label=_('Sort by voucher status') %}
                         </th>
                     {% endif %}
                     <th class="text-right">
                         {% translate "Arrival" %}
-                        <a href="{% querystring sort='-has_arrived' page=None %}" class="sort-link{% if current_sort == '-has_arrived' %} sort-active{% endif %}" title="{% translate 'Sort arrived speakers first' %}" aria-label="{% translate 'Sort arrived speakers first' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='has_arrived' page=None %}" class="sort-link{% if current_sort == 'has_arrived' %} sort-active{% endif %}" title="{% translate 'Sort not arrived speakers first' %}" aria-label="{% translate 'Sort not arrived speakers first' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'has_arrived' _('arrival') 'boolean' up_label=_('Sort not arrived speakers first') down_label=_('Sort arrived speakers first') %}
                     </th>
                 </tr>
             </thead>

@@ -1,6 +1,7 @@
 {% extends "orga/mails/base.html" %}
 
 {% load i18n %}
+{% load orga_sort %}
 
 {% block mail_content %}
     <div class="d-md-flex justify-content-between align-items-center mb-2">
@@ -18,20 +19,17 @@
                 <tr>
                     <th>
                         {{ phrases.base.email_subject }}
-                        <a href="{% querystring sort="subject" %}"><i class="fa fa-caret-down" title="{% translate "Sort (a-z)" %}"></i></a>
-                        <a href="{% querystring sort="-subject" %}"><i class="fa fa-caret-up" title="{% translate "Sort (z-a)" %}"></i></a>
+                        {% sort_links 'subject' _('subject') 'text' %}
                     </th>
                     <th>
                         {% translate "To" %}
-                        <a href="{% querystring sort="to" %}"><i class="fa fa-caret-down" title="{% translate "Sort (a-z)" %}"></i></a>
-                        <a href="{% querystring sort="-to" %}"><i class="fa fa-caret-up" title="{% translate "Sort (z-a)" %}"></i></a>
+                        {% sort_links 'to' _('recipient') 'text' %}
                     </th>
                     <th></th>
                     <th></th>
                     <th class="numeric">
                         {% translate "Sent" %}
-                        <a href="{% querystring sort="-sent" %}"><i class="fa fa-caret-down" title="{% translate "Sort (latest first)" %}"></i></a>
-                        <a href="{% querystring sort="sent" %}"><i class="fa fa-caret-up" title="{% translate "Sort (oldest first)" %}"></i></a>
+                        {% sort_links 'sent' _('sent date') 'date' %}
                     </th>
                 </tr>
             </thead>

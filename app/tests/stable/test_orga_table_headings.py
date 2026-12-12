@@ -1,6 +1,7 @@
 import re
 
 import pytest
+from bs4 import BeautifulSoup
 from django.http import HttpResponse
 from django.test import Client
 from django.urls import reverse
@@ -90,4 +91,11 @@ def test_orga_list_table_headings_are_plain_text_with_sort_links(
         sorted_response = orga_client.get(url, {'sort': sort_key})
         assert sorted_response.status_code == 200
         sorted_thead = _thead(sorted_response)
-        assert _active_sort_links(sorted_thead) == [(f'?sort={sort_key}', expected_icon)]
+        assert _active_sort_links(sorted_thead) == [('?', expected_icon)]
+        doc = BeautifulSoup(sorted_thead, 'html.parser')
+        active = doc.select_one('a.sort-link.sort-active[aria-current="true"]')
+        assert active is not None
+        opposite_key = sort_key[1:] if sort_key.startswith('-') else f'-{sort_key}'
+        header_cell = active.find_parent('th')
+        assert header_cell is not None
+        assert header_cell.select_one(f'a.sort-link[href="?sort={opposite_key}"]') is not None

@@ -571,7 +571,7 @@ def test_speaker_list_sorts_by_column(
     doc = bs4.BeautifulSoup(response.content, 'lxml')
     active = doc.select('thead a.sort-active')
     assert len(active) == 1
-    assert f'sort={sort}' in active[0]['href']
+    assert 'sort=' not in active[0]['href']
 
 
 @pytest.mark.django_db

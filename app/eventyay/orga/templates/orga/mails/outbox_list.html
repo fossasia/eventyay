@@ -1,6 +1,7 @@
 {% extends "orga/mails/base.html" %}
 
 {% load i18n %}
+{% load orga_sort %}
 {% load static %}
 {% load tz %}
 
@@ -65,13 +66,11 @@
                 <tr>
                     <th>
                         {{ phrases.base.email_subject }}
-                        <a href="{% querystring sort="subject" %}"><i class="fa fa-caret-down" title="{% translate "Sort (a-z)" %}"></i></a>
-                        <a href="{% querystring sort="-subject" %}"><i class="fa fa-caret-up" title="{% translate "Sort (z-a)" %}"></i></a>
+                        {% sort_links 'subject' _('subject') 'text' %}
                     </th>
                     <th>
                         {% translate "To" %}
-                        <a href="{% querystring sort="to" %}"><i class="fa fa-caret-down" title="{% translate "Sort (a-z)" %}"></i></a>
-                        <a href="{% querystring sort="-to" %}"><i class="fa fa-caret-up" title="{% translate "Sort (z-a)" %}"></i></a>
+                        {% sort_links 'to' _('recipient') 'text' %}
                     </th>
                     <th>{% translate "Status" %}</th>
                     <th></th>
