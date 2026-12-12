@@ -89,10 +89,9 @@ def start_staff_session(client, staff_user):
 
 @pytest.mark.django_db
 def test_organizer_with_view_orders_permission_can_view_order_and_position_pages(organizer, event):
+    order, position = create_order_fixture(organizer, event)
     orga_user = User.objects.create_user('orga-viewer@example.com', 'testpass123')
-    order, position = create_order_fixture(organizer, event, attendee_email=orga_user.email)
-    with scope(organizer=organizer, event=event):
-        event.settings.set('allow_modifications', 'attendee')
+    with scope(organizer=organizer):
         team = Team.objects.create(
             organizer=organizer,
             name='Order Viewers',
@@ -122,6 +121,28 @@ def test_organizer_with_view_orders_permission_can_view_order_and_position_pages
 
     pos_resp = client.get(pos_url)
     assert pos_resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_organizer_attendee_does_not_see_change_details_link_on_order_page(organizer, event):
+    orga_user = User.objects.create_user('orga-attendee@example.com', 'testpass123')
+    order, _position = create_order_fixture(organizer, event, attendee_email=orga_user.email)
+    with scope(organizer=organizer, event=event):
+        event.settings.set('allow_modifications', 'attendee')
+        team = Team.objects.create(
+            organizer=organizer,
+            name='Order Viewers Attendee',
+            all_events=True,
+            can_view_orders=True,
+        )
+        team.members.add(orga_user)
+
+    client = client_for_user(orga_user)
+    kwargs = {'order': order.code, 'secret': order.secret}
+    order_resp = client.get(eventreverse(event, 'presale:event.order', kwargs=kwargs))
+    assert order_resp.status_code == 200
+    assert 'Change details' not in order_resp.content.decode('utf-8')
+    assert client.get(eventreverse(event, 'presale:event.order.modify', kwargs=kwargs)).status_code == 403
 
 
 @pytest.mark.django_db
