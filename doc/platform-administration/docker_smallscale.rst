@@ -1,318 +1,35 @@
-.. highlight:: none
-
-.. _`dockersmallscale`:
+.. _dockersmallscale:
 
 Small-scale deployment with Docker
 ==================================
 
-This guide describes the installation of a small-scale installation of eventyay using docker. By small-scale, we mean
-that everything is being run on one host and you don't expect thousands of participants trying to get a ticket within
-a few minutes. In this setup, as many parts of eventyay as possible are hidden away in one single docker container.
-This has some trade-offs in terms of performance and isolation but allows a rather easy installation.
+Use the `production deployment guide`_ to run Eventyay on a single host.
+It covers Docker Compose, persistent storage, nginx, HTTPS, and backups.
 
-.. warning:: Even though we try to make it straightforward to run eventyay, it still requires some Linux experience to
-             get it right. If you're not feeling comfortable managing a Linux server, check out our hosting and service
-             offers at `eventyay.com`_.
-
-We tested this guide on the Linux distribution **Debian 8.0** but it should work very similar on other
-modern distributions, especially on all systemd-based ones.
-
-Requirements
-------------
-
-Please set up the following systems beforehand, we'll not explain them here (but see these links for external
-installation guides):
-
-* `Docker`_
-* A SMTP server to send out mails, e.g. `Postfix`_ on your machine or some third-party server you have credentials for
-* A HTTP reverse proxy, e.g. `nginx`_ or Apache to allow HTTPS connections
-* A `PostgreSQL`_ 9.5+, `MySQL`_ 5.7+, or MariaDB 10.2.7+ database server
-* A `redis`_ server
-
-We also recommend that you use a firewall, although this is not a eventyay-specific recommendation. If you're new to
-Linux and firewalls, we recommend that you start with `ufw`_.
-
-.. note:: Please, do not run eventyay without HTTPS encryption. You'll handle user data and thanks to `Let's Encrypt`_
-          SSL certificates can be obtained for free these days. We also *do not* provide support for HTTP-only
-          installations except for evaluation purposes.
-
-.. warning:: We recommend **PostgreSQL**. If you go for MySQL, make sure you run **MySQL 5.7 or newer** or
-             **MariaDB 10.2.7 or newer**.
-
-On this guide
+Configuration
 -------------
 
-All code lines prepended with a ``#`` symbol are commands that you need to execute on your server as ``root`` user;
-all lines prepended with a ``$`` symbol can also be run by an unprivileged user.
+Follow the guide to place the production Compose file in your deployment
+directory. Copy ``deployment/env.sample`` from the repository to ``.env``
+beside that Compose file. Set the public URL, allowed host, PostgreSQL
+credentials, and email settings for your instance. The application uses the
+``EVY_POSTGRES_*`` variables and the database container uses the
+``POSTGRES_*`` variables. Use the same database name, username, and password
+for both.
 
-Data files
-----------
+The sample sets ``EVY_RUNNING_ENVIRONMENT=production``. Compose passes the
+application variables from ``.env`` to the Eventyay services, where they
+override the production TOML defaults. See the :ref:`configuration reference
+<config>` for settings and secret-file options.
 
-First of all, you need to create a directory on your server that eventyay can use to store data files and make that
-directory writable to the user that runs eventyay inside the docker container::
-
-    # mkdir /var/eventyay-data
-    # chown -R 15371:15371 /var/eventyay-data
-
-Database
---------
-
-Next, we need a database and a database user. We can create these with any kind of database managing tool or directly on
-our database's shell. For PostgreSQL, we would do::
-
-    # sudo -u postgres createuser -P eventyay
-    # sudo -u postgres createdb -O eventyay Eventyay
-
-Make sure that your database listens on the network. If PostgreSQL on the same same host as docker, but not inside a docker container, we recommend that you just listen on the Docker interface by changing the following line in ``/etc/postgresql/<version>/main/postgresql.conf``::
-
-    listen_addresses = 'localhost,172.17.0.1'
-
-You also need to add a new line to ``/etc/postgresql/<version>/main/pg_hba.conf`` to allow network connections to this user and database::
-
-    host    eventyay          eventyay          172.17.0.1/16           md5
-
-Restart PostgreSQL after you changed these files::
-
-    # systemctl restart postgresql
-
-If you have a firewall running, you should also make sure that port 5432 is reachable from the ``172.17.0.1/16`` subnet.
-
-For MySQL, you can either also use network-based connections or mount the ``/var/run/mysqld/mysqld.sock`` socket into the docker container.
-When using MySQL, make sure you set the character set of the database to ``utf8mb4``, e.g. like this::
-
-    mysql > CREATE DATABASE eventyay DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci;
-
-Redis
------
-
-For caching and messaging in small-scale setups, eventyay recommends using redis. In this small-scale setup we assume a
-redis instance to be running on the same host. To avoid the hassle with network configurations and firewalls, we
-recommend connecting to redis via a unix socket. To enable redis on unix sockets, add the following to your
-``/etc/redis/redis.conf``::
-
-    unixsocket /var/run/redis/redis.sock
-    unixsocketperm 777
-
-Now restart redis-server::
-
-    # systemctl restart redis-server
-
-.. warning:: Setting the socket permissions to 777 is a possible security problem. If you have untrusted users on your
-             system or have high security requirements, please don't do this and let redis listen to a TCP socket
-             instead. We recommend the socket approach because the TCP socket in combination with docker's networking
-             can easily become an even worse security hole when configured slightly wrong. Read more about security
-             on the `redis website`_.
-
-             Another possible solution is to run `redis in docker`_ and link the containers using docker's networking
-             features.
-
-Config file
------------
-
-We now create a config directory and config file for eventyay::
-
-    # mkdir /etc/eventyay
-    # touch /etc/eventyay/eventyay.cfg
-    # chown -R 15371:15371 /etc/eventyay/
-    # chmod 0700 /etc/eventyay/eventyay.cfg
-
-Fill the configuration file ``/etc/eventyay/eventyay.cfg`` with the following content (adjusted to your environment)::
-
-    [Eventyay]
-    instance_name=My eventyay installation
-    url=https://eventyay.mydomain.com
-    currency=EUR
-    ; DO NOT change the following value, it has to be set to the location of the
-    ; directory *inside* the docker container
-    datadir=/data
-    trust_x_forwarded_for=on
-    trust_x_forwarded_proto=on
-
-    [database]
-    ; Replace postgresql with mysql for MySQL
-    backend=postgresql
-    name=eventyay
-    user=eventyay
-    ; Replace with the password you chose above
-    password=*********
-    ; In most docker setups, 172.17.0.1 is the address of the docker host. Adjust
-    ; this to wherever your database is running, e.g. the name of a linked container
-    ; or of a mounted MySQL socket.
-    host=172.17.0.1
-
-    [mail]
-    ; See config file documentation for more options
-    from=tickets@yourdomain.com
-    ; This is the default IP address of your docker host in docker's virtual
-    ; network. Make sure postfix listens on this address.
-    host=172.17.0.1
-
-    [redis]
-    location=unix:///var/run/redis/redis.sock?db=0
-    ; Remove the following line if you are unsure about your redis' security
-    ; to reduce impact if redis gets compromised.
-    sessions=true
-
-    [celery]
-    backend=redis+socket:///var/run/redis/redis.sock?virtual_host=1
-    broker=redis+socket:///var/run/redis/redis.sock?virtual_host=2
-
-See :ref:`email configuration <mail-settings>` to learn more about configuring mail features.
-
-Docker image and service
-------------------------
-
-First of all, download the latest stable eventyay image by running::
-
-    $ docker pull eventyay/standalone:stable
-
-We recommend starting the docker container using systemd to make sure it runs correctly after a reboot. Create a file
-named ``/etc/systemd/system/eventyay.service`` with the following content::
-
-    [Unit]
-    Description=eventyay
-    After=docker.service
-    Requires=docker.service
-
-    [Service]
-    TimeoutStartSec=0
-    ExecStartPre=-/usr/bin/docker kill %n
-    ExecStartPre=-/usr/bin/docker rm %n
-    ExecStart=/usr/bin/docker run --name %n -p 8345:80 \
-        -v /var/eventyay-data:/data \
-        -v /etc/eventyay:/etc/eventyay \
-        -v /var/run/redis:/var/run/redis \
-        --sysctl net.core.somaxconn=4096 \
-        eventyay/standalone:stable all
-    ExecStop=/usr/bin/docker stop %n
-
-    [Install]
-    WantedBy=multi-user.target
-
-When using MySQL and socket mounting, you'll need the additional flag ``-v /var/run/mysqld:/var/run/mysqld`` in the command.
-
-You can now run the following commands
-to enable and start the service::
-
-    # systemctl daemon-reload
-    # systemctl enable eventyay
-    # systemctl start eventyay
-
-Cronjob
--------
-
-You need to set up a cronjob that runs the management command ``runperiodic``. The exact interval is not important
-but should be something between every minute and every hour. You could for example configure cron like this::
-
-    15,45 * * * * /usr/bin/docker exec eventyay.service eventyay cron
-
-The cronjob may run as any user that can use the docker daemon.
-
-SSL
----
-
-The following snippet is an example on how to configure a nginx proxy for eventyay::
-
-    server {
-        listen 80 default_server;
-        listen [::]:80 ipv6only=on default_server;
-        server_name eventyay.mydomain.com;
-    }
-    server {
-        listen 443 default_server;
-        listen [::]:443 ipv6only=on default_server;
-        server_name eventyay.mydomain.com;
-
-        ssl on;
-        ssl_certificate /path/to/cert.chain.pem;
-        ssl_certificate_key /path/to/key.pem;
-
-        location / {
-            proxy_pass http://localhost:8345/;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto https;
-            proxy_set_header Host $http_host;
-        }
-    }
-
-
-We recommend reading about setting `strong encryption settings`_ for your web server.
-
-Next steps
-----------
-
-Yay, you are done! You should now be able to reach eventyay at https://eventyay.yourdomain.com/control/ and log in as
-*admin@localhost* with a password of *admin*. Don't forget to change that password! Create an organizer first, then
-create an event and start selling tickets!
-
-You should probably read :ref:`maintainance` next.
-
-Updates
--------
-
-.. warning:: While we try hard not to break things, **please perform a backup before every upgrade**.
-
-Updates are fairly simple, but require at least a short downtime::
-
-    # docker pull eventyay/standalone:stable
-    # systemctl restart eventyay.service
-    # docker exec -it eventyay.service eventyay upgrade
-
-Restarting the service can take a few seconds, especially if the update requires changes to the database.
-Replace ``stable`` above with a specific version number like ``1.0`` or with ``latest`` for the development
-version, if you want to.
-
-.. _`docker_plugininstall`:
+.. _docker_plugininstall:
 
 Install a plugin
 ----------------
 
-To install a plugin, you need to build your own docker image. To do so, create a new directory and place a file
-named ``Dockerfile`` in it. The Dockerfile could look like this (replace ``eventyay-passbook`` with the plugins of your
-choice)::
+Use the plugin's deployment instructions to make it available in the
+Eventyay image, then deploy that image to the web and background services.
+See `plugins and extensions`_ for available plugins.
 
-    FROM eventyay/standalone:stable
-    USER root
-    RUN pip3 install eventyay-passbook
-    USER eventyayuser
-    RUN cd /eventyay/src && make production
-
-Then, go to that directory and build the image::
-
-    $ docker build . -t myeventyay
-
-You can now use that image ``myeventyay`` instead of ``eventyay/standalone`` in your service file (see above). Be sure
-to re-build your custom image after you pulled ``eventyay/standalone`` if you want to perform an update.
-
-Scaling up
-----------
-
-If you need to scale to multiple machines, please first read our :ref:`scaling guide <scaling>`.
-
-If you run the official docker container on multiple machines, it is recommended to set the environment
-variable ``AUTOMIGRATE=skip`` on all containers and run ``docker exec -it eventyay.service eventyay migrate``
-on one machine after each upgrade manually, otherwise multiple containers might try to upgrade the
-database schema at the same time.
-
-To run only the ``eventyay-web`` component of eventyay as well as a nginx server serving static files, you
-can invoke the container with ``docker run … eventyay/standalone:stable web`` (instead of ``all``). You
-can adjust the number of ``gunicorn`` processes with the ``NUM_WORKERS`` environment variable (defaults to
-two times the number of CPUs detected).
-
-To run only ``eventyay-worker``, you can run ``docker run … eventyay/standalone:stable taskworker``. You can
-also pass arguments to limit the worker to specific queues or to change the number of concurrent task
-workers, e.g. ``docker run … taskworker -Q notifications --concurrency 32``.
-
-
-.. _Docker: https://docs.docker.com/engine/installation/linux/debian/
-.. _Postfix: https://www.digitalocean.com/community/tutorials/how-to-install-and-configure-postfix-as-a-send-only-smtp-server-on-ubuntu-16-04
-.. _nginx: https://nginx.org/
-.. _Let's Encrypt: https://letsencrypt.org/
-.. _eventyay.com: https://eventyay.com/
-.. _MySQL: https://dev.mysql.com/doc/refman/5.7/en/linux-installation-apt-repo.html
-.. _PostgreSQL: https://www.digitalocean.com/community/tutorials/how-to-install-and-use-postgresql-on-ubuntu-20-04
-.. _redis: https://blog.programster.org/debian-8-install-redis-server/
-.. _ufw: https://en.wikipedia.org/wiki/Uncomplicated_Firewall
-.. _redis website: https://redis.io/topics/security
-.. _redis in docker: https://hub.docker.com/r/_/redis/
-.. _strong encryption settings: https://mozilla.github.io/server-side-tls/ssl-config-generator/
+.. _production deployment guide: https://github.com/fossasia/eventyay/blob/main/DEPLOYMENT.md
+.. _plugins and extensions: https://github.com/fossasia/eventyay#plugins-and-extensions
