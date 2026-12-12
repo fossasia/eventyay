@@ -63,30 +63,32 @@
 					) {{ option.nativeLabel }}
 		.user-section(v-if="showUser")
 			.user-menu(ref="userMenuEl")
-				div.user-profile(:class="{open: profileMenuOpen}", @click.stop="toggleProfileMenu")
-					avatar(v-if="!isAnonymous", :user="user", :size="32")
-					span.display-name(v-if="!isAnonymous") {{ user.profile.display_name }}
-					span.display-name(v-else) {{ $t('anonymous') }}
-					span.user-caret(role="button", :aria-expanded="String(profileMenuOpen)", aria-haspopup="true", tabindex="0", @click.stop="toggleProfileMenu", @keydown.enter.prevent="toggleProfileMenu", @keydown.space.prevent="toggleProfileMenu", :class="{open: profileMenuOpen}")
+				button.user-profile(
+					type="button",
+					:class="{open: profileMenuOpen}",
+					:aria-label="userMenuLabel",
+					:aria-expanded="String(profileMenuOpen)",
+					aria-haspopup="menu",
+					@click.stop="toggleProfileMenu"
+				)
+					i.fa.fa-user(aria-hidden="true")
+					span.display-name(v-if="isAnonymous") {{ $t('anonymous') }}
+					span.display-name(v-else-if="navAccountLabel") {{ navAccountLabel }}
+					i.fa.fa-caret-down(aria-hidden="true")
 				transition(name="dropdown-reveal")
 					.profile-dropdown(v-if="profileMenuOpen", role="menu", @click.stop)
-						.visibility-row(v-if="!isAnonymous")
-							span.visibility-label {{ $t('Profile visibility') }}
-							span.visibility-badge(:class="isPublic ? 'badge-public' : 'badge-private'") {{ isPublic ? $t('Public') : $t('Private') }}
-						div.menu-separator(v-if="!isAnonymous")
-						template(v-for="item in menuItems", :key="item.key")
-							div.menu-separator(v-if="item.separatorBefore")
-							a.menu-item(:href="getItemHref(item)", role="menuitem", @click.prevent="onMenuItem(item)")
-								span.menu-item-icon(v-if="item.icon" aria-hidden="true")
-									i(:class="iconClasses[item.icon]")
-								span.menu-item-label {{ item.label }}
+						.profile-dropdown-body
+							template(v-for="item in menuItems", :key="item.key")
+								hr(v-if="item.separatorBefore")
+								a.menu-item(:href="getItemHref(item)", role="menuitem", @click.prevent="onMenuItem(item)")
+									i(:class="item.icon", aria-hidden="true")
+									span.menu-item-label {{ item.label }}
 </template>
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { jwtDecode } from 'jwt-decode'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
-import Avatar from 'components/Avatar'
 import config from 'config'
 import i18n from 'i18n'
 import { resolveLanguageOptions } from 'locales'
@@ -102,32 +104,26 @@ const props = defineProps({
 	}
 })
 
-const ICON_CLASSES = {
-	dashboard: 'fa fa-tachometer',
-	orders: 'fa fa-shopping-cart',
-	events: 'fa fa-calendar',
-	organizers: 'fa fa-users',
-	account: 'fa fa-user',
-	admin: 'fa fa-cog',
-	adminMode: 'fa fa-id-card',
-	logout: 'fa fa-sign-out',
-	tickets: 'fa fa-ticket',
-	control: 'fa fa-cogs',
-	profile: 'fa fa-user-circle'
-}
-
 const PROFILE_MENU_ITEM_DEFS = [
-	{ key: 'dashboard', icon: 'dashboard', externalPath: 'common/' },
-	{ key: 'orders', externalPath: 'common/orders/', icon: 'orders' },
-	{ key: 'sessions', externalPath: 'common/sessions/', icon: 'tickets' },
-	{ key: 'events', externalPath: 'common/events/', icon: 'events' },
-	{ key: 'organizers', externalPath: 'common/organizers/', icon: 'organizers' },
-	{ key: 'profile', route: { name: 'preferences' }, separatorBefore: true, icon: 'profile' },
-	{ key: 'account', externalPath: 'common/account/general', icon: 'account' },
-	{ key: 'adminMode', icon: 'adminMode', action: 'startAdminSession', adminModeInactiveOnly: true },
-	{ key: 'admin', externalPath: 'admin/', icon: 'admin', adminOnly: true },
-	{ key: 'logout', action: 'logout', icon: 'logout', separatorBefore: true }
+	{ key: 'dashboard', icon: 'fa fa-tachometer', externalPath: 'common/' },
+	{ key: 'orders', icon: 'fa fa-shopping-cart', externalPath: 'common/orders/' },
+	{ key: 'sessions', icon: 'fa fa-sticky-note-o', externalPath: 'common/sessions/' },
+	{ key: 'events', icon: 'fa fa-calendar', externalPath: 'common/events/' },
+	{ key: 'organizers', icon: 'fa fa-users', externalPath: 'common/organizers/' },
+	{ key: 'profile', icon: 'fa fa-id-card', route: { name: 'preferences' }, separatorBefore: true },
+	{ key: 'account', icon: 'fa fa-user-circle', externalPath: 'common/account/' },
+	{ key: 'adminMode', icon: 'fa fa-id-card', action: 'startAdminSession', adminModeInactiveOnly: true },
+	{ key: 'admin', icon: 'fa fa-cog', externalPath: 'admin/', staffSessionOnly: true },
+	{ key: 'logout', icon: 'fa fa-sign-out', action: 'logout', separatorBefore: true }
 ]
+
+function shortUserLabel(name) {
+	const trimmed = (name || '').trim()
+	if (!trimmed) return ''
+	const first = trimmed.split(/\s+/)[0]
+	if (first.length > 11) return `${first.slice(0, 11)}…`
+	return first
+}
 
 const emit = defineEmits(['toggleSidebar'])
 
@@ -137,8 +133,6 @@ const router = useRouter()
 const user = computed(() => store.state.user)
 const world = computed(() => store.state.world)
 const token = computed(() => store.state.token)
-
-const isPublic = computed(() => !!user.value?.show_publicly)
 
 function decodeTokenPayload(rawToken) {
 	if (!rawToken) return null
@@ -237,6 +231,34 @@ const dashboardUrl = computed(() => {
 	return '/common/'
 })
 
+const navAccountLabel = computed(() => {
+	if (isAnonymous.value) return ''
+	const fromPersona = (user.value?.account_name || '').trim()
+	if (fromPersona) return shortUserLabel(fromPersona)
+	const rawUid = tokenPayload.value?.uid
+	const personaUid = typeof rawUid === 'string' && rawUid.endsWith(':orga') ? rawUid.slice(0, -5) : (rawUid || '')
+	const sessionToken = (window.eventyay?.accountToken || '').trim()
+	const sessionMatchesPersona = !personaUid || (
+		sessionToken && personaUid.toUpperCase() === sessionToken.toUpperCase()
+	)
+	if (sessionMatchesPersona) {
+		const injected = (window.eventyay?.accountName || '').trim()
+		if (injected) return shortUserLabel(injected)
+		const label = (window.eventyay?.accountLabel || '').trim()
+		if (label) return label
+	}
+	return shortUserLabel(user.value?.profile?.display_name || '')
+})
+
+const showDjangoAdmin = computed(() => {
+	return Boolean(window.eventyay?.isStaff && window.eventyay?.hasStaffSession)
+})
+
+const pluginLinks = computed(() => {
+	const links = window.eventyay?.profileMenuLinks
+	return Array.isArray(links) ? links : []
+})
+
 function buildMenuExternalHref(item) {
 	const base = buildBaseSansVideo()
 	return base + item.externalPath
@@ -254,6 +276,11 @@ const brandLogoUrl = computed(() => {
 const profileMenuOpen = ref(false)
 const languageMenuOpen = ref(false)
 const userLocale = computed(() => store.state.userLocale)
+const userMenuLabel = computed(() => {
+	userLocale.value
+	const label = isAnonymous.value ? i18n.t('anonymous') : navAccountLabel.value
+	return label ? `${i18n.t('User menu')} - ${label}` : i18n.t('User menu')
+})
 const menuItems = computed(() => {
 	userLocale.value
 	const labels = {
@@ -268,16 +295,29 @@ const menuItems = computed(() => {
 		admin: i18n.t('Admin'),
 		logout: i18n.t('Logout'),
 	}
-	return PROFILE_MENU_ITEM_DEFS
-		.filter(item => {
-			if (item.adminOnly && !isAdminMode.value) return false
-			if (item.adminModeInactiveOnly && !showAdminModeStart.value) return false
-			return true
-		})
-		.map(item => ({
+	const items = []
+	for (const item of PROFILE_MENU_ITEM_DEFS) {
+		if (item.staffSessionOnly && !showDjangoAdmin.value) continue
+		if (item.adminOnly && !isAdminMode.value) continue
+		if (item.adminModeInactiveOnly && !showAdminModeStart.value) continue
+		if (item.key === 'organizers') {
+			pluginLinks.value.forEach((link, index) => {
+				if (!link || !link.href || !link.label) return
+				const iconName = typeof link.icon === 'string' && link.icon.startsWith('fa-') ? link.icon : 'fa-link'
+				items.push({
+					key: `plugin-${index}`,
+					label: link.label,
+					href: link.href,
+					icon: `fa ${iconName}`
+				})
+			})
+		}
+		items.push({
 			...item,
 			label: labels[item.key]
-		}))
+		})
+	}
+	return items
 })
 const dashboardLabel = computed(() => {
 	userLocale.value
@@ -295,7 +335,6 @@ const publicVideoLabel = computed(() => {
 	userLocale.value
 	return i18n.t('View Public Video')
 })
-const iconClasses = ICON_CLASSES
 const userMenuEl = ref(null)
 const languageMenuEl = ref(null)
 const currentLanguage = computed(() => userLocale.value || i18n.resolvedLanguage || 'en')
@@ -444,6 +483,11 @@ function onMenuItem(item) {
 		closeProfileMenu()
 		return
 	}
+	if (item.href) {
+		window.location.assign(item.href)
+		closeProfileMenu()
+		return
+	}
 	if (item.route) {
 		router.push(item.route).catch(() => {})
 		closeProfileMenu()
@@ -470,6 +514,7 @@ function onMenuItem(item) {
 function getItemHref(item) {
 	if (item.action === 'logout') return '#logout'
 	if (item.action === 'startAdminSession') return '#admin-mode'
+	if (item.href) return item.href
 	if (item.route) return router.resolve(item.route).href
 	if (item.externalPath) {
 		try {
@@ -664,47 +709,44 @@ onBeforeUnmount(() => {
 		min-height: 0
 		.admin-mode-btn
 			appearance: none
-			background: none
+			background: transparent
 			border: none
-			padding: 0 12px
+			padding: 15px
 			margin: 0
+			margin-inline-start: 2px
 			min-height: 50px
-			height: 100%
+			height: 50px
 			box-sizing: border-box
 			display: inline-flex
 			align-items: center
 			justify-content: center
-			gap: 8px
+			gap: 0.25em
 			font: inherit
-			font-weight: 400
+			font-weight: normal
 			font-size: 14px
-			color: var(--app-bar-text)
+			line-height: 20px
+			color: #f8f9fa
 			cursor: pointer
 			white-space: nowrap
 			border-radius: 0
-			transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out
+			text-decoration: none
 			i.fa
-				font-size: 15px
-				opacity: 0.92
+				color: #f8f9fa
 				line-height: 1
-			&:hover
-				background-color: rgba(0, 0, 0, 0.08)
-				color: var(--app-bar-text)
-			&:focus-visible
-				outline: 2px solid var(--clr-primary)
-				outline-offset: -2px
+			&:hover, &:focus, &:active
+				background: transparent
+				color: #fff
+				text-decoration: none
+				i.fa
+					color: #fff
 			&.admin-mode-btn--end
-				background-color: var(--clr-danger, #d32f2f)
+				background: #db2828
 				color: #fff
 				i.fa
 					color: #fff
-					opacity: 1
-				&:hover
-					background-color: #b71c1c
+				&:hover, &:focus, &:active
+					background: #db2828
 					color: #fff
-				&:focus-visible
-					outline: 2px solid #fff
-					outline-offset: -2px
 	.left
 		display: flex
 		align-items: center
@@ -793,45 +835,51 @@ onBeforeUnmount(() => {
 				text-decoration: none
 	.user-section
 		display: flex
-		align-items: center
-		gap: 8px
+		align-items: stretch
+		align-self: stretch
 		position: relative
 	.user-menu
 		position: relative
-	.user-profile
 		display: flex
+		align-items: stretch
+	.user-profile
+		appearance: none
+		background: transparent
+		border: 1px solid transparent
+		display: inline-flex
 		align-items: center
-		gap: 8px
-		padding: 6px 10px
-		border-radius: 4px
+		gap: 6px
+		box-sizing: border-box
+		height: 50px
+		padding: 0 16px
+		border-radius: var(--size-border-radius, 0.25rem)
 		color: var(--app-bar-text)
-		text-decoration: none
-		position: relative
+		font: inherit
+		font-size: 14px
+		font-weight: 500
+		line-height: 20px
 		cursor: pointer
-		transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out
-		&:hover
-			background-color: transparent
+		transition: color 0.15s ease-in-out
+		&:hover, &:focus-visible
+			color: #fff
 		&:focus-visible
-			outline: 2px solid var(--clr-primary)
-			outline-offset: 2px
-		&.open
-			.user-caret
-				transform: rotate(180deg)
+			outline: 2px solid var(--clr-primary, #2185d0)
+			outline-offset: -2px
+		.fa
+			color: inherit
+		&.open .fa-caret-down
+			transform: rotate(180deg)
+		.fa-caret-down
+			margin-left: 6px
+			font-size: 12px
+			transition: transform 0.15s ease-in-out
 		.display-name
 			font-size: inherit
-			font-weight: 400
+			font-weight: 500
 			max-width: 140px
 			overflow: hidden
 			text-overflow: ellipsis
 			white-space: nowrap
-		.user-caret
-			width: 0
-			height: 0
-			border-left: 5px solid transparent
-			border-right: 5px solid transparent
-			border-top: 6px solid currentColor
-			margin-left: 2px
-			cursor: pointer
 	.logout-btn
 		appearance: none
 		background: none
@@ -854,21 +902,22 @@ onBeforeUnmount(() => {
 	.user-section
 		.profile-dropdown
 			position: absolute
-			top: calc(100% + 2px)
+			top: calc(100% + 8px)
 			right: 0
 			min-width: 160px
 			max-width: 400px
-			width: auto
-			max-height: 500px
+			width: max-content
 			overflow: visible
 			background: white
-			color: #495057
-			border: 1px solid #e9ecef
+			color: var(--clr-primary, var(--color-primary, #2185d0))
+			border: 1px solid var(--color-grey-lighter, #e9ecef)
 			border-radius: var(--size-border-radius, 0.25rem)
 			box-shadow: var(--shadow-light, 0 0 6px 1px rgb(0 0 0 / 0.1))
 			padding: 0
+			margin: 0
 			z-index: 120
 			font-size: 15px
+			font-weight: 400
 			user-select: none
 			&::before,
 			&::after
@@ -877,14 +926,25 @@ onBeforeUnmount(() => {
 				content: " "
 			&::before
 				top: -16px
-				right: 12px
+				right: 9px
 				border: 8px solid transparent
 				border-bottom-color: rgb(27 31 35 / 0.15)
 			&::after
 				top: -14px
-				right: 13px
+				right: 10px
 				border: 7px solid transparent
 				border-bottom-color: white
+			.profile-dropdown-body
+				max-height: 50vh
+				overflow-y: auto
+				overscroll-behavior: contain
+				border-radius: inherit
+			hr
+				width: 100%
+				margin: 4px 0 0
+				padding-bottom: 4px
+				border: none
+				border-top: 1px solid var(--color-border, #ced4da)
 			.menu-item
 				appearance: none
 				background: none
@@ -899,33 +959,24 @@ onBeforeUnmount(() => {
 				min-height: 0
 				line-height: 1.25
 				cursor: pointer
-				color: inherit
+				color: var(--clr-primary, var(--color-primary, #2185d0))
 				font: inherit
+				font-size: 15px
 				font-weight: 400
 				text-decoration: none
+				white-space: nowrap
 				transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out
+				i
+					flex: 0 0 auto
+					width: 1.1em
+					text-align: center
+					color: inherit
 				&:hover, &:focus-visible
-					background: var(--clr-primary-alpha-18)
-					color: var(--clr-primary-darken-15, var(--clr-primary))
+					background: var(--clr-primary, var(--color-primary, #2185d0))
+					color: #fff
 					text-decoration: none
 				&:focus-visible
 					outline: none
-				.menu-item-icon
-					color: currentColor
-					flex: 0 0 auto
-					width: 18px
-					height: 18px
-					display: inline-flex
-					align-items: center
-					justify-content: center
-					opacity: .9
-					i
-						font-size: 16px
-						line-height: 1
-						width: 16px
-						height: 16px
-						text-align: center
-						color: currentColor
 				.menu-item-label
 					flex: 1 1 auto
 					min-width: 0
@@ -975,36 +1026,6 @@ onBeforeUnmount(() => {
 					left: auto
 					border: 7px solid transparent
 					border-left-color: white
-			.menu-separator
-				height: 1px
-				background: rgba(0,0,0,0.08)
-				margin: 6px 0
-			.visibility-row
-				display: flex
-				align-items: center
-				justify-content: space-between
-				gap: 8px
-				padding: 8px 18px
-				.visibility-label
-					font-size: 13px
-					font-weight: 500
-					color: #495057
-					white-space: nowrap
-				.visibility-badge
-					display: inline-block
-					padding: 2px 8px
-					border-radius: 10px
-					font-size: 11px
-					font-weight: 600
-					letter-spacing: 0.02em
-					white-space: nowrap
-					&.badge-public
-						background: #d4edda
-						color: #155724
-					&.badge-private
-						background: #f8d7da
-						color: #721c24
-
 .dropdown-reveal-enter-active,
 .dropdown-reveal-leave-active
 	transition: opacity 120ms ease-out, transform 120ms ease-out
@@ -1024,6 +1045,7 @@ onBeforeUnmount(() => {
 				display: none
 		.admin-session-actions .admin-mode-btn
 			padding: 0 8px
+			font-size: 13px
 			span
 				display: none
 		.user-profile .display-name
@@ -1048,11 +1070,11 @@ onBeforeUnmount(() => {
 			gap: 3px
 			font-size: 13px
 		.user-profile
-			padding: 4px
+			padding: 0 8px
 			gap: 4px
 			.display-name
 				display: none
-			.user-caret
+			.fa-caret-down
 				margin-left: 0
 		.language-dropdown
 			right: 4px
@@ -1062,9 +1084,9 @@ onBeforeUnmount(() => {
 				right: 4px
 				max-width: calc(100vw - 12px)
 				&::before
-					right: 14px
+					right: 9px
 				&::after
-					right: 15px
+					right: 10px
 				.profile-submenu
 					position: static
 					right: auto

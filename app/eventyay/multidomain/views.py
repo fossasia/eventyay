@@ -25,6 +25,8 @@ from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
+from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
@@ -36,7 +38,7 @@ from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, V
 from eventyay.consts import SizeKey
 from eventyay.base.meetup import is_meetup_event
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
-from eventyay.eventyay_common.utils import EventCreatedFor
+from eventyay.eventyay_common.utils import EventCreatedFor, encode_email
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
 logger = logging.getLogger(__name__)
@@ -257,6 +259,10 @@ class VideoSPAView(View):
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
+                'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
+                'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',
+                'accountToken': encode_email(request.user.email) if request.user.is_authenticated and request.user.email else '',
+                'profileMenuLinks': profile_dropdown_plugin_links(request),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),
                 'eventSlug': event.slug,

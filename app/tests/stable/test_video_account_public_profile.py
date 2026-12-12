@@ -1,0 +1,635 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.models import AnonymousUser
+from django.test import RequestFactory
+from django.utils import timezone
+from django.utils.html import format_html
+from django_scopes import scopes_disabled
+
+from eventyay.base.models import Event
+from eventyay.base.models.auth import User, public_profile
+from eventyay.base.models.orders import Order
+from eventyay.base.services.user import (
+    get_public_users,
+    get_user,
+    publish_video_public_profile,
+    publish_video_visibility,
+    sync_video_user_with_account_profile,
+    update_user,
+)
+from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.signals import user_dashboard_links
+from eventyay.common.templatetags.event_tags import short_user_label
+from eventyay.eventyay_common.utils import encode_email
+from eventyay.features.live.channels import GROUP_USER
+from eventyay.features.live.exceptions import ConsumerException
+
+
+fetch_users = getattr(get_public_users, 'func', get_public_users)
+
+
+def _video_user(event, token_id, name, email, show_publicly=False, avatar=None):
+    profile = {'display_name': name, 'contact_email': email}
+    if avatar is not None:
+        profile['avatar'] = avatar
+    return User.objects.create(
+        event=event,
+        token_id=token_id,
+        show_publicly=show_publicly,
+        profile=profile,
+    )
+
+
+@pytest.mark.django_db
+def test_organizer_and_public_video_share_one_profile(event):
+    """The account public profile is what both video areas show."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='hong@example.com',
+            password='x',
+            fullname='Hong Phuc Dang',
+        )
+        token = encode_email(account.email)
+        public = _video_user(
+            event,
+            token,
+            'Public Nick',
+            account.email,
+            show_publicly=True,
+            avatar={'identicon': 'p'},
+        )
+        public.last_login = timezone.now()
+        public.save(update_fields=['last_login'])
+        orga = _video_user(event, f'{token}:orga', account.fullname, account.email, show_publicly=False)
+
+        sync_video_user_with_account_profile(orga, account)
+
+        public.refresh_from_db()
+        orga.refresh_from_db()
+        account.refresh_from_db()
+        assert public.profile['display_name'] == 'Public Nick'
+        assert orga.profile['display_name'] == 'Public Nick'
+        assert orga.profile['avatar'] == {'identicon': 'p'}
+        assert public.show_publicly is True
+        assert orga.show_publicly is True
+        assert account.profile['display_name'] == 'Public Nick'
+        assert account.profile['video_show_publicly'] is True
+        assert 'video_show_publicly' not in public_profile(account.profile)
+        assert short_user_label(account) == 'Hong'
+
+        personal = orga.serialize_public(include_personal_data=True)
+        assert personal['account_name'] == 'Hong Phuc Dang'
+        assert 'account_name' not in orga.serialize_public()
+
+        update_user(
+            event.id,
+            orga.id,
+            data={'profile': {'display_name': 'Stage Name', 'avatar': {'identicon': 's'}}},
+            serialize=False,
+        )
+        public.refresh_from_db()
+        account.refresh_from_db()
+        assert public.profile['display_name'] == 'Stage Name'
+        assert public.profile['avatar'] == {'identicon': 's'}
+        assert account.profile['display_name'] == 'Stage Name'
+        assert public.show_publicly is True
+
+        orga.refresh_from_db()
+        orga.show_publicly = False
+        orga.save(update_fields=['show_publicly'])
+        publish_video_public_profile(orga, include_visibility=True)
+        public.refresh_from_db()
+        account.refresh_from_db()
+        assert public.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
+def test_public_profile_is_shared_across_events(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='shared@example.com',
+            password='x',
+            fullname='Shared Person',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Other Event',
+            slug='otherevent',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='other@example.com',
+        )
+        here = _video_user(event, token, 'Shared Nick', account.email, show_publicly=True)
+        there = _video_user(other, token, 'Other Nick', account.email, show_publicly=False)
+        here.last_login = timezone.now()
+        here.save(update_fields=['last_login'])
+
+        sync_video_user_with_account_profile(here, account)
+
+        there.refresh_from_db()
+        assert there.profile['display_name'] == 'Shared Nick'
+        assert there.show_publicly is True
+
+
+@pytest.mark.django_db
+def test_order_email_alone_does_not_attach_a_persona_to_an_account(event):
+    """A ticket link hashes the purchaser address. That is not account ownership."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        mixed = 'Owner@Example.com'
+        Order.objects.create(
+            event=event,
+            code='MIX01',
+            email=mixed,
+            status=Order.STATUS_PAID,
+            total=0,
+            expires=timezone.now() + timedelta(days=1),
+        )
+        persona = _video_user(event, encode_email(mixed), 'Order Nick', account.email, show_publicly=True)
+        owned = _video_user(event, encode_email(account.email), 'Account Nick', account.email)
+        sync_video_user_with_account_profile(persona)
+        persona.refresh_from_db()
+        owned.refresh_from_db()
+        account.refresh_from_db()
+        assert persona.profile['display_name'] == 'Order Nick'
+        assert owned.profile['display_name'] == 'Account Nick'
+        assert account.profile.get('display_name') != 'Order Nick'
+        assert persona.serialize_public(include_personal_data=True)['account_name'] == ''
+
+
+@pytest.mark.django_db
+def test_account_email_case_variant_still_matches(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='Owner@Example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email.lower()),
+            'Lower Nick',
+            account.email,
+            show_publicly=True,
+        )
+        sync_video_user_with_account_profile(persona)
+        account.refresh_from_db()
+        assert account.profile['display_name'] == 'Lower Nick'
+        assert persona.serialize_public(include_personal_data=True)['account_name'] == 'Owner Name'
+
+
+@pytest.mark.django_db
+def test_ticket_persona_without_account_keeps_its_own_profile(event):
+    with scopes_disabled():
+        lonely = _video_user(event, 'ticket-only', 'Walk In', 'walkin@example.invalid', show_publicly=True)
+        sync_video_user_with_account_profile(lonely)
+        lonely.refresh_from_db()
+        assert lonely.profile['display_name'] == 'Walk In'
+        assert lonely.show_publicly is True
+        assert lonely.serialize_public(include_personal_data=True)['account_name'] == ''
+
+
+@pytest.mark.django_db
+def test_login_does_not_overwrite_a_persona_with_another_contact(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Other Nick',
+            'other-owner@example.com',
+        )
+        logged_in = get_user(event, with_platform_user=account, is_organizer=False)
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        assert logged_in.id == persona.id
+        assert persona.profile['display_name'] == 'Other Nick'
+        assert persona.profile['contact_email'] == 'other-owner@example.com'
+        assert account.profile.get('display_name') != 'Other Nick'
+
+
+@pytest.mark.django_db
+def test_login_reuses_one_video_user_and_keeps_the_account_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='login@example.com',
+            password='x',
+            fullname='Login Person',
+        )
+        created = get_user(event, with_platform_user=account, is_organizer=False)
+        again = get_user(event, with_platform_user=account, is_organizer=False)
+        assert created.id == again.id
+        assert created.profile['display_name'] == 'Login Person'
+        assert created.serialize_public(include_personal_data=True)['account_name'] == 'Login Person'
+
+
+@pytest.mark.django_db
+def test_moderators_see_the_account_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='mod@example.com',
+            password='x',
+            fullname='Moderation Name',
+        )
+        token = encode_email(account.email)
+        video_user = _video_user(event, token, 'Public Nick', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(video_user, account)
+
+        admin_rows = fetch_users(event.id, ids=[video_user.id], include_admin_info=True)
+        assert admin_rows[0]['account_name'] == 'Moderation Name'
+        assert admin_rows[0]['profile']['display_name'] == 'Public Nick'
+        assert 'contact_email' not in admin_rows[0]['profile']
+
+        public_rows = fetch_users(event.id, ids=[video_user.id])
+        assert 'account_name' not in public_rows[0]
+
+
+@pytest.mark.django_db
+def test_moderator_profile_edit_stays_on_this_event(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owned@example.com',
+            password='x',
+            fullname='Owned Name',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Other Event',
+            slug='mod-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='other@example.com',
+        )
+        here = _video_user(event, token, 'Public Nick', account.email)
+        there = _video_user(other, token, 'Public Nick', account.email)
+        sync_video_user_with_account_profile(here, account)
+
+        update_user(
+            event.id,
+            here.id,
+            data={'profile': {'display_name': 'Moderator Edit'}},
+            is_admin=True,
+            serialize=False,
+        )
+        here.refresh_from_db()
+        there.refresh_from_db()
+        account.refresh_from_db()
+        assert here.profile['display_name'] == 'Moderator Edit'
+        assert there.profile['display_name'] == 'Public Nick'
+        assert account.profile.get('display_name') == 'Public Nick'
+
+
+@pytest.mark.django_db
+def test_different_contact_email_is_not_the_same_account(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='owner@example.com',
+            password='x',
+            fullname='Owner Name',
+        )
+        other = User.objects.create_user(
+            email='other-owner@example.com',
+            password='x',
+            fullname='Other Owner',
+        )
+        owned = _video_user(event, encode_email(account.email), 'Owner Nick', account.email)
+        stranger = _video_user(
+            event,
+            encode_email(account.email) + '-x',
+            'Stranger Nick',
+            other.email,
+        )
+        stranger.token_id = encode_email(account.email)
+        stranger.save(update_fields=['token_id'])
+        guest = _video_user(event, 'pseudonym-token', 'Guest Nick', account.email)
+
+        sync_video_user_with_account_profile(owned, account)
+        stranger.refresh_from_db()
+        guest.refresh_from_db()
+        account.refresh_from_db()
+        assert stranger.profile['display_name'] == 'Stranger Nick'
+        assert guest.profile['display_name'] == 'Guest Nick'
+        assert account.profile['display_name'] == 'Owner Nick'
+
+
+@pytest.mark.django_db
+def test_visibility_toggle_keeps_stored_name_when_display_name_is_empty(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='visible@example.com',
+            password='x',
+            fullname='Visible Person',
+            profile={'display_name': 'Kept Name', 'video_show_publicly': True},
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Visibility Other',
+            slug='visibility-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='visibility-other@example.com',
+        )
+        cleared = _video_user(event, token, '', account.email, show_publicly=True)
+        sibling = _video_user(
+            other,
+            token,
+            'Kept Name',
+            account.email,
+            show_publicly=True,
+            avatar={'identicon': 'k'},
+        )
+        cleared.show_publicly = False
+        cleared.profile = {'display_name': 'Stale Name', 'contact_email': account.email}
+        cleared.save(update_fields=['show_publicly'])
+        publish_video_visibility(cleared)
+
+        cleared.refresh_from_db()
+        sibling.refresh_from_db()
+        account.refresh_from_db()
+        assert cleared.show_publicly is False
+        assert cleared.profile['display_name'] == ''
+        assert sibling.show_publicly is False
+        assert sibling.profile['display_name'] == 'Kept Name'
+        assert sibling.profile['avatar'] == {'identicon': 'k'}
+        assert account.profile['display_name'] == 'Kept Name'
+        assert account.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
+def test_sync_keeps_a_visibility_change_made_after_the_account_was_loaded(event):
+    """A login that already holds the public flag must not write that flag back."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='race@example.com',
+            password='x',
+            fullname='Race Person',
+            profile={'display_name': 'Race Nick', 'video_show_publicly': True},
+        )
+        token = encode_email(account.email)
+        persona = _video_user(event, token, 'Race Nick', account.email, show_publicly=True)
+        stale = User.objects.get(pk=account.pk)
+        account.profile = {'display_name': 'Race Nick', 'video_show_publicly': False}
+        account.save(update_fields=['profile'])
+        persona.show_publicly = False
+        persona.save(update_fields=['show_publicly'])
+
+        sync_video_user_with_account_profile(persona, stale)
+
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        stale.refresh_from_db()
+        assert persona.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
+        assert stale.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
+def test_connected_sibling_receives_the_published_profile(
+    event, organizer, django_capture_on_commit_callbacks
+):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='live@example.com',
+            password='x',
+            fullname='Live Person',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Live Other',
+            slug='live-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='live-other@example.com',
+        )
+        here = _video_user(event, token, 'First Nick', account.email, show_publicly=True)
+        there = _video_user(other, token, 'Second Nick', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(here, account)
+        here.refresh_from_db()
+        here.profile = {'display_name': 'Stage Name', 'contact_email': account.email}
+        here.save(update_fields=['profile'])
+
+        sent = []
+
+        class RecordingLayer:
+            async def group_send(self, group, message):
+                sent.append((group, message))
+
+        with patch(
+            'eventyay.base.services.user.get_channel_layer',
+            return_value=RecordingLayer(),
+        ):
+            with django_capture_on_commit_callbacks(execute=False) as callbacks:
+                publish_video_public_profile(here)
+            for callback in callbacks:
+                if getattr(callback, 'persona_profile_refresh', False):
+                    callback()
+
+        there.refresh_from_db()
+        sibling_messages = [
+            message
+            for group, message in sent
+            if group == GROUP_USER.format(id=there.pk)
+        ]
+        assert sibling_messages
+        assert sibling_messages[0]['event_type'] == 'user.updated'
+        assert sibling_messages[0]['data']['id'] == str(there.pk)
+        assert sibling_messages[0]['data']['profile']['display_name'] == 'Stage Name'
+        assert there.profile['display_name'] == 'Stage Name'
+
+
+@pytest.mark.django_db
+def test_profile_menu_plugin_links_follow_dropdown_order():
+    def link(label, icon, href):
+        def receiver(sender, **kwargs):
+            return format_html(
+                '<a class="dropdown-item" href="{}"><i class="fa {}"></i> {}</a>',
+                href,
+                icon,
+                label,
+            )
+
+        return receiver
+
+    def pair(sender, **kwargs):
+        return (
+            '<a class="dropdown-item" href="/common/alpha/"><i class="fa fa-link"></i> Alpha desk</a>'
+            '<a class="dropdown-item" href="/common/beta/"><i class="fa fa-link"></i> Beta desk</a>'
+        )
+
+    receivers = (
+        link('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
+        link('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
+        link('Skip me', 'fa-link', 'javascript:alert(1)'),
+        pair,
+    )
+    for index, receiver in enumerate(receivers):
+        user_dashboard_links.connect(receiver, dispatch_uid=f'test_video_menu_link_{index}')
+    try:
+        request = RequestFactory().get('/video/')
+        request.user = AnonymousUser()
+        links = profile_dropdown_plugin_links(request)
+    finally:
+        for index in range(len(receivers)):
+            user_dashboard_links.disconnect(dispatch_uid=f'test_video_menu_link_{index}')
+
+    assert [(item['label'], item['icon'], item['href']) for item in links] == [
+        ('Alpha desk', 'fa-link', '/common/alpha/'),
+        ('Beta desk', 'fa-link', '/common/beta/'),
+        ('My exhibitions', 'fa-th-list', '/common/exhibitions/'),
+        ('My shifts', 'fa-calendar-check-o', '/common/shifts/'),
+    ]
+
+
+@pytest.mark.django_db
+def test_kiosk_visibility_persists_without_account_sync(event):
+    kiosk = User.objects.create(
+        event=event,
+        type=User.UserType.KIOSK,
+        token_id='kiosk-1',
+        show_publicly=False,
+        profile={'display_name': 'Hall Kiosk'},
+    )
+
+    kiosk.show_publicly = True
+    publish_video_visibility(kiosk)
+    kiosk.refresh_from_db()
+    assert kiosk.show_publicly is True
+
+    kiosk.show_publicly = False
+    publish_video_visibility(kiosk)
+    kiosk.refresh_from_db()
+    assert kiosk.show_publicly is False
+
+
+@pytest.mark.django_db
+def test_visibility_updates_increment_profile_revision_and_strip_from_public_profile(
+    event, django_capture_on_commit_callbacks
+):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='revision-user@example.com',
+            password=None,
+            fullname='Revision User',
+        )
+    persona = _video_user(
+        event,
+        encode_email(account.email),
+        'Stage One',
+        account.email,
+        show_publicly=False,
+    )
+
+    sent = []
+
+    class FakeLayer:
+        async def group_send(self, group, message):
+            sent.append((group, message))
+
+    with patch('eventyay.base.services.user.get_channel_layer', return_value=FakeLayer()):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks_one:
+            persona.show_publicly = True
+            publish_video_visibility(persona)
+        with django_capture_on_commit_callbacks(execute=False) as callbacks_two:
+            persona.show_publicly = False
+            publish_video_visibility(persona)
+
+        # Even if callbacks fire out of order, both read the latest committed state
+        # and carry monotonic profile_revision numbers.
+        for callback in callbacks_two:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+        for callback in callbacks_one:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+
+    account.refresh_from_db()
+    assert 'video_profile_revision' not in public_profile(account.profile)
+    assert account.profile['video_profile_revision'] == 2
+    assert len(sent) == 2
+    revisions = [msg['data']['profile_revision'] for _, msg in sent]
+    assert revisions == [2, 1]
+    assert all(msg['data']['show_publicly'] is False for _, msg in sent)
+
+    # Join snapshot carries the latest profile_revision, so a delayed rev-1 payload is < rev-2.
+    persona.refresh_from_db()
+    snapshot = persona.serialize_public(include_personal_data=True)
+    assert snapshot['profile_revision'] == 2
+    assert revisions[1] < snapshot['profile_revision']
+
+
+@pytest.mark.django_db
+def test_update_user_rejects_non_string_display_name(event):
+    persona = _video_user(
+        event,
+        encode_email('bad-name@example.com'),
+        'Valid Name',
+        'bad-name@example.com',
+    )
+    with pytest.raises(ConsumerException) as exc_info:
+        update_user(
+            event_id=event.id,
+            id=persona.id,
+            data={'profile': {'display_name': 12345}},
+        )
+    assert exc_info.value.code == 'user.profile.invalid'
+    persona.refresh_from_db()
+    assert persona.profile['display_name'] == 'Valid Name'
+
+
+@pytest.mark.django_db
+def test_sync_preserves_explicit_account_visibility_when_promoting_name(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='explicit-hide@example.com',
+            password=None,
+            fullname='Explicit Hide',
+            profile={'video_show_publicly': False},
+        )
+    persona = _video_user(
+        event,
+        encode_email(account.email),
+        'Legacy Public Name',
+        account.email,
+        show_publicly=True,
+    )
+
+    sync_video_user_with_account_profile(persona, account)
+    persona.refresh_from_db()
+    account.refresh_from_db()
+    assert persona.show_publicly is False
+    assert account.profile['video_show_publicly'] is False

@@ -224,7 +224,9 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 
 
 # Profile keys only visible to admins (exposed via admin fields, not the public profile).
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+# video_show_publicly is the account-level copy of the video visibility flag.
+# video_profile_revision is an internal monotonic counter for ordering client updates.
+PRIVATE_PROFILE_KEYS = frozenset({'contact_email', 'video_show_publicly', 'video_profile_revision'})
 
 
 def public_profile(profile):
@@ -1310,6 +1312,16 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            # Local import: services.user imports this module.
+            from eventyay.base.services.user import (
+                account_fullname_for_video_user,
+                account_profile_revision_for_video_user,
+            )
+
+            d["account_name"] = account_fullname_for_video_user(self)
+            revision = account_profile_revision_for_video_user(self)
+            if revision is not None:
+                d["profile_revision"] = revision
         return d
 
     @property

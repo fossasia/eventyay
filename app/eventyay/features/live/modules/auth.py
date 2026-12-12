@@ -36,6 +36,7 @@ from eventyay.base.services.user import (
     get_user_by_id,
     list_users,
     login,
+    publish_video_visibility,
     set_user_banned,
     set_user_free,
     set_user_silenced,
@@ -207,7 +208,7 @@ class AuthModule(BaseModule):
             [
                 "authenticated",
                 {
-                    "user.config": self.consumer.user.serialize_public(
+                    "user.config": await database_sync_to_async(self.consumer.user.serialize_public)(
                         trait_badges_map=self._event_config().get(
                             "trait_badges_map"
                         ),
@@ -394,7 +395,7 @@ class AuthModule(BaseModule):
             from eventyay.base.models.room import RoomView
 
             user.show_publicly = value
-            user.save(update_fields=["show_publicly"])
+            publish_video_visibility(user)
             return list(
                 RoomView.objects.filter(user=user, end__isnull=True)
                 .values_list("room_id", flat=True)
