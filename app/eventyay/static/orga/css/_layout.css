@@ -228,24 +228,37 @@ details.card {
   }
 }
 
-@keyframes sidebar-hold-width {
-  from,
-  to {
-    min-width: 250px;
+/* Motion follows the Video organiser sidebar (OrganiserSidebar.vue).
+   sidebar.js adds .sidebar-motion after it applies the stored sidebar
+   state, so loading a page does not animate the sidebar. */
+@media (prefers-reduced-motion: no-preference) {
+  aside.sidebar.sidebar-motion {
+    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  /* margin, not margin-left: RTL offsets the content with margin-right. */
+  aside.sidebar.sidebar-motion ~ #page-content {
+    transition: margin 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  aside.sidebar:not(.sidebar-uncollapsed) {
-    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+/* The peek opens over the page, raised and with a shadow. */
+@media (min-width: 769px) {
+  aside.sidebar:not(.sidebar-uncollapsed):focus-within {
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 160;
   }
-  aside.sidebar:not(.sidebar-uncollapsed):focus-within > * {
-    animation: sidebar-hold-width 0.2s;
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):focus-within {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
-  @media (hover: hover) {
-    aside.sidebar:not(.sidebar-uncollapsed):hover > * {
-      animation: sidebar-hold-width 0.2s;
-    }
+}
+
+@media (min-width: 769px) and (hover: hover) {
+  aside.sidebar:not(.sidebar-uncollapsed):hover {
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 160;
+  }
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 }
 
@@ -378,6 +391,8 @@ aside.sidebar {
 
   .nav-link {
     padding: 10px 15px;
+    /* Keep labels on one line while the rail width changes. */
+    white-space: nowrap;
 
     &:last-child {
       border-bottom: 1px solid #e7e7e7;
@@ -2941,14 +2956,60 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     top: var(--navbar-height);
     margin-top: 0;
     height: calc(100vh - var(--navbar-height));
-    display: none;
+    width: 250px;
+    z-index: 600;
+    /* Off-canvas drawer: slides in like the Video sidebar. Hidden
+       links stay out of the tab order while it is closed. */
+    transform: translateX(-100%);
+    visibility: hidden;
   }
 
   aside.sidebar-uncollapsed {
-    display: flex;
-    z-index: 600;
+    transform: translateX(0);
+    visibility: visible;
   }
 
+  /* In RTL the drawer sits on the right, so it leaves to the right. */
+  html.rtl aside.sidebar {
+    transform: translateX(100%);
+  }
+
+  html.rtl aside.sidebar.sidebar-uncollapsed {
+    transform: translateX(0);
+  }
+
+  /* Draw the closed drawer like the open one, so its labels stay
+     visible while it slides out. */
+  aside.sidebar a.nav-link i + span {
+    display: inline-block;
+  }
+
+  aside.sidebar .nav-fold div > a {
+    display: block;
+  }
+
+  aside.sidebar #nav-search #search-context-icon .fa-stack-1x,
+  aside.sidebar #nav-search #search-context-icon .fa-stack-2x {
+    margin-left: 0;
+  }
+
+  aside.sidebar #nav-search #search-context-text,
+  aside.sidebar #nav-search .arrow {
+    display: flex;
+  }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: no-preference) {
+  aside.sidebar.sidebar-motion {
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.2s;
+  }
+
+  aside.sidebar.sidebar-motion.sidebar-uncollapsed {
+    transition-delay: 0s;
+  }
+}
+
+@media (max-width: 768px) {
   fieldset .alert.col-md-9.offset-md-3 {
     margin: 0;
   }

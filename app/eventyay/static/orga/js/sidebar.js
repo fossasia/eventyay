@@ -28,8 +28,17 @@ onReady(() => {
     if (sidebar && localStorage["sidebarVisible"]) {
         sidebar.classList.add(cls)
     }
+    if (sidebar) {
+        // Turn on sidebar motion only after the stored state has been
+        // painted, so a page load does not animate the sidebar.
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => sidebar.classList.add("sidebar-motion"))
+        })
+    }
     if (sidebar && element) {
         element.addEventListener("click", () => {
+            // A toggle before the deferred class above still animates.
+            sidebar.classList.add("sidebar-motion")
             sidebar.classList.toggle(cls)
             localStorage["sidebarVisible"] = sidebar.classList.contains(cls)
                 ? "1"
