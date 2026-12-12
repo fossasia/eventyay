@@ -98,6 +98,7 @@ from eventyay.base.signals import (
     validate_order,
 )
 from eventyay.celery_app import app
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.models import modelcopy
 from eventyay.helpers.periodic import minimum_interval
 
@@ -2731,20 +2732,20 @@ def _try_auto_refund(
 ):
     notify_admin = False
     error = False
-    if isinstance(order, int):
-        order = Order.objects.get(pk=order)
-    refund_amount = order.pending_sum * -1
-    if refund_amount <= Decimal('0.00'):
-        return
+    order_pk = order if isinstance(order, int) else order.pk
+    refunds_to_execute = []
 
-    if refund_as_giftcard and not order.event.allows_refund('giftcard'):
-        order.log_action('eventyay.event.order.refund.requested')
-        return
-    if refund_as_giftcard:
-        proposals = {}
-        can_auto_refund = True
-        can_auto_refund_sum = refund_amount
-        with transaction.atomic():
+    with transaction.atomic():
+        order = Order.objects.select_for_update(of=OF_SELF).get(pk=order_pk)
+        refund_amount = min(order.pending_sum * -1, order.available_refund_balance)
+        if refund_amount <= Decimal('0.00'):
+            return
+
+        if refund_as_giftcard and not order.event.allows_refund('giftcard'):
+            order.log_action('eventyay.event.order.refund.requested')
+            return
+        if refund_as_giftcard:
+            can_auto_refund_sum = refund_amount
             giftcard = order.event.organizer.issued_gift_cards.create(
                 expires=order.event.organizer.default_gift_card_expiry
                 if giftcard_expires is _unset
@@ -2765,91 +2766,81 @@ def _try_auto_refund(
                 provider='giftcard',
                 info=json.dumps({'gift_card': giftcard.pk}),
             )
-            try:
-                r.payment_provider.execute_refund(r)
-            except PaymentException as e:
-                with transaction.atomic():
-                    r.state = OrderRefund.REFUND_STATE_FAILED
-                    r.save()
+            refunds_to_execute.append((r, True))
+        else:
+            locked_payments = list(
+                order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+                .select_for_update(of=OF_SELF)
+                .order_by('pk')
+            )
+            proposals = order.propose_auto_refunds(refund_amount, payments=locked_payments)
+            can_auto_refund_sum = sum(proposals.values(), Decimal('0.00'))
+            can_auto_refund = (allow_partial and can_auto_refund_sum) or can_auto_refund_sum == refund_amount
+            if can_auto_refund:
+                for p, value in proposals.items():
+                    r = order.refunds.create(
+                        payment=p,
+                        source=source,
+                        state=OrderRefund.REFUND_STATE_CREATED,
+                        amount=value,
+                        comment=comment,
+                        provider=p.provider,
+                    )
                     order.log_action(
-                        'eventyay.event.order.refund.failed',
+                        'eventyay.event.order.refund.created',
                         {
                             'local_id': r.local_id,
                             'provider': r.provider,
-                            'error': str(e),
                         },
                     )
-                error = True
-                notify_admin = True
-            else:
+                    refunds_to_execute.append((r, False))
+
+            if refund_amount - can_auto_refund_sum > Decimal('0.00'):
+                if manual_refund and order.event.allows_refund('manual'):
+                    r = order.refunds.create(
+                        source=source,
+                        comment=comment,
+                        state=OrderRefund.REFUND_STATE_CREATED,
+                        amount=refund_amount - can_auto_refund_sum,
+                        provider='manual',
+                    )
+                    order.log_action(
+                        'eventyay.event.order.refund.created',
+                        {
+                            'local_id': r.local_id,
+                            'provider': r.provider,
+                        },
+                    )
+                else:
+                    notify_admin = True
+
+    for r, is_giftcard_refund in refunds_to_execute:
+        try:
+            with transaction.atomic():
+                r.payment_provider.execute_refund(r)
+        except PaymentException as e:
+            with transaction.atomic():
+                r.state = OrderRefund.REFUND_STATE_FAILED
+                r.save()
+                order.log_action(
+                    'eventyay.event.order.refund.failed',
+                    {
+                        'local_id': r.local_id,
+                        'provider': r.provider,
+                        'error': str(e),
+                    },
+                )
+            error = True
+            notify_admin = True
+        else:
+            if is_giftcard_refund:
                 if r.state != OrderRefund.REFUND_STATE_DONE:
                     notify_admin = True
-
-    else:
-        proposals = order.propose_auto_refunds(refund_amount)
-        can_auto_refund_sum = sum(proposals.values())
-        can_auto_refund = (allow_partial and can_auto_refund_sum) or can_auto_refund_sum == refund_amount
-    if can_auto_refund:
-        for p, value in proposals.items():
-            with transaction.atomic():
-                r = order.refunds.create(
-                    payment=p,
-                    source=source,
-                    state=OrderRefund.REFUND_STATE_CREATED,
-                    amount=value,
-                    comment=comment,
-                    provider=p.provider,
-                )
-                order.log_action(
-                    'eventyay.event.order.refund.created',
-                    {
-                        'local_id': r.local_id,
-                        'provider': r.provider,
-                    },
-                )
-
-            try:
-                r.payment_provider.execute_refund(r)
-            except PaymentException as e:
-                with transaction.atomic():
-                    r.state = OrderRefund.REFUND_STATE_FAILED
-                    r.save()
-                    order.log_action(
-                        'eventyay.event.order.refund.failed',
-                        {
-                            'local_id': r.local_id,
-                            'provider': r.provider,
-                            'error': str(e),
-                        },
-                    )
-                error = True
+            elif r.state not in (
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_DONE,
+            ):
                 notify_admin = True
-            else:
-                if r.state not in (
-                    OrderRefund.REFUND_STATE_TRANSIT,
-                    OrderRefund.REFUND_STATE_DONE,
-                ):
-                    notify_admin = True
-
-    if refund_amount - can_auto_refund_sum > Decimal('0.00'):
-        if manual_refund and order.event.allows_refund('manual'):
-            with transaction.atomic():
-                r = order.refunds.create(
-                    source=source,
-                    comment=comment,
-                    state=OrderRefund.REFUND_STATE_CREATED,
-                    amount=refund_amount - can_auto_refund_sum,
-                    provider='manual',
-                )
-                order.log_action(
-                    'eventyay.event.order.refund.created',
-                    {
-                        'local_id': r.local_id,
-                        'provider': r.provider,
-                    },
-                )
-        else:
-            notify_admin = True
 
     if notify_admin:
         order.log_action('eventyay.event.order.refund.requested')

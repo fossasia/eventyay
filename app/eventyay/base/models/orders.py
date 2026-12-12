@@ -61,6 +61,7 @@ from eventyay.base.services.system_questions import product_has_system_questions
 from eventyay.base.settings import PERSON_NAME_SCHEMES
 from eventyay.base.signals import order_gracefully_delete
 from eventyay.helpers.anonymization import is_anonymized_email
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.placeholders import escape_stray_braces
 
 from ...helpers.countries import CachedCountries, FastCountryField
@@ -324,23 +325,39 @@ class Order(LockModel, LoggedModel):
         except TypeError:
             return None
 
-    @property
     @scopes_disabled()
-    def payment_refund_sum(self):
+    def _payment_refund_balance(self, include_external=False):
         payment_sum = self.payments.filter(
             state__in=(
                 OrderPayment.PAYMENT_STATE_CONFIRMED,
                 OrderPayment.PAYMENT_STATE_REFUNDED,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+        refund_states = [
+            OrderRefund.REFUND_STATE_DONE,
+            OrderRefund.REFUND_STATE_TRANSIT,
+            OrderRefund.REFUND_STATE_CREATED,
+        ]
+        if include_external:
+            refund_states.append(OrderRefund.REFUND_STATE_EXTERNAL)
         refund_sum = self.refunds.filter(
-            state__in=(
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
+            state__in=refund_states,
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return payment_sum - refund_sum
+
+    @property
+    @scopes_disabled()
+    def payment_refund_sum(self):
+        return self._payment_refund_balance(include_external=False)
+
+    @property
+    @scopes_disabled()
+    def available_refund_balance(self):
+        """
+        Net refundable balance across confirmed/refunded payments minus active refunds,
+        including unacknowledged ``external`` refunds to prevent concurrent over-refunds.
+        """
+        return max(Decimal('0.00'), self._payment_refund_balance(include_external=True))
 
     @property
     @scopes_disabled()
@@ -348,20 +365,7 @@ class Order(LockModel, LoggedModel):
         total = self.total
         if self.status == Order.STATUS_CANCELED:
             total = Decimal('0.00')
-        payment_sum = self.payments.filter(
-            state__in=(
-                OrderPayment.PAYMENT_STATE_CONFIRMED,
-                OrderPayment.PAYMENT_STATE_REFUNDED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
-        refund_sum = self.refunds.filter(
-            state__in=(
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
-        return total - payment_sum + refund_sum
+        return total - self._payment_refund_balance(include_external=False)
 
     @classmethod
     def annotate_overpayments(cls, qs, results=True, refunds=True, sums=False):
@@ -807,7 +811,8 @@ class Order(LockModel, LoggedModel):
 
     def propose_auto_refunds(self, amount: Decimal, payments: list = None):
         # Algorithm to choose which payments are to be refunded to create the least hassle
-        payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+        if payments is None:
+            payments = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
             if p.payment_provider and self.event.allows_refund(p.provider, original=True):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
@@ -2086,7 +2091,7 @@ class OrderPayment(models.Model):
     @property
     def refunded_amount(self):
         """
-        The sum of all refund amounts in ``done``, ``transit``, or ``created`` states associated
+        The sum of all refund amounts in ``done``, ``transit``, ``created``, or ``external`` states associated
         with this payment.
         """
         return self.refunds.filter(
@@ -2094,6 +2099,7 @@ class OrderPayment(models.Model):
                 OrderRefund.REFUND_STATE_DONE,
                 OrderRefund.REFUND_STATE_TRANSIT,
                 OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_EXTERNAL,
             )
         ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
 
@@ -2111,6 +2117,7 @@ class OrderPayment(models.Model):
             self.local_id = (self.order.payments.aggregate(m=Max('local_id'))['m'] or 0) + 1
         super().save(*args, **kwargs)
 
+    @scopes_disabled()
     def create_external_refund(self, amount=None, execution_date=None, info='{}'):
         """
         This should be called to create an OrderRefund object when a refund has triggered
@@ -2125,28 +2132,31 @@ class OrderPayment(models.Model):
         :type info: str
         :return: OrderRefund
         """
-        r = self.order.refunds.create(
-            state=OrderRefund.REFUND_STATE_EXTERNAL,
-            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
-            amount=amount if amount is not None else self.amount,
-            order=self.order,
-            payment=self,
-            execution_date=execution_date or now(),
-            provider=self.provider,
-            info=info,
-        )
-        self.order.log_action(
-            'eventyay.event.order.refund.created.externally',
-            {
-                'local_id': r.local_id,
-                'provider': r.provider,
-            },
-        )
+        with transaction.atomic():
+            locked_order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order_id)
+            locked_payment = locked_order.payments.select_for_update(of=OF_SELF).get(pk=self.pk)
+            r = locked_order.refunds.create(
+                state=OrderRefund.REFUND_STATE_EXTERNAL,
+                source=OrderRefund.REFUND_SOURCE_EXTERNAL,
+                amount=amount if amount is not None else locked_payment.amount,
+                order=locked_order,
+                payment=locked_payment,
+                execution_date=execution_date or now(),
+                provider=locked_payment.provider,
+                info=info,
+            )
+            locked_order.log_action(
+                'eventyay.event.order.refund.created.externally',
+                {
+                    'local_id': r.local_id,
+                    'provider': r.provider,
+                },
+            )
 
-        if self.order.pending_sum + r.amount == Decimal('0.00'):
-            r.done()
+            if locked_order.pending_sum + r.amount == Decimal('0.00'):
+                r.done()
 
-        return r
+            return r
 
 
 class OrderRefund(models.Model):
