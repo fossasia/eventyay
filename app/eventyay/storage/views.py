@@ -290,10 +290,10 @@ class ScheduleImportView(UploadMixin, View):
             jsondata = convert(request.FILES["file"], timezone=self.event.timezone)
         except ValidationError as e:
             log_event('video', 'upload', OUTCOME_FAILURE, error_code='schedule_invalid', event_id=getattr(self.event, 'pk', None))
-            return JsonResponse({"error": ", ".join(e)}, status=400)
-        except ValueError as e:
+            return JsonResponse({"error": ", ".join(e.messages)}, status=400)
+        except ValueError:
             log_event('video', 'upload', OUTCOME_FAILURE, error_code='schedule_invalid', event_id=getattr(self.event, 'pk', None))
-            return JsonResponse({"error": str(e)}, status=400)
+            return JsonResponse({"error": "The schedule file could not be read. Check that it uses the schedule template."}, status=400)
 
         sf = StoredFile.objects.create(
             event=self.event,
