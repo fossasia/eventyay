@@ -192,14 +192,7 @@ def get_field_default(field_key: str, attr: str, locale: str) -> str:
         return str(val)
 
 
-def get_flow_field_entry(event, field_key: str, create: bool = False):
-    """Retrieve the flow config and the field entry for field_key.
-
-    Converts dict-style field configurations to a list within the target step.
-    If create is True and the field entry is not present, appends a new entry.
-    Returns (config, field_entry).
-    """
-    step_id = FIELD_STEP_MAP.get(field_key, 'info')
+def get_flow_config(event) -> dict:
     config = copy.deepcopy(event.cfp.settings.get('flow') or {})
     if isinstance(config, str):
         try:
@@ -209,7 +202,21 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
     if not isinstance(config, dict):
         config = {}
 
-    steps = config.setdefault('steps', {})
+    if not isinstance(config.get('steps'), dict):
+        config['steps'] = {}
+    return config
+
+
+def get_flow_field_entry(event, field_key: str, create: bool = False):
+    """Retrieve the flow config and the field entry for field_key.
+
+    Converts dict-style field configurations to a list within the target step.
+    If create is True and the field entry is not present, appends a new entry.
+    Returns (config, field_entry).
+    """
+    step_id = FIELD_STEP_MAP.get(field_key, 'info')
+    config = get_flow_config(event)
+    steps = config['steps']
     step_data = steps.setdefault(step_id, {})
     fields_list = step_data.setdefault('fields', [])
     if isinstance(fields_list, dict):
@@ -254,6 +261,31 @@ def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str
         return None
     text = str(value)
     return text if (allow_empty or text) else None
+
+
+def get_overview_field_texts(event, locale: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Collect built-in defaults and Editor overrides for the Forms overview in one pass."""
+    labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
+    help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
+    for step_id, step in get_flow_config(event)['steps'].items():
+        if not isinstance(step, dict):
+            continue
+        fields = step.get('fields', [])
+        if isinstance(fields, dict):
+            fields = [{'key': key, **value} for key, value in fields.items() if isinstance(value, dict)]
+        if not isinstance(fields, list):
+            continue
+        for field in fields:
+            key = field.get('key') if isinstance(field, dict) else None
+            if not isinstance(key, str) or (FIELD_STEP_MAP.get(key) != step_id and not key.startswith('question_')):
+                continue
+            label = _localize_flow_value(field.get('label'), locale, allow_empty=False)
+            if label:
+                labels[key] = label
+            help_text = _localize_flow_value(field.get('help_text'), locale)
+            if help_text is not None:
+                help_texts[key] = help_text
+    return labels, help_texts
 
 
 def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:

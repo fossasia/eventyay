@@ -2,6 +2,7 @@
 
 {% load compress %}
 {% load i18n %}
+{% load rich_text %}
 {% load static %}
 
 {% block extra_title %}{{ generic_title }} :: {% endblock extra_title %}
@@ -137,8 +138,10 @@
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
                         <tr dragsort-id="title">
                             <th>
-                                <div class="font-weight-bold">{% translate "Title" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.title|default:_("Title") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.title|default:_("Title") }}</div>
+                                {% if field_help_texts.title %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.title|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch always-on" aria-label="{% translate 'Title is always active' %}">
@@ -177,8 +180,10 @@
                         {# Session Type #}
                         <tr dragsort-id="submission_type">
                             <th>
-                                <div class="font-weight-bold">{% translate "Session type" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.submission_type|default:_("Session type") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.submission_type|default:_("Session type") }}</div>
+                                {% if field_help_texts.submission_type %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.submission_type|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch always-on" aria-label="{% translate 'Session type is always active' %}">
@@ -218,8 +223,10 @@
                         {% with field=sform.cfp_ask_abstract %}
                         <tr dragsort-id="abstract">
                             <th>
-                                <div class="font-weight-bold">{% translate "Abstract" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.abstract|default:_("Abstract") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.abstract|default:_("Abstract") }}</div>
+                                {% if field_help_texts.abstract %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.abstract|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -266,8 +273,10 @@
                         {% with field=sform.cfp_ask_description %}
                         <tr dragsort-id="description">
                             <th>
-                                <div class="font-weight-bold">{% translate "Description" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.description|default:_("Description") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.description|default:_("Description") }}</div>
+                                {% if field_help_texts.description %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.description|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -314,8 +323,10 @@
                         {% with field=sform.cfp_ask_notes %}
                         <tr dragsort-id="notes">
                             <th>
-                                <div class="font-weight-bold">{% translate "Notes" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.notes|default:_("Notes") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.notes|default:_("Notes") }}</div>
+                                {% if field_help_texts.notes %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.notes|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -356,8 +367,10 @@
                         {% with field=sform.cfp_ask_track %}
                         <tr dragsort-id="track">
                             <th>
-                                <div class="font-weight-bold">{% translate "Track" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.track|default:_("Track") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.track|default:_("Track") }}</div>
+                                {% if field_help_texts.track %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.track|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -403,8 +416,10 @@
                         {% with field=sform.cfp_ask_duration %}
                         <tr dragsort-id="duration">
                             <th>
-                                <div class="font-weight-bold">{% translate "Duration" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.duration|default:_("Duration") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.duration|default:_("Duration") }}</div>
+                                {% if field_help_texts.duration %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.duration|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -450,8 +465,10 @@
                         {% with field=sform.cfp_ask_slot_count %}
                         <tr dragsort-id="slot_count">
                             <th>
-                                <div class="font-weight-bold">{% translate "Slot Count" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.slot_count|default:_("Slot Count") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.slot_count|default:_("Slot Count") }}</div>
+                                {% if field_help_texts.slot_count %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.slot_count|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -494,7 +511,7 @@
                         <tr dragsort-id="content_locale">
                             <th>
                                 <span class="content-locale-label font-weight-bold">
-                                    {% translate "Content Locale" %}
+                                    {{ field_labels.content_locale|default:_("Language") }}
                                     <span class="cfp-inline-help-wrapper">
                                         <button type="button" class="btn btn-link btn-xs p-0 cfp-inline-help-toggle"
                                             aria-label="{% translate 'Information about Content Locale' %}"
@@ -506,7 +523,9 @@
                                         </span>
                                     </span>
                                 </span>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.content_locale|default:_("Language") }}</div>
+                                {% if field_help_texts.content_locale %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.content_locale|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -558,8 +577,10 @@
                         {% with field=sform.cfp_ask_image %}
                         <tr dragsort-id="image">
                             <th>
-                                <div class="font-weight-bold">{% translate "Session image" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.image|default:_("Session image") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.image|default:_("Session image") }}</div>
+                                {% if field_help_texts.image %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.image|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -606,8 +627,10 @@
                         {% with field=sform.cfp_ask_slides %}
                         <tr dragsort-id="slides">
                             <th>
-                                <div class="font-weight-bold">{% translate "Slides" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.slides|default:_("Slides") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.slides|default:_("Slides") }}</div>
+                                {% if field_help_texts.slides %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.slides|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -655,7 +678,7 @@
                         <tr dragsort-id="session_videos">
                             <th>
                                 <span class="cfp-session-videos-heading-content">
-                                    <span class="cfp-organizer-only-label">{% translate "Session videos" %}</span>
+                                    <span class="cfp-organizer-only-label font-weight-bold">{{ field_labels.session_videos|default:_("Session videos") }}</span>
                                     <span class="cfp-inline-help-wrapper">
                                         <button type="button" class="btn btn-link btn-xs p-0 cfp-inline-help-toggle"
                                             aria-label="{% translate 'Information about Session videos' %}"
@@ -667,7 +690,9 @@
                                         </span>
                                     </span>
                                 </span>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.session_videos|default:_("Session videos") }}</div>
+                                {% if field_help_texts.session_videos %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.session_videos|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -702,8 +727,10 @@
                         {% with field=sform.cfp_ask_do_not_record %}
                         <tr dragsort-id="do_not_record">
                             <th>
-                                <div class="font-weight-bold">{% translate "Recording opt-out" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.do_not_record|default:_("Don’t record this session.") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.do_not_record|default:_("Don’t record this session.") }}</div>
+                                {% if field_help_texts.do_not_record %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.do_not_record|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -743,14 +770,17 @@
                         {% for item in custom_session_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
+                                    {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -760,7 +790,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -771,13 +801,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>
@@ -841,8 +871,10 @@
                         {% with field=sform.cfp_ask_fullname %}
                         <tr dragsort-id="fullname">
                             <th>
-                                <div class="font-weight-bold">{% translate "Full Name" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.fullname|default:_("Full name") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.fullname|default:_("Full name") }}</div>
+                                {% if field_help_texts.fullname %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.fullname|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch always-on" aria-label="{% translate 'Full name is always active' %}">
@@ -886,8 +918,10 @@
                         {% with field=sform.cfp_ask_biography %}
                         <tr dragsort-id="biography">
                             <th>
-                                <div class="font-weight-bold">{% translate "Biography" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.biography|default:_("Biography") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.biography|default:_("Biography") }}</div>
+                                {% if field_help_texts.biography %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.biography|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -935,8 +969,10 @@
                         {% with field=sform.cfp_ask_job_title %}
                         <tr dragsort-id="job_title">
                             <th>
-                                <div class="font-weight-bold">{% translate "Job title/role" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.job_title|default:_("Job title/role") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.job_title|default:_("Job title/role") }}</div>
+                                {% if field_help_texts.job_title %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.job_title|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -983,8 +1019,10 @@
                         {% with field=sform.cfp_ask_organization %}
                         <tr dragsort-id="organization">
                             <th>
-                                <div class="font-weight-bold">{% translate "Organization" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.organization|default:_("Organization") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.organization|default:_("Organization") }}</div>
+                                {% if field_help_texts.organization %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.organization|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1031,8 +1069,10 @@
                         {% with field=sform.cfp_ask_avatar %}
                         <tr dragsort-id="avatar">
                             <th>
-                                <div class="font-weight-bold">{% translate "Speaker photo" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.avatar|default:_("Speaker photo") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.avatar|default:_("Speaker photo") }}</div>
+                                {% if field_help_texts.avatar %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.avatar|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1080,8 +1120,10 @@
                         {% with field=sform.cfp_ask_avatar_source %}
                         <tr dragsort-id="avatar_source">
                             <th>
-                                <div class="font-weight-bold">{% translate "Speaker photo source" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.avatar_source|default:_("Speaker photo source") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.avatar_source|default:_("Speaker photo source") }}</div>
+                                {% if field_help_texts.avatar_source %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.avatar_source|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1122,8 +1164,10 @@
                         {% with field=sform.cfp_ask_avatar_license %}
                         <tr dragsort-id="avatar_license">
                             <th>
-                                <div class="font-weight-bold">{% translate "Speaker photo license" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.avatar_license|default:_("Speaker photo license") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.avatar_license|default:_("Speaker photo license") }}</div>
+                                {% if field_help_texts.avatar_license %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.avatar_license|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1164,8 +1208,10 @@
                         {% with field=sform.cfp_ask_availabilities %}
                         <tr dragsort-id="availabilities">
                             <th>
-                                <div class="font-weight-bold">{% translate "Availability" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.availabilities|default:_("Availability") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.availabilities|default:_("Availability") }}</div>
+                                {% if field_help_texts.availabilities %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.availabilities|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1206,8 +1252,10 @@
                         {% with field=sform.cfp_ask_additional_speaker %}
                         <tr dragsort-id="additional_speaker">
                             <th>
-                                <div class="font-weight-bold">{% translate "Additional speakers" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.additional_speaker|default:_("Additional Speaker") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.additional_speaker|default:_("Additional Speaker") }}</div>
+                                {% if field_help_texts.additional_speaker %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.additional_speaker|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1248,8 +1296,10 @@
                         {% with field=sform.cfp_ask_social_links %}
                         <tr dragsort-id="social_links">
                             <th>
-                                <div class="font-weight-bold">{% translate "Social Media" %}</div>
-                                <div class="small text-muted font-weight-normal mt-1">{{ field_labels.social_links|default:_("Social Media") }}</div>
+                                <div class="font-weight-bold">{{ field_labels.social_links|default:_("Social Media") }}</div>
+                                {% if field_help_texts.social_links %}
+                                <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ field_help_texts.social_links|rich_text_snippet }}</div>
+                                {% endif %}
                             </th>
                             <td class="text-center">
                                 <label class="toggle-switch" data-field-id="{{ field.auto_id }}"
@@ -1295,14 +1345,17 @@
                         {% for item in custom_speaker_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
+                                    {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -1312,7 +1365,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -1323,13 +1376,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>
@@ -1383,14 +1436,17 @@
                         {% for item in custom_reviewer_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
                                 <th>
-                                    <a href="{{ item.question.urls.edit }}">{{ item.question.question }}</a>
+                                    <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
+                                    {% if item.help_text %}
+                                    <div class="small text-muted font-weight-normal mt-1 cfp-field-help-text">{{ item.help_text|rich_text_snippet }}</div>
+                                    {% endif %}
                                 </th>
                                 <td class="text-center">
                                     <label class="toggle-switch" data-field-id="{{ item.field.auto_id }}"
-                                        aria-label="{% translate 'Toggle active state for' %} {{ item.question.question }}">
+                                        aria-label="{% translate 'Toggle active state for' %} {{ item.label }}">
                                         <input type="checkbox" {% if item.field.value != 'do_not_ask' %}checked{% endif %}
-                                            aria-label="{% translate 'Active toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Active toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                     <input type="hidden" name="{{ item.field.html_name }}" value="{{ item.field.value }}"
@@ -1400,7 +1456,7 @@
                                     <div class="required-status-wrapper" data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}">
                                         <select class="required-status-dropdown" data-field-id="{{ item.field.auto_id }}"
                                             data-current="{% if item.field.value == 'required' %}required{% else %}optional{% endif %}"
-                                            aria-label="{% translate 'Required status for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Required status for' %} {{ item.label }}">
                                             <option value="optional" {% if item.field.value == 'optional' or item.field.value == 'do_not_ask' %}selected{% endif %}>{% translate "Optional" %}</option>
                                             <option value="required" {% if item.field.value == 'required' %}selected{% endif %}>{% translate "Required" %}</option>
                                         </select>
@@ -1411,13 +1467,13 @@
                                 <td class="text-center">
                                     <label class="toggle-switch" data-question-id="{{ item.question.pk }}"
                                         data-field="is_public"
-                                        aria-label="{% translate 'Toggle public state for' %} {{ item.question.question }}"
+                                        aria-label="{% translate 'Toggle public state for' %} {{ item.label }}"
                                         {% if item.question.answer_count > 0 and not item.question.is_public %}
                                             title="{% translate 'You cannot make this field public because answers already exist.' %}"
                                         {% endif %}>
                                         <input type="checkbox" {% if item.question.is_public %}checked{% endif %}
                                             {% if item.question.answer_count > 0 and not item.question.is_public %}disabled{% endif %}
-                                            aria-label="{% translate 'Public toggle for' %} {{ item.question.question }}">
+                                            aria-label="{% translate 'Public toggle for' %} {{ item.label }}">
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </td>
