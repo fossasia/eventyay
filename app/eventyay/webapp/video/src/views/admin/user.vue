@@ -49,8 +49,6 @@
 					.field-row
 						.field-label {{ $t('Moderation state') }}
 						.field-value {{ user.moderation_state || '–' }}
-	.content-pending(v-else-if="$store.state.showConnectionLost")
-		connection-lost-prompt(@retry="reloadUser")
 	transition(name="prompt")
 		user-action-prompt(v-if="userAction", :action="userAction", :user="user", :closeDelay="0", @close="completedUserAction")
 	transition(name="prompt")
@@ -69,12 +67,11 @@ import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
 import ChangeAvatar from 'components/profile/ChangeAvatar'
 import UserActionPrompt from 'components/UserActionPrompt'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { required } from 'lib/validators'
 
 export default {
-	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { Avatar, Prompt, UserActionPrompt, ChangeAvatar, OrganiserModuleNav },
 	props: {
 		userId: String
 	},
@@ -88,7 +85,8 @@ export default {
 			savingAvatar: false,
 			blockSave: false,
 			saving: false,
-			edit: false
+			edit: false,
+			_unwatchConnected: null
 		}
 	},
 	validations() {
@@ -119,6 +117,21 @@ export default {
 	},
 	async created() {
 		await this.reloadUser()
+		if (!this.user) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.user) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.reloadUser()
+					}
+				}
+			)
+		}
+	},
+	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	methods: {
 		async reloadUser() {

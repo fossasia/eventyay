@@ -6,9 +6,7 @@
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
-	.content-pending(v-if="showConnectionLost && !kiosks")
-		connection-lost-prompt(@retry="loadKiosks")
-	.kiosks-list(v-else-if="kiosks")
+	.kiosks-list(v-if="kiosks")
 		.header
 			.name {{ $t('Name') }}
 			.room {{ $t('Room') }}
@@ -26,20 +24,20 @@
 import { mapGetters, mapState } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminKiosks',
-	components: { ConnectionLostPrompt, OrganiserModuleNav },
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			kiosks: null,
-			search: ''
+			search: '',
+			_unwatchConnected: null
 		}
 	},
 	computed: {
-		...mapState(['connected', 'showConnectionLost']),
+		...mapState(['connected']),
 		...mapGetters(['roomsLookup']),
 		filteredKiosks() {
 			if (!this.kiosks) return
@@ -49,6 +47,21 @@ export default {
 	},
 	async created() {
 		await this.loadKiosks()
+		if (!this.kiosks) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.kiosks) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.loadKiosks()
+					}
+				}
+			)
+		}
+	},
+	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	methods: {
 		async loadKiosks() {

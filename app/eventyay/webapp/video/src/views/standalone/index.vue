@@ -23,8 +23,6 @@
 					i.mdi.mdi-door-closed-lock
 					h2 {{ $t('Room not found') }}
 					p {{ $t('This presentation link does not match a room in this event.') }}
-				.content-pending(v-else-if="showConnectionLost")
-					connection-lost-prompt
 	ReactionsOverlay(v-if="$route.name === 'standalone:kiosk' && config.show_reactions !== false")
 </template>
 <script>
@@ -32,14 +30,12 @@ import { mapState } from 'vuex'
 import config from 'config'
 import { themeVariables, DEFAULT_LOGO } from 'theme'
 import ReactionsOverlay from 'components/ReactionsOverlay.vue'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
-
 const SLIDE_WIDTH = 960
 const SLIDE_HEIGHT = 700
 const APP_BAR_HEIGHT = 48
 
 export default {
-	components: { ReactionsOverlay, ConnectionLostPrompt },
+	components: { ReactionsOverlay },
 	props: {
 		roomId: String
 	},
@@ -51,7 +47,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'showConnectionLost', 'user', 'world', 'rooms', 'roomFatalErrors']),
+		...mapState(['fatalConnectionError', 'fatalError', 'connected', 'user', 'world', 'rooms', 'roomFatalErrors']),
 		currentFatalError() {
 			const roomId = this.room?.id
 			if (roomId && this.roomFatalErrors?.[roomId]) {

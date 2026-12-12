@@ -43,9 +43,7 @@
 			.user {{ $t('User') }}
 			.type {{ $t('Action type') }}
 			.data {{ $t('Data') }}
-		.content-pending(v-if="entries === null && showConnectionLost")
-			connection-lost-prompt(@retry="fetchEntries")
-		.empty-state.error-state(v-else-if="error")
+		.empty-state.error-state(v-if="error")
 			p {{ $t('Failed to load audit logs') }}
 			bunt-button.btn-retry(@click="fetchEntries") {{ $t('Retry') }}
 		.empty-state(v-else-if="entries !== null && displayedEntries.length === 0")
@@ -137,13 +135,12 @@ import api from 'lib/api'
 import moment from 'moment'
 import Avatar from 'components/Avatar'
 import Prompt from 'components/Prompt'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { Avatar, Prompt, OrganiserModuleNav },
 	data() {
 		return {
 			moment,
@@ -164,7 +161,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['connected', 'showConnectionLost']),
+		...mapState(['connected']),
 		displayedEntries() {
 			if (!this.entries) return []
 			if (this.searchScope === 'page' && this.search.trim()) {

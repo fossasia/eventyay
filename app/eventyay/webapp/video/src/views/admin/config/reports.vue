@@ -3,9 +3,7 @@
 	.ui-page-header
 		h1 {{ $t('Reports') }}
 		organiser-module-nav
-	.content-pending(v-if="showConnectionLost")
-		connection-lost-prompt
-	scrollbars(v-else, y).ui-form-body
+	scrollbars(y).ui-form-body
 		.report-section
 			.section-header-with-controls
 				.section-title-group
@@ -198,12 +196,11 @@ import config from 'config'
 import api from 'lib/api'
 import moment from 'lib/timetravelMoment'
 import Prompt from 'components/Prompt'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import { createPopper } from '@popperjs/core'
 
 export default {
-	components: { Prompt, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { Prompt, OrganiserModuleNav },
 	data() {
 		return {
 			popperInstance: null,
@@ -228,7 +225,7 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['world', 'showConnectionLost']),
+		...mapState(['world']),
 		eventTimezone() {
 			const raw = (
 				(typeof window !== 'undefined' && window.eventyay?.eventTimezone) ||

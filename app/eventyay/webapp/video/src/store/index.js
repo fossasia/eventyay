@@ -44,36 +44,14 @@ function parseCaptionTextSize(raw) {
 	return Math.min(CAPTION_SIZE_MAX, Math.max(CAPTION_SIZE_MIN, n))
 }
 
-const CONNECTION_LOST_DELAY_MS = 5000
-let connectionLostTimer = null
-
-function clearConnectionLostTimer() {
-	if (!connectionLostTimer) return
-	clearTimeout(connectionLostTimer)
-	connectionLostTimer = null
-}
-
-function scheduleConnectionLost(state) {
-	if (state.connected || state.showConnectionLost || connectionLostTimer) return
-	connectionLostTimer = setTimeout(() => {
-		connectionLostTimer = null
-		if (state.connected) return
-		state.showConnectionLost = true
-		if (api && api.pauseAutoReconnect) api.pauseAutoReconnect()
-	}, CONNECTION_LOST_DELAY_MS)
-}
-
 function markSocketConnected(state) {
-	clearConnectionLostTimer()
 	state.connected = true
-	state.showConnectionLost = false
 	state.reconnecting = false
 	if (api && api.resumeAutoReconnect) api.resumeAutoReconnect()
 }
 
 function markSocketDisconnected(state) {
 	state.connected = false
-	scheduleConnectionLost(state)
 }
 
 export default new Vuex.Store({
@@ -81,7 +59,6 @@ export default new Vuex.Store({
 		token: null,
 		clientId: null,
 		connected: false,
-		showConnectionLost: false,
 		reconnecting: false,
 		socketCloseCode: null,
 		fatalConnectionError: null,
@@ -316,7 +293,6 @@ export default new Vuex.Store({
 		},
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
-			scheduleConnectionLost(state)
 			api.on('joined', async(serverState) => {
 				markSocketConnected(state)
 				state.socketCloseCode = null

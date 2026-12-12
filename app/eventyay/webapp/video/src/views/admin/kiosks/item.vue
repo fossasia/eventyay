@@ -29,8 +29,6 @@
 		.ui-form-actions
 			.errors(v-if="saveError || validationErrors.length") {{ saveError || validationErrors.join(', ') }}
 			bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
-	.content-pending(v-else-if="!error && $store.state.showConnectionLost")
-		connection-lost-prompt(@retry="loadKiosk")
 	transition(name="prompt")
 		prompt.delete-prompt(v-if="showDeletePrompt", @close="showDeletePrompt = false")
 			.content
@@ -49,13 +47,12 @@ import { required } from 'lib/validators'
 import { inferRoomType } from 'lib/room-types'
 import CopyableText from 'components/CopyableText'
 import Prompt from 'components/Prompt'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import ValidationErrorsMixin from 'components/mixins/validation-errors'
 
 export default {
 	name: 'AdminKiosk',
-	components: { CopyableText, Prompt, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { CopyableText, Prompt, OrganiserModuleNav },
 	mixins: [ValidationErrorsMixin],
 	props: {
 		kioskId: String
@@ -70,7 +67,8 @@ export default {
 			showDeletePrompt: false,
 			deletingKioskName: '',
 			deleting: false,
-			deleteError: null
+			deleteError: null,
+			_unwatchConnected: null
 		}
 	},
 	computed: {
@@ -120,6 +118,21 @@ export default {
 	},
 	async created() {
 		await this.loadKiosk()
+		if (!this.kiosk && !this.error) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.kiosk && !this.error) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.loadKiosk()
+					}
+				}
+			)
+		}
+	},
+	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	methods: {
 		async loadKiosk() {

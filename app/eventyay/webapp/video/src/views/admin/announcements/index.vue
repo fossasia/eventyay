@@ -5,9 +5,7 @@
 		organiser-module-nav
 		.actions
 			bunt-link-button#btn-create(:to="{name: 'admin:announcements:item', params: {announcementId: 'new'}}") {{ $t('Create a new announcement') }}
-	.content-pending(v-if="showConnectionLost && !announcements")
-		connection-lost-prompt(@retry="reloadAnnouncements")
-	.page-content(v-else-if="announcements")
+	.page-content(v-if="announcements")
 		.announcements-list
 			.header
 				.state {{ $t('state') }}
@@ -27,18 +25,18 @@
 import { mapState } from 'vuex'
 import moment from 'moment'
 import api from 'lib/api'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { ConnectionLostPrompt, OrganiserModuleNav },
+	components: { OrganiserModuleNav },
 	data() {
 		return {
-			rawAnnouncements: null
+			rawAnnouncements: null,
+			_unwatchConnected: null
 		}
 	},
 	computed: {
-		...mapState(['now', 'connected', 'showConnectionLost']),
+		...mapState(['now', 'connected']),
 		announcements() {
 			if (!this.rawAnnouncements) return null
 			return this.rawAnnouncements.map(announcement => {
@@ -65,6 +63,21 @@ export default {
 	},
 	async created() {
 		await this.reloadAnnouncements()
+		if (!this.rawAnnouncements) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.rawAnnouncements) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.reloadAnnouncements()
+					}
+				}
+			)
+		}
+	},
+	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	methods: {
 		async reloadAnnouncements() {

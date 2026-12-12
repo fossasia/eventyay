@@ -1,6 +1,5 @@
 <template lang="pug">
 .c-questions
-	connection-lost-prompt(v-if="showConnectionLost")
 	.deactivated(v-if="!module.config.active")
 		| {{ $t('Questions are currently disabled.') }}
 	template(v-else)
@@ -17,6 +16,7 @@
 	.questions(v-if="questions && module.config.active", :class="{'can-vote': hasPermission('room:question.vote')}", v-scrollbar.y="")
 		.empty-placeholder(v-if="sortedQuestions.length === 0") {{ $t('No questions yet, why not ask one?') }}
 		question(v-for="question of sortedQuestions", :question="question", :key="question.id")
+	connection-lost-prompt(v-if="showInputConnectionLost", inline)
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -45,7 +45,10 @@ export default {
 		}
 	},
 	computed: {
-		...mapState(['connected', 'showConnectionLost']),
+		...mapState(['connected', 'offlineInput']),
+		showInputConnectionLost() {
+			return Boolean(this.offlineInput?.pendingRun)
+		},
 		...mapState('question', ['questions']),
 		...mapGetters(['hasPermission']),
 		sortedQuestions() {

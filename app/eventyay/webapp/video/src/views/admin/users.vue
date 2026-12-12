@@ -6,9 +6,7 @@
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
 
-	.content-pending(v-if="showConnectionLost && !users")
-		connection-lost-prompt(@retry="loadUsers(1)")
-	.users-list(v-else-if="users && !isMobileCards")
+	.users-list(v-if="users && !isMobileCards")
 		.header
 			.avatar
 			.id {{ $t('ID') }}
@@ -144,16 +142,16 @@ import { mapState, mapGetters } from 'vuex'
 import api from 'lib/api'
 import Avatar from 'components/Avatar'
 import UserActionPrompt from 'components/UserActionPrompt'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AdminUsers',
-	components: { Avatar, UserActionPrompt, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { Avatar, UserActionPrompt, OrganiserModuleNav },
 	data() {
 		return {
 			users: null,
+			_unwatchConnected: null,
 			search: '',
 			page: 1,
 			isLastPage: false,
@@ -169,7 +167,6 @@ export default {
 			ownUser: 'user',
 			world: 'world',
 			connected: 'connected',
-			showConnectionLost: 'showConnectionLost',
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
 		isMobileCards() {
@@ -198,8 +195,21 @@ export default {
 	async created() {
 		this.debouncedSearch = debounce(this.doSearch, 300)
 		await this.loadUsers(1)
+		if (!this.users) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.users) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.loadUsers(1)
+					}
+				}
+			)
+		}
 	},
 	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
 		if (this.debouncedSearch) {
 			this.debouncedSearch.cancel()
 		}

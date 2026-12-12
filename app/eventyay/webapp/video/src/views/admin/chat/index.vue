@@ -9,9 +9,7 @@
 			) {{ $t('Create a new channel') }}
 			bunt-input.search(name="search", :placeholder="$t('Search channels')", icon="search", v-model="search")
 		organiser-module-nav
-	.content-pending(v-if="showConnectionLost && !channels && !error")
-		connection-lost-prompt(@retry="ensureConnectedAndFetch")
-	.error(v-else-if="error")
+	.error(v-if="error")
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
@@ -37,12 +35,11 @@ import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
 import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminChat',
-	components: { SlickList, RoomListItem, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { SlickList, RoomListItem, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
@@ -73,7 +70,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
-		...mapState(['connected', 'showConnectionLost']),
+		...mapState(['connected']),
 		...mapGetters(['hasPermission']),
 		canCreate() {
 			return this.hasPermission('world:rooms.create.chat')

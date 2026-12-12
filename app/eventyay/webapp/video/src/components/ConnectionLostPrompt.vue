@@ -1,5 +1,5 @@
 <template lang="pug">
-.connection-lost-prompt(role="status", :aria-label="$t('Connection lost')")
+.connection-lost-prompt(role="status", :class="{'is-inline': inline}", :aria-label="$t('Connection lost')")
 	.connection-lost-body
 		i.mdi.mdi-cloud-off-outline(aria-hidden="true")
 		p.title {{ $t('Connection lost') }}
@@ -13,6 +13,12 @@ import { useStore } from 'vuex'
 const RETRY_FEEDBACK_MS = 800
 
 const store = useStore()
+defineProps({
+	inline: {
+		type: Boolean,
+		default: false
+	}
+})
 const emit = defineEmits(['retry'])
 const showRetrying = ref(false)
 const attemptFailed = ref(false)
@@ -54,13 +60,19 @@ onBeforeUnmount(() => clearTimeout(feedbackTimer))
 </script>
 <style lang="stylus">
 .connection-lost-prompt
-	position: absolute
-	inset: 0
-	z-index: 20
 	display: flex
 	align-items: center
 	justify-content: center
 	background: transparent
+	&:not(.is-inline)
+		position: absolute
+		inset: 0
+		z-index: 20
+	&.is-inline
+		position: relative
+		flex: none
+		padding: 12px 8px
+		z-index: 1
 	.connection-lost-body
 		display: flex
 		flex-direction: column

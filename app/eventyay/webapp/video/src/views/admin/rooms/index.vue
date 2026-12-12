@@ -16,9 +16,7 @@
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
 		organiser-module-nav
-	.content-pending(v-if="showConnectionLost && !rooms && !error")
-		connection-lost-prompt(@retry="ensureConnectedAndFetch")
-	.error(v-else-if="error")
+	.error(v-if="error")
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
@@ -46,12 +44,11 @@ import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
-import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRooms',
-	components: { SlickList, RoomListItem, VideoProviderDropdown, ConnectionLostPrompt, OrganiserModuleNav },
+	components: { SlickList, RoomListItem, VideoProviderDropdown, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
@@ -82,7 +79,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
-		...mapState(['connected', 'showConnectionLost']),
+		...mapState(['connected']),
 		...mapGetters(['eventRouting', 'hasPermission']),
 	},
 	methods: {

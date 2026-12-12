@@ -1,6 +1,5 @@
 <template lang="pug">
 .c-chat(:class="[mode]")
-	connection-lost-prompt(v-if="showConnectionLost")
 	template(v-if="channel")
 		.main-chat
 			scrollbars.timeline(y, ref="timeline", @scroll="timelineScrolled", v-resize-observer="onResize", @resize="onResize")
@@ -12,6 +11,7 @@
 					ChatContent(:content="$t('This message was not visible to {{count}} people.', {count: mergedWarning.missed_users.length, missedUsers: mergedWarning.missed_users})", @clickMention="showUserCard")
 				bunt-icon-button(@click="$store.dispatch('chat/dismissWarnings')") close
 			.chat-input
+				connection-lost-prompt(v-if="showInputConnectionLost", inline)
 				.no-permission(v-if="room && room.permissions && !room.permissions.includes('room:chat.join')") {{ $t("Sorry, you can't join this channel.") }}
 				bunt-button(v-else-if="!activeJoinedChannel", @click="join") {{ $t('join chat') }}
 				.no-permission(v-else-if="room && room.permissions && !room.permissions.includes('room:chat.send')") {{ $t('This channel is readonly.') }}
@@ -78,7 +78,7 @@ const avatarCard = ref(null)
 
 // Store-derived state
 const connected = computed(() => store.state.connected)
-const showConnectionLost = computed(() => store.state.showConnectionLost)
+const showInputConnectionLost = computed(() => Boolean(store.state.offlineInput?.pendingRun))
 const channel = computed(() => store.state.chat.channel)
 const members = computed(() => store.state.chat.members)
 const usersLookup = computed(() => store.state.chat.usersLookup)
