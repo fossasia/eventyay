@@ -51,9 +51,9 @@
 
 
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab,
-.presale-sticky-tabs .nav-overflow-trigger,
+.presale-sticky-tabs :is(.nav-overflow-trigger, .event-hub-trigger),
 #header-tabs .presale-tabs-scroll > .header-tab,
-#header-tabs .nav-overflow-trigger {
+#header-tabs :is(.nav-overflow-trigger, .event-hub-trigger) {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -77,12 +77,12 @@
 
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab:hover,
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab:focus-visible,
-.presale-sticky-tabs .nav-overflow-trigger:hover,
-.presale-sticky-tabs .nav-overflow-trigger:focus-visible,
+.presale-sticky-tabs :is(.nav-overflow-trigger, .event-hub-trigger):hover,
+.presale-sticky-tabs :is(.nav-overflow-trigger, .event-hub-trigger):focus-visible,
 #header-tabs .presale-tabs-scroll > .header-tab:hover,
 #header-tabs .presale-tabs-scroll > .header-tab:focus-visible,
-#header-tabs .nav-overflow-trigger:hover,
-#header-tabs .nav-overflow-trigger:focus-visible {
+#header-tabs :is(.nav-overflow-trigger, .event-hub-trigger):hover,
+#header-tabs :is(.nav-overflow-trigger, .event-hub-trigger):focus-visible {
   color: var(--color-header-navigation-hover);
   text-decoration: none;
   background: color-mix(in srgb, var(--color-primary) 8%, transparent);
@@ -94,12 +94,14 @@
 
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab.active,
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab.underline,
-.presale-sticky-tabs .nav-overflow-trigger.active,
+.presale-sticky-tabs :is(.nav-overflow-trigger, .event-hub-trigger).active,
+.presale-sticky-tabs #event-hub[open] > .event-hub-trigger,
 .presale-sticky-tabs .nav-overflow-menu.active > .nav-overflow-trigger,
 .presale-sticky-tabs .nav-overflow-menu[open] > .nav-overflow-trigger,
 #header-tabs .presale-tabs-scroll > .header-tab.active,
 #header-tabs .presale-tabs-scroll > .header-tab.underline,
-#header-tabs .nav-overflow-trigger.active,
+#header-tabs :is(.nav-overflow-trigger, .event-hub-trigger).active,
+#header-tabs #event-hub[open] > .event-hub-trigger,
 #header-tabs .nav-overflow-menu.active > .nav-overflow-trigger,
 #header-tabs .nav-overflow-menu[open] > .nav-overflow-trigger {
   color: var(--color-header-navigation);
@@ -113,12 +115,37 @@
 
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab.active:hover,
 .presale-sticky-tabs .presale-tabs-scroll > .header-tab.underline:hover,
-.presale-sticky-tabs .nav-overflow-trigger.active:hover,
+.presale-sticky-tabs :is(.nav-overflow-trigger, .event-hub-trigger).active:hover,
 #header-tabs .presale-tabs-scroll > .header-tab.active:hover,
 #header-tabs .presale-tabs-scroll > .header-tab.underline:hover,
-#header-tabs .nav-overflow-trigger.active:hover {
+#header-tabs :is(.nav-overflow-trigger, .event-hub-trigger).active:hover {
   background: color-mix(in srgb, var(--color-primary) 8%, transparent);
   border-bottom-color: var(--color-primary);
+}
+
+#event-hub {
+  flex-shrink: 0;
+}
+
+#event-hub > summary {
+  height: 100%;
+}
+
+#header-tabs #event-hub > .event-hub-trigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -3px;
+}
+
+#event-hub .dropdown-content {
+  inset-inline-end: 0;
+  max-width: min(20rem, calc(100vw - 16px));
+  background: var(--color-bg);
+  --dropdown-item-accent: var(--color-header-navigation);
+}
+
+#event-hub .dropdown-content .dropdown-item[aria-current] {
+  font-weight: 600;
+  border-inline-start: 3px solid var(--color-primary);
 }
 
 
@@ -329,6 +356,7 @@
 
   .presale-sticky-tabs,
   #header-tabs.presale-sticky-tabs {
+    position: relative;
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: stretch;
@@ -389,6 +417,24 @@
 
   .presale-sticky-tabs .header-row-right details.dropdown summary {
     padding: 2px 4px;
+  }
+
+  #event-hub.dropdown {
+    position: static;
+  }
+
+  #header-tabs .event-hub-trigger {
+    max-width: 45vw;
+    padding-inline: 8px;
+    white-space: normal;
+  }
+
+  #event-hub > summary .fa-briefcase {
+    display: none;
+  }
+
+  #event-hub .dropdown-content .dropdown-item {
+    min-height: 44px;
   }
 
   .mobile-hide-text,

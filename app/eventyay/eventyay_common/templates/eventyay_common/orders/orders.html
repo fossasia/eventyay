@@ -1,8 +1,6 @@
 {% extends "eventyay_common/base.html" %}
 {% load i18n %}
 {% load bootstrap3 %}
-{% load eventurl %}
-{% load money %}
 {% load static %}
 
 {% block title %}{% trans "My orders" %}{% endblock %}
@@ -59,40 +57,7 @@
     </div>
     <div data-ajax-results-region>
         {% if order_list %}
-        <div class="table-responsive">
-            <table class="table table-condensed table-hover table-quotas events-table">
-                <thead>
-                    <tr>
-                        <th>{{ _('Order code') }}</th>
-                        <th>{{ _('Event') }}</th>
-                        <th>{{ _('Order Date') }}</th>
-                        <th>{{ _('Order total') }}</th>
-                        <th>{{ _('Status') }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for order in order_list %}
-                    <tr>
-                        <td data-label="{{ _('Order code') }}">
-                            <a href="{% abseventurl order.event 'presale:event.order' order=order.code secret=order.secret %}">
-                                {{ order.code }}
-                            </a>
-                        </td>
-                        <td data-label="{{ _('Event') }}">
-                            <a href="{% eventurl order.event 'presale:event.index' %}">{{ order.event.name }}</a>
-                        </td>
-                        <td data-label="{{ _('Order Date') }}">{{ order.datetime|date:"SHORT_DATETIME_FORMAT" }}</td>
-                        <td data-label="{{ _('Order total') }}">
-                            {{ order.total|money:order.event.currency }}
-                        </td>
-                        <td data-label="{{ _('Status') }}" class="events-table__cell--no-border">
-                            {% include "eventyay_common/orders/fragment_order_status.html" with order=order event=order.event %}
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+        {% include 'eventyay_common/orders/fragment_order_table.html' %}
         {% include 'pretixcontrol/pagination.html' %}
         {% else %}
           {% if has_active_filters %}
