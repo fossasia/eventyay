@@ -28,20 +28,22 @@
 {% if not widget.attrs.disabled %}
   <div class="slides-input-widget" data-id="{{ widget.files_id }}" data-is-re-render="{% if widget.is_re_render %}true{% else %}false{% endif %}">
     <div>
-      <label class='btn btn-default mb-0 slides-file-label' for='{{ widget.files_id }}'>
-        {% translate 'Choose file' %}
-      </label>
-      <input
-        type='file'
-        name='{{ widget.files_name }}'
-        id='{{ widget.files_id }}'
-        class='sr-only sr-only-focusable'
-        accept='.pdf,application/pdf'
-        {% if widget.max_size %}data-maxsize='{{ widget.max_size }}'{% endif %}
-        {% if widget.max_items != 1 %}multiple{% endif %}>
-      <span id='{{ widget.files_id }}_label' class='ml-2 text-muted slides-filename-label'>
-        {% translate 'No file chosen' %}
-      </span>
+      <div class='eventyay-file-pick-wrapper'>
+        <label for='{{ widget.files_id }}'>
+          {% translate 'Choose file' %}
+        </label>
+        <input
+          type='file'
+          name='{{ widget.files_name }}'
+          id='{{ widget.files_id }}'
+          class='sr-only sr-only-focusable'
+          accept='.pdf,application/pdf'
+          {% if widget.max_size %}data-maxsize='{{ widget.max_size }}'{% endif %}
+          {% if widget.max_items != 1 %}multiple{% endif %}>
+        <span id='{{ widget.files_id }}_label' class='eventyay-file-name' aria-live='polite'>
+          {% translate 'No file chosen' %}
+        </span>
+      </div>
       <div id='{{ widget.files_id }}_error' class='text-danger mt-1 slides-error-msg' style='display: none;'>
         {% if widget.max_size %}
           {% blocktranslate with size=widget.max_size|filesize %}The upload limit is {{ size }}.{% endblocktranslate %}
