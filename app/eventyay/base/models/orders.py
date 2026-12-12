@@ -42,7 +42,7 @@ from django.utils.timezone import make_aware, now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from django_countries.fields import Country
-from django_scopes import ScopedManager, scopes_disabled
+from django_scopes import ScopedManager, scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 from phonenumber_field.modelfields import PhoneNumberField
 from phonenumber_field.phonenumber import PhoneNumber
@@ -568,8 +568,113 @@ class Order(LockModel, LoggedModel):
             else:
                 return until.datetime(self.event)
 
+    def user_cancellation_fee_settings(self) -> list[str | bool]:
+        return [
+            str(self.event.settings.cancel_allow_user_paid_keep),
+            str(self.event.settings.cancel_allow_user_paid_keep_percentage),
+            self.event.settings.cancel_allow_user_paid_keep_fees,
+        ]
+
+    def user_cancellation_fee_components(self) -> tuple[dict[int, Decimal], list[list[int | str]]]:
+        with scope(organizer=self.event.organizer, event=self.event):
+            fees = list(self.fees.order_by('pk').values_list('pk', 'fee_type', 'value'))
+        return (
+            {pk: value for pk, fee_type, value in fees if fee_type == OrderFee.FEE_TYPE_CANCELLATION},
+            [[pk, fee_type, str(value)] for pk, fee_type, value in fees if fee_type != OrderFee.FEE_TYPE_CANCELLATION],
+        )
+
+    def user_cancellation_fee_basis(self, components=None, fee_settings=None) -> tuple[Decimal, Decimal] | None:
+        fees, fee_components = self.user_cancellation_fee_components() if components is None else components
+        if fee_settings is None:
+            fee_settings = self.user_cancellation_fee_settings()
+        groups = {}
+        totals = set()
+        canceled_total = Decimal('0.00')
+        with scope(organizer=self.event.organizer, event=self.event):
+            positions = list(self.all_positions.only('order_id', 'canceled', 'price', 'meta_info'))
+        for position in positions:
+            try:
+                metadata = position.meta_info_data
+            except (TypeError, ValueError):
+                return None
+            if not isinstance(metadata, dict):
+                return None
+            if not position.canceled or OrderPosition.USER_CANCELLATION_KEY not in metadata:
+                continue
+            cancellation = metadata[OrderPosition.USER_CANCELLATION_KEY]
+            if not isinstance(cancellation, dict) or cancellation.get('price') != str(position.price):
+                return None
+            if cancellation.get('settings') != fee_settings:
+                return None
+            if cancellation.get('fees') != fee_components:
+                return None
+            if not isinstance(cancellation.get('basis'), str):
+                return None
+            totals.add(cancellation['basis'])
+            fee_id = cancellation.get('fee')
+            if fee_id is None:
+                if cancellation.get('fee_value') != '0.00':
+                    return None
+            else:
+                if type(fee_id) is not int or fee_id not in fees:
+                    return None
+                if cancellation.get('fee_value') != str(fees[fee_id]):
+                    return None
+                group = groups.setdefault(fee_id, [cancellation.get('total'), Decimal('0.00')])
+                if group[0] != cancellation.get('total'):
+                    return None
+                group[1] += position.price
+            canceled_total += position.price
+        if groups.keys() != fees.keys() or any(total != str(value) for total, value in groups.values()):
+            return None
+        already_charged = sum(fees.values(), Decimal('0.00'))
+        if totals and totals != {str(self.total - already_charged + canceled_total)}:
+            return None
+        return canceled_total, already_charged
+
+    def user_cancellation_fee(self, canceled_total: Decimal | None = None) -> Decimal | None:
+        components = self.user_cancellation_fee_components()
+        fee_settings = self.user_cancellation_fee_settings()
+        basis = self.user_cancellation_fee_basis(components, fee_settings)
+        if basis is None:
+            return None
+        retained_fees = self._retained_cancellation_fees(components, fee_settings)
+        return self._cumulative_cancellation_fee(basis, retained_fees, fee_settings, canceled_total)
+
+    @staticmethod
+    def _retained_cancellation_fees(components, fee_settings):
+        if not fee_settings[2]:
+            return Decimal('0.00')
+        return sum(
+            (Decimal(value) for _, fee_type, value in components[1]
+             if fee_type in (OrderFee.FEE_TYPE_PAYMENT, OrderFee.FEE_TYPE_SHIPPING, OrderFee.FEE_TYPE_SERVICE)),
+            Decimal('0.00'),
+        )
+
+    def _cumulative_cancellation_fee(self, basis, retained_fees, fee_settings, canceled_total):
+        previously_canceled, already_charged = basis
+        total = self.total - already_charged + previously_canceled
+        flat_fee = retained_fees + Decimal(fee_settings[0])
+        if canceled_total is None:
+            percentage_base = total - retained_fees
+            fee = flat_fee
+        else:
+            percentage_base = previously_canceled + canceled_total
+            fee = (
+                flat_fee * percentage_base / total
+                if flat_fee > Decimal('0.00') and total > Decimal('0.00') else Decimal('0.00')
+            )
+        fee += Decimal(fee_settings[1]) / Decimal('100.0') * percentage_base
+        fee = round_decimal(fee, self.event.currency)
+        if canceled_total is not None:
+            fee = max(Decimal('0.00'), fee - already_charged)
+        return fee
+
     @cached_property
     def user_cancel_fee(self):
+        cumulative_fee = self.user_cancellation_fee()
+        if cumulative_fee is not None:
+            return cumulative_fee
         fee = Decimal('0.00')
         if self.event.settings.cancel_allow_user_paid_keep_fees:
             fee += (
@@ -683,48 +788,47 @@ class Order(LockModel, LoggedModel):
         return self.all_positions.count() > self.count_positions
 
     def user_partial_cancel_fee(self, canceled_total: Decimal) -> Decimal:
-        if canceled_total <= Decimal('0.00'):
-            return Decimal('0.00')
+        return self.user_partial_cancel_fee_calculator()[0](canceled_total)
 
+    def user_partial_cancel_fee_calculator(self):
         if self.status != Order.STATUS_PAID or self.total <= Decimal('0.00'):
+            return self._no_partial_cancellation_fee, None
+
+        components = self.user_cancellation_fee_components()
+        fee_settings = self.user_cancellation_fee_settings()
+        basis = self.user_cancellation_fee_basis(components, fee_settings)
+        retained_fees = self._retained_cancellation_fees(components, fee_settings)
+        if basis is not None:
+            previously_canceled, already_charged = basis
+            original_total = self.total - already_charged + previously_canceled
+            return (
+                partial(self._partial_cancellation_fee, basis, retained_fees, fee_settings),
+                {'basis': str(original_total), 'fees': components[1], 'settings': fee_settings},
+            )
+
+        already_charged = sum(components[0].values(), Decimal('0.00'))
+        flat_base = retained_fees + Decimal(fee_settings[0])
+        remaining_total = self.total - already_charged
+        percentage = Decimal(fee_settings[1]) / Decimal('100.0')
+        remaining_flat = max(Decimal('0.00'), flat_base - already_charged) if flat_base > 0 else Decimal('0.00')
+        return partial(self._legacy_partial_cancellation_fee, percentage, remaining_flat, remaining_total), None
+
+    @staticmethod
+    def _no_partial_cancellation_fee(canceled_total):
+        return Decimal('0.00')
+
+    def _partial_cancellation_fee(self, basis, retained_fees, fee_settings, canceled_total):
+        if canceled_total <= 0:
             return Decimal('0.00')
+        return min(canceled_total, self._cumulative_cancellation_fee(basis, retained_fees, fee_settings, canceled_total))
 
-        fee = Decimal('0.00')
-
-        # Percentage fee: apply directly to canceled_total
-        if self.event.settings.cancel_allow_user_paid_keep_percentage:
-            fee += (
-                self.event.settings.cancel_allow_user_paid_keep_percentage
-                / Decimal('100.0') * canceled_total
-            )
-
-        # Flat fee and keep-existing-fees: prorate from the remaining uncharged amount
-        flat_base = Decimal('0.00')
-        if self.event.settings.cancel_allow_user_paid_keep_fees:
-            flat_base += (
-                self.fees.filter(
-                    fee_type__in=(
-                        OrderFee.FEE_TYPE_PAYMENT,
-                        OrderFee.FEE_TYPE_SHIPPING,
-                        OrderFee.FEE_TYPE_SERVICE,
-                    ),
-                    canceled=False,
-                ).aggregate(s=Sum('value'))['s']
-                or Decimal('0.00')
-            )
-        if self.event.settings.cancel_allow_user_paid_keep:
-            flat_base += self.event.settings.cancel_allow_user_paid_keep
-
-        if flat_base > Decimal('0.00'):
-            already_charged = self.user_existing_cancellation_fee
-            remaining_to_charge = max(Decimal('0.00'), flat_base - already_charged)
-            if remaining_to_charge > Decimal('0.00'):
-                remaining_total = self.total - already_charged
-                if remaining_total > Decimal('0.00'):
-                    fee += remaining_to_charge * canceled_total / remaining_total
-
-        fee = round_decimal(fee, self.event.currency)
-        return min(canceled_total, fee)
+    def _legacy_partial_cancellation_fee(self, percentage, remaining_flat, remaining_total, canceled_total):
+        if canceled_total <= 0:
+            return Decimal('0.00')
+        fee = percentage * canceled_total
+        if remaining_flat > 0 and remaining_total > 0:
+            fee += remaining_flat * canceled_total / remaining_total
+        return min(canceled_total, round_decimal(fee, self.event.currency))
 
     @property
     @scopes_disabled()
@@ -2443,6 +2547,8 @@ class OrderPosition(AbstractPosition):
     :type pseudonymization_id: str
     """
 
+    USER_CANCELLATION_KEY = 'user_cancellation'
+
     positionid = models.PositiveIntegerField(default=1)
     order = models.ForeignKey(
         Order,
@@ -2497,6 +2603,18 @@ class OrderPosition(AbstractPosition):
                 opclasses=['gin_trgm_ops'],
             ),
         ]
+
+    def clear_user_cancellation(self):
+        """Requires the caller's atomic block and an existing position UPDATE lock."""
+        self.refresh_from_db(fields=['meta_info'])
+        try:
+            metadata = self.meta_info_data
+        except (TypeError, ValueError):
+            return
+        if isinstance(metadata, dict) and self.USER_CANCELLATION_KEY in metadata:
+            del metadata[self.USER_CANCELLATION_KEY]
+            self.meta_info_data = metadata
+            self.save(update_fields=['meta_info'])
 
     @cached_property
     def sort_key(self):

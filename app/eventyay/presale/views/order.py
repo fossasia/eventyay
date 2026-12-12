@@ -1117,11 +1117,12 @@ class OrderPositionCancel(OrderProtectedActionMixin, OrderPositionCancelMixin, E
         prefetch_related_objects(positions, 'variation', 'addon_to', 'addons')
         positions = sorted(positions, key=lambda p: p.positionid)
 
+        calculate_fee, _ = self.order.user_partial_cancel_fee_calculator()
         position_rows = []
         for position in positions:
             addons = [a for a in position.addons.all() if not a.canceled]
             position_total = position.price + sum(addon.price for addon in addons)
-            cancellation_fee = self.order.user_partial_cancel_fee(position_total)
+            cancellation_fee = calculate_fee(position_total)
             position_rows.append(
                 {
                     'position': position,
