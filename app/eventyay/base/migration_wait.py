@@ -9,6 +9,7 @@ needs no change to the deployment's Compose file.
 
 import logging
 import os
+import sys
 from time import monotonic, sleep
 
 import django
@@ -25,6 +26,15 @@ REPORT_SECONDS = 60
 
 def is_wait_enabled() -> bool:
     return os.environ.get(ENABLE_ENV_VAR, 'true').strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
+def is_celery_beat_process() -> bool:
+    """Whether this process is ``celery ... beat``.
+
+    Celery builds the beat scheduler, which reads the database, before it sends any
+    signal, so beat has to wait while its module is imported instead.
+    """
+    return os.path.basename(sys.argv[0]) in {'celery', '__main__.py'} and 'beat' in sys.argv[1:]
 
 
 def count_pending_migrations(connection) -> int:
@@ -50,20 +60,20 @@ def wait_for_migrations(service: str) -> None:
         except OperationalError as error:
             # PostgreSQL may still be starting, or the connection was dropped.
             connection.close()
-            problem = f'database unavailable ({error})'
+            problem, problem_args = 'database unavailable (%s)', (error,)
         except InconsistentMigrationHistory as error:
             # An operator has to fix this; keep the service parked and keep saying why.
             connection.close()
-            problem = f'inconsistent migration history ({error})'
+            problem, problem_args = 'inconsistent migration history (%s)', (error,)
         else:
             if not pending:
                 # Do not hand an open connection to forked worker processes.
                 connections.close_all()
                 logger.info('%s: database migrations are up to date.', service)
                 return
-            problem = f'{pending} migration(s) pending'
+            problem, problem_args = '%d migration(s) pending', (pending,)
         now = monotonic()
         if last_report is None or now - last_report >= REPORT_SECONDS:
-            logger.warning('%s: waiting for database migrations: %s.', service, problem)
+            logger.warning('%s: waiting for database migrations: ' + problem + '.', service, *problem_args)
             last_report = now
         sleep(POLL_SECONDS)

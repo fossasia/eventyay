@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, ProgrammingError
 from django.db.migrations.exceptions import InconsistentMigrationHistory
 
 from eventyay import celery_app
@@ -66,19 +66,39 @@ def test_wait_can_be_disabled(mocker, value):
     count.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ('handler', 'service'),
-    [
-        (celery_app.wait_for_migrations_before_worker, 'celery worker'),
-        (celery_app.wait_for_migrations_before_beat, 'celery beat'),
-    ],
-)
-def test_celery_services_wait_before_starting(mocker, handler, service):
+def test_celery_worker_waits_before_starting(mocker):
     wait = mocker.patch.object(celery_app, 'wait_for_migrations')
 
-    handler(sender=object())
+    celery_app.wait_for_migrations_before_worker(sender=object())
 
-    wait.assert_called_once_with(service)
+    wait.assert_called_once_with('celery worker')
+
+
+def test_unexpected_migration_check_error_stops_the_process(mocker):
+    # Signal.send() would log and swallow an Exception, so the process has to exit instead.
+    mocker.patch.object(celery_app, 'wait_for_migrations', side_effect=ProgrammingError('permission denied'))
+
+    with pytest.raises(SystemExit) as exit_info:
+        celery_app.wait_for_migrations_or_exit('celery worker')
+
+    assert exit_info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    ('argv', 'expected'),
+    [
+        (['/usr/local/bin/celery', '-A', 'eventyay', 'beat', '-l', 'info'], True),
+        (['/usr/local/bin/celery', 'beat', '-A', 'eventyay'], True),
+        (['/x/celery/__main__.py', '-A', 'eventyay', 'beat'], True),
+        (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '-l', 'info'], False),
+        (['/usr/local/bin/pytest', 'tests', 'beat'], False),
+        (['/usr/local/bin/gunicorn', 'eventyay.config.wsgi:application'], False),
+    ],
+)
+def test_detects_celery_beat_process(mocker, argv, expected):
+    mocker.patch.object(migration_wait.sys, 'argv', argv)
+
+    assert migration_wait.is_celery_beat_process() is expected
 
 
 def test_web_entrypoint_stops_when_migrate_fails(tmp_path):
