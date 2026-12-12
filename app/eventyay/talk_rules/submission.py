@@ -579,7 +579,7 @@ def get_reviewable_submissions(event, user, queryset=None):
     if queryset is None:
         queryset = event.submissions.filter(state=SubmissionStates.SUBMITTED)
     queryset = limit_for_reviewers(queryset, event, user, add_assignments=True)
-    queryset = queryset.annotate(review_count=Count('reviews'))
+    queryset = queryset.annotate(review_count=Count('reviews', distinct=True))
     # This is not randomised, because order_by("review_count", "?") sets all annotated
     # review_count values to 1.
     return queryset.order_by('-is_assigned', 'review_count')

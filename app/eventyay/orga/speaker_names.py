@@ -10,9 +10,10 @@ from functools import reduce
 from operator import or_
 
 from django.db.models import Case, CharField, OuterRef, Q, Subquery, Value, When
-from django.db.models.functions import Coalesce, Lower, NullIf, Trim
+from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim
 
 from eventyay.base.models import SpeakerProfile
+from eventyay.base.models.profile import REMOVED_SPEAKER_NAME
 from eventyay.base.models.submission import load_speaker_event_names
 
 
@@ -55,14 +56,15 @@ def event_speaker_sort_key(event, *, user_id_field='pk', account_prefix=''):
     """Sort by the event speaker name, then the account name.
 
     The newest profile for this event wins. A blank newest name falls through
-    to the account name, so an older profile name is not used instead.
+    to the account name, and a removed profile sorts as the removed-speaker
+    label. A speaker with no name at all sorts as ``user:<pk>``.
     """
     newest_name = (
         SpeakerProfile.objects.filter(user_id=OuterRef(user_id_field), event_id=event.pk)
         .order_by('-pk')
         .annotate(
             sort_name=Case(
-                When(removed_at__isnull=False, then=Value(None, output_field=CharField())),
+                When(removed_at__isnull=False, then=Value(str(REMOVED_SPEAKER_NAME))),
                 default=NullIf(Trim('display_name'), Value('')),
                 output_field=CharField(),
             )
@@ -76,9 +78,29 @@ def event_speaker_sort_key(event, *, user_id_field='pk', account_prefix=''):
             NullIf(Trim(f'{account_prefix}email'), Value('')),
             NullIf(Trim(f'{account_prefix}nick'), Value('')),
             NullIf(Trim(f'{account_prefix}client_id'), Value('')),
+            Concat(Value('user:'), Cast(f'{account_prefix}pk', CharField())),
             output_field=CharField(),
         )
     )
+
+
+def users_with_event_speaker_name(event, query):
+    """User ids whose newest profile for this event shows ``query``.
+
+    An older or removed profile is ignored, so a name organizers no longer see
+    does not match.
+    """
+    newest_pk = (
+        SpeakerProfile.objects.filter(event_id=event.pk, user_id=OuterRef('user_id'))
+        .order_by('-pk')
+        .values('pk')[:1]
+    )
+    return SpeakerProfile.objects.filter(
+        event_id=event.pk,
+        removed_at__isnull=True,
+        display_name__icontains=query,
+        pk=Subquery(newest_pk),
+    ).values('user_id')
 
 
 def label_users_by_event_name(field, event):
@@ -106,15 +128,21 @@ def filter_with_event_speaker_name(view, qs, user_lookup):
         fields = [field for field in view.get_default_filters() if field != fullname_field]
         parts = [Q(**{field: query}) for field in fields]
         parts.append(Q(**{fullname_field: query}))
+        # Match through a subquery so extra speaker profiles do not duplicate mail rows.
         parts.append(
             Q(
-                **{
-                    f'{user_lookup}__profiles__event': view.request.event,
-                    f'{user_lookup}__profiles__display_name__icontains': query,
-                }
+                pk__in=Subquery(
+                    view.model.objects.filter(
+                        **{
+                            f'{user_lookup}__pk__in': Subquery(
+                                users_with_event_speaker_name(view.request.event, query)
+                            )
+                        }
+                    ).values('pk')
+                )
             )
         )
-        qs = qs.filter(reduce(or_, parts))
+        qs = qs.filter(reduce(or_, parts)).distinct()
     filter_form = view.filter_form
     if filter_form and filter_form.is_valid() and hasattr(filter_form, 'filter_queryset'):
         qs = filter_form.filter_queryset(qs)

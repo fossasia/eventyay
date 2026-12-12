@@ -1983,6 +1983,14 @@ class CommentList(SubmissionViewMixin, FormView):
     def comments(self):
         return self.object.comments.all().select_related('user').order_by('created')
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        prime_event_speaker_names(
+            self.request,
+            [comment.user_id for comment in self.comments if comment.user_id],
+        )
+        return ctx
+
     def form_valid(self, form):
         form.save()
         messages.success(self.request, phrases.base.saved)

@@ -372,10 +372,14 @@ class BulkReview(EventPermissionRequired, TemplateView):
     @context
     @cached_property
     def filter_form(self):
+        search_fields = {'code__icontains', 'title__icontains'}
+        if self.request.user.has_perm('base.reviewer_list_speakerprofile', self.request.event):
+            search_fields.add('speakers__fullname__icontains')
         return SubmissionFilterForm(
             data=self.request.GET,
             event=self.request.event,
             prefix='filter',
+            search_fields=search_fields,
         )
 
     @context
@@ -615,6 +619,10 @@ class ReviewSubmission(ReviewViewMixin, PermissionRequired, CreateOrUpdateView):
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
+        prime_event_speaker_names(
+            self.request,
+            self.submission.reviews(manager='all_objects').values_list('user_id', flat=True),
+        )
         result['done'] = self.request.user.reviews.filter(submission__event=self.request.event).count()
         result['total_reviews'] = get_missing_reviews(self.request.event, self.request.user).count() + result['done']
         if result['total_reviews']:

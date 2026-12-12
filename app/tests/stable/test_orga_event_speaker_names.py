@@ -3,7 +3,7 @@ from django import forms
 from django.test import RequestFactory
 from django_scopes import scope
 
-from eventyay.base.models import User
+from eventyay.base.models import SpeakerProfile, Submission, User
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
     label_users_by_event_name,
@@ -59,11 +59,39 @@ def test_speaker_sort_uses_the_event_speaker_name(event, user):
         assert ordered.get().event_speaker_sort == 'ana at a'
 
 
+def _submission(event, user):
+    submission = Submission.objects.create(
+        title='A talk',
+        event=event,
+        submission_type=event.cfp.default_type,
+        abstract='Abstract',
+        content_locale='en',
+    )
+    submission.speakers.add(user)
+    return submission
+
+
 @pytest.mark.django_db
-def test_session_search_finds_the_event_speaker_name(event, submission, user):
+def test_session_search_finds_the_event_speaker_name(event, user):
     with scope(event=event):
         _name_for_event(user, event, 'Ana at A')
-        submission.speakers.add(user)
+        submission = _submission(event, user)
         form = SubmissionFilterForm(event=event, data={'q': 'Ana at A'})
         assert form.is_valid()
         assert submission in form.filter_queryset(event.submissions.all())
+
+
+@pytest.mark.django_db
+def test_session_search_ignores_an_older_event_speaker_name(event, user):
+    with scope(event=event):
+        user.fullname = 'Ana Account'
+        user.save(update_fields=['fullname'])
+        submission = _submission(event, user)
+        SpeakerProfile.objects.create(event=event, user=user, display_name='Old Stage Name')
+        SpeakerProfile.objects.create(event=event, user=user, display_name='Ana at A')
+        hidden = SubmissionFilterForm(event=event, data={'q': 'Old Stage Name'})
+        visible = SubmissionFilterForm(event=event, data={'q': 'Ana at A'})
+        assert hidden.is_valid() and visible.is_valid()
+        sessions = event.submissions.all()
+        assert submission not in hidden.filter_queryset(sessions)
+        assert submission in visible.filter_queryset(sessions)
