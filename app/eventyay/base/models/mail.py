@@ -558,6 +558,8 @@ class QueuedMail(PretalxModel):
     )
     is_system_notice = models.BooleanField(
         default=False,
+        # Keep a DB default so rolling-out workers on the previous release can
+        # still insert QueuedMail rows without specifying this column.
         db_default=False,
         verbose_name=_('System notice'),
         help_text=_('Organizer system notices are stored and delivered but hidden from Sent and Outbox.'),
@@ -775,6 +777,7 @@ class QueuedMail(PretalxModel):
         new_mail = deepcopy(self)
         new_mail.pk = None
         new_mail.sent = None
+        new_mail.is_system_notice = False
         new_mail.save()
         for user in self.to_users.all():
             new_mail.to_users.add(user)

@@ -290,15 +290,17 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
         body = self.cleaned_data['text']
         if body == self.original_body:
             self.instance.text = self.stored_text
-        elif isinstance(self.fields['text'], EmailBodyField) or BeautifulSoup(body, 'html.parser').find():
-            legacy_text = email_html_to_plain_text(
-                compile_email_body(body, preserve_legacy_structure=True),
-                preserve_legacy_structure=True,
-            )
-            self.instance.text = legacy_text
-            self.instance.outbox_body = {'source': body, 'text': legacy_text}
         else:
-            self.instance.outbox_body = None
+            self.instance.is_system_notice = False
+            if isinstance(self.fields['text'], EmailBodyField) or BeautifulSoup(body, 'html.parser').find():
+                legacy_text = email_html_to_plain_text(
+                    compile_email_body(body, preserve_legacy_structure=True),
+                    preserve_legacy_structure=True,
+                )
+                self.instance.text = legacy_text
+                self.instance.outbox_body = {'source': body, 'text': legacy_text}
+            else:
+                self.instance.outbox_body = None
         obj = super().save(*args, **kwargs)
         if self.has_changed() and 'to' in self.changed_data:
             addresses = list({address.strip().lower() for address in (obj.to or '').split(',') if address.strip()})
