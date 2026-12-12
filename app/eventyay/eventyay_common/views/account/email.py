@@ -1,9 +1,12 @@
 from allauth.account.views import EmailView
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+
+from eventyay.base.models import User
 
 from .common import AccountMenuMixIn
 
@@ -13,6 +16,7 @@ from .common import AccountMenuMixIn
 class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView):
     template_name = 'eventyay_common/account/email-management.html'
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
         if (
             any(
@@ -27,6 +31,9 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
         ):
             messages.error(request, _('Please select an email address first.'))
             return redirect(self.get_success_url())
+
+        if 'action_primary' in request.POST:
+            User.objects.select_for_update().only('pk').get(pk=request.user.pk)
 
         return super().post(request, *args, **kwargs)
 

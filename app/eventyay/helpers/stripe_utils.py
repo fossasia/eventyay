@@ -152,8 +152,10 @@ def create_setup_intent(customer_id: str) -> str:
     stripe.api_key = get_stripe_secret_key()
     stripe_setup_intent = stripe.SetupIntent.create(
         customer=customer_id,
-        payment_method_types=['card'],
         usage='off_session',
+        # The billing page and off-session charges expect a card. ``payment_method_types``
+        # is rejected from Stripe API 2026-09-30 on; this allowlist works on old and new versions.
+        allowed_payment_method_types=['card'],
     )
     logger.info('Created a successful setup intent.')
     billing_settings_updated = OrganizerBillingModel.objects.filter(stripe_customer_id=customer_id).update(
