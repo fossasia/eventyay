@@ -8,15 +8,17 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"Last-Translator: Automatically generated\n"
-"Language-Team: none\n"
+"PO-Revision-Date: 2026-12-12 17:43+0000\n"
+"Last-Translator: Milo Ivir <milotype@users.noreply.hosted.weblate.org>\n"
+"Language-Team: Croatian <https://hosted.weblate.org/projects/eventyay/"
+"eventyay/hr/>\n"
 "Language: hr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
-"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+"X-Generator: Weblate 2027.1.0.dev0\n"
 
 #: data/templates/exhibitors/exhibitor_info.html:3
 #: data/templates/exhibitors/exhibitor_info.html:5
@@ -3011,11 +3013,11 @@ msgstr ""
 
 #: eventyay/base/configurations/default_setting.py:2110
 msgid "Video sidebar text color"
-msgstr ""
+msgstr "Boja teksta bočne trake videa"
 
 #: eventyay/base/configurations/default_setting.py:2114
 msgid "Video sidebar scroll-over color"
-msgstr ""
+msgstr "Boja pri prelasku pokazivačem preko bočne trake videa"
 
 #: eventyay/base/configurations/default_setting.py:2124
 msgid "Use round edges"
@@ -19357,7 +19359,7 @@ msgstr ""
 #: eventyay/orga/templates/orga/base.html:98
 #: eventyay/presale/templates/pretixpresale/startpage_base.html:73
 msgid "Toggle sidebar"
-msgstr ""
+msgstr "Uključi/Isključi bočnu traku"
 
 #: eventyay/control/templates/pretixcontrol/admin/pages/base.html:84
 #: eventyay/control/templates/pretixcontrol/admin/pages/base.html:86
