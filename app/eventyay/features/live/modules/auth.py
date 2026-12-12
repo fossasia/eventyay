@@ -208,7 +208,7 @@ class AuthModule(BaseModule):
             [
                 "authenticated",
                 {
-                    "user.config": self.consumer.user.serialize_public(
+                    "user.config": await database_sync_to_async(self.consumer.user.serialize_public)(
                         trait_badges_map=self._event_config().get(
                             "trait_badges_map"
                         ),
