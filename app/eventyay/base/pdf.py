@@ -1019,6 +1019,19 @@ def drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_place
     return '{' in (original_line or '')
 
 
+def _tighten_downward_flow_spacing(packed):
+    """Place each downward-flow line below the previous line's box."""
+    if len(packed) < 2:
+        return packed
+    adjusted = [copy.deepcopy(packed[0])]
+    for item in packed[1:]:
+        drawn = copy.deepcopy(item)
+        prev = adjusted[-1]
+        drawn['bottom'] = str(_flow_float(prev.get('bottom')) - _textarea_extent_mm(prev))
+        adjusted.append(drawn)
+    return adjusted
+
+
 def apply_layout_flow(layout, is_empty, implicit_groups=False):
     """Pack flow-group members into remaining designed slots.
 
@@ -1048,11 +1061,16 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
         members = [copies[i] for i in indices]
         direction = _flow_direction(members)
         adopt = _flow_adopt_slot_style(members)
-        unlocked = [member for member in members if not member.get('flow_lock')]
-        unlocked.sort(key=lambda member: _flow_sort_key(member, direction))
+        unlocked_indices = sorted(
+            [index for index in indices if not copies[index].get('flow_lock')],
+            key=lambda index: _flow_sort_key(copies[index], direction),
+        )
+        unlocked = [copies[index] for index in unlocked_indices]
         visible = [member for member in unlocked if not is_empty(member)]
+        skipped_slots = len(visible) < len(unlocked_indices)
         packed = []
-        for vis, slot in zip(visible, unlocked):
+        for vis, slot_idx in zip(visible, unlocked_indices):
+            slot = copies[slot_idx]
             drawn = copy.deepcopy(vis)
             drawn['left'] = slot.get('left', drawn.get('left'))
             drawn['bottom'] = slot.get('bottom', drawn.get('bottom'))
@@ -1060,15 +1078,13 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
                 _copy_slot_style(drawn, slot)
             packed.append(drawn)
 
-        first_unlocked_index = None
-        unlocked_ids = {id(member) for member in unlocked}
-        for index in indices:
-            if id(copies[index]) in unlocked_ids:
-                skip_indices.add(index)
-                if first_unlocked_index is None:
-                    first_unlocked_index = index
-        if first_unlocked_index is not None:
-            replacements[first_unlocked_index] = packed
+        if direction == 'down' and skipped_slots:
+            packed = _tighten_downward_flow_spacing(packed)
+
+        for slot_idx in unlocked_indices:
+            skip_indices.add(slot_idx)
+        for drawn, slot_idx in zip(packed, unlocked_indices[: len(packed)]):
+            replacements[slot_idx] = [drawn]
 
     result = []
     for index, obj in enumerate(copies):
@@ -1082,6 +1098,7 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
 
 class Renderer:
     implicit_flow_groups = False
+    drop_emptied_placeholder_lines = False
 
     def __init__(self, event, layout, background_file):
         self.layout = layout
@@ -1281,7 +1298,10 @@ class Renderer:
                 return str(value)
 
             resolved_line = LAYOUT_TEXT_PLACEHOLDER_RE.sub(replace, original_line)
-            if drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_placeholder):
+            if (
+                self.drop_emptied_placeholder_lines
+                and drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_placeholder)
+            ):
                 continue
             resolved_lines.append(resolved_line)
 

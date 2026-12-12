@@ -1,4 +1,12 @@
-from eventyay.base.pdf import Renderer, apply_layout_flow, drop_line_emptied_by_placeholder
+import pytest
+
+from eventyay.base.pdf import (
+    Renderer,
+    _flow_float,
+    _textarea_extent_mm,
+    apply_layout_flow,
+    drop_line_emptied_by_placeholder,
+)
 from eventyay.plugins.badges.exporters import BadgeRenderer
 from eventyay.plugins.badges.models import BadgeLayout
 
@@ -72,7 +80,10 @@ def test_legal_name_and_home_wiki_have_no_blank_gap():
     packed = _pack(layout, ['attendee_job_title'])
     assert [obj['content'] for obj in packed] == ['attendee_name', 'home_wiki']
     assert packed[0]['bottom'] == '85'
-    assert packed[1]['bottom'] == '76'
+    assert _flow_float(packed[1]['bottom']) == pytest.approx(
+        _flow_float(packed[0]['bottom']) - _textarea_extent_mm(packed[0]),
+        abs=0.01,
+    )
 
 
 def test_placeholder_blank_lines_are_removed_when_fields_are_empty():
@@ -163,8 +174,34 @@ def test_middle_hidden_field_promotes_later_field():
     packed = _pack(layout, ['job'])
     assert [obj['content'] for obj in packed] == ['attendee_name', 'wiki']
     assert packed[0]['bottom'] == '85'
-    assert packed[1]['bottom'] == '76'
+    assert _flow_float(packed[1]['bottom']) == pytest.approx(
+        _flow_float(packed[0]['bottom']) - _textarea_extent_mm(packed[0]),
+        abs=0.01,
+    )
     assert packed[1]['fontsize'] == '12.0'
+
+
+def test_packing_preserves_draw_order_around_other_objects():
+    layout = [
+        _textarea(content='attendee_name', bottom='85', fontsize='16.0'),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '30',
+            'size': '25',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+        },
+        _textarea(content='attendee_company', bottom='70', fontsize='10.0'),
+    ]
+    packed = _pack(layout, [])
+    kinds = [(obj.get('type'), obj.get('content')) for obj in packed]
+    assert kinds == [
+        ('textarea', 'attendee_name'),
+        ('barcodearea', 'secret'),
+        ('textarea', 'attendee_company'),
+    ]
 
 
 def test_locked_object_does_not_move():
@@ -208,7 +245,10 @@ def test_default_badge_layout_compacts_unselected_fields():
     text = [obj for obj in packed if obj['type'] == 'textarea']
     assert [obj['content'] for obj in text] == ['attendee_name', 'attendee_company']
     assert text[0]['bottom'] == '85'
-    assert text[1]['bottom'] == '83'
+    assert _flow_float(text[1]['bottom']) == pytest.approx(
+        _flow_float(text[0]['bottom']) - _textarea_extent_mm(text[0]),
+        abs=0.01,
+    )
     assert text[1]['fontsize'] == '12.0'
     barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
     assert barcode['bottom'] == '34'
@@ -225,8 +265,26 @@ def test_implicit_groups_are_opt_in():
     assert packed[1]['bottom'] == '70'
 
 
-def test_resolve_layout_text_placeholders_drops_empty_line_keeps_spacing():
+def test_ticket_renderer_keeps_empty_placeholder_lines():
     renderer = Renderer.__new__(Renderer)
+    renderer.drop_emptied_placeholder_lines = False
+    renderer.variables = {
+        'attendee_name': {
+            'evaluate': lambda op, order, ev: 'Ada Lovelace',
+            'canonical_key': 'attendee_name',
+        },
+        'attendee_company': {
+            'evaluate': lambda op, order, ev: '',
+            'canonical_key': 'attendee_company',
+        },
+    }
+    text = '{attendee_name}\n{attendee_company}\nFooter'
+    result = renderer._resolve_layout_text_placeholders(text, None, None, None)
+    assert result == 'Ada Lovelace\n\nFooter'
+
+
+def test_resolve_layout_text_placeholders_drops_empty_line_keeps_spacing():
+    renderer = BadgeRenderer.__new__(BadgeRenderer)
     renderer.variables = {
         'attendee_name': {
             'evaluate': lambda op, order, ev: 'Ada Lovelace',
@@ -253,7 +311,9 @@ def test_resolve_layout_text_placeholders_drops_empty_line_keeps_spacing():
 
 def test_badge_renderer_opts_into_implicit_groups():
     assert BadgeRenderer.implicit_flow_groups is True
+    assert BadgeRenderer.drop_emptied_placeholder_lines is True
     assert Renderer.implicit_flow_groups is False
+    assert Renderer.drop_emptied_placeholder_lines is False
 
 
 def test_layout_for_page_compacts_on_badge_renderer():

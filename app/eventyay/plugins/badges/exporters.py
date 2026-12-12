@@ -51,6 +51,7 @@ def searchable_scrolling_checkbox_widget():
 
 class BadgeRenderer(Renderer):
     implicit_flow_groups = True
+    drop_emptied_placeholder_lines = True
 
     def __init__(self, event, layout, bgf, ask_user_fields=None, required_fields=None):
         super().__init__(event, layout, bgf)
