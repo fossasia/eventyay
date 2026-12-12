@@ -3,13 +3,14 @@ from django import forms
 from django.test import RequestFactory
 from django_scopes import scope
 
-from eventyay.base.models import SpeakerProfile, Submission, User
+from eventyay.base.models import Review, SpeakerProfile, Submission, SubmissionStates, User
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
     label_users_by_event_name,
     speaker_name_for_request,
 )
 from eventyay.submission.forms import SubmissionFilterForm
+from eventyay.talk_rules.submission import get_reviewable_submissions
 
 
 def _request(event):
@@ -95,3 +96,58 @@ def test_session_search_ignores_an_older_event_speaker_name(event, user):
         sessions = event.submissions.all()
         assert submission not in hidden.filter_queryset(sessions)
         assert submission in visible.filter_queryset(sessions)
+
+
+def _user(email, fullname):
+    return User.objects.create_user(email=email, password='testpass123', fullname=fullname, locale='en')
+
+
+@pytest.mark.django_db
+def test_event_name_search_returns_a_two_speaker_session_once(event, user):
+    with scope(event=event):
+        _name_for_event(user, event, 'Ana at A')
+        other = _user('bea@example.com', 'Bea Account')
+        profile, _created = other.profiles.get_or_create(event=event)
+        profile.display_name = 'Bea at A'
+        profile.save(update_fields=['display_name'])
+        submission = _submission(event, user)
+        submission.speakers.add(other)
+        form = SubmissionFilterForm(event=event, data={'q': 'Ana at A'})
+        assert form.is_valid()
+        found = list(form.filter_queryset(event.submissions.all()))
+        assert [row.pk for row in found] == [submission.pk]
+
+
+@pytest.mark.django_db
+def test_review_count_is_not_multiplied_by_speaker_joins(event, user):
+    with scope(event=event):
+        left = _user('left@example.com', 'Left Speaker')
+        right = _user('right@example.com', 'Right Speaker')
+        one = Submission.objects.create(
+            title='One review',
+            event=event,
+            submission_type=event.cfp.default_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        one.speakers.add(left, right)
+        two = Submission.objects.create(
+            title='Two reviews',
+            event=event,
+            submission_type=event.cfp.default_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        two.speakers.add(left)
+        Review.objects.create(submission=one, user=user, text='Good')
+        Review.objects.create(submission=two, user=user, text='Good')
+        Review.objects.create(submission=two, user=left, text='Also good')
+        joined = event.submissions.filter(speakers__isnull=False)
+        ordered = list(get_reviewable_submissions(event, user, queryset=joined))
+        counts = {}
+        order = []
+        for row in ordered:
+            counts[row.pk] = row.review_count
+            if row.pk not in order:
+                order.append(row.pk)
+        assert counts[one.pk] == 1
+        assert counts[two.pk] == 2
+        assert order.index(one.pk) < order.index(two.pk)

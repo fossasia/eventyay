@@ -920,10 +920,20 @@ class SubmissionFilterForm(forms.Form):
 
         search = self.cleaned_data.get('q')
         if search:
-            filters = [Q(**{field: search}) for field in self.search_fields]
-            if 'speakers__fullname__icontains' in self.search_fields:
-                # Subquery, not a profile join, so one speaker with several profiles
-                # does not multiply submission rows or review counts.
+            filters = []
+            for field in self.search_fields:
+                if field != 'speakers__fullname__icontains':
+                    filters.append(Q(**{field: search}))
+                    continue
+                # Match names through submission ids. A speakers join, ORed with
+                # another condition, would return one row per speaker.
+                filters.append(
+                    Q(
+                        pk__in=Subquery(
+                            SpeakerRole.objects.filter(user__fullname__icontains=search).values('submission_id')
+                        )
+                    )
+                )
                 filters.append(
                     Q(
                         pk__in=Subquery(

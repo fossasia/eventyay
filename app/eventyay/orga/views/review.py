@@ -373,7 +373,10 @@ class BulkReview(EventPermissionRequired, TemplateView):
     @cached_property
     def filter_form(self):
         search_fields = {'code__icontains', 'title__icontains'}
-        if self.request.user.has_perm('base.reviewer_list_speakerprofile', self.request.event):
+        # Admin mode shows speaker names in the template. Use that same bypass here.
+        if is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.reviewer_list_speakerprofile', self.request.event
+        ):
             search_fields.add('speakers__fullname__icontains')
         return SubmissionFilterForm(
             data=self.request.GET,
