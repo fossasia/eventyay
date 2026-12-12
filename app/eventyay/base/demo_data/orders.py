@@ -41,7 +41,11 @@ def create_orders(event, size, ticket_choices, fake_names, rng):
     with scope(organizer=event.organizer, event=event):
         checkin_list = event.checkin_lists.first()
         for number in range(1, size.orders + 1):
-            status = rng.choices(STATUS_CHOICES, weights=STATUS_WEIGHTS)[0]
+            # The first orders get one of each status, so that every status is always present.
+            if number <= len(STATUS_CHOICES):
+                status = STATUS_CHOICES[number - 1]
+            else:
+                status = rng.choices(STATUS_CHOICES, weights=STATUS_WEIGHTS)[0]
             # Orders expire 14 days after they are placed. Pending orders are recent, so they have not expired yet;
             # expired orders are older than that.
             if status == Order.STATUS_PENDING:
