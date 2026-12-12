@@ -21,7 +21,7 @@ from eventyay.base.models.auth import StaffSession
 from eventyay.multidomain.urlreverse import eventreverse
 
 
-def _create_order_fixture(organizer, event, *, email='buyer@example.com', attendee_email='attendee@example.com'):
+def create_order_fixture(organizer, event, *, email='buyer@example.com', attendee_email='attendee@example.com'):
     with scope(organizer=organizer, event=event):
         event.live = True
         event.tickets_published = True
@@ -70,13 +70,13 @@ def _create_order_fixture(organizer, event, *, email='buyer@example.com', attend
     return order, position
 
 
-def _client_for_user(user):
+def client_for_user(user):
     client = Client()
     client.force_login(user)
     return client
 
 
-def _start_staff_session(client, staff_user):
+def start_staff_session(client, staff_user):
     session = client.session
     if not session.session_key:
         session.save()
@@ -89,7 +89,7 @@ def _start_staff_session(client, staff_user):
 
 @pytest.mark.django_db
 def test_organizer_with_view_orders_permission_can_view_order_and_position_pages(organizer, event):
-    order, position = _create_order_fixture(organizer, event)
+    order, position = create_order_fixture(organizer, event)
     orga_user = User.objects.create_user('orga-viewer@example.com', 'testpass123')
     with scope(organizer=organizer):
         team = Team.objects.create(
@@ -100,7 +100,7 @@ def test_organizer_with_view_orders_permission_can_view_order_and_position_pages
         )
         team.members.add(orga_user)
 
-    client = _client_for_user(orga_user)
+    client = client_for_user(orga_user)
     order_url = eventreverse(event, 'presale:event.order', kwargs={'order': order.code, 'secret': order.secret})
     pos_url = eventreverse(
         event,
@@ -110,8 +110,13 @@ def test_organizer_with_view_orders_permission_can_view_order_and_position_pages
 
     order_resp = client.get(order_url)
     assert order_resp.status_code == 200
-    assert order.code in order_resp.content.decode('utf-8')
-    assert 'View in backend' in order_resp.content.decode('utf-8')
+    body = order_resp.content.decode('utf-8')
+    assert order.code in body
+    assert 'View in backend' in body
+    assert 'Pay now' not in body
+    assert 'Change order' not in body
+    assert 'Cancel order' not in body
+    assert 'Cancel selected tickets' not in body
 
     pos_resp = client.get(pos_url)
     assert pos_resp.status_code == 200
@@ -119,7 +124,7 @@ def test_organizer_with_view_orders_permission_can_view_order_and_position_pages
 
 @pytest.mark.django_db
 def test_organizer_cannot_perform_buyer_actions_from_customer_order_page(organizer, event):
-    order, _position = _create_order_fixture(organizer, event)
+    order, _position = create_order_fixture(organizer, event)
     orga_user = User.objects.create_user('orga-full@example.com', 'testpass123')
     with scope(organizer=organizer):
         team = Team.objects.create(
@@ -131,7 +136,7 @@ def test_organizer_cannot_perform_buyer_actions_from_customer_order_page(organiz
         )
         team.members.add(orga_user)
 
-    client = _client_for_user(orga_user)
+    client = client_for_user(orga_user)
     kwargs = {'order': order.code, 'secret': order.secret}
 
     get_403_action_urls = [
@@ -168,7 +173,7 @@ def test_organizer_cannot_perform_buyer_actions_from_customer_order_page(organiz
 
 @pytest.mark.django_db
 def test_team_member_without_view_orders_permission_gets_403(organizer, event):
-    order, position = _create_order_fixture(organizer, event)
+    order, position = create_order_fixture(organizer, event)
     voucher_only_user = User.objects.create_user('vouchers-only@example.com', 'testpass123')
     with scope(organizer=organizer):
         team = Team.objects.create(
@@ -180,7 +185,7 @@ def test_team_member_without_view_orders_permission_gets_403(organizer, event):
         )
         team.members.add(voucher_only_user)
 
-    client = _client_for_user(voucher_only_user)
+    client = client_for_user(voucher_only_user)
     order_url = eventreverse(event, 'presale:event.order', kwargs={'order': order.code, 'secret': order.secret})
     pos_url = eventreverse(
         event,
@@ -194,7 +199,7 @@ def test_team_member_without_view_orders_permission_gets_403(organizer, event):
 
 @pytest.mark.django_db
 def test_unrelated_user_and_other_event_organizer_get_403(organizer, event):
-    order, position = _create_order_fixture(organizer, event)
+    order, position = create_order_fixture(organizer, event)
 
     other_user = User.objects.create_user('stranger@example.com', 'testpass123')
     other_org = Organizer.objects.create(name='Other Org', slug='other-org-8283')
@@ -233,16 +238,16 @@ def test_unrelated_user_and_other_event_organizer_get_403(organizer, event):
     )
 
     for unauthorized_user in (other_user, other_org_user, sibling_user):
-        client = _client_for_user(unauthorized_user)
+        client = client_for_user(unauthorized_user)
         assert client.get(order_url).status_code == 403
         assert client.get(pos_url).status_code == 403
 
 
 @pytest.mark.django_db
 def test_staff_user_requires_active_staff_session_and_stays_view_only(organizer, event):
-    order, position = _create_order_fixture(organizer, event)
+    order, position = create_order_fixture(organizer, event)
     staff_user = User.objects.create_user('staff-8283@example.com', 'testpass123', is_staff=True)
-    client = _client_for_user(staff_user)
+    client = client_for_user(staff_user)
 
     order_url = eventreverse(event, 'presale:event.order', kwargs={'order': order.code, 'secret': order.secret})
     pos_url = eventreverse(
@@ -255,7 +260,7 @@ def test_staff_user_requires_active_staff_session_and_stays_view_only(organizer,
     assert client.get(order_url).status_code == 403
     assert client.get(pos_url).status_code == 403
 
-    _start_staff_session(client, staff_user)
+    start_staff_session(client, staff_user)
     assert client.get(order_url).status_code == 200
     assert client.get(pos_url).status_code == 200
     assert client.get(cancel_url).status_code == 403
@@ -264,8 +269,8 @@ def test_staff_user_requires_active_staff_session_and_stays_view_only(organizer,
 @pytest.mark.django_db
 def test_buyer_and_organizer_buyer_retain_full_order_management_access(organizer, event):
     buyer = User.objects.create_user('buyer-owner@example.com', 'testpass123')
-    order, position = _create_order_fixture(organizer, event, email=buyer.email)
-    client = _client_for_user(buyer)
+    order, position = create_order_fixture(organizer, event, email=buyer.email)
+    client = client_for_user(buyer)
 
     kwargs = {'order': order.code, 'secret': order.secret}
     pos_url = eventreverse(
