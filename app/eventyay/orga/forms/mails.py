@@ -45,6 +45,7 @@ from eventyay.mail.context import (
     preloaded_speaker_names,
     speaker_names_for,
 )
+from eventyay.orga.speaker_names import label_users_by_event_name
 from eventyay.submission.forms import SubmissionFilterForm
 
 
@@ -253,6 +254,7 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 | Q(teams__in=self.instance.event.teams.all())
             ).distinct()
             self.fields['to_users'].required = False
+            label_users_by_event_name(self.fields['to_users'], self.instance.event)
 
     @classmethod
     def supports_editor_body(cls, body: str) -> bool:
@@ -534,6 +536,7 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
             (sub.code, sub.title) for sub in self.event.submissions.all().order_by('title')
         ]
         self.fields['speakers'].queryset = self.event.submitters.all().order_by('fullname')
+        label_users_by_event_name(self.fields['speakers'], self.event)
         # Deleted proposals are not valid email recipients (build_recipients queries the
         # default manager, which excludes them), so drop that option from the filter.
         if 'state' in self.fields:

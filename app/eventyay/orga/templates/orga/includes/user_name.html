@@ -1,4 +1,5 @@
 {% load thumbnail %}
+{% load orga_speaker_names %}
 <span class="user-name-display">
   {% if speaker_profile %}
     {{ speaker_profile.get_display_name }}
@@ -10,7 +11,7 @@
       {% endif %}
     {% endif %}
   {% else %}
-    {{ user.get_display_name }}
+    {% event_speaker_name user %}
     {% if not request.event or request.event.cfp.request_avatar %}
       {% if user.has_avatar %}
         {% if lightbox %}<a href="{{ user.avatar_url }}" data-lightbox>{% endif %}

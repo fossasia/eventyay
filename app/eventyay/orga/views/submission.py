@@ -41,7 +41,6 @@ from eventyay.base.models import (
     Tag,
     User,
 )
-from eventyay.base.models.auth import display_name_sort_key
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.cfp import BUILTIN_SESSION_FIELDS, BUILTIN_SPEAKER_FIELDS, normalize_field_order
 from eventyay.base.models.submission import SpeakerRole
@@ -87,6 +86,7 @@ from eventyay.orga.forms.submission import (
     SubmissionForm,
     SubmissionStateChangeForm,
 )
+from eventyay.orga.speaker_names import event_speaker_sort_key, prime_event_speaker_names
 from eventyay.orga.submission_bulk import BULK_STATUS_STATES, orga_submission_state_label
 from eventyay.orga.templatetags.staff_session import has_event_perm
 from eventyay.orga.utils.speakers import (
@@ -204,7 +204,14 @@ class ReviewerSubmissionFilter:
         queryset = (
             submissions
             .select_related('submission_type', 'event', 'track')
-            .prefetch_related(Prefetch('speakers', queryset=User.objects.order_by(display_name_sort_key(), 'pk')))
+            .prefetch_related(
+                Prefetch(
+                    'speakers',
+                    queryset=User.objects.annotate(
+                        event_speaker_sort=event_speaker_sort_key(self.request.event)
+                    ).order_by('event_speaker_sort', 'pk'),
+                )
+            )
         )
         if self.is_only_reviewer:
             queryset = limit_for_reviewers(queryset, self.request.event, self.request.user, self.limit_tracks)
@@ -1185,6 +1192,15 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
     def get_queryset(self):
         return self.sort_queryset(self._get_base_queryset()).distinct()
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        submissions = ctx.get('submissions') or ctx.get('object_list') or []
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for submission in submissions for speaker in submission.speakers.all()],
+        )
+        return ctx
+
 
 class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSubmissionList):
     template_name = 'orga/submission/list.html'
@@ -1225,7 +1241,11 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         # speakers go last in both directions.
         first_speaker = (
             SpeakerRole.objects.filter(submission=OuterRef('pk'))
-            .annotate(name=display_name_sort_key('user__'))
+            .annotate(
+                name=event_speaker_sort_key(
+                    self.request.event, user_id_field='user_id', account_prefix='user__'
+                )
+            )
             .order_by('name', 'user__pk')
             .values('name')[:1]
         )
@@ -1994,6 +2014,14 @@ class CommentList(SubmissionViewMixin, FormView):
     @cached_property
     def comments(self):
         return self.object.comments.all().select_related('user').order_by('created')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        prime_event_speaker_names(
+            self.request,
+            [comment.user_id for comment in self.comments if comment.user_id],
+        )
+        return ctx
 
     def form_valid(self, form):
         form.save()

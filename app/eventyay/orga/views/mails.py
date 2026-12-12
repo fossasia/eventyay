@@ -46,6 +46,7 @@ from eventyay.orga.forms.mails import (
     WriteSessionMailForm,
     WriteTeamsMailForm,
 )
+from eventyay.orga.speaker_names import filter_with_event_speaker_name, prime_event_speaker_names
 
 
 def get_send_mail_exceptions(request):
@@ -60,7 +61,23 @@ def get_send_mail_exceptions(request):
         return errors
 
 
-class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
+class EventSpeakerMailList:
+    """Show and search the event speaker name on mail recipient lists."""
+
+    def filter_queryset(self, qs):
+        return filter_with_event_speaker_name(self, qs, 'to_users')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        mails = ctx.get('mails') or []
+        prime_event_speaker_names(
+            self.request,
+            [user.pk for mail in mails for user in mail.to_users.all()],
+        )
+        return ctx
+
+
+class OutboxList(EventSpeakerMailList, EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
     model = QueuedMail
     context_object_name = 'mails'
     template_name = 'orga/mails/outbox_list.html'
@@ -100,7 +117,7 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
         return QueuedMailFilterForm(self.request.GET, event=self.request.event, sent=False)
 
 
-class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
+class SentMail(EventSpeakerMailList, EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
     model = QueuedMail
     context_object_name = 'mails'
     template_name = 'orga/mails/sent_list.html'
@@ -378,6 +395,13 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
 
     def get_object(self, queryset=None) -> QueuedMail:
         return self.request.event.queued_mails.filter(pk=self.kwargs.get('pk')).first()
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        mail = self.object
+        if mail is not None:
+            prime_event_speaker_names(self.request, mail.to_users.values_list('pk', flat=True))
+        return ctx
 
     def get_success_url(self):
         return self.object.event.orga_urls.outbox
