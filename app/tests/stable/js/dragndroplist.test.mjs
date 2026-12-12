@@ -33,13 +33,13 @@ const { createLock, createOrderSaver } = await import(`data:text/javascript;base
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 function fakeSortable(order) {
-    const classes = new Set()
+    const handles = order.map(() => ({ disabled: false, draggable: true }))
     return {
         order: [...order],
         sorted: [],
         options: {},
-        classes,
-        el: { classList: { add: (name) => classes.add(name) } },
+        handles,
+        el: { querySelectorAll: () => handles },
         option(name, value) {
             this.options[name] = value
         },
@@ -183,7 +183,7 @@ test('a save the server stored but answered too late for keeps the new order and
     assert.deepEqual(alerts, [UNCONFIRMED])
     assert.equal(lock.locked, true)
     assert.equal(sortable.options.disabled, true)
-    assert.ok(sortable.classes.has('dnd-sort-locked'))
+    assert.ok(sortable.handles.every((handle) => handle.disabled && !handle.draggable))
 
     // A drag that was already under way when the list locked finishes, but nothing is sent.
     await drop(sortable, save, ['a', 'b'])
@@ -269,7 +269,7 @@ test('an unknown outcome locks every list that posts to the same URL', { timeout
     await customerDone
     for (const sortable of [customer, attendee]) {
         assert.equal(sortable.options.disabled, true)
-        assert.ok(sortable.classes.has('dnd-sort-locked'))
+        assert.ok(sortable.handles.every((handle) => handle.disabled && !handle.draggable))
     }
 
     // The attendee list's request in flight completes, but its queued order is not sent.

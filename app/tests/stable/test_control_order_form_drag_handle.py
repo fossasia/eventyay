@@ -59,13 +59,23 @@ def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, qu
     assert {str(q.pk) for q in questions} <= set(_row_ids(attendee))
 
     for row in customer.select('tr[data-dnd-id]') + attendee.select('tr[data-dnd-id]'):
-        handles = row.select('.dnd-sort-handle')
+        handles = row.select('button.dragsort-handle.dragsort-button')
         assert len(handles) == 1, row['data-dnd-id']
         # The handle sits in the row's name cell on the left, like Rooms & Stages.
         assert handles[0].find_parent(['th', 'td']) is row.find(['th', 'td'])
-        assert handles[0]['aria-hidden'] == 'true'
+        assert handles[0]['type'] == 'button', 'must not submit the order form'
+        assert handles[0]['aria-label'] == 'Move item'
         assert handles[0].find('svg') is not None
         assert row.select('.fa-arrows') == []
+
+    # The handle's name must not leak into the names of controls labelled by the row header.
+    labelled = customer.select('[aria-labelledby]') + attendee.select('[aria-labelledby]')
+    assert labelled
+    for control in labelled:
+        label = control.find_parent('tbody').find(id=control['aria-labelledby'])
+        assert label is not None, control['aria-labelledby']
+        assert label.select('.dragsort-handle') == []
+        assert label.get_text(strip=True)
 
 
 @pytest.mark.django_db
