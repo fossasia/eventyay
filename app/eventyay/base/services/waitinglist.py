@@ -1,80 +1,59 @@
-import sys
 from datetime import timedelta
 
 from django.db.models import Q
 from django.dispatch import receiver
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Event, User, WaitingListEntry
-from eventyay.base.models.waitinglist import WaitingListException
+from eventyay.base.models.waitinglist import (
+    RETRY_DELAY,
+    WaitingListBusy,
+    WaitingListException,
+    WaitingListUnavailable,
+)
 from eventyay.base.services.tasks import EventTask
 from eventyay.base.signals import order_canceled, order_changed, periodic_task
 from eventyay.celery_app import app
 
 
-@app.task(base=EventTask)
-def assign_automatically(event: Event, user_id: int = None, subevent_id: int = None):
-    if user_id:
-        user = User.objects.get(id=user_id)
-    else:
-        user = None
+@app.task(base=EventTask, bind=True, max_retries=5)
+def assign_automatically(self, event: Event, user_id: int = None, subevent_id: int = None, sent: int = 0):
+    """Assign vouchers by priority, retrying temporary contention without losing the count."""
+    user = User.objects.get(pk=user_id) if user_id else None
+    with scope(event=event):
+        subevent_id = event.subevents.get(pk=subevent_id).pk if subevent_id and event.has_subevents else None
+        entries = WaitingListEntry.objects.filter(event=event, voucher__isnull=True).select_related(
+            'event', 'product', 'variation', 'subevent'
+        )
+        if subevent_id is not None:
+            entries = entries.filter(subevent_id=subevent_id)
 
-    quota_cache = {}
-    gone = set()
-
-    qs = (
-        WaitingListEntry.objects.filter(event=event, voucher__isnull=True)
-        .select_related('product', 'variation', 'subevent')
-        .prefetch_related('product__quotas', 'variation__quotas')
-        .order_by('-priority', 'created')
-    )
-
-    if subevent_id and event.has_subevents:
-        subevent = event.subevents.get(id=subevent_id)
-        qs = qs.filter(subevent=subevent)
-
-    sent = 0
-
-    with event.lock():
-        for wle in qs:
-            if (wle.product, wle.variation, wle.subevent) in gone:
-                continue
-
-            ev = wle.subevent or event
-            if not ev.presale_is_running or (wle.subevent and not wle.subevent.active):
-                continue
-            if wle.subevent and not wle.subevent.presale_is_running:
-                continue
-            if not wle.product.is_available():
-                gone.add((wle.product, wle.variation, wle.subevent))
-                continue
-
-            quotas = (
-                wle.variation.quotas.filter(subevent=wle.subevent)
-                if wle.variation
-                else wle.product.quotas.filter(subevent=wle.subevent)
+        def eligible(entry):
+            # The locked refresh can see a date change made after the initial query.
+            return (
+                (subevent_id is None or entry.subevent_id == subevent_id)
+                and (entry.subevent or entry.event).presale_is_running
+                and (entry.subevent is None or entry.subevent.active)
+                and entry.product.is_available()
             )
-            availability = (
-                wle.variation.check_quotas(count_waitinglist=False, _cache=quota_cache, subevent=wle.subevent)
-                if wle.variation
-                else wle.product.check_quotas(count_waitinglist=False, _cache=quota_cache, subevent=wle.subevent)
-            )
-            if availability[1] is None or availability[1] > 0:
-                try:
-                    wle.send_voucher(quota_cache, user=user)
-                    sent += 1
-                except WaitingListException:  # noqa
-                    continue
 
-                # Reduce affected quotas in cache
-                for q in quotas:
-                    quota_cache[q.pk] = (
-                        quota_cache[q.pk][0] if quota_cache[q.pk][0] > 1 else 0,
-                        quota_cache[q.pk][1] - 1 if quota_cache[q.pk][1] is not None else sys.maxsize,
-                    )
-            else:
-                gone.add((wle.product, wle.variation, wle.subevent))
+        unavailable = set()
+        for entry in entries:
+            key = (entry.product_id, entry.variation_id, entry.subevent_id)
+            if key in unavailable:
+                continue
+            try:
+                entry.send_voucher(user=user, eligible=eligible)
+            except WaitingListBusy as exc:
+                raise self.retry(args=(event.pk, user_id, subevent_id, sent), kwargs={}, countdown=RETRY_DELAY, exc=exc)
+            except WaitingListUnavailable:
+                # The entry may have changed product, variation, or date during the refresh.
+                unavailable.add((entry.product_id, entry.variation_id, entry.subevent_id))
+                continue
+            except WaitingListException:
+                continue
+            sent += 1
 
     return sent
 
