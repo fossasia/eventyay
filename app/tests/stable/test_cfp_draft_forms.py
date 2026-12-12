@@ -1,3 +1,6 @@
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -487,3 +490,128 @@ def test_info_form_requires_submission_type_existing_error(event):
     assert len(form.errors['submission_type']) == 1
     error = form.errors.as_data()['submission_type'][0]
     assert error.code == 'invalid_choice'
+
+
+@pytest.mark.django_db
+def test_info_form_ignores_untouched_radio_default_with_other_enabled(event):
+    question = TalkQuestion.all_objects.create(
+        event=event, question='Session format', variant=TalkQuestionVariant.CHOICES,
+        target=TalkQuestionTarget.SUBMISSION, allow_other=True,
+    )
+    option = question.options.create(answer='Workshop')
+    name = f'question_{question.pk}'
+    form = InfoForm(
+        event,
+        data={
+            'title': AUTO_DRAFT_TITLE,
+            'submission_type': event.cfp.default_type.pk,
+            'content_locale': event.locale,
+            'slot_count': 1,
+            name: str(option.pk),
+        },
+        initial={name: option.pk},
+        not_strict=True,
+        draft_save=True,
+    )
+    assert not form.is_valid()
+    assert form.non_field_errors() == ['Please fill at least one field.']
+
+
+def test_cfp_autosave_preserves_cleared_and_selected_radios():
+    node = shutil.which('node')
+    assert node is not None, 'Node.js is required to test formAutoSave.js'
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'cfp' / 'js' / 'formAutoSave.js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const store = new Map();
+
+function runPage(initialCheckedValue, afterLoad) {
+    const radios = [
+        { type: 'radio', name: 'question_1', value: '', checked: initialCheckedValue === '' },
+        { type: 'radio', name: 'question_1', value: 'a', checked: initialCheckedValue === 'a' },
+        { type: 'radio', name: 'question_1', value: 'b', checked: initialCheckedValue === 'b' },
+    ];
+    const listeners = {};
+    const form = {
+        elements: { question_1: radios },
+        querySelectorAll(selector) {
+            if (selector === 'input[type="radio"][name]') return radios;
+            return [];
+        },
+        addEventListener(type, cb) {
+            listeners[type] = cb;
+        },
+    };
+    const windowListeners = {};
+    class FakeFormData {
+        entries() {
+            const out = [];
+            for (const radio of radios) {
+                if (radio.checked) out.push([radio.name, radio.value]);
+            }
+            return out[Symbol.iterator]();
+        }
+    }
+    const context = {
+        FormData: FakeFormData,
+        console,
+        setTimeout,
+        clearTimeout,
+        sessionStorage: {
+            getItem: (k) => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => store.set(k, String(v)),
+            removeItem: (k) => store.delete(k),
+        },
+        window: {
+            location: { pathname: '/orga/event/submit/tmp1/questions/' },
+            addEventListener: (type, cb) => { windowListeners[type] = cb; },
+        },
+        document: {
+            readyState: 'complete',
+            getElementById: (id) => (id === 'cfp-submission-form' ? form : null),
+            querySelector: () => null,
+            addEventListener: () => {},
+        },
+    };
+    vm.runInNewContext(source, context);
+    if (afterLoad) afterLoad(radios, windowListeners);
+    return radios;
+}
+
+store.clear();
+runPage('a', (radios, win) => {
+    radios[1].checked = false;
+    win.beforeunload();
+});
+const afterClear = runPage('a');
+assert.strictEqual(afterClear[0].checked, false);
+assert.strictEqual(afterClear[1].checked, false);
+assert.strictEqual(afterClear[2].checked, false);
+
+store.clear();
+runPage('a', (radios, win) => {
+    radios[0].checked = true;
+    radios[1].checked = false;
+    win.beforeunload();
+});
+const afterEmptySelect = runPage('a');
+assert.strictEqual(afterEmptySelect[0].checked, true);
+assert.strictEqual(afterEmptySelect[1].checked, false);
+assert.strictEqual(afterEmptySelect[2].checked, false);
+
+store.clear();
+runPage('a', (radios, win) => {
+    radios[1].checked = false;
+    radios[2].checked = true;
+    win.beforeunload();
+});
+const afterSelect = runPage('a');
+assert.strictEqual(afterSelect[0].checked, false);
+assert.strictEqual(afterSelect[1].checked, false);
+assert.strictEqual(afterSelect[2].checked, true);
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True, capture_output=True, text=True)

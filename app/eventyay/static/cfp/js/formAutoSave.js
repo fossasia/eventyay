@@ -50,7 +50,7 @@ function getFieldValue(form, name) {
 
     if (element.type === 'radio') {
         const checkedElement = elements.find((radio) => radio.checked);
-        return checkedElement ? checkedElement.value : '';
+        return checkedElement ? checkedElement.value : null;
     }
 
     if (element.tagName === 'SELECT' && element.multiple) {
@@ -66,6 +66,9 @@ function normalizeFieldValue(value) {
     }
     if (typeof value === 'boolean') {
         return value;
+    }
+    if (value === null) {
+        return null;
     }
     if (value == null) {
         return '';
@@ -127,6 +130,18 @@ function saveFormData() {
         }
     });
     checkboxNames.forEach((name) => {
+        formData[name] = getFieldValue(form, name);
+    });
+
+    // FormData omits radio groups with no checked option. Store an empty value
+    // so restore clears the group instead of keeping the server-rendered choice.
+    const radioNames = new Set();
+    form.querySelectorAll('input[type="radio"][name]').forEach((radio) => {
+        if (radio.name && radio.name !== 'csrfmiddlewaretoken' && radio.name !== 'action') {
+            radioNames.add(radio.name);
+        }
+    });
+    radioNames.forEach((name) => {
         formData[name] = getFieldValue(form, name);
     });
 
@@ -200,7 +215,7 @@ function restoreFormData() {
                 }
             } else if (element.type === 'radio') {
                 elements.forEach((radio) => {
-                    radio.checked = (radio.value === value);
+                    radio.checked = value !== null && radio.value === value;
                 });
             } else if (element.tagName === 'SELECT' && element.multiple) {
                 const values = Array.isArray(value) ? value : [value];

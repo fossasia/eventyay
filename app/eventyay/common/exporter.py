@@ -116,7 +116,6 @@ class BaseExporter:
         image = qrcode.make(self.urls.base.full(), image_factory=qrcode.image.svg.SvgPathFillImage)
         return mark_safe(ElementTree.tostring(image.get_image()).decode())
 
-
 class CSVExporterMixin:
     def render(self, **kwargs):
         fieldnames, data = self.get_data()

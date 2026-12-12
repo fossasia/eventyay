@@ -20,8 +20,10 @@
     {% if answer.answer_datetime %}{{ answer.answer_datetime|date:"DATE_FORMAT" }}, {{ answer.answer_datetime|time:"TIME_FORMAT" }}{% else %}{{ answer.answer }}{% endif %}
 {% elif answer.question.variant == "tel" %}
     {{ answer.answer|phone_format }}
+{% elif answer.other_answer %}
+    {% rich_text_with_plain_suffix answer.stored_options_text answer.other_answer %}
 {% elif answer %}
-    {{ answer.answer|rich_text }}
+    {{ answer.answer|default:answer.answer_string|rich_text }}
 {% else %}
     {% translate "No response" %}
 {% endif %}

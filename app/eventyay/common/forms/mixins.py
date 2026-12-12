@@ -20,6 +20,12 @@ from hierarkey.forms import HierarkeyForm
 from i18nfield.forms import I18nFormField
 
 from eventyay.common.forms.fields import ExtensionFileField
+from eventyay.common.forms.other_choice import (
+    OtherChoice,
+    apply_other_choice_to_answer,
+    clear_hidden_other_error,
+    with_other_choice,
+)
 from eventyay.helpers.image_optimize import optimize_question_image
 from eventyay.common.forms.validators import (
     MaxDateTimeValidator,
@@ -598,7 +604,7 @@ class QuestionFieldsMixin:
                 widget=forms.RadioSelect,
             )
             field.original_help_text = original_help_text
-            return field
+            return with_other_choice(field, question, initial_object)
         if question.variant == TalkQuestionVariant.SELECT:
             choices = question.options.all()
             initial_value = self._resolve_single_choice_initial(
@@ -629,7 +635,7 @@ class QuestionFieldsMixin:
                 required=question.required,
                 widget=(
                     forms.CheckboxSelectMultiple
-                    if len(choices) < 8
+                    if question.allow_other or (initial_object and initial_object.other_answer) or len(choices) < 8
                     else forms.SelectMultiple(attrs={'class': 'enhanced'})
                 ),
                 initial=self._resolve_multiple_choice_initial(
@@ -640,7 +646,7 @@ class QuestionFieldsMixin:
             )
             field.original_help_text = original_help_text
             field.widget.attrs['placeholder'] = ''  # XSS
-            return field
+            return with_other_choice(field, question, initial_object)
         if question.variant == TalkQuestionVariant.DATE:
             attrs = {}
             if question.min_date:
@@ -718,6 +724,9 @@ class QuestionFieldsMixin:
             self._save_to_answer(field, answer, value)
 
     def _save_to_answer(self, field, answer, value):
+        field = apply_other_choice_to_answer(field, answer, value)
+        if field is None:
+            return
         if isinstance(field, forms.ModelMultipleChoiceField):
             answstr = ', '.join([str(option) for option in value])
             if not answer.pk:
@@ -770,6 +779,8 @@ class QuestionFieldsMixin:
             if parent_field_name not in cleaned_data:
                 return False
             parent_value = cleaned_data[parent_field_name]
+            if isinstance(parent_value, OtherChoice):
+                parent_value = parent_value.options
             if parent_value is None or parent_value == '':
                 return False
             if isinstance(parent_value, bool):
@@ -789,9 +800,12 @@ class QuestionFieldsMixin:
             if not field_name.startswith('question_') or not hasattr(field, 'question'):
                 continue
             question = field.question
-            if not question.dependency_question_id or not question.required:
+            if not question.dependency_question_id:
                 continue
             if not question_is_visible(question.dependency_question_id, question.dependency_values):
+                clear_hidden_other_error(self, field_name, cleaned_data)
+                continue
+            if not question.required:
                 continue
             value = cleaned_data.get(field_name)
             if value is None or value == '' or (hasattr(value, '__len__') and len(value) == 0):

@@ -76,6 +76,8 @@
         <div id="question-stats" class="d-flex mt-4 pt-4">
             {% if question.variant != "file" and grouped_answers|length < 50 %}
                 <div id="question-answers"></div>
+            {% endif %}
+            {% if question.variant != "file" %}
                 <div class="table-responsive-sm">
                     <table class="table table-flip table-sticky">
                         <thead>
@@ -87,7 +89,7 @@
                             {% for answer in grouped_answers %}
                                 <tr>
                                     <td>
-                                        {% if question.target != "reviewer" %}
+                                        {% if question.target != "reviewer" and not answer.other_answer %}
                                             <a href="{{ base_search_url }}{% if answer.answer %}answer={{ answer.answer|urlencode }}{% else %}answer__options={{ answer.options|urlencode }}{% endif %}">
                                         {% endif %}
                                         {% if answer.answer %}
@@ -95,7 +97,7 @@
                                         {% else %}
                                             {{ answer.options__answer|truncatechars:140 }}
                                         {% endif %}
-                                        {% if question.target != "reviewer" %}</a>{% endif %}
+                                        {% if question.target != "reviewer" and not answer.other_answer %}</a>{% endif %}
                                     </td>
                                     <td class="numeric">{{ answer.count }}</td>
                                     <td class="numeric">{% widthratio answer.count answer_count 100 %}&nbsp;%</td>
@@ -104,7 +106,7 @@
                         </tbody>
                     </table>
                 </div>
-                </div>
             {% endif %}
+        </div>
     {% endif %}
 {% endblock content %}

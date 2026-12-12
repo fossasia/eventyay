@@ -154,12 +154,16 @@ class TalkQuestion(OrderedModel, PretalxModel):
     :param position: Position in the question order in this event.
     """
 
+    OTHER_OPTION_TYPES = (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE)
+
     event = models.ForeignKey(to='Event', on_delete=models.PROTECT, related_name='talkquestions')
     variant = models.CharField(
         max_length=TalkQuestionVariant.get_max_length(),
         choices=TalkQuestionVariant.get_choices(),
         default=TalkQuestionVariant.STRING,
     )
+    allow_other = models.BooleanField(default=False, verbose_name=_('Add an “Other” option'))
+    other_label = I18nCharField(max_length=255, blank=True, verbose_name=_('Custom “Other” label'))
     target = models.CharField(
         max_length=TalkQuestionTarget.get_max_length(),
         choices=TalkQuestionTarget.get_choices(),
@@ -457,6 +461,7 @@ class Answer(PretalxModel):
         blank=True,
     )
     answer = models.TextField()
+    other_answer = models.CharField(max_length=1000, blank=True)
     answer_file = models.FileField(upload_to=answer_file_path, null=True, blank=True)
     options = models.ManyToManyField(to='AnswerOption', related_name='answers')
 
@@ -555,7 +560,10 @@ class Answer(PretalxModel):
         if self.question.variant == 'file':
             return self.answer_file.url if self.answer_file else ''
         if self.question.variant in ('choices', 'multiple_choice', 'select'):
-            return ', '.join(str(option.answer) for option in self.options.all())
+            labels = [str(option.answer) for option in self.options.all()]
+            if self.other_answer:
+                labels.append(self.other_answer)
+            return ', '.join(labels)
         if self.question.variant == TalkQuestionVariant.COUNTRY:
             return get_country_name(self.answer) or self.answer or ''
         if self.question.variant in (TalkQuestionVariant.DATE, TalkQuestionVariant.DATETIME):
@@ -570,6 +578,21 @@ class Answer(PretalxModel):
                 return date_format(value, 'SHORT_DATETIME_FORMAT')
             except (ValueError, OverflowError):
                 return self.answer
+
+    @property
+    def stored_options_text(self):
+        """Return stored predefined option labels separate from ``other_answer``."""
+        stored = self.answer or ''
+        if not self.other_answer:
+            return stored
+        if not stored:
+            return ', '.join(str(option.answer) for option in self.options.all())
+        if stored == self.other_answer:
+            return ''
+        suffix = f', {self.other_answer}'
+        if stored.endswith(suffix):
+            return stored[: -len(suffix)]
+        return stored
 
     @property
     def is_answered(self):

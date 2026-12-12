@@ -1435,6 +1435,7 @@ class Question(LoggedModel):
     TYPE_URL = 'URL'
     SINGLE_CHOICE_TYPES = (TYPE_CHOICE, TYPE_CHOICE_DROPDOWN)
     OPTION_TYPES = SINGLE_CHOICE_TYPES + (TYPE_CHOICE_MULTIPLE,)
+    OTHER_OPTION_TYPES = (TYPE_CHOICE, TYPE_CHOICE_MULTIPLE)
     TYPE_CHOICES = (
         (TYPE_NUMBER, _('Number')),
         (TYPE_STRING, _('Text (one line)')),
@@ -1483,6 +1484,8 @@ class Question(LoggedModel):
         blank=True,
     )
     type = models.CharField(max_length=5, choices=TYPE_CHOICES, verbose_name=_('Type'))
+    allow_other = models.BooleanField(default=False, verbose_name=_('Add an “Other” option'))
+    other_label = I18nCharField(max_length=255, blank=True, verbose_name=_('Custom “Other” label'))
     required = models.BooleanField(default=False, verbose_name=_('Required field'))
     products = models.ManyToManyField(
         Product,

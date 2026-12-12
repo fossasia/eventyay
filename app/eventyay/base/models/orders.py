@@ -1320,6 +1320,7 @@ class QuestionAnswer(models.Model):
     question = models.ForeignKey(Question, related_name='answers', on_delete=models.CASCADE)
     options = models.ManyToManyField(QuestionOption, related_name='answers', blank=True)
     answer = models.TextField()
+    other_answer = models.CharField(max_length=1000, blank=True)
     file = models.FileField(null=True, blank=True, upload_to=answerfile_name, max_length=255)
 
     objects = ScopedManager(organizer='question__event__organizer')

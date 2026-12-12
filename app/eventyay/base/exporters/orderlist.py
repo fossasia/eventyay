@@ -10,6 +10,7 @@ from django.db.models import (
     CharField,
     Count,
     DateTimeField,
+    Exists,
     F,
     IntegerField,
     Max,
@@ -37,6 +38,7 @@ from eventyay.base.models import (
     Order,
     OrderPosition,
     Question,
+    QuestionAnswer,
     User,
 )
 from eventyay.base.models.orders import OrderFee, OrderPayment, OrderRefund
@@ -46,7 +48,7 @@ from eventyay.base.settings import PERSON_NAME_SCHEMES
 from ...control.forms.filter import get_all_payment_providers
 from ...helpers import GroupConcat
 from ...helpers.iter import chunked_iterable
-from ..exporter import ListExporter, MultiSheetListExporter
+from ..exporter import ListExporter, MultiSheetListExporter, sanitize_other_export_value
 from ..signals import (
     register_data_exporters,
     register_multievent_data_exporters,
@@ -832,19 +834,26 @@ class OrderListExporter(MultiSheetListExporter):
             _('Order comment'),
         ]
 
-        questions = list(Question.objects.filter(event__in=self.events))
+        other_answers = QuestionAnswer.objects.filter(
+            question_id=OuterRef('pk'), orderposition__isnull=False,
+        ).exclude(other_answer='')
+        questions = list(
+            Question.objects.filter(event__in=self.events)
+            .prefetch_related('options')
+            .annotate(has_other_answers=Exists(other_answers))
+        )
+        group_multiple_choice = form_data.get('group_multiple_choice', False)
         options = {}
         for q in questions:
             if q.type == Question.TYPE_CHOICE_MULTIPLE:
-                options[q.pk] = []
-                if form_data.get('group_multiple_choice', False):
-                    for o in q.options.all():
-                        options[q.pk].append(o)
+                options[q.pk] = list(q.options.all())
+                if group_multiple_choice:
                     headers.append(str(q.question))
                 else:
-                    for o in q.options.all():
+                    for o in options[q.pk]:
                         headers.append(str(q.question) + ' – ' + str(o.answer))
-                        options[q.pk].append(o)
+                    if q.allow_other or q.has_other_answers:
+                        headers.append(str(q.question) + ' – ' + _('Other response'))
             else:
                 headers.append(str(q.question))
         headers += [
@@ -973,24 +982,34 @@ class OrderListExporter(MultiSheetListExporter):
 
                 row.append(order.comment)
                 acache = {}
+                custom_answers = {}
                 for a in op.answers.all():
                     # We do not want to localize Date, Time and Datetime question answers, as those can lead
                     # to difficulties parsing the data (for example 2019-02-01 may become Février, 2019 01 in French).
                     if a.question.type == Question.TYPE_CHOICE_MULTIPLE:
-                        acache[a.question_id] = set(o.pk for o in a.options.all())
+                        acache[a.question_id] = {o.pk for o in a.options.all()}
+                        if a.other_answer:
+                            custom_answers[a.question_id] = a.other_answer
                     elif a.question.type in Question.UNLOCALIZED_TYPES:
                         acache[a.question_id] = a.answer
                     else:
-                        acache[a.question_id] = str(a)
+                        value = str(a)
+                        acache[a.question_id] = sanitize_other_export_value(value) if a.other_answer else value
                 for q in questions:
                     if q.type == Question.TYPE_CHOICE_MULTIPLE:
-                        if form_data.get('group_multiple_choice', False):
-                            row.append(
-                                ', '.join(str(o.answer) for o in options[q.pk] if o.pk in acache.get(q.pk, set()))
-                            )
+                        selected = acache.get(q.pk, ())
+                        custom = custom_answers.get(q.pk, '')
+                        if group_multiple_choice:
+                            labels = [str(o.answer) for o in options[q.pk] if o.pk in selected]
+                            if custom:
+                                labels.append(custom)
+                            value = ', '.join(labels)
+                            row.append(sanitize_other_export_value(value) if custom else value)
                         else:
                             for o in options[q.pk]:
-                                row.append(_('Yes') if o.pk in acache.get(q.pk, set()) else _('No'))
+                                row.append(_('Yes') if o.pk in selected else _('No'))
+                            if q.allow_other or q.has_other_answers:
+                                row.append(sanitize_other_export_value(custom))
                     else:
                         row.append(acache.get(q.pk, ''))
 

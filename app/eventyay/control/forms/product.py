@@ -39,6 +39,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.product import ProductAddOn, ProductBundle, ProductMetaValue, default_product_available_until
 from eventyay.base.signals import product_copy_data
+from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField, SplitDateTimeField, SplitDateTimePickerWidget
 from eventyay.control.forms.widgets import Select2
@@ -192,6 +193,17 @@ class QuestionForm(I18nModelForm):
 
     def clean(self):
         d = super().clean()
+        if d.get('type') not in Question.OTHER_OPTION_TYPES:
+            d['allow_other'] = False
+        else:
+            allow_other_error = validate_allow_other_setting(
+                allow_other=d.get('allow_other'),
+                choice_kind=d.get('type'),
+                supported_kinds=Question.OTHER_OPTION_TYPES,
+                ask_during_checkin=d.get('ask_during_checkin'),
+            )
+            if allow_other_error:
+                self.add_error('allow_other', allow_other_error)
         if d.get('dependency_question') and not d.get('dependency_values'):
             raise ValidationError({'dependency_values': [_('This field is required')]})
         if d.get('dependency_question') and d.get('ask_during_checkin'):
@@ -221,6 +233,8 @@ class QuestionForm(I18nModelForm):
             'help_text',
             'description',
             'type',
+            'allow_other',
+            'other_label',
             'required',
             'ask_during_checkin',
             'products',

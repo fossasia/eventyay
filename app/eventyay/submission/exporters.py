@@ -1,9 +1,17 @@
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 
+from eventyay.base.exporter import sanitize_other_export_value
 from eventyay.base.models import Answer
 from eventyay.common.exporter import BaseExporter, CSVExporterMixin
 from eventyay.common.signals import register_data_exporters
+
+
+def export_answer_value(answer):
+    value = str(answer.answer_string or '')
+    if answer.other_answer:
+        return sanitize_other_export_value(value)
+    return value
 
 
 class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
@@ -41,7 +49,7 @@ class SpeakerQuestionData(CSVExporterMixin, BaseExporter):
                     'name': answer.person.name,
                     'email': answer.person.email,
                     'question': answer.question.question,
-                    'answer': answer.answer_string,
+                    'answer': export_answer_value(answer),
                 }
             )
         return field_names, data
@@ -80,7 +88,7 @@ class SubmissionQuestionData(CSVExporterMixin, BaseExporter):
                     'code': answer.submission.code,
                     'title': answer.submission.title,
                     'question': answer.question.question,
-                    'answer': answer.answer_string,
+                    'answer': export_answer_value(answer),
                 }
             )
         return field_names, data

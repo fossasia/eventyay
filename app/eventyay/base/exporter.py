@@ -43,6 +43,11 @@ def neutralize_spreadsheet_formula(val):
     return val
 
 
+def sanitize_other_export_value(value: str) -> str:
+    """Strip illegal spreadsheet control characters before neutralizing formulas."""
+    return neutralize_spreadsheet_formula(excel_safe(value))
+
+
 #: The groups of the event export page, in the order they are shown. An exporter picks one with its
 #: ``category``; exporters without one are shown in a collapsed "Advanced / integrations" group.
 EXPORTER_CATEGORIES = (

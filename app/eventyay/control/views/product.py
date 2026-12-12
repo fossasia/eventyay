@@ -674,16 +674,27 @@ class QuestionView(EventPermissionRequiredMixin, QuestionMixin, ChartContainingV
                 }
             ]
         elif self.object.type in Question.OPTION_TYPES:
-            qs = (
-                qs.order_by('options')
+            custom_answers = (
+                qs.exclude(other_answer='')
+                .order_by()
+                .values('other_answer')
+                .annotate(count=Count('id'))
+            )
+            option_answers = (
+                qs.exclude(options__isnull=True, other_answer__gt='')
+                .order_by('options')
                 .values('options', 'options__answer')
                 .annotate(count=Count('id'))
                 .order_by('-count')
             )
-            for a in qs:
+            for a in option_answers:
                 a['alink'] = a['options']
                 a['answer'] = str(a['options__answer'])
                 del a['options__answer']
+            qs = sorted(
+                [*option_answers, *(dict(a, answer=a['other_answer']) for a in custom_answers)],
+                key=lambda answer: -answer['count'],
+            )
         elif self.object.type in (
             Question.TYPE_TIME,
             Question.TYPE_DATE,
