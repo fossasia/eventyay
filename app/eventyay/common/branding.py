@@ -9,11 +9,12 @@ from defusedxml import ElementTree as DefusedElementTree
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
-from django.db.utils import OperationalError, ProgrammingError
+from django.db.utils import DatabaseError, InterfaceError, OperationalError, ProgrammingError
 from django.templatetags.static import static
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from i18nfield.strings import LazyI18nString
+from redis.exceptions import RedisError
 
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.image import is_svg_filename, validate_image
@@ -229,6 +230,31 @@ def get_platform_branding(lang: str | None = None, gs: GlobalSettingsObject | No
         'icon_url': icon_url,
         'default_icon_url': default_icon_url,
         'has_custom_icon': bool(storage_path),
+    }
+
+
+def get_safe_platform_branding_context(request=None) -> dict[str, object]:
+    """Return branding template context, falling back to static defaults if DB/cache/storage fail."""
+    lang = get_request_ui_language(request) if request is not None else None
+    try:
+        branding = get_platform_branding(lang=lang)
+    except (DatabaseError, InterfaceError, OSError, RedisError):
+        fallback_name = get_fallback_platform_name()
+        default_icon_url = get_default_platform_icon_url()
+        branding = {
+            'name': fallback_name,
+            'translations': {},
+            'default_language': get_default_platform_language(),
+            'fallback_name': fallback_name,
+            'icon_url': default_icon_url,
+            'default_icon_url': default_icon_url,
+            'has_custom_icon': False,
+        }
+    return {
+        'site_name': branding['name'],
+        'platform_name': branding['name'],
+        'platform_icon_url': branding['icon_url'],
+        'platform_branding': branding,
     }
 
 

@@ -5,7 +5,7 @@
 <!DOCTYPE html>
 <html lang='{{ html_locale|default:"en" }}'>
     <head>
-        <title>{% block title %}{% endblock title %} {{site_name}}</title>
+        <title>{% block title %}{% endblock title %} {{ platform_name|default:site_name|default:'eventyay' }}</title>
         {% compress css %}
             <link rel="stylesheet" type="text/css" href="{% static "common/css/_reset.css" %}" />
             <link rel="stylesheet" type="text/css" href="{% static "common/css/base.css" %}" />
@@ -21,6 +21,12 @@
     </head>
     <body>
         <div id="wrapper">
+            <a href="/" class="error-brand" title="{{ platform_name|default:site_name|default:'eventyay' }}">
+                {% if platform_icon_url %}
+                    <img src="{{ platform_icon_url }}" alt="" class="error-brand-icon" />
+                {% endif %}
+                <span class="error-brand-name" dir="auto">{{ platform_name|default:site_name|default:'eventyay' }}</span>
+            </a>
             {% block error_image %}{% endblock error_image %}
             {% block content %}
                 <h2>{% block error_message %}{% endblock error_message %}</h2>

@@ -7,6 +7,8 @@ from django.http import Http404, HttpResponseServerError
 from django.template import TemplateDoesNotExist, loader
 from django.urls import get_callable
 
+from eventyay.common.branding import get_safe_platform_branding_context
+
 
 def handle_500(request):
     try:
@@ -16,7 +18,7 @@ def handle_500(request):
             'Internal server error. Please contact the administrator for details.',
             content_type='text/html',
         )
-    context = {}
+    context = get_safe_platform_branding_context(request)
     with suppress(Exception):  # This should never fail, but can't be too cautious in error views
         context['request_path'] = urllib.parse.quote(request.path)
     return HttpResponseServerError(template.render(context))

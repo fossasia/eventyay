@@ -1,0 +1,9 @@
+{% load static %}
+{% if platform_branding.has_custom_icon or platform_branding.translations %}
+    <div class="error-brand">
+        <img src="{{ platform_icon_url }}" alt="" class="logo" />
+        <span class="error-brand-name" dir="auto">{{ platform_name|default:'eventyay' }}</span>
+    </div>
+{% else %}
+    <img src="{% static "pretixbase/img/eventyay-logo.svg" %}" alt="{{ platform_name|default:'eventyay' }}" class="logo" />
+{% endif %}

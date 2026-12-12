@@ -13,6 +13,7 @@ from django.views.decorators.csrf import requires_csrf_token
 from sentry_sdk import last_event_id
 
 from eventyay.base.middleware import request_prefers_json_api
+from eventyay.common.branding import get_safe_platform_branding_context
 from eventyay.helpers.i18n import get_html_locale
 
 
@@ -44,6 +45,7 @@ def csrf_failure(request, reason=''):
             "re-enable them, at least for this site, or for 'same-origin' "
             'requests.'
         ),
+        **get_safe_platform_branding_context(request),
     }
     return HttpResponseForbidden(t.render(c), content_type='text/html')
 
@@ -90,6 +92,7 @@ def server_error(request):
                 'request': request,
                 'sentry_event_id': last_event_id(),
                 'html_locale': get_html_locale(),
+                **get_safe_platform_branding_context(request),
             }
         )
     )

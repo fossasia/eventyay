@@ -30,6 +30,30 @@ body {
     width: auto;
 }
 
+.error-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    margin-top: 8px;
+
+    .logo {
+        flex-shrink: 0;
+        max-width: 160px;
+        object-fit: contain;
+    }
+}
+
+.error-brand-name {
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: $navbar-inverse-bg;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 @media(max-width: 600px) {
     body {
         text-align: center;

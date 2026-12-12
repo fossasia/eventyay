@@ -5,12 +5,16 @@ from unittest.mock import patch
 
 import pytest
 from bs4 import BeautifulSoup
+from django.core.exceptions import PermissionDenied, SuspiciousOperation
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.utils import OperationalError
+from django.http import Http404
 from django.template.loader import render_to_string
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import translation
+from django.views import defaults as django_error_views
 from django_scopes import scope
 from hierarkey.proxy import HierarkeyProxy
 from i18nfield.strings import LazyI18nString
@@ -19,6 +23,7 @@ from PIL import Image
 from eventyay.base.models import Team
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.base.views import errors as base_error_views
 from eventyay.common.branding import (
     DEFAULT_PLATFORM_NAME,
     get_default_platform_icon_url,
@@ -503,3 +508,53 @@ def test_platform_branding_consistent_across_components_and_languages(client, st
         auth_html = auth_resp.content.decode('utf-8')
         assert expected_icon_url in auth_html
         assert 'eventyay-logo.svg' not in auth_html
+
+
+@pytest.mark.django_db
+def test_error_pages_use_configured_branding_and_fallback_safely():
+    icon_upload = SimpleUploadedFile('brand.png', make_image_bytes('PNG', (100, 40)), content_type='image/png')
+    form = GlobalSettingsForm(data=base_global_settings_post_data(), files={'platform_icon': icon_upload})
+    assert form.is_valid(), form.errors
+    form.save()
+
+    gs = GlobalSettingsObject()
+    gs.settings.set('platform_name', LazyI18nString({'en': 'FOSS Events', 'ar': 'فعاليات مفتوحة'}))
+    expected_icon_url = get_platform_icon_url(gs=gs)
+
+    factory = RequestFactory()
+    req = factory.get('/missing-page/')
+    req.ui_language = 'ar'
+
+    error_responses = [
+        (400, django_error_views.bad_request(req, SuspiciousOperation('bad'))),
+        (403, django_error_views.permission_denied(req, PermissionDenied('denied'))),
+        (404, base_error_views.page_not_found(req, Http404('not found'))),
+        (500, base_error_views.server_error(req)),
+        (403, base_error_views.csrf_failure(req, reason='csrf')),
+    ]
+    for expected_status, resp in error_responses:
+        assert resp.status_code == expected_status
+        html = resp.content.decode('utf-8')
+        assert 'فعاليات مفتوحة' in html
+        assert expected_icon_url in html
+        assert 'eventyay-logo.svg' not in html
+
+    # Verify 500 error view still renders cleanly if DB/cache fails
+    with patch('eventyay.common.branding.get_platform_branding', side_effect=OperationalError('DB down')):
+        fallback_resp = base_error_views.server_error(req)
+    assert fallback_resp.status_code == 500
+    assert get_default_platform_icon_url() in fallback_resp.content.decode('utf-8')
+
+    # Verify fallback error_brand fragment switches between configured branding and default logo
+    branded_fragment = render_to_string(
+        'error_brand.html',
+        {
+            'platform_name': 'فعاليات مفتوحة',
+            'platform_icon_url': expected_icon_url,
+            'platform_branding': get_platform_branding(lang='ar', gs=gs),
+        },
+    )
+    assert 'فعاليات مفتوحة' in branded_fragment
+    assert expected_icon_url in branded_fragment
+    assert 'eventyay-logo.svg' not in branded_fragment
+    assert 'eventyay-logo.svg' in render_to_string('error_brand.html', {})

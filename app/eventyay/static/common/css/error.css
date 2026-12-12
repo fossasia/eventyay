@@ -19,6 +19,39 @@ body a:not(.btn):hover {
   color: white;
 }
 
+.error-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 1.5rem;
+  max-width: min(90vw, 480px);
+  color: white;
+  text-decoration: none;
+}
+
+body a.error-brand,
+body a.error-brand:hover {
+  text-decoration: none;
+  color: white;
+}
+
+.error-brand-icon {
+  height: 2.25rem;
+  width: auto;
+  max-width: 10rem;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.error-brand-name {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .img {
   width: 15rem;
   height: auto;
