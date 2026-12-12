@@ -18,7 +18,6 @@ from eventyay.base.models.auth import ShortToken
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.core.permissions import Permission
 from eventyay.base.services.announcement import get_announcements
-from eventyay.features.live.modules.announcement import is_announcements_enabled
 from eventyay.base.services.chat import ChatService
 from eventyay.base.services.connections import (
     get_user_connection_count,
@@ -222,7 +221,7 @@ class AuthModule(BaseModule):
                         await get_announcements(
                             event=self.consumer.event.id, moderator=False
                         )
-                        if is_announcements_enabled(self.consumer.event)
+                        if self._announcements_enabled(login_result.event_config)
                         else []
                     ),
                 },
@@ -265,6 +264,12 @@ class AuthModule(BaseModule):
                     await sync_to_async(conftool_update_schedule.apply_async)(
                         kwargs={"event": str(self.consumer.event.id)}
                     )
+
+    @staticmethod
+    def _announcements_enabled(event_config):
+        # login() already resolved the event setting in its sync context, so no extra DB read here.
+        live_features = (event_config or {}).get("world", {}).get("live_features", {})
+        return bool(live_features.get("announcements"))
 
     async def _enforce_connection_limit(self):
         event_cfg = self._event_config()

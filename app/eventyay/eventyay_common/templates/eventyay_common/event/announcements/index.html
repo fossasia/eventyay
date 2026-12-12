@@ -1,0 +1,87 @@
+{% extends 'eventyay_common/event/base.html' %}
+{% load i18n %}
+{% load static %}
+{% load tz %}
+{% block title %}{% trans 'Announcements' %}{% endblock %}
+{% block custom_header %}
+  {{ block.super }}
+  <link rel="stylesheet" type="text/css" href="{% static 'eventyay-common/css/announcements.css' %}" />
+  <script type="module" src="{% static 'eventyay-common/js/announcement-show-until.js' %}"></script>
+{% endblock %}
+{% block content %}
+  {% trans 'Announcements' as header_title %}
+  {% include 'common/includes/header_nav.html' with header_title=header_title header_component_link='eventyay_common/event/component_link.html' %}
+  {% get_current_timezone as current_timezone %}
+  {% url 'eventyay_common:event.announcements.add' organizer=request.event.organizer.slug event=request.event.slug as add_url %}
+  <div class="announcements-actions">
+    <a href="{{ add_url }}" class="btn btn-primary" id="btn-create">{% trans 'Create a new announcement' %}</a>
+  </div>
+  <div class="announcements-page">
+    <div class="announcements-list">
+      <div class="announcements-row announcements-header">
+        <div class="announcement-state">{% trans 'state' %}</div>
+        <div class="announcement-text">{% trans 'text' %}</div>
+        <div class="announcement-show-until">{% trans 'show until' %}</div>
+      </div>
+      {% for item in announcements %}
+        <a class="announcements-row{% if announcement and announcement.pk == item.pk %} selected{% endif %}"
+          href="{% url 'eventyay_common:event.announcements.edit' organizer=request.event.organizer.slug event=request.event.slug announcement=item.pk %}">
+          <div class="announcement-state">{% include 'eventyay_common/event/announcements/state_label.html' with announcement=item %}</div>
+          <div class="announcement-text">{{ item.text }}</div>
+          <div class="announcement-show-until">{% if item.show_until %}{{ item.show_until|date:"DATETIME_FORMAT" }}{% endif %}</div>
+        </a>
+      {% empty %}
+        <p class="announcements-empty">{% trans "You haven't created any announcements yet." %}</p>
+      {% endfor %}
+    </div>
+    {% if form %}
+      <div class="announcement-panel">
+        <div class="announcement-panel-header">
+          {% if announcement %}
+            <h2>{% trans 'Edit' %}</h2>
+            <div class="announcement-panel-actions">
+              <a href="{{ add_url }}?clone={{ announcement.pk }}" class="btn btn-default" id="btn-clone">{% trans 'Clone' %}</a>
+              {% if announcement.state != 'archived' %}
+                <form method="post" action="{% url 'eventyay_common:event.announcements.state' organizer=request.event.organizer.slug event=request.event.slug announcement=announcement.pk %}">
+                  {% csrf_token %}
+                  {% if announcement.state == 'draft' %}
+                    <input type="hidden" name="state" value="active">
+                    <button type="submit" class="btn btn-success" id="btn-progress-state">{% trans 'activate' %}</button>
+                  {% else %}
+                    <input type="hidden" name="state" value="archived">
+                    <button type="submit" class="btn btn-danger" id="btn-progress-state">{% trans 'archive' %}</button>
+                  {% endif %}
+                </form>
+              {% endif %}
+            </div>
+          {% else %}
+            <h2>{% trans 'Draft New Announcement' %}</h2>
+          {% endif %}
+        </div>
+        <form method="post" class="announcement-panel-body" data-announcement-show-until data-timezone="{{ current_timezone }}">
+          {% csrf_token %}
+          {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+          <label for="{{ form.text.id_for_label }}">{{ form.text.label }}</label>
+          {{ form.text }}
+          {% for error in form.text.errors %}<p class="text-danger">{{ error }}</p>{% endfor %}
+          <label for="{{ form.show_until.id_for_label }}">{{ form.show_until.label }}</label>
+          {{ form.show_until }}
+          <input type="hidden" name="show_until_offset" value="{{ form.show_until_offset_value }}" data-show-until-offset>
+          {% for error in form.show_until.errors %}<p class="text-danger">{{ error }}</p>{% endfor %}
+          {% with disabled=form.show_until.field.disabled %}
+            <div class="announcement-button-group">
+              <button type="button" class="btn btn-default" data-show-until-clear {% if disabled %}disabled{% endif %}>{% trans 'forever' %}</button>
+              <button type="button" class="btn btn-default" data-show-until-minutes="10" {% if disabled %}disabled{% endif %}><span data-show-until-operator>+</span>10min</button>
+              <button type="button" class="btn btn-default" data-show-until-minutes="30" {% if disabled %}disabled{% endif %}><span data-show-until-operator>+</span>30min</button>
+              <button type="button" class="btn btn-default" data-show-until-minutes="60" {% if disabled %}disabled{% endif %}><span data-show-until-operator>+</span>1h</button>
+              <button type="button" class="btn btn-default" data-show-until-minutes="1440" {% if disabled %}disabled{% endif %}><span data-show-until-operator>+</span>24h</button>
+            </div>
+            <button type="submit" class="btn btn-primary" id="btn-save" {% if disabled %}disabled{% endif %}>
+              {% if announcement %}{% trans 'save' %}{% else %}{% trans 'create' %}{% endif %}
+            </button>
+          {% endwith %}
+        </form>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

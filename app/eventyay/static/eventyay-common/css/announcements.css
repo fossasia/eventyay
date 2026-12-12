@@ -1,0 +1,191 @@
+/* Organizer announcements page: list on the left, edit panel on the right,
+   matching the layout of the former video admin page. */
+
+.announcements-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 16px;
+}
+
+.announcements-page {
+    display: flex;
+    align-items: flex-start;
+    min-width: 0;
+    border-top: 1px solid #e0e0e0;
+}
+
+.announcements-list {
+    flex: auto;
+    min-width: 0;
+}
+
+.announcements-row {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    border-bottom: 1px solid #eee;
+    color: inherit;
+}
+
+a.announcements-row:hover,
+a.announcements-row:focus {
+    background-color: #f5f5f5;
+    color: inherit;
+    text-decoration: none;
+}
+
+a.announcements-row.selected {
+    background-color: #eeeeee;
+}
+
+.announcements-header {
+    font-weight: 600;
+}
+
+.announcement-state {
+    flex: none;
+    width: 96px;
+    padding: 0 4px 0 16px;
+    text-align: center;
+}
+
+.announcement-text {
+    flex: auto;
+    min-width: 0;
+    padding: 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.announcement-show-until {
+    flex: none;
+    width: 200px;
+    padding-right: 8px;
+}
+
+.announcements-empty {
+    padding: 16px;
+    color: var(--color-text-muted, #777);
+}
+
+.announcement-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    color: #fff;
+    font-weight: 500;
+    line-height: 18px;
+    text-transform: uppercase;
+}
+
+/* Fixed shades so the white label keeps at least 4.5:1 contrast (WCAG AA) */
+.announcement-badge.draft {
+    background-color: #1a6cb0;
+}
+
+.announcement-badge.active {
+    background-color: #2e7d32;
+}
+
+.announcement-badge.expired {
+    background-color: #a35200;
+}
+
+.announcement-badge.archived {
+    background-color: #757575;
+}
+
+.announcement-panel {
+    flex: none;
+    width: 360px;
+    border-left: 1px solid #e0e0e0;
+}
+
+.announcement-panel-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 8px;
+    border-bottom: 1px solid #e0e0e0;
+}
+
+.announcement-panel-header h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 500;
+}
+
+.announcement-panel-actions {
+    display: flex;
+    flex: auto;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.announcement-panel-actions form {
+    margin: 0;
+}
+
+.announcement-panel-body {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+}
+
+.announcement-panel-body label {
+    margin: 8px 0 4px;
+}
+
+.announcement-panel-body textarea {
+    min-height: 250px;
+    resize: vertical;
+}
+
+.announcement-button-group {
+    display: flex;
+    margin: 8px 0 16px;
+}
+
+.announcement-button-group .btn {
+    flex: auto;
+    min-width: 0;
+    padding: 2px 8px;
+    font-size: 12px;
+    border-radius: 0;
+}
+
+.announcement-button-group .btn:first-child {
+    border-radius: 4px 0 0 4px;
+}
+
+.announcement-button-group .btn:last-child {
+    border-radius: 0 4px 4px 0;
+}
+
+.announcement-button-group .btn.selected {
+    background-color: var(--color-primary, #2185d0);
+    border-color: var(--color-primary, #2185d0);
+    color: #fff;
+}
+
+#btn-save {
+    align-self: flex-start;
+    padding: 6px 32px;
+}
+
+@media (max-width: 991px) {
+    .announcements-page {
+        flex-direction: column-reverse;
+    }
+
+    .announcement-panel {
+        width: 100%;
+        border-left: none;
+        border-bottom: 1px solid #e0e0e0;
+    }
+
+    .announcement-show-until {
+        display: none;
+    }
+}

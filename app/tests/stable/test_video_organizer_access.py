@@ -1,8 +1,9 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
 import pytest
 
+from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
 
 
@@ -104,13 +105,15 @@ def test_video_announcements_live_feature_default():
     fake_event = MagicMock()
     fake_event.id = 1
     fake_event.slug = 'demo-event'
-    fake_event.config = {'live_features': {'chat_rooms': True}}
+    fake_event.config = {'live_features': {'chat_rooms': True, 'announcements': True}}
     fake_event.locale = 'en'
     fake_event.roles = {}
     fake_event.trait_grants = {}
     fake_event.timezone = 'UTC'
 
-    data = _config_serializer(fake_event).data
+    # The event setting decides, a stale flag in the video config is ignored.
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False):
+        data = _config_serializer(fake_event).data
     assert data['live_features']['announcements'] is False
     assert data['live_features']['chat_rooms'] is True
 
@@ -124,11 +127,14 @@ async def test_announcement_module_disabled_check():
     fake_consumer.user = MagicMock()
     fake_consumer.event = MagicMock()
     fake_consumer.event.has_permission_async = AsyncMock(return_value=True)
-    fake_consumer.event.config = {'live_features': {'announcements': False}}
     fake_consumer.send_error = AsyncMock()
 
     module = AnnouncementModule(fake_consumer)
-    await module.create_announcement({'text': 'Hello'})
+    with patch(
+        'eventyay.features.live.modules.announcement.announcements_enabled_async',
+        AsyncMock(return_value=False),
+    ):
+        await module.create_announcement({'text': 'Hello'})
     fake_consumer.send_error.assert_called_once_with(code='announcements.disabled')
 
 
@@ -352,6 +358,7 @@ def test_get_event_config_for_user_aliases_world_and_event_update():
     from eventyay.base.services.event import get_event_config_for_user
 
     with patch.object(Event, 'settings', new=MagicMock(get=lambda *a, **kw: None)), \
+         patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False), \
          patch.object(Event, 'rooms', new_callable=PropertyMock) as mock_rooms:
         mock_rooms.return_value = MagicMock(all=lambda: [])
         event = Event(
@@ -388,13 +395,16 @@ async def test_announcements_disabled_guard():
     consumer.user = MagicMock()
     consumer.event = MagicMock()
     consumer.event.id = 1
-    consumer.event.config = {'live_features': {'announcements': False}}
     consumer.event.has_permission_async = AsyncMock(return_value=True)
     consumer.send_error = AsyncMock()
     consumer.send_success = AsyncMock()
 
     module = AnnouncementModule(consumer)
-    await module.list_announcements({})
+    with patch(
+        'eventyay.features.live.modules.announcement.announcements_enabled_async',
+        AsyncMock(return_value=False),
+    ):
+        await module.list_announcements({})
     consumer.send_error.assert_awaited_once_with(code='announcements.disabled')
     consumer.send_success.assert_not_awaited()
 
@@ -454,19 +464,11 @@ def test_ensure_video_configuration_preserves_existing_config():
 
 
 def test_is_announcements_enabled_helper():
-    from eventyay.features.live.modules.announcement import is_announcements_enabled
-
-    event_default = MagicMock(config={})
-    assert is_announcements_enabled(event_default) is False
-
-    event_enabled = MagicMock(config={'live_features': {'announcements': True}})
-    assert is_announcements_enabled(event_enabled) is True
-
-    event_disabled = MagicMock(config={'live_features': {'announcements': False}})
-    assert is_announcements_enabled(event_disabled) is False
-
-    event_none_config = MagicMock(config=None)
-    assert is_announcements_enabled(event_none_config) is False
+    for stored, expected in ((True, True), (False, False)):
+        event = MagicMock()
+        event.settings.get.return_value = stored
+        assert is_announcements_enabled(event) is expected
+        event.settings.get.assert_called_once_with('announcements_enabled', as_type=bool, default=False)
 
 
 @pytest.mark.asyncio
@@ -570,7 +572,6 @@ def test_live_features_existing_saved_settings_preserved():
             'chat_rooms': True,
             'kiosks': True,
             'direct_messaging': True,
-            'announcements': True,
         }
     }
     fake_event.locale = 'en'
@@ -578,7 +579,8 @@ def test_live_features_existing_saved_settings_preserved():
     fake_event.trait_grants = {}
     fake_event.timezone = 'UTC'
 
-    data = _config_serializer(fake_event).data
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=True):
+        data = _config_serializer(fake_event).data
     assert data['live_features']['chat_rooms'] is True
     assert data['live_features']['kiosks'] is True
     assert data['live_features']['direct_messaging'] is True
@@ -594,7 +596,8 @@ def test_live_features_existing_saved_settings_preserved():
     fake_event_empty.trait_grants = {}
     fake_event_empty.timezone = 'UTC'
 
-    data_empty = _config_serializer(fake_event_empty).data
+    with patch('eventyay.base.services.event.is_announcements_enabled_fresh', return_value=False):
+        data_empty = _config_serializer(fake_event_empty).data
     assert data_empty['live_features']['chat_rooms'] is False
     assert data_empty['live_features']['kiosks'] is False
     assert data_empty['live_features']['direct_messaging'] is False

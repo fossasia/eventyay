@@ -6,6 +6,7 @@ from eventyay.control.views import organizer as organizer_control
 from eventyay.control.views import organizer_views
 from eventyay.eventyay_common.views import (
     account,
+    announcements,
     auth,
     dashboards,
     event,
@@ -162,6 +163,22 @@ urlpatterns = [
                 ),
                 path('plugins/', event.EventPlugins.as_view(), name='event.plugins'),
                 path('live/', event.EventLive.as_view(), name='event.live'),
+                path('announcements/', announcements.AnnouncementList.as_view(), name='event.announcements'),
+                path(
+                    'announcements/add',
+                    announcements.AnnouncementCreate.as_view(),
+                    name='event.announcements.add',
+                ),
+                path(
+                    'announcements/<uuid:announcement>/',
+                    announcements.AnnouncementUpdate.as_view(),
+                    name='event.announcements.edit',
+                ),
+                path(
+                    'announcements/<uuid:announcement>/state',
+                    announcements.AnnouncementStateChange.as_view(),
+                    name='event.announcements.state',
+                ),
                 path('api/', event_api.EventAPIView.as_view(), name='event.api'),
                 path('settings/clone/', event.EventCloneView.as_view(), name='event.clone'),
                 path('video-access/', event.VideoAccessAuthenticator.as_view(), name='event.create_access_to_video'),

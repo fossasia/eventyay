@@ -33,10 +33,6 @@
 							span.checkbox-label-content
 								span.label-text {{ $t('Enable Direct messaging') }}
 								span.experimental-badge {{ $t('Experimental') }}
-						bunt-checkbox.feature-checkbox(v-model="config.live_features.announcements", name="allow_announcements")
-							span.checkbox-label-content
-								span.label-text {{ $t('Allow Announcements') }}
-								span.experimental-badge {{ $t('Experimental') }}
 						h2 {{ $t('Tracking and statistics') }}
 						bunt-checkbox(v-model="config.track_room_views", :label="$t('Track room views')", name="track_room_views")
 						bunt-checkbox(v-model="config.track_video_event_views", :label="$t('Track video event views')", name="track_video_event_views")
@@ -151,8 +147,7 @@ const config = ref({
 	live_features: {
 		chat_rooms: false,
 		kiosks: false,
-		direct_messaging: false,
-		announcements: false
+		direct_messaging: false
 	},
 	bbb_defaults: {
 		record: false,
@@ -254,8 +249,7 @@ async function fetchConfig() {
 			live_features: Object.assign({
 				chat_rooms: false,
 				kiosks: false,
-				direct_messaging: false,
-				announcements: false
+				direct_messaging: false
 			}, data.live_features || {}),
 			interpretation: {
 				is_enabled: false,
@@ -322,8 +316,7 @@ async function save() {
 			patch.live_features = {
 				chat_rooms: Boolean(config.value.live_features?.chat_rooms),
 				kiosks: Boolean(config.value.live_features?.kiosks),
-				direct_messaging: Boolean(config.value.live_features?.direct_messaging),
-				announcements: config.value.live_features?.announcements !== false
+				direct_messaging: Boolean(config.value.live_features?.direct_messaging)
 			}
 			if (features?.enabled('conftool')) {
 				patch.conftool_url = config.value.conftool_url || ''
@@ -376,7 +369,7 @@ async function save() {
 			}
 		}
 		if (store.state.world && patch.live_features) {
-			store.state.world.live_features = patch.live_features
+			store.state.world.live_features = Object.assign({}, store.state.world.live_features, patch.live_features)
 		}
 	} catch (e) {
 		console.error(e.apiError || e)

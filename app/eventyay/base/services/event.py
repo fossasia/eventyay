@@ -23,6 +23,7 @@ from eventyay.base.models.audit import AuditLog
 from eventyay.base.models.chat import Channel, ChatEvent, Membership
 from eventyay.base.models.event import Event
 from eventyay.base.models.room import Room, RoomConfigSerializer, RoomView, mask_room_config_secrets
+from eventyay.base.services.announcement import is_announcements_enabled_fresh
 from eventyay.base.services.room_creation_gate import (
     SERVER_BACKED_ROOM_MODULE_TYPES,
     user_can_create_server_backed_room_during_development,
@@ -413,8 +414,9 @@ def get_event_config_for_user(event, user):
             "chat_rooms": False,
             "kiosks": False,
             "direct_messaging": False,
-            "announcements": False,
             **(cfg.get("live_features") or {}),
+            # Websocket consumers reuse one Event, so read the current value.
+            "announcements": is_announcements_enabled_fresh(event),
         },
         "onsite_traits": cfg.get("onsite_traits", []),
         "video_providers": get_video_provider_visibility(),
@@ -877,8 +879,9 @@ def _config_serializer(event, *args, **kwargs):
                 "chat_rooms": False,
                 "kiosks": False,
                 "direct_messaging": False,
-                "announcements": False,
                 **(cfg.get("live_features") or {}),
+                # Also serves config.get on long-lived websocket connections.
+                "announcements": is_announcements_enabled_fresh(event),
             },
             "pretalx": cfg.get("pretalx", {}),
             "video_player": cfg.get("video_player"),
