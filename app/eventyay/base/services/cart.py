@@ -152,6 +152,14 @@ error_messages = {
 }
 
 
+def voucher_code_too_long(code: str) -> bool:
+    """
+    Voucher codes longer than the model allows can never match. Checking this first rejects oversized
+    input without a database lookup.
+    """
+    return len(code) > Voucher._meta.get_field('code').max_length
+
+
 class CartManager:
     AddOperation = namedtuple(
         'AddOperation',
@@ -688,8 +696,11 @@ class CartManager:
     def apply_voucher(self, voucher_code: str):
         if self._operations:
             raise CartError('Applying a voucher to the whole cart should not be combined with other operations.')
+        voucher_code = voucher_code.strip()
+        if voucher_code_too_long(voucher_code):
+            raise CartError(error_messages['voucher_invalid'])
         try:
-            voucher = self.event.vouchers.get(code__iexact=voucher_code.strip())
+            voucher = self.event.vouchers.get(code__iexact=voucher_code)
         except Voucher.DoesNotExist:
             raise CartError(error_messages['voucher_invalid'])
         voucher_use_diff = Counter()
@@ -782,8 +793,11 @@ class CartManager:
             voucher = None
 
             if i.get('voucher'):
+                voucher_code = i.get('voucher').strip()
+                if voucher_code_too_long(voucher_code):
+                    raise CartError(error_messages['voucher_invalid'])
                 try:
-                    voucher = self.event.vouchers.get(code__iexact=i.get('voucher').strip())
+                    voucher = self.event.vouchers.get(code__iexact=voucher_code)
                 except Voucher.DoesNotExist:
                     raise CartError(error_messages['voucher_invalid'])
                 else:

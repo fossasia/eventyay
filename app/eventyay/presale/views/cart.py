@@ -38,6 +38,7 @@ from eventyay.base.services.cart import (
     clear_cart,
     error_messages,
     remove_cart_position,
+    voucher_code_too_long,
 )
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.views.tasks import AsyncAction
@@ -651,7 +652,10 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         err = None
         v = request.GET.get('voucher')
 
-        if v:
+        if v and voucher_code_too_long(v.strip()):
+            # Oversized input can never match a voucher or gift card; skip the database lookups.
+            err = error_messages['voucher_invalid']
+        elif v:
             v = v.strip()
             try:
                 self.voucher = Voucher.objects.get(code__iexact=v, event=request.event)
@@ -672,7 +676,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
                     err = error_messages['voucher_redeemed_cart'] % (GlobalSettingsObject().settings.get('reservation_time', default=30) or 30)
             except Voucher.DoesNotExist:
                 if self.request.event.organizer.accepted_gift_cards.filter(
-                    secret__iexact=request.GET.get('voucher')
+                    secret__iexact=v
                 ).exists():
                     err = error_messages['gift_card']
                 else:

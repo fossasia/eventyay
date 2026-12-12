@@ -32,7 +32,7 @@ from lxml import html
 from eventyay.base.i18n import language
 from eventyay.base.js_catalog_template import js_catalog_template
 from eventyay.base.models import CartPosition, Event, Quota, SubEvent, Voucher
-from eventyay.base.services.cart import error_messages
+from eventyay.base.services.cart import error_messages, voucher_code_too_long
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.helpers.daterange import daterange
@@ -756,7 +756,10 @@ class WidgetAPIProductList(EventListMixin, View):
         self.voucher = None
         if 'voucher' in request.GET:
             try:
-                self.voucher = request.event.vouchers.get(code__iexact=request.GET.get('voucher').strip())
+                voucher_code = request.GET.get('voucher').strip()
+                if voucher_code_too_long(voucher_code):
+                    raise Voucher.DoesNotExist
+                self.voucher = request.event.vouchers.get(code__iexact=voucher_code)
                 if self.voucher.redeemed >= self.voucher.max_usages:
                     data['error'] = error_messages['voucher_redeemed']
                     fail = True
