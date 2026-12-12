@@ -122,6 +122,9 @@ class BaseSettings(_BaseSettings):
     email_use_tls: bool = True
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
+    # Extra origins allowed to call /api/v1/ cross-site (e.g. a local check-in app
+    # "http://localhost:8085"). The production check-in app is always allowed.
+    cors_allowed_origins: list[str] = []
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -409,22 +412,16 @@ CORE_MODULES = (
     )
 )
 
-# Widgets are public embeds served to any origin, so all origins must be allowed.
-# CORS_URLS_REGEX restricts which URL paths receive the header — widget endpoints,
-# event CSS, and /api/v1 (check-in app on access.eventyay.com or local Vite dev).
-CORS_ALLOW_ALL_ORIGINS = True
-
-CORS_URLS_REGEX = (
-    r"^(?:"
-    r".*/widget[s]?/.*|"
-    r".*/schedule/widget/.*|"
-    r".*/static/event\.css|"
-    r".*/static/schedule/.*\.js|"
-    r"/api/v1/.*"
-    r")$"
-)
-
-CORS_ALLOW_HEADERS = [*default_headers, "exhibitor"]
+# Check-in calls /api/v1/ with a device token. Echo that origin, not every site.
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOWED_ORIGINS = ['https://access.eventyay.com', *conf.cors_allowed_origins]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    # eventyay-checkin Netlify site, including deploy previews and branch deploys.
+    r'^https://(?:[a-z0-9-]+--)?eventyay-checkin\.netlify\.app$',
+]
+CORS_URLS_REGEX = r'^/api/v1/'
+CORS_ALLOW_HEADERS = [*default_headers, 'exhibitor']
 
 # TODO: This list is only for display. It should not be here.
 PLUGINS = []
@@ -490,6 +487,7 @@ _OURS_MIDDLEWARES = (
 # Correlation IDs must wrap the whole stack so 401/403/5xx from later
 # middleware (including load-shedding 503) still emit operational logs.
 MIDDLEWARE = (
+    'eventyay.common.middleware.domains.WidgetCartCookieMiddleware',
     'eventyay.base.middleware.CorrelationIdMiddleware',
     'eventyay.common.gzip.CompressibleGZipMiddleware',
 ) + _LIBRARY_MIDDLEWARES + _OURS_MIDDLEWARES

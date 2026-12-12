@@ -2,6 +2,11 @@ map $request_uri $scanner_limit_key {
 	~*^/(wp-admin(/|$)|wp-login(\.php)?$|phpmyadmin(/|$)|xmlrpc\.php$|\.env$|\.git(/|$)) $binary_remote_addr;
 	default "";
 }
+# Keep Cloudflare's https when it is already set. A direct connection still uses $scheme.
+map $http_x_forwarded_proto $forwarded_proto {
+	default $http_x_forwarded_proto;
+	"" $scheme;
+}
 limit_req_zone $scanner_limit_key zone=scanner_limit:10m rate=10r/s;
 
 server {
@@ -46,29 +51,6 @@ server {
 		application/json
 		image/svg+xml;
 	gzip_min_length 1024;
-	
-	set $cors_origin "";
-	set $cors_allowed_origin 0;
-	if ($http_origin ~* ^https://(access\.eventyay\.com|app\.netlify\.com|.*\.netlify\.app)$) {
-		set $cors_origin $http_origin;
-		set $cors_allowed_origin 1;
-	}
-
-	set $cors_preflight 0;
-	if ($request_method = OPTIONS) {
-		set $cors_preflight 1;
-	}
-	if ($http_access_control_request_method = "") {
-		set $cors_preflight 0;
-	}
-
-	set $cors_reject_preflight 0;
-	if ($cors_preflight = 1) {
-		set $cors_reject_preflight 1;
-	}
-	if ($cors_allowed_origin = 1) {
-		set $cors_reject_preflight 0;
-	}
 
 	# Rate-limit scanner probes at server scope (ACCESS phase) before location handlers run.
 	limit_req zone=scanner_limit burst=20 nodelay;
@@ -88,7 +70,7 @@ server {
 		proxy_set_header Host $http_host;
 		proxy_set_header X-Real-IP $remote_addr;
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header X-Forwarded-Proto $forwarded_proto;
 		proxy_redirect off;
 		proxy_buffering off;
 		proxy_read_timeout 86400;
@@ -104,7 +86,7 @@ server {
 		proxy_pass http://127.0.0.1:8000;
 		proxy_set_header Host $http_host;
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header X-Forwarded-Proto $forwarded_proto;
 		proxy_redirect off;
 	}
 
@@ -129,44 +111,14 @@ server {
 		add_header Access-Control-Allow-Origin "*" always;
 	}
 
-	# Regular HTTP requests - route to gunicorn
 	location / {
 		add_header Referrer-Policy same-origin always;
-
-		if ($cors_reject_preflight = 1) {
-			return 403;
-		}
-
-		if ($cors_preflight = 1) {
-			add_header Access-Control-Allow-Origin $cors_origin always;
-			add_header Access-Control-Allow-Credentials 'true' always;
-			add_header Access-Control-Allow-Headers 'exhibitor, Authorization, Content-Type, DNT, User-Agent, X-Requested-With, If-Modified-Since, Cache-Control, Range' always;
-			add_header Access-Control-Allow-Methods 'GET, POST, OPTIONS, PUT, PATCH, DELETE' always;
-			add_header Access-Control-Expose-Headers 'Content-Length, Content-Range' always;
-			add_header Vary Origin always;
-			return 204;
-		}
-
-		if ($cors_allowed_origin = 1) {
-			add_header Referrer-Policy same-origin always;
-			add_header Access-Control-Allow-Origin $cors_origin always;
-			add_header Access-Control-Allow-Credentials 'true' always;
-			add_header Access-Control-Allow-Headers 'exhibitor, Authorization, Content-Type, DNT, User-Agent, X-Requested-With, If-Modified-Since, Cache-Control, Range' always;
-			add_header Access-Control-Expose-Headers 'Content-Length, Content-Range' always;
-			add_header Vary Origin always;
-		}
-
-		proxy_hide_header Access-Control-Allow-Origin;
-		proxy_hide_header Access-Control-Allow-Credentials;
-		proxy_hide_header Access-Control-Allow-Headers;
-		proxy_hide_header Access-Control-Allow-Methods;
-		proxy_hide_header Access-Control-Expose-Headers;
 		proxy_pass http://127.0.0.1:8000;
 		proxy_set_header Host $http_host;
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header X-Forwarded-Proto $forwarded_proto;
 		proxy_redirect off;
-  	}
+	}
 
 	location /static/ {
 		alias <PATH_TO>/data/static/;

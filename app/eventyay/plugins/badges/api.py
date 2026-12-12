@@ -128,7 +128,6 @@ class BadgePreviewView(APIView):
             _, _, pdf_content = provider.generate(op, layout=layout_override)
             base64_pdf = base64.b64encode(pdf_content).decode('utf-8')
             response = Response({'pdf_base64': base64_pdf}, status=status.HTTP_200_OK)
-            response['Access-Control-Allow-Credentials'] = 'true'
             return response
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
