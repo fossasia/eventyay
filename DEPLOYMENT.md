@@ -237,16 +237,8 @@ On new server
 
 `docker compose up -d`
 
-### Enable migration-aware startup on an existing installation
+### Migration-aware startup
 
-When the image containing `wait_for_migrations` is available for your deployment tag, apply the matching Compose file. Watchtower reuses the existing container commands, so pulling the updated image alone does not activate the checks for the worker, beat, or websocket containers.
+Only `web` runs `python manage.py migrate`, and it exits if the migration fails. The Celery worker, Celery beat and the websocket server wait inside the image until every migration shipped with that image is applied, so a Watchtower update needs no Compose change. While waiting they log `waiting for database migrations` at startup and then once a minute. Set `EVY_WAIT_FOR_MIGRATIONS=false` in a service's environment to skip the wait.
 
-Run the following commands from the deployment directory.
-
-```sh
-docker compose stop watchtower &&
-  docker compose pull web websocket worker worker-heavy beat &&
-  docker compose up -d web websocket worker worker-heavy beat
-```
-
-Check `docker compose logs web` for a successful migration and verify that web and the other app services have started before running `docker compose up -d watchtower`. If migration fails, web exits and new workers wait while migrations remain pending. For schema changes that break compatibility with the running release, stop the affected services before applying the migration.
+After a failed migration, `web` stays stopped and the other services keep waiting. Fix the cause, then run `docker compose up -d web`. For schema changes that break compatibility with the running release, stop the affected services before applying the migration.

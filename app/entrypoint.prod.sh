@@ -1,11 +1,5 @@
 #!/bin/sh
 
-if [ "${1:-}" = "--wait-for-migrations" ]; then
-  shift
-  python manage.py wait_for_migrations || exit "$?"
-  exec "$@"
-fi
-
 echo "============== waiting for postgres ================="
 
 while ! nc -z $POSTGRES_HOST $POSTGRES_PORT; do
