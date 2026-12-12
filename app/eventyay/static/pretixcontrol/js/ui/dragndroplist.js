@@ -53,7 +53,11 @@ function createLock() {
             this.locked = true
             for (const sortable of this.lists) {
                 sortable.option('disabled', true)
-                sortable.el.classList.add('dnd-sort-locked')
+                // The shared handle styles a disabled button as unavailable.
+                for (const handle of sortable.el.querySelectorAll('.dragsort-handle')) {
+                    handle.disabled = true
+                    handle.draggable = false
+                }
             }
         },
     }
@@ -105,6 +109,21 @@ function createOrderSaver(url, sortable, lock = createLock()) {
     }
 }
 
+/**
+ * The shared handle is a draggable button, so by default only the button would follow the
+ * pointer. Show the whole row instead.
+ */
+function setRowDragImage(dataTransfer, row) {
+    dataTransfer.setData('Text', row.textContent)
+    const rowBox = row.getBoundingClientRect()
+    const handleBox = row.querySelector('.dragsort-handle').getBoundingClientRect()
+    dataTransfer.setDragImage(
+        row,
+        handleBox.left - rowBox.left + handleBox.width / 2,
+        handleBox.top - rowBox.top + handleBox.height / 2,
+    )
+}
+
 function initDragAndDropLists() {
     const locks = new Map()
     document.querySelectorAll('[data-dnd-url]').forEach((container) => {
@@ -114,7 +133,8 @@ function initDragAndDropLists() {
         }
         const lock = locks.get(url)
         const sortable = Sortable.create(container, {
-            handle: '.dnd-sort-handle',
+            handle: '.dragsort-handle',
+            setData: setRowDragImage,
             dataIdAttr: 'data-dnd-id',
             animation: 150,
             ghostClass: 'dnd-sort-ghost',

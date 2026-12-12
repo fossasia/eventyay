@@ -513,31 +513,9 @@ td > .dl-horizontal {
     width: 1.28571em;
 }
 
-/* Drag handle for [data-dnd-url] lists, matching Video -> Rooms & Stages. */
-.dnd-sort-handle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+/* Spacing and drag placeholder for [data-dnd-url] lists; the handle itself is common/css/_drag_handle.css. */
+[data-dnd-url] .dragsort-handle {
     margin-right: 0.25rem;
-    color: var(--color-text-lighter, rgba(0, 0, 0, 0.6));
-    vertical-align: middle;
-    cursor: row-resize;
-    user-select: none;
-    touch-action: none;
-    svg {
-        width: 24px;
-        height: 24px;
-        fill: currentColor;
-    }
-    &:hover {
-        color: var(--color-text, #0d0f10);
-    }
-}
-/* Saving was unconfirmed: sorting stays off until the page is reloaded. */
-.dnd-sort-locked .dnd-sort-handle,
-.dnd-sort-locked .dnd-sort-handle:hover {
-    cursor: auto;
-    color: var(--color-grey-light, #dae0e4);
 }
 .dnd-sort-label {
     display: flex;
