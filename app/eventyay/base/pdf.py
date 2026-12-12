@@ -884,7 +884,273 @@ def cover_missing_glyphs(text, base_font, cover_font):
     return ''.join(pieces)
 
 
+FLOW_DIRECTIONS = ('down', 'up', 'left', 'right')
+FLOW_STYLE_KEYS = (
+    'fontsize',
+    'fontfamily',
+    'bold',
+    'italic',
+    'align',
+    'color',
+    'width',
+    'downward',
+    'autofit_width',
+    'height',
+)
+
+
+def _flow_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _flow_direction(members):
+    for member in members:
+        direction = member.get('flow_direction') or 'down'
+        if direction in FLOW_DIRECTIONS:
+            return direction
+    return 'down'
+
+
+def _flow_sort_key(obj, direction):
+    left = _flow_float(obj.get('left'))
+    bottom = _flow_float(obj.get('bottom'))
+    if direction == 'down':
+        return (-bottom, left)
+    if direction == 'up':
+        return (bottom, left)
+    if direction == 'left':
+        return (left, -bottom)
+    return (-left, -bottom)
+
+
+def _flow_adopt_slot_style(members):
+    return all(bool(member.get('flow_adopt_slot_style', True)) for member in members)
+
+
+def _copy_slot_style(drawn, slot):
+    for key in FLOW_STYLE_KEYS:
+        if key in slot:
+            drawn[key] = copy.deepcopy(slot[key])
+
+
+IMPLICIT_LEFT_TOLERANCE_MM = 8.0
+IMPLICIT_MAX_GAP_MM = 20.0
+IMPLICIT_GAP_FONT_FACTOR = 3.5
+
+
+def _textarea_extent_mm(obj):
+    height = obj.get('height')
+    if height not in (None, ''):
+        return _flow_float(height)
+    return _flow_float(obj.get('fontsize'), 10.0) * 25.4 / 72
+
+
+def _cluster_textarea_indices_by_left(indices, copies):
+    items = sorted(indices, key=lambda index: _flow_float(copies[index].get('left')))
+    clusters = []
+    current = []
+    anchor = None
+    for index in items:
+        left = _flow_float(copies[index].get('left'))
+        if anchor is None or abs(left - anchor) <= IMPLICIT_LEFT_TOLERANCE_MM:
+            if anchor is None:
+                anchor = left
+            current.append(index)
+        else:
+            clusters.append(current)
+            current = [index]
+            anchor = left
+    if current:
+        clusters.append(current)
+    return clusters
+
+
+def _split_vertical_stacks(indices, copies):
+    if not indices:
+        return []
+    ordered = sorted(indices, key=lambda index: -_flow_float(copies[index].get('bottom')))
+    stacks = []
+    current = [ordered[0]]
+    for previous, index in zip(ordered, ordered[1:]):
+        gap = _flow_float(copies[previous].get('bottom')) - _flow_float(copies[index].get('bottom'))
+        extent = max(_textarea_extent_mm(copies[previous]), _textarea_extent_mm(copies[index]))
+        limit = min(IMPLICIT_MAX_GAP_MM, max(12.0, extent * IMPLICIT_GAP_FONT_FACTOR))
+        if 0 <= gap <= limit:
+            current.append(index)
+        else:
+            stacks.append(current)
+            current = [index]
+    stacks.append(current)
+    return stacks
+
+
+def assign_implicit_flow_groups(layout):
+    """Group stacked textareas so empty/hidden fields close their gaps.
+
+    Explicit ``flow_group`` values are left unchanged. Implicit groups pack
+    position only and do not adopt another field's style.
+    """
+    copies = [copy.deepcopy(obj) for obj in layout or []]
+    candidates = [
+        index
+        for index, obj in enumerate(copies)
+        if obj.get('type') == 'textarea' and not obj.get('flow_group') and not obj.get('flow_lock')
+    ]
+    group_number = 0
+    for column in _cluster_textarea_indices_by_left(candidates, copies):
+        for stack in _split_vertical_stacks(column, copies):
+            if len(stack) < 2:
+                continue
+            group_number += 1
+            group_id = f'implicit-stack-{group_number}'
+            for index in stack:
+                copies[index]['flow_group'] = group_id
+                copies[index]['flow_direction'] = copies[index].get('flow_direction') or 'down'
+                copies[index]['flow_adopt_slot_style'] = False
+    return copies
+
+
+def drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_placeholder):
+    if not emptied_placeholder or str(resolved_line).strip():
+        return False
+    return '{' in (original_line or '')
+
+
+def _flow_textarea_vertical_span(obj, bottom=None):
+    bottom = _flow_float(bottom if bottom is not None else obj.get('bottom'))
+    extent = _textarea_extent_mm(obj)
+    if obj.get('downward', False):
+        return bottom - extent, bottom
+    return bottom, bottom + extent
+
+
+def _flow_textarea_stack_span(obj, bottom):
+    bottom = _flow_float(bottom)
+    extent = _textarea_extent_mm(obj)
+    return bottom - extent, bottom
+
+
+def _flow_textarea_collision_span(obj, bottom):
+    stack_low, stack_high = _flow_textarea_stack_span(obj, bottom)
+    render_low, render_high = _flow_textarea_vertical_span(obj, bottom)
+    return min(stack_low, render_low), max(stack_high, render_high)
+
+
+def _flow_member_vertical_span(obj):
+    bottom = _flow_float(obj.get('bottom'))
+    if obj.get('type') == 'textarea':
+        return _flow_textarea_vertical_span(obj, bottom)
+    size = _flow_float(obj.get('size', obj.get('height', obj.get('width', 0))))
+    return bottom, bottom + size
+
+
+def _vertical_spans_overlap(span_a, span_b):
+    return span_a[0] < span_b[1] and span_b[0] < span_a[1]
+
+
+def _tighten_downward_flow_spacing(packed, locked_members=None):
+    """Place each downward-flow textarea below the previous textarea's box."""
+    locked_members = locked_members or []
+    textareas = [item for item in packed if item.get('type') == 'textarea']
+    if len(textareas) < 2:
+        return [copy.deepcopy(item) for item in packed]
+
+    adjusted = []
+    last_text = None
+    for item in packed:
+        drawn = copy.deepcopy(item)
+        if drawn.get('type') != 'textarea':
+            adjusted.append(drawn)
+            continue
+        slot_bottom = _flow_float(drawn.get('bottom'))
+        if last_text is None:
+            adjusted.append(drawn)
+            last_text = drawn
+            continue
+        target_bottom = _flow_float(last_text.get('bottom')) - _textarea_extent_mm(last_text)
+        new_span = _flow_textarea_collision_span(drawn, target_bottom)
+        for lock in locked_members:
+            if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
+                target_bottom = slot_bottom
+                break
+        drawn['bottom'] = str(target_bottom)
+        adjusted.append(drawn)
+        last_text = drawn
+    return adjusted
+
+
+def apply_layout_flow(layout, is_empty, implicit_groups=False):
+    """Pack flow-group members into remaining designed slots.
+
+    Unlocked empty/hidden members are skipped. Remaining visible members map onto
+    designed slots in flow order (1st visible → 1st slot). When
+    ``flow_adopt_slot_style`` is enabled, the moving field copies the destination
+    slot's typography and width. Stacked badge textareas without a group are packed
+    when ``implicit_groups`` is enabled.
+    """
+    if implicit_groups:
+        copies = assign_implicit_flow_groups(layout)
+    else:
+        copies = [copy.deepcopy(obj) for obj in layout or []]
+    groups = OrderedDict()
+    for index, obj in enumerate(copies):
+        group_id = obj.get('flow_group')
+        if group_id:
+            groups.setdefault(group_id, []).append(index)
+
+    if not groups:
+        return copies
+
+    replacements = {}
+    skip_indices = set()
+
+    for indices in groups.values():
+        members = [copies[i] for i in indices]
+        direction = _flow_direction(members)
+        adopt = _flow_adopt_slot_style(members)
+        unlocked_indices = sorted(
+            [index for index in indices if not copies[index].get('flow_lock')],
+            key=lambda index: _flow_sort_key(copies[index], direction),
+        )
+        locked_members = [copies[index] for index in indices if copies[index].get('flow_lock')]
+        unlocked = [copies[index] for index in unlocked_indices]
+        visible = [member for member in unlocked if not is_empty(member)]
+        skipped_slots = len(visible) < len(unlocked_indices)
+        packed = []
+        for vis, slot_idx in zip(visible, unlocked_indices):
+            slot = copies[slot_idx]
+            drawn = copy.deepcopy(vis)
+            drawn['left'] = slot.get('left', drawn.get('left'))
+            drawn['bottom'] = slot.get('bottom', drawn.get('bottom'))
+            if adopt:
+                _copy_slot_style(drawn, slot)
+            packed.append(drawn)
+
+        if direction == 'down' and skipped_slots:
+            packed = _tighten_downward_flow_spacing(packed, locked_members)
+
+        for slot_idx in unlocked_indices:
+            skip_indices.add(slot_idx)
+        for drawn, slot_idx in zip(packed, unlocked_indices[: len(packed)]):
+            replacements[slot_idx] = [drawn]
+
+    result = []
+    for index, obj in enumerate(copies):
+        if index in replacements:
+            result.extend(replacements[index])
+        if index in skip_indices:
+            continue
+        result.append(obj)
+    return result
+
+
 class Renderer:
+    implicit_flow_groups = False
+    drop_emptied_placeholder_lines = False
+
     def __init__(self, event, layout, background_file):
         self.layout = layout
         self.background_file = background_file
@@ -1065,14 +1331,32 @@ class Renderer:
             return text
 
         hidden_fields = hidden_fields or set()
+        resolved_lines = []
 
-        def replace(match):
-            key = match.group(1).strip()
-            if self._canonical_layout_variable_key(key) in hidden_fields:
-                return ''
-            return self._evaluate_layout_variable(key, op, order, ev)
+        for original_line in text.splitlines():
+            emptied_placeholder = False
 
-        return LAYOUT_TEXT_PLACEHOLDER_RE.sub(replace, text)
+            def replace(match):
+                nonlocal emptied_placeholder
+                key = match.group(1).strip()
+                if self._canonical_layout_variable_key(key) in hidden_fields:
+                    emptied_placeholder = True
+                    return ''
+                value = self._evaluate_layout_variable(key, op, order, ev)
+                if value is None or not str(value).strip():
+                    emptied_placeholder = True
+                    return ''
+                return str(value)
+
+            resolved_line = LAYOUT_TEXT_PLACEHOLDER_RE.sub(replace, original_line)
+            if (
+                self.drop_emptied_placeholder_lines
+                and drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_placeholder)
+            ):
+                continue
+            resolved_lines.append(resolved_line)
+
+        return '\n'.join(resolved_lines)
 
     def _get_text_content(self, op: OrderPosition, order: Order, o: dict, inner=False):
         if o.get('locale', None) and not inner:
@@ -1207,7 +1491,9 @@ class Renderer:
         if not hasattr(self, '_style_cache'):
             self._style_cache = {}
 
-        text_content = self._get_text_content(op, order, o) or ''
+        text_content = self._cached_text_content(op, order, o)
+        if not str(text_content).strip():
+            return
 
         # Currency symbol fallback
         ev = self._get_ev(op, order)
@@ -1216,7 +1502,7 @@ class Renderer:
                 target_locale = translation.get_language()
                 target_locale = target_locale[:2] if target_locale else 'en'
                 sym = get_currency_symbol(ev.currency, locale=target_locale)
-            
+
             if sym and sym != ev.currency and sym in text_content and not font_supports_text(font, sym):
                 text_content = re.sub(
                     r'(?<=\d)(\s*)' + re.escape(sym) + r'(?![a-zA-Z])',
@@ -1299,6 +1585,24 @@ class Renderer:
             p.drawOn(canvas, 0, -h - ad[1])
         canvas.restoreState()
 
+    def _cached_text_content(self, op: OrderPosition, order: Order, o: dict):
+        key = '_eventyay_resolved_text_content'
+        if key not in o:
+            o[key] = self._get_text_content(op, order, o) or ''
+        return o[key]
+
+    def layout_object_is_empty(self, op: OrderPosition, order: Order, obj):
+        if obj.get('type') != 'textarea':
+            return False
+        return not str(self._cached_text_content(op, order, obj)).strip()
+
+    def layout_for_page(self, order: Order, op: OrderPosition):
+        return apply_layout_flow(
+            self.layout,
+            lambda obj: self.layout_object_is_empty(op, order, obj),
+            implicit_groups=self.implicit_flow_groups,
+        )
+
     def draw_page(self, canvas: Canvas, order: Order, op: OrderPosition, show_page=True):
         if self.bg_pdf:
             bg_page = self.bg_pdf.pages[0]
@@ -1309,7 +1613,8 @@ class Renderer:
             if bg_page.get('/Rotate') in (90, 270):
                 page_size = page_size[::-1]
             canvas.setPageSize(page_size)
-        for o in self.layout:
+
+        for o in self.layout_for_page(order, op):
             if o['type'] == 'barcodearea':
                 self._draw_barcodearea(canvas, op, o)
             elif o['type'] == 'imagearea':
