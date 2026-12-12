@@ -752,6 +752,10 @@ _CJK_RE = re.compile(
 _HANGUL_RE = re.compile(r'[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]')
 _THAI_RE = re.compile(r'[\u0E00-\u0E7F]')
 _HEBREW_RE = re.compile(r'[\u0590-\u05FF\uFB1D-\uFB4F]')
+_SCRIPT_RUNS_RE = re.compile(
+    '|'.join(p.pattern for p in (_ARABIC_RE, _DEVANAGARI_RE, _CJK_RE, _HANGUL_RE, _THAI_RE, _HEBREW_RE))
+)
+_MARKUP_TAG_RE = re.compile(r'<[^>]*>')
 
 
 def _detect_scripts(text):
@@ -817,9 +821,67 @@ def resolve_textarea_font(font, text_content):
             if font_supports_text(candidate, text_content):
                 return candidate, text_content
 
-    # For multi-script text, preserve requested font (Open Sans) as base font.
-    # Script runs are wrapped in <font name="..."> tags in _draw_textarea().
+    base_text = _SCRIPT_RUNS_RE.sub('', text_content)
+    if base_text.strip() and not font_supports_text(font, base_text):
+        suffix = next((s for s in (' B I', ' B', ' I') if font.endswith(s)), '')
+        fallback = 'Open Sans' + suffix
+        chars = set(base_text)
+        in_font = {c for c in chars if font_supports_text(font, c)}
+        in_fallback = {c for c in chars if font_supports_text(fallback, c)}
+        if in_fallback - in_font:
+            return fallback, text_content
     return font, text_content
+
+
+def cover_missing_glyphs(text, base_font, cover_font):
+    """Wrap runs that *base_font* cannot draw and *cover_font* can.
+
+    Call this after HTML escaping and script-font tags are in place. It keeps
+    Latin text on Open Sans when a CJK font was selected, while fullwidth
+    punctuation that only the selected font contains stays in that font.
+    """
+    if not text or not cover_font or cover_font == base_font:
+        return text
+    if any(char in cover_font for char in '<>"&'):
+        return text
+
+    def wrap_plain(plain):
+        parts = []
+        run = []
+        use_cover = None
+
+        def flush():
+            nonlocal run, use_cover
+            if not run:
+                return
+            chunk = ''.join(run)
+            if use_cover:
+                parts.append(f'<font name="{cover_font}">{chunk}</font>')
+            else:
+                parts.append(chunk)
+            run = []
+
+        for char in plain:
+            needs_cover = (
+                ord(char) >= 32
+                and not font_supports_text(base_font, char)
+                and font_supports_text(cover_font, char)
+            )
+            if run and needs_cover != use_cover:
+                flush()
+            run.append(char)
+            use_cover = needs_cover
+        flush()
+        return ''.join(parts)
+
+    pieces = []
+    cursor = 0
+    for match in _MARKUP_TAG_RE.finditer(text):
+        pieces.append(wrap_plain(text[cursor:match.start()]))
+        pieces.append(match.group(0))
+        cursor = match.end()
+    pieces.append(wrap_plain(text[cursor:]))
+    return ''.join(pieces)
 
 
 class Renderer:
@@ -1167,6 +1229,7 @@ class Renderer:
                     text_content
                 )
 
+        requested_font = font
         font, text_content = resolve_textarea_font(font, text_content)
 
         fontsize = float(o['fontsize'])
@@ -1217,6 +1280,7 @@ class Renderer:
         text = korean_pattern.sub(r'<font name="NotoSansKR">\1</font>', text)
         text = thai_pattern.sub(r'<font name="NotoSansThai">\1</font>', text)
         text = hebrew_pattern.sub(r'<font name="NotoSansHebrew">\1</font>', text)
+        text = cover_missing_glyphs(text, font, requested_font)
 
         p = Paragraph(text, style=style)
         w, h = p.wrapOn(canvas, float(o['width']) * mm, 1000 * mm)

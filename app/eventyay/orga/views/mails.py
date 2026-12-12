@@ -16,7 +16,8 @@ from django_context_decorator import context
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer
-from eventyay.base.models.mail import MailTemplate, QueuedMail, get_prefixed_subject
+from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
+from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import language
@@ -78,7 +79,7 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
     def get_base_queryset(self):
         return (
             self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
-            .filter(sent__isnull=True, is_draft=self.lists_drafts)
+            .filter(sent__isnull=True, is_draft=self.lists_drafts, is_system_notice=False)
             .order_by('-id')
         )
 
@@ -120,7 +121,7 @@ class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, L
     def get_queryset(self):
         qs = (
             self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
-            .filter(sent__isnull=False)
+            .filter(sent__isnull=False, is_system_notice=False)
             .order_by('-sent')
         )
         qs = self.filter_queryset(qs)
@@ -190,7 +191,12 @@ class OutboxSend(ActionConfirmMixin, OutboxList):
     def queryset(self):
         pks = self.request.GET.get('pks') or ''
         if pks:
-            return self.request.event.queued_mails.filter(sent__isnull=True, is_draft=False, pk__in=pks.split(','))
+            return self.request.event.queued_mails.filter(
+                sent__isnull=True,
+                is_draft=False,
+                is_system_notice=False,
+                pk__in=pks.split(','),
+            )
         return self.get_queryset()
 
     def post(self, request, *args, **kwargs):
@@ -823,13 +829,15 @@ class ComposeSessionMailRecipients(EventPermissionRequired, View):
         if not form.is_valid():
             return JsonResponse({'error': form.errors}, status=400)
 
+        entries = list(form.get_recipients())
+        event_names = load_speaker_event_names(request.event, {entry['user'].pk for entry in entries})
         recipients = {}
-        for entry in form.get_recipients():
+        for entry in entries:
             user = entry['user']
             recipient = recipients.setdefault(
                 user.pk,
                 {
-                    'name': user.get_display_name(),
+                    'name': str(event_names.get(user.pk) or user.get_display_name() or ''),
                     'email': user.email or '',
                     'submissions': [],
                     'directly_selected': False,
@@ -939,6 +947,8 @@ class MailTemplateView(OrgaCRUDView):
     }
 
     def get_queryset(self):
+        for role, __ in MailTemplateRoles.choices:
+            self.request.event.get_mail_template(role)
         qs = self.request.event.mail_templates.filter(is_auto_created=False).order_by('role')
         for template in qs:
             if template.role:
