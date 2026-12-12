@@ -78,9 +78,9 @@
                         </td>
                         <td class="text-right" data-label="{% translate 'Settings' %}">
                             {% if can_reorder %}
-                                {% include 'orga/includes/drag_handle.html' %}
+                                {% include 'common/includes/drag_handle.html' %}
                             {% else %}
-                                {% include 'orga/includes/drag_handle.html' with disabled=True %}
+                                {% include 'common/includes/drag_handle.html' with disabled=True %}
                             {% endif %}
                             <a href="{{ track.urls.prefilled_cfp.full }}"
                                title="{% translate "Go to pre-filled CfP form" %}"

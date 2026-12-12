@@ -72,9 +72,9 @@
                         <td class="text-right" data-label="{% translate 'Settings' %}">
                             {% if can_reorder %}
                                 {% translate 'Move session type' as move_label %}
-                                {% include 'orga/includes/drag_handle.html' with label=move_label %}
+                                {% include 'common/includes/drag_handle.html' with label=move_label %}
                             {% else %}
-                                {% include 'orga/includes/drag_handle.html' with disabled=True %}
+                                {% include 'common/includes/drag_handle.html' with disabled=True %}
                             {% endif %}
                             {% if request.event.cfp.default_type == type %}
                                 <form method="post" action="{{ type.urls.default }}" class="d-inline">
