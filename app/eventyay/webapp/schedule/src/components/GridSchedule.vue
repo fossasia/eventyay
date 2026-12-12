@@ -26,7 +26,7 @@
 				.now-arrow
 					svg(viewBox="0 0 10 10", :title="nowHoverTime")
 						path(d="M 0 0 L 10 5 L 0 10 z")
-			template(v-for="session of gridSessions")
+			template(v-for="session of breakGrouping.renderedSessions")
 				component(
 					:is="SessionComponent",
 					v-if="isProperSession(session)",
@@ -52,13 +52,13 @@
 					:style="getSessionStyle(session)"
 				)
 	.print-grids
-		template(v-for="(chunk, chunkIdx) of printRoomChunks", :key="chunkIdx")
+		template(v-for="(chunkLayout, chunkIdx) of printChunkLayouts", :key="chunkIdx")
 			.print-chunk
-				.print-rooms-bar(:style="{'--total-rooms': chunk.length}")
+				.print-rooms-bar(:style="{'--total-rooms': chunkLayout.chunk.length}")
 					.room
-					.room(v-for="(room, index) of chunk", :key="room.id || index")
+					.room(v-for="(room, index) of chunkLayout.chunk", :key="room.id || index")
 						span.room-name {{ getLocalizedString(room.name) }}
-				.print-grid(:style="getPrintChunkGridStyle(chunk)")
+				.print-grid(:style="getPrintChunkGridStyle(chunkLayout.chunk)")
 					template(v-for="slice of visibleTimeslices")
 						.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)")
 							span.timeslice-label {{ getSliceLabel(slice) }}
@@ -67,7 +67,7 @@
 								span.dot
 								span.dot
 						.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
-					template(v-for="session of getChunkSessions(chunk)")
+					template(v-for="session of chunkLayout.renderedSessions")
 						component(
 							:is="SessionComponent",
 							v-if="isProperSession(session)",
@@ -75,7 +75,7 @@
 							:now="now",
 							:locale="locale",
 							:timezone="timezone",
-							:style="getChunkSessionStyle(session, chunk)",
+							:style="getChunkSessionStyle(session, chunkLayout.chunk, chunkLayout.groupByLead)",
 							:showAbstract="false", :showRoom="false",
 							:showSessionType="true",
 							:showFavCount="showFavCount",
@@ -90,7 +90,7 @@
 							:session="session",
 							:timezone="timezone",
 							:hasAmPm="hasAmPm",
-							:style="getChunkSessionStyle(session, chunk)"
+							:style="getChunkSessionStyle(session, chunkLayout.chunk, chunkLayout.groupByLead)"
 						)
 </template>
 <script>
@@ -122,6 +122,110 @@ const keepScheduleSlice = function (slice, occupiedDays, timezone) {
 const scheduleDayShowsCurrentTime = function (now, occupiedDays, timezone) {
 	if (!now || !occupiedDays?.size) return true
 	return occupiedDays.has(sliceDayKey(now, timezone))
+}
+
+const getBreakTitleKey = function (title) {
+	if (typeof title === 'string') return JSON.stringify([['en', title]])
+	if (title && typeof title === 'object') {
+		const entries = Object.entries(title)
+			.filter(([, value]) => value != null && String(value) !== '')
+			.map(([lang, value]) => [lang, String(value)])
+			.sort(([a], [b]) => a.localeCompare(b))
+		return JSON.stringify(entries)
+	}
+	return ''
+}
+
+const getBreakSignature = function (session) {
+	if (!session || session.id || !session.room || !session.start || !session.end) {
+		return null
+	}
+	return `${session.start.valueOf()}|${session.end.valueOf()}|${getBreakTitleKey(session.title)}`
+}
+
+// Merge identical breaks across adjacent room columns into a single spanning item.
+const groupContiguousBreaks = function (sessions, rooms, isShiftMode) {
+	const groupByLead = new Map()
+	const list = sessions || []
+	if (isShiftMode || !rooms?.length) {
+		return { renderedSessions: list, groupByLead }
+	}
+
+	const roomIndexByRoom = new Map()
+	rooms.forEach((room, index) => roomIndexByRoom.set(room, index))
+
+	const breaksByRoom = new Map()
+	for (const session of list) {
+		if (!getBreakSignature(session) || !roomIndexByRoom.has(session.room)) continue
+		const bucket = breaksByRoom.get(session.room)
+		if (bucket) bucket.push(session)
+		else breaksByRoom.set(session.room, [session])
+	}
+
+	const consumed = new Set()
+	const memberSet = new Set()
+
+	for (let roomIdx = 0; roomIdx < rooms.length; roomIdx++) {
+		const room = rooms[roomIdx]
+		const roomBreaks = breaksByRoom.get(room)
+		if (!roomBreaks) continue
+		for (const session of roomBreaks) {
+			if (consumed.has(session)) continue
+			const signature = getBreakSignature(session)
+			if (!signature) continue
+
+			const groupSessions = [session]
+			const groupRooms = [room]
+
+			for (let nextIdx = roomIdx + 1; nextIdx < rooms.length; nextIdx++) {
+				const nextRoom = rooms[nextIdx]
+				const nextBreaks = breaksByRoom.get(nextRoom)
+				const match = nextBreaks?.find(
+					candidate => !consumed.has(candidate) && getBreakSignature(candidate) === signature
+				)
+				if (!match) break
+				consumed.add(match)
+				groupSessions.push(match)
+				groupRooms.push(nextRoom)
+			}
+
+			consumed.add(session)
+			const group = {
+				sessions: groupSessions,
+				rooms: groupRooms,
+				startRoomIndex: roomIdx,
+				endRoomIndex: roomIdx + groupRooms.length - 1,
+			}
+			groupByLead.set(session, group)
+			for (const member of groupSessions) {
+				memberSet.add(member)
+			}
+		}
+	}
+
+	const renderedSessions = list.filter(
+		session => !memberSet.has(session) || groupByLead.has(session)
+	)
+	return { renderedSessions, groupByLead }
+}
+
+const computeSliceRows = function (timeslices, density, timeDensityMinutes) {
+	const scale = density === 'compact' ? 0.65 : density === 'comfortable' ? 1.4 : 1
+	const step = timeDensityMinutes || 30
+	const baseSliceHeight = Math.round(120 * (step / 30) * scale)
+
+	const sliceHeights = timeslices.map((slice, index) => {
+		if (slice.gap) return Math.round(56 * (step / 30) * scale)
+		if (slice.datebreak) return Math.round(52 * scale)
+		const isStepAligned = slice.date.minute() % step === 0
+		const labelMin = isStepAligned ? Math.round(36 * scale) : 0
+		const next = timeslices[index + 1]
+		const minutes = next ? next.date.diff(slice.date, 'minutes') : step
+		const proportional = minutes > 0 && minutes < step ? Math.round(baseSliceHeight * (minutes / step)) : baseSliceHeight
+		return Math.max(proportional, labelMin)
+	})
+
+	return timeslices.map((slice, index) => `[${slice.name}] minmax(${sliceHeights[index]}px, auto)`).join(' ')
 }
 
 export default {
@@ -272,8 +376,11 @@ export default {
 				return windowDays.has((tz ? start.tz(tz) : start).format('YYYY-MM-DD'))
 			})
 		},
+		breakGrouping () {
+			return groupContiguousBreaks(this.gridSessions, this.rooms, this.isShiftMode)
+		},
 		hasSessionsWithoutRoom () {
-			return this.gridSessions.some(s => !s.room)
+			return this.gridSessions.some(s => this.isProperSession(s) && !s.room)
 		},
 		printRoomChunks () {
 			const chunkSize = 4
@@ -282,6 +389,17 @@ export default {
 				chunks.push(this.rooms.slice(i, i + chunkSize))
 			}
 			return chunks.length ? chunks : [this.rooms]
+		},
+		printChunkLayouts () {
+			return this.printRoomChunks.map(chunk => {
+				const rawSessions = this.getChunkSessions(chunk)
+				const { renderedSessions, groupByLead } = groupContiguousBreaks(rawSessions, chunk, false)
+				return {
+					chunk,
+					renderedSessions,
+					groupByLead,
+				}
+			})
 		},
 		timeslices () {
 			const minimumSliceMins = this.timeDensityMinutes || 30
@@ -411,23 +529,7 @@ export default {
 			return this.timeslices.filter(slice => slice.date.minute() % minimumSliceMins === 0)
 		},
 		gridStyle () {
-			const scale = this.density === 'compact' ? 0.65 : this.density === 'comfortable' ? 1.4 : 1
-			const minimumSliceMins = this.timeDensityMinutes || 30
-			const baseSliceHeight = 60 * (minimumSliceMins / 30)
-			let rows = ''
-			rows += this.timeslices.map((slice, index) => {
-				const next = this.timeslices[index + 1]
-				let height = baseSliceHeight
-				if (slice.gap) {
-					height = 56 * (minimumSliceMins / 30)
-				} else if (slice.datebreak) {
-					height = 36 * (minimumSliceMins / 30)
-				} else if (next) {
-					height = Math.min(baseSliceHeight, next.date.diff(slice.date, 'minutes') * 2)
-				}
-				height = Math.round(height * scale)
-				return `[${slice.name}] minmax(${height}px, auto)`
-			}).join(' ')
+			const rows = computeSliceRows(this.timeslices, this.density, this.timeDensityMinutes)
 			if (this.isShiftMode) {
 				return {
 					'grid-template-columns': buildShiftGridTemplateColumns(this.rooms, this.sessions, this.shiftMinColWidth, this.shiftTimeColWidth),
@@ -553,33 +655,35 @@ export default {
 				return chunkSet.has(s.room)
 			})
 		},
-		getChunkSessionStyle (session, chunkRooms) {
-			const roomIndex = chunkRooms.indexOf(session.room)
+		getChunkSessionStyle (session, chunkRooms, groupByLead = null) {
 			const gridRow = `${getSliceName(session.start)} / ${getSliceName(session.end)}`
+			const group = groupByLead?.get(session)
+			if (group && group.rooms.length > 1) {
+				return {
+					'grid-row': gridRow,
+					'grid-column': `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`,
+				}
+			}
+			const roomIndex = chunkRooms.indexOf(session.room)
 			if (roomIndex > -1) {
 				return { 'grid-row': gridRow, 'grid-column': roomIndex + 2 }
 			}
 			return { 'grid-row': gridRow, 'grid-column': `2 / ${chunkRooms.length + 2}` }
 		},
 		getPrintChunkGridStyle (chunk) {
-			const rows = this.timeslices.map((slice, index) => {
-				const next = this.timeslices[index + 1]
-				let height = 60
-				if (slice.gap) {
-					height = 56
-				} else if (slice.datebreak) {
-					height = 36
-				} else if (next) {
-					height = Math.min(60, next.date.diff(slice.date, 'minutes') * 2)
-				}
-				return `[${slice.name}] minmax(${height}px, auto)`
-			}).join(' ')
 			return {
 				'--total-rooms': chunk.length,
-				'grid-template-rows': rows
+				'grid-template-rows': computeSliceRows(this.timeslices, 'default', this.timeDensityMinutes),
 			}
 		},
 		getSessionStyle (session) {
+			const group = this.breakGrouping.groupByLead.get(session)
+			if (group && group.rooms.length > 1) {
+				return {
+					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+					'grid-column': `${group.startRoomIndex + 2} / ${group.endRoomIndex + 3}`,
+				}
+			}
 			const roomIndex = this.roomIndexLookup.has(session.room) ? this.roomIndexLookup.get(session.room) : -1
 			const data = this.scheduleData?.value ?? this.scheduleData
 			if (isShiftSchedule(data) && session.start && session.end) {
@@ -595,6 +699,20 @@ export default {
 				return {
 					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
 					'grid-column': col,
+				}
+			}
+			if (roomIndex === -1 && !session.room) {
+				if (!this.isProperSession(session) && this.rooms.length > 0) {
+					return {
+						'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+						'grid-column': `2 / ${this.rooms.length + 2}`,
+					}
+				}
+				if (this.isProperSession(session)) {
+					return {
+						'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+						'grid-column': this.rooms.length + 2,
+					}
 				}
 			}
 			return {
@@ -1004,13 +1122,16 @@ export default {
 			grid-template-columns: 78px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
 			position: relative
 			min-width: max(min-content, calc(78px + (var(--total-rooms) * var(--room-col-min)) + 60px))
-			.c-linear-schedule-session, .c-grid-schedule-break
-				margin: 6px
-				min-width: 0
-				box-sizing: border-box
+	.grid, .print-grid
+		> .c-linear-schedule-session, > .c-grid-schedule-break
+			margin: 4px 8px
+			min-width: 0
+			min-height: 80px
+			box-sizing: border-box
 	.timeslice
 		color: $clr-secondary-text-light
-		padding: 8px 10px 0 16px
+		padding: 0 6px
+		overflow: visible
 		white-space: nowrap
 		position: sticky
 		left: 0
@@ -1018,23 +1139,40 @@ export default {
 		background-color: $clr-grey-50
 		border-top: 1px solid $clr-dividers-light
 		z-index: 20
+		.timeslice-label
+			display: inline-block
+			position: relative
+			top: 0
+			transform: translateY(-50%)
+			background-color: $clr-grey-50
+			padding: 0 4px
+			line-height: 1.2
 		&.datebreak
 			font-weight: 700
 			border-top: none
 			border-bottom: none
 			white-space: pre
-			padding-top: 2px
+			display: flex
+			flex-direction: column
+			justify-content: center
+			align-items: center
+			padding: 4px 4px 10px 4px
 			font-size: 12px
-			line-height: 1.2
+			line-height: 1.3
 			overflow: hidden
 			max-height: 100%
-			align-content: start
+			.timeslice-label
+				position: static
+				transform: none
+				background-color: transparent
+				padding: 0
+				line-height: 1.3
 		&.gap
 			display: flex
 			flex-direction: column
 			align-items: center
 			justify-content: flex-start
-			padding: 4px 6px 0
+			padding: 0 6px
 			.timeslice-label
 				line-height: 1.2
 			.gap-dots
@@ -1042,7 +1180,7 @@ export default {
 				flex-direction: column
 				align-items: center
 				gap: 4px
-				margin-top: 5px
+				margin-top: 2px
 				pointer-events: none
 				.dot
 					width: 4px
@@ -1101,10 +1239,12 @@ export default {
 
 .c-grid-schedule.density-compact
 	.timeslice
-		padding: 4px 6px 0 10px
+		padding: 0 4px
 		font-size: 12px
+		&.datebreak
+			padding: 4px 4px 8px 4px
 		&.gap
-			padding: 2px 4px 0
+			padding: 0 4px
 			.gap-dots
 				gap: 2.5px
 				margin-top: 2px
@@ -1115,9 +1255,9 @@ export default {
 	.rooms-bar .rooms-inner > .room
 		font-size: 14px
 		padding: 4px 2px
-	.grid-viewport .grid
-		.c-linear-schedule-session, .c-grid-schedule-break
-			margin: 4px 3px
+	.grid, .print-grid
+		> .c-linear-schedule-session, > .c-grid-schedule-break
+			margin: 3px 3px
 			min-height: 48px
 			font-size: 12px
 	.grid
@@ -1127,13 +1267,15 @@ export default {
 
 .c-grid-schedule.density-comfortable
 	.timeslice
-		padding: 12px 14px 0 20px
-		font-size: 16px
+		padding: 0 8px
+		font-size: 15px
+		&.datebreak
+			padding: 6px 6px 12px 6px
 		&.gap
-			padding: 8px 8px 0
+			padding: 0 8px
 			.gap-dots
 				gap: 5px
-				margin-top: 6px
+				margin-top: 4px
 				.dot
 					width: 4.5px
 					height: 4.5px
@@ -1141,10 +1283,10 @@ export default {
 	.rooms-bar .rooms-inner > .room
 		font-size: 20px
 		padding: 12px 6px
-	.grid-viewport .grid
-		.c-linear-schedule-session, .c-grid-schedule-break
-			margin: 12px 9px
-			min-height: 120px
+	.grid, .print-grid
+		> .c-linear-schedule-session, > .c-grid-schedule-break
+			margin: 6px 9px
+			min-height: 110px
 			font-size: 15px
 	.grid
 		grid-template-columns: 96px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
