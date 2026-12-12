@@ -57,7 +57,6 @@ from eventyay.base.models.orders import (
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import PaymentException
 from eventyay.base.services.anonymize import lock_order_for_identity_edit
-from eventyay.base.services.checkin import CheckInError, perform_checkin
 from eventyay.base.services.invoices import (
     generate_cancellation,
     generate_invoice,
@@ -83,7 +82,13 @@ from eventyay.base.signals import (
 from eventyay.base.templatetags.money import money_filter
 from eventyay.base.views.mixins import OrderQuestionsViewMixin
 from eventyay.base.views.tasks import AsyncAction
-from eventyay.eventyay_common.utils import encode_email
+from eventyay.base.services.video_join import (
+    build_ticket_video_jwt,
+    build_video_redirect_url,
+    is_position_video_eligible,
+    position_belongs_to_user,
+    record_video_join_checkin,
+)
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
 from eventyay.presale.forms.checkout import InvoiceAddressForm, QuestionsForm
@@ -100,40 +105,7 @@ from eventyay.presale.views.robots import NoSearchIndexViewMixin
 logger = logging.getLogger(__name__)
 
 
-def record_video_join_checkin(event, position, include_pending):
-    """Record video-join check-in without blocking repeat JWT redirects."""
-    list_name = gettext('Eventyay Video')
-    if Checkin.objects.filter(
-        position_id=position.pk,
-        list__event=event,
-        list__name=list_name,
-        type=Checkin.TYPE_ENTRY,
-    ).exists():
-        return
-
-    cl = CheckinList.objects.get_or_create(
-        event=event,
-        subevent=position.subevent,
-        name=list_name,
-        defaults={
-            'all_products': True,
-            'include_pending': include_pending,
-        },
-    )[0]
-    try:
-        perform_checkin(position, cl, {})
-    except CheckInError:
-        logger.exception('Error during Eventyay Video check-in')
-    except Exception:
-        log_event(
-            'tickets',
-            'checkin.error',
-            OUTCOME_FAILURE,
-            error_code='video_checkin',
-            event_id=getattr(event, 'pk', None),
-            position_id=getattr(position, 'pk', None),
-        )
-        logger.exception('Error during Eventyay Video check-in')
+# Re-exported from eventyay.base.services.video_join for backwards compatibility.
 
 
 class OrderDetailMixin(NoSearchIndexViewMixin):
@@ -251,59 +223,13 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
         if not self.position:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
 
-        forbidden = (
-            (self.order.status != Order.STATUS_PAID and not (self.order.status == Order.STATUS_PENDING and request.event.settings.venueless_allow_pending))
-            or self.position.canceled
-            or not self.position.product.admission
-        )
-        if forbidden:
+        if not is_position_video_eligible(request.event, self.position):
             raise PermissionDenied()
 
-        if request.event.settings.venueless_start and request.event.settings.venueless_start.datetime(
-            self.position.subevent or request.event
-        ) > now():
+        if not position_belongs_to_user(self.position, request.user.email):
             raise PermissionDenied()
 
-        iat = datetime.datetime.now(datetime.timezone.utc)
-        exp = iat + datetime.timedelta(days=30)
-        profile = {'fields': {}}
-        if self.position.attendee_name:
-            profile['display_name'] = self.position.attendee_name
-        if self.position.company:
-            profile['fields']['company'] = self.position.company
-
-        for a in self.position.answers.filter(question_id__in=request.event.settings.venueless_questions).select_related('question'):
-            profile['fields'][a.question.identifier] = a.answer
-
-        uid_token = encode_email(self.order.email) if self.order.email else self.position.pseudonymization_id
-
-        payload = {
-            'iss': request.event.settings.venueless_issuer,
-            'aud': request.event.settings.venueless_audience,
-            'exp': exp,
-            'iat': iat,
-            'uid': uid_token,
-            'profile': profile,
-            'traits': list(
-                {
-                    'attendee',
-                    f'eventyay-video-event-{request.event.slug}',
-                    f'eventyay-video-subevent-{self.position.subevent_id}',
-                    f'eventyay-video-product-{self.position.product_id}',
-                    f'eventyay-video-variation-{self.position.variation_id}',
-                    f'eventyay-video-category-{self.position.product.category_id}',
-                }
-                | {f'eventyay-video-product-{p.product_id}' for p in self.position.addons.all()}
-                | {f'eventyay-video-variation-{p.variation_id}' for p in self.position.addons.all() if p.variation_id}
-                | {
-                    f'eventyay-video-category-{p.product.category_id}'
-                    for p in self.position.addons.all()
-                    if p.product.category_id
-                }
-            ),
-        }
-
-        token = jwt.encode(payload, request.event.settings.venueless_secret, algorithm='HS256')
+        token = build_ticket_video_jwt(request.event, self.position)
 
         record_video_join_checkin(
             request.event,
@@ -311,30 +237,15 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
             request.event.settings.venueless_allow_pending,
         )
 
-        if kwargs.get('view_schedule') == 'True':
-            redirect_url = request.event.settings.venueless_talk_schedule_url
-            logger.info('Redirecting to %s...', redirect_url)
-            return redirect(redirect_url)
-
-        baseurl = request.event.settings.venueless_url
-        if '{token}' in baseurl:
-            redirect_url = baseurl.format(token=token)
-            logger.info('Redirecting to video for event %s', request.event.slug)
-            return redirect(redirect_url)
-
-        # Ensure the URL includes the event identifier so VideoSPAView has event context.
-        video_path = reverse(
-            'video.spa',
-            kwargs={
-                'organizer': request.event.organizer.slug,
-                'event': request.event.slug,
-            },
+        redirect_url = build_video_redirect_url(
+            request.event,
+            token,
+            view_schedule=(kwargs.get('view_schedule') == 'True'),
         )
-        parsed = urlparse(str(baseurl))
-        baseurl = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
-
-        redirect_url = f'{baseurl}/#token={token}'.replace('//#', '/#')
-        logger.info('Redirecting to video for event %s', request.event.slug)
+        if kwargs.get('view_schedule') == 'True':
+            logger.info('Redirecting to %s...', redirect_url)
+        else:
+            logger.info('Redirecting to video for event %s', request.event.slug)
         return redirect(redirect_url)
 
 

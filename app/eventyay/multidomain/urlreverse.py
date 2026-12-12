@@ -9,6 +9,11 @@ from django.db.models import Q
 from django.urls import reverse
 
 from eventyay.base.models import Event, Order, OrderPosition, Organizer
+from eventyay.base.services.video_join import (
+    is_position_video_eligible,
+    position_belongs_to_user,
+    resolve_position_video_uid,
+)
 from eventyay.eventyay_common.utils import encode_email
 
 from .models import KnownDomain
@@ -163,23 +168,22 @@ def build_absolute_uri(obj, urlname, kwargs=None):
 
 
 def build_join_video_url(event: Event, order: Order) -> str:
-    # Get list order position id
-    order_product_ids = [position.product_id for position in order.positions.all()]
-    # Check if video allow all positions
-    if event.settings.venueless_all_products:
-        position = order.positions.first()
-        return generate_video_token_url_from_order(event, order, position)
-    common_product_id = next(
-        (product for product in order_product_ids if product in event.settings.venueless_products),
-        None,
-    )
-    # Get position object
-    position = order.positions.filter(product_id=common_product_id).first() if common_product_id else None
-    # Check if any product in order product is allowed to join
-    if any(product in event.settings.venueless_products for product in order_product_ids):
-        return generate_video_token_url_from_order(event, order, position)
+    positions = sorted(order.positions.select_related('product', 'order').all(), key=lambda p: p.positionid)
+    buyer_email = (order.email or '').strip()
+    eligible = [
+        p
+        for p in positions
+        if is_position_video_eligible(event, p, ignore_start=True)
+        and (not buyer_email or position_belongs_to_user(p, buyer_email))
+    ]
+    if eligible:
+        own_pos = next(
+            (p for p in eligible if (p.attendee_email or '').strip().lower() == buyer_email.lower()),
+            eligible[0],
+        )
+        return generate_video_token_url_from_order(event, order, own_pos)
+    order_product_ids = [position.product_id for position in positions]
     logger.error('order %s does not have any product that is allowed to join the event.', order.code)
-    # Log more to help debugging
     logger.info('Order products: %s', order_product_ids)
     logger.info('Event allowed products: %s', event.settings.venueless_products)
     return ''
@@ -188,7 +192,10 @@ def build_join_video_url(event: Event, order: Order) -> str:
 def generate_video_token_url_from_order(event: Event, order: Order, position: OrderPosition | None) -> str:
     if not position:
         position = order.positions.first()
-    uid_token = encode_email(order.email) if order.email else (position.pseudonymization_id if position else None)
+    if position:
+        uid_token = resolve_position_video_uid(position, event=event)
+    else:
+        uid_token = encode_email(order.email) if order.email else None
     return generate_video_token_url(event, uid_token, position)
 
 

@@ -25,13 +25,22 @@ from i18nfield.utils import I18nJSONEncoder
 from eventyay.agenda.export_resources import public_resource_attachments, public_resource_links
 from eventyay.agenda.signals import register_recording_provider
 from eventyay.agenda.feedback_access import (
-    TicketCheckResult,
     feedback_is_public_for_submission,
     feedback_period_open,
     get_feedback_anonymous_mode,
     user_can_give_feedback,
-    user_has_event_ticket,
 )
+from eventyay.base.meetup import is_meetup_event
+from eventyay.base.services.video_join import (
+    build_ticket_video_jwt,
+    is_position_video_eligible,
+    position_belongs_to_user,
+    record_video_join_checkin,
+    resolve_email_video_uid,
+    select_video_position_for_user,
+    video_settings_configured,
+)
+from eventyay.eventyay_common.utils import normalize_email_for_token
 from eventyay.agenda.views.utils import (
     WipAgendaPreviewPageMixin,
     build_enriched_schedule_json,
@@ -736,31 +745,51 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             return login_redirect_with_next(request)
 
         event = request.event
-        logger.info('Checking video settings for event %s', event)
-        required_fields = [
-            ('venueless_url', 'event.settings.venueless_url'),
-            ('venueless_secret', 'event.settings.venueless_secret'),
-            ('venueless_issuer', 'event.settings.venueless_issuer'),
-            ('venueless_audience', 'event.settings.venueless_audience'),
-        ]
-        for attr, label in required_fields:
-            if not getattr(event.settings, attr):
-                logger.info('%s is missing.', label)
-                log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
-                return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
+        if not video_settings_configured(event):
+            logger.info('Video settings are incomplete for event %s.', event.slug)
+            log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
+            return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
 
-        # If the logged-in user does not have "orga.view_schedule" permission, we check
-        # if he/she owns a ticket.
-        if not request.user.has_perm('agenda.view_schedule', event):
-            res = user_has_event_ticket(request.user, event)
-            if res == TicketCheckResult.NO_TICKET:
+        is_schedule_orga = (
+            request.user.has_perm('base.orga_view_schedule', event)
+            or request.user.has_perm('base.change_event_settings', event)
+            or request.user.is_superuser
+        )
+        if not is_schedule_orga:
+            position, order = select_video_position_for_user(event, request.user.email)
+            if position is None and order is not None and is_meetup_event(event):
+                with scope(organizer=event.organizer, event=event):
+                    user_email = normalize_email_for_token(request.user.email)
+                    owned = [
+                        p
+                        for p in sorted(
+                            order.positions.select_related('order', 'order__event', 'product').all(),
+                            key=lambda p: p.positionid,
+                        )
+                        if is_position_video_eligible(event, p) and position_belongs_to_user(p, user_email)
+                    ]
+                    if owned:
+                        owned.sort(
+                            key=lambda p: (
+                                0 if normalize_email_for_token(p.attendee_email) == user_email else 1,
+                                p.positionid,
+                            )
+                        )
+                        position = owned[0]
+            if position is None:
                 log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
                 return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.NOT_ALLOWED)
-            if res == TicketCheckResult.MISCONFIGURED:
-                log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
-                return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
+            token = build_ticket_video_jwt(event, position, user=request.user)
+            record_video_join_checkin(
+                event,
+                position,
+                event.settings.venueless_allow_pending,
+            )
+            redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')
+            logger.info('Redirecting to video for event %s', event.slug)
+            return redirect_or_json_redirect(request, redirect_url)
 
-        # Redirect user to online event
+        # Organizers/staff with schedule access can enter without a ticket.
         iat = dt.datetime.now(dt.UTC)
         exp = iat + dt.timedelta(days=30)
         profile = {
@@ -777,14 +806,12 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             'aud': event.settings.venueless_audience,
             'exp': exp,
             'iat': iat,
-            'uid': encode_email(request.user.email),
+            'uid': resolve_email_video_uid(event, request.user.email),
             'profile': profile,
-            'traits': list(
-                {
-                    'attendee',
-                    f'eventyay-video-event-{request.event.slug}',
-                }
-            ),
+            'traits': [
+                'attendee',
+                f'eventyay-video-event-{request.event.slug}',
+            ],
         }
         token = jwt.encode(payload, event.settings.venueless_secret, algorithm='HS256')
         redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')

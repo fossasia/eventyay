@@ -1259,157 +1259,41 @@ class JoinOnlineVideoView(EventViewMixin, View):
         return redirect_or_json_redirect(request, redirect_url)
 
     def validate_access(self, request, *args, **kwargs):
+        from eventyay.base.services.video_join import select_video_position_for_user
+
         session_order_code = (
             request.session.get(MEETUP_RSVP_SESSION_KEY.format(self.request.event.pk))
             if is_meetup_event(self.request.event)
             else None
         )
-        if not self.request.user.is_authenticated and not session_order_code:
+        user_email = request.user.email if request.user.is_authenticated else None
+        order_position, order = select_video_position_for_user(
+            self.request.event,
+            user_email,
+            session_order_code=session_order_code,
+        )
+        if order is None:
             return False, None, None
-        
-        allowed_statuses = [Order.STATUS_PAID]
-        if self.request.event.settings.venueless_allow_pending:
-            allowed_statuses.append(Order.STATUS_PENDING)
-
-        with scope(organizer=self.request.event.organizer):
-            filters = Q(event=self.request.event) & Q(status__in=allowed_statuses)
-            if self.request.user.is_authenticated:
-                filters &= (
-                    Q(email__iexact=self.request.user.email)
-                    | Q(all_positions__attendee_email__iexact=self.request.user.email)
-                )
-            elif session_order_code:
-                filters &= Q(code=session_order_code)
-            else:
-                return False, None, None
-
-            order_list = list(
-                Order.objects.filter(filters)
-                .select_related('event')
-                .prefetch_related(
-                    'positions',
-                    'positions__product',
-                    'positions__product__category',
-                    'positions__variation',
-                    'positions__addons',
-                    'positions__addons__product',
-                    'positions__addons__variation',
-                    'positions__answers',
-                    'positions__answers__question',
-                )
-                .order_by('-datetime')
-                .distinct()
-            )
-        # Check qs is empty
-        if not order_list:
-            # no paid order found
-            return False, None, None
-
-        if is_meetup_event(self.request.event):
-            return True, None, order_list[0]
-        list_allow_ticket_type = self.request.event.settings.venueless_products
-        all_products_allowed = self.request.event.settings.venueless_all_products
-        
-        if not list_allow_ticket_type and not all_products_allowed:
-            # no ticket allow to join
-            return False, None, None
-            
-        for order in order_list:
-            order_positions = list(order.positions.all())
-            for order_position in order_positions:
-                # If specific products are allowed, verify this position is one of them
-                if not all_products_allowed and order_position.product_id not in list_allow_ticket_type:
-                    continue
-                    
-                # We should prefer a position where the attendee email matches the user,
-                # or if the user is the orderer, any valid position
-                if (order_position.attendee_email and order_position.attendee_email.lower() == self.request.user.email.lower()) or \
-                   (order.email and order.email.lower() == self.request.user.email.lower()):
-                    return True, order_position, order
-        
-        return False, None, None
+        return True, order_position, order
 
     def generate_token_url(self, request, order_position, order):
+        from eventyay.base.services.video_join import (
+            build_ticket_video_jwt,
+            build_video_redirect_url,
+            record_video_join_checkin,
+        )
+
         if not order_position:
             order_position = order.positions.first()
 
-        profile = {'fields': {}}
-        if order_position.attendee_name:
-            profile['display_name'] = order_position.attendee_name
-        if order_position.company:
-            profile['fields']['company'] = order_position.company
-
-        for a in order_position.answers.filter(
-            question_id__in=self.request.event.settings.venueless_questions
-        ).select_related('question'):
-            profile['fields'][a.question.identifier] = a.answer
-
-        uid_token = encode_email(order.email) if order.email else order_position.pseudonymization_id
-        iat = dt.datetime.now(dt.UTC)
-        exp = iat + dt.timedelta(days=30)
-
-        is_user_staff = bool(
-            self.request.user.is_authenticated
-            and (
-                getattr(self.request.user, 'is_staff', False)
-                or getattr(self.request.user, 'is_superuser', False)
-                or self.request.user.has_perm('base.change_event_settings', self.request.event)
-            )
+        token = build_ticket_video_jwt(
+            self.request.event,
+            order_position,
+            user=self.request.user if self.request.user.is_authenticated else None,
         )
-        is_user_superuser = bool(
-            self.request.user.is_authenticated and getattr(self.request.user, 'is_superuser', False)
+        record_video_join_checkin(
+            self.request.event,
+            order_position,
+            self.request.event.settings.venueless_allow_pending,
         )
-
-        payload = {
-            'iss': self.request.event.settings.venueless_issuer,
-            'aud': self.request.event.settings.venueless_audience,
-            'exp': exp,
-            'iat': iat,
-            'uid': uid_token,
-            'profile': profile,
-            'is_staff': is_user_staff,
-            'is_superuser': is_user_superuser,
-            'traits': list(
-                {
-                    # Grant base attendee role so the video app allows EVENT_VIEW by default
-                    # Without this, users with valid tickets received auth.denied because
-                    # none of the event trait_grants matched the token traits.
-                    'attendee',
-                    'eventyay-video-event-{}'.format(request.event.slug),
-                    'eventyay-video-subevent-{}'.format(order_position.subevent_id),
-                    'eventyay-video-product-{}'.format(order_position.product_id),
-                    'eventyay-video-variation-{}'.format(order_position.variation_id),
-                    'eventyay-video-category-{}'.format(order_position.product.category_id),
-                }
-                | {'eventyay-video-product-{}'.format(p.product_id) for p in order_position.addons.all()}
-                | {
-                    'eventyay-video-variation-{}'.format(p.variation_id)
-                    for p in order_position.addons.all()
-                    if p.variation_id
-                }
-                | {
-                    'eventyay-video-category-{}'.format(p.product.category_id)
-                    for p in order_position.addons.all()
-                    if p.product.category_id
-                }
-            ),
-        }
-
-        token = jwt.encode(payload, self.request.event.settings.venueless_secret, algorithm='HS256')
-        baseurl = self.request.event.settings.venueless_url
-
-        # Ensure the URL includes the event identifier so VideoSPAView has event context
-        # Format: http://localhost:8000/organizer-slug/event-slug/video/#token=...
-        # Use Django's reverse() to properly construct the video URL path
-        video_path = reverse('video.spa', kwargs={
-            'organizer': self.request.event.organizer.slug,
-            'event': self.request.event.slug
-        })
-
-        # Parse the base URL to get scheme and netloc (domain)
-        parsed = urlparse(baseurl)
-
-        # Reconstruct the full URL with the proper path from reverse()
-        baseurl = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
-
-        return '{}/#token={}'.format(baseurl, token).replace('//#', '/#')
+        return build_video_redirect_url(self.request.event, token)
