@@ -3,8 +3,10 @@
 {% load event_tags %}
 {% load eventsignal %}
 {% load staff_session %}
+{% load nav_tags %}
 
 {% with nav_context=nav_context|default:"agenda" %}
+    {% event_hub current_event %}
     {% if current_event and current_event.locales and not is_html_export %}
         <details id="locale-dropdown-label" class="dropdown locales">
         {% with active_event_lang=request.event_language|default_if_none:current_event.locale|default_if_none:request.LANGUAGE_CODE %}

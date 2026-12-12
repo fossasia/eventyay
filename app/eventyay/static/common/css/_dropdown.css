@@ -281,10 +281,16 @@ details.dropdown .dropdown-content {
 }
 
 .presale-sticky-tabs .header-row-right #user-dropdown,
-.presale-sticky-tabs .header-row-right #locale-dropdown {
+.presale-sticky-tabs .header-row-right #locale-dropdown,
+.presale-sticky-tabs .header-row-right #event-hub-menu {
   min-width: 160px;
   width: max-content;
   max-width: calc(100vw - 16px);
+}
+
+#event-hub-menu .dropdown-item.active {
+  background-color: var(--dropdown-item-accent);
+  color: var(--dropdown-item-accent-contrast);
 }
 
 details.dropdown .dropdown-content::before,

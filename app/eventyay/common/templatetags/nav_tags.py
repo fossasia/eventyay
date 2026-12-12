@@ -52,7 +52,7 @@ def event_hub(context, event: Event):
                 (event.urls.user_mails, _('Speaker emails'), 'envelope', view_name == 'cfp:event.user.mails'),
             )
         )
-    return {'items': items, 'hub_active': any(active for _, _, _, active in items)}
+    return {'items': items}
 
 
 @register.simple_tag
