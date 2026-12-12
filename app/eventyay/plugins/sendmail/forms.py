@@ -201,6 +201,17 @@ RECIPIENTS_DEPENDENCY = 'select[name=recipients]'
 RECIPIENTS_INDIVIDUAL = 'individual'
 
 
+class IndividualAttendeeField(forms.ModelMultipleChoiceField):
+    def label_from_instance(self, obj):
+        name = obj.attendee_name_cached or ''
+        email = (obj.attendee_email or '').strip() or (obj.order.email or '').strip()
+        primary = name or email or str(obj)
+        ticket_type = str(obj.product)
+        if obj.variation:
+            ticket_type += f' - {obj.variation}'
+        return f'{primary} · {obj.order.code} · {ticket_type}'
+
+
 class MailForm(ScheduledAtValidationMixin, forms.Form):
     default_renderer = TabularFormRenderer
 
@@ -316,8 +327,8 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         label=_('Test email address'),
         required=False,
     )
-    individual_attendees = SafeModelMultipleChoiceField(
-        queryset=Product.objects.none(), required=False
+    individual_attendees = IndividualAttendeeField(
+        queryset=OrderPosition._base_manager.none(), required=False
     )
     browser_timezone = forms.CharField(
         widget=forms.HiddenInput(attrs={'class': 'browser-timezone-field'}),
@@ -504,7 +515,9 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         self.fields['order_created_from'].widget.attrs.update(self._recipient_dependency_attrs())
         self.fields['order_created_to'].widget.attrs.update(self._recipient_dependency_attrs())
 
-        self.fields['individual_attendees'].queryset = OrderPosition.objects.filter(order__event=event)
+        self.fields['individual_attendees'].queryset = OrderPosition.objects.filter(
+            order__event=event
+        ).select_related('order', 'product', 'variation')
         self.fields['individual_attendees'].widget = Select2Multiple(
             attrs={
                 'data-model-select2': 'generic',
