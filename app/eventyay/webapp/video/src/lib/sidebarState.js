@@ -1,23 +1,48 @@
 /**
- * Sidebar expanded/collapsed preference shared with the Home, Tickets and Talks
- * pages, which keep it under the same key (see static/common/js/sidebarState.js).
+ * Saved expanded/collapsed sidebar state of the Video app, per area:
+ *
+ * - organizer: shared with the Home, Tickets and Talks pages, which use the same
+ *   key and values (see static/common/js/sidebarState.js).
+ * - attendee: the rooms list keeps its own key, so choices made there never
+ *   change the organizer sidebar.
  */
-const STORAGE_KEY = 'sidebar-minimized'
+const AREAS = {
+	organizer: {
+		key: 'sidebar-minimized',
+		collapsedByDefault: true,
+		parse: value => value !== 'false',
+		serialize: collapsed => (collapsed ? 'true' : 'false')
+	},
+	attendee: {
+		key: 'sidebarCollapsed',
+		collapsedByDefault: false,
+		parse: value => value === '1',
+		serialize: collapsed => (collapsed ? '1' : '')
+	}
+}
 
 /** Returns true (collapsed), false (expanded) or null when nothing was saved yet. */
-export function getSavedSidebarCollapsed() {
+export function getSavedSidebarCollapsed(area) {
+	const { key, parse } = AREAS[area]
 	try {
-		const value = localStorage.getItem(STORAGE_KEY)
-		return value === null ? null : value !== 'false'
-	} catch {
+		const value = localStorage.getItem(key)
+		return value === null ? null : parse(value)
+	} catch (error) {
+		console.warn(`Could not read the saved ${area} sidebar state.`, error)
 		return null
 	}
 }
 
-export function saveSidebarCollapsed(collapsed) {
+export function saveSidebarCollapsed(area, collapsed) {
+	const { key, serialize } = AREAS[area]
 	try {
-		localStorage.setItem(STORAGE_KEY, collapsed ? 'true' : 'false')
-	} catch {
-		// Storage can be unavailable (private mode, quota); keep the in-memory state.
+		localStorage.setItem(key, serialize(collapsed))
+	} catch (error) {
+		console.warn(`Could not save the ${area} sidebar state.`, error)
 	}
+}
+
+/** The state to show: the saved choice, or the area's default when there is none. */
+export function resolveSidebarCollapsed(area, saved) {
+	return saved ?? AREAS[area].collapsedByDefault
 }

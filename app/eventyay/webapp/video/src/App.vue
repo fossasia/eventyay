@@ -64,7 +64,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
-import { getSavedSidebarCollapsed, saveSidebarCollapsed } from 'lib/sidebarState'
+import { getSavedSidebarCollapsed, resolveSidebarCollapsed, saveSidebarCollapsed } from 'lib/sidebarState'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -148,7 +148,10 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			savedSidebarCollapsed: getSavedSidebarCollapsed(),
+			savedSidebarCollapsed: {
+				organizer: getSavedSidebarCollapsed('organizer'),
+				attendee: getSavedSidebarCollapsed('attendee')
+			},
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
@@ -214,10 +217,13 @@ export default {
 		isOrganizerArea() {
 			return Boolean(window.eventyay?.isOrganizerArea || this.isAdminRoute)
 		},
+		sidebarArea() {
+			// The organizer area shares its sidebar state with Home, Tickets and Talks;
+			// the attendee rooms list keeps its own.
+			return this.isAdminRoute ? 'organizer' : 'attendee'
+		},
 		sidebarCollapsed() {
-			// Without a saved choice, organizer pages start collapsed like Home, Tickets and Talks,
-			// and attendees keep the expanded rooms list.
-			return this.savedSidebarCollapsed ?? this.isAdminRoute
+			return resolveSidebarCollapsed(this.sidebarArea, this.savedSidebarCollapsed[this.sidebarArea])
 		},
 		// TODO since this is used EVERYWHERE, use provide/inject?
 		modules() {
@@ -460,8 +466,10 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				this.savedSidebarCollapsed = !this.sidebarCollapsed
-				saveSidebarCollapsed(this.savedSidebarCollapsed)
+				const area = this.sidebarArea
+				const collapsed = !this.sidebarCollapsed
+				this.savedSidebarCollapsed[area] = collapsed
+				saveSidebarCollapsed(area, collapsed)
 			}
 		},
 		onGlobalPointerDown(event) {

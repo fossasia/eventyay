@@ -13,43 +13,51 @@
  *   data-expanded-class   class the parent has while the sidebar is expanded
  *   data-mobile-query     media query under which the sidebar starts closed
  *
- * The page's own sidebar script then uses window.eventyaySidebarState to
- * save the preference when the toggle is used on a desktop screen.
+ * It is a classic script, not an ES module: module scripts are deferred until
+ * the page is parsed, which is exactly the jump this script avoids. The block
+ * keeps its names out of the global scope; the page's own sidebar script uses
+ * window.eventyaySidebarState to save the preference when the toggle is used
+ * on a desktop screen.
  */
-(function () {
-    'use strict';
+{
+    const STORAGE_KEY = 'sidebar-minimized';
 
-    var STORAGE_KEY = 'sidebar-minimized';
-
-    function isCollapsed() {
+    const isCollapsed = () => {
         try {
             return localStorage.getItem(STORAGE_KEY) !== 'false';
-        } catch (e) {
+        } catch (error) {
+            console.warn('Could not read the saved sidebar state; showing it collapsed.', error);
             return true;
         }
-    }
-
-    function setCollapsed(collapsed) {
-        try {
-            localStorage.setItem(STORAGE_KEY, collapsed ? 'true' : 'false');
-        } catch (e) {
-            // Storage can be unavailable (private mode, quota); keep the page state.
-        }
-    }
-
-    window.eventyaySidebarState = {
-        isCollapsed: isCollapsed,
-        setCollapsed: setCollapsed,
     };
 
-    var script = document.currentScript;
-    var target = script && script.parentElement;
-    if (!target) return;
+    const setCollapsed = (collapsed) => {
+        try {
+            localStorage.setItem(STORAGE_KEY, collapsed ? 'true' : 'false');
+        } catch (error) {
+            console.warn('Could not save the sidebar state.', error);
+        }
+    };
 
-    var mobileQuery = script.getAttribute('data-mobile-query');
-    var collapsed = (mobileQuery && window.matchMedia(mobileQuery).matches) || isCollapsed();
-    var collapsedClass = script.getAttribute('data-collapsed-class');
-    var expandedClass = script.getAttribute('data-expanded-class');
-    if (collapsedClass) target.classList.toggle(collapsedClass, collapsed);
-    if (expandedClass) target.classList.toggle(expandedClass, !collapsed);
-})();
+    window.eventyaySidebarState = { isCollapsed, setCollapsed };
+
+    const script = document.currentScript;
+    const target = script && script.parentElement;
+    if (target) {
+        const collapsedClass = script.getAttribute('data-collapsed-class');
+        const expandedClass = script.getAttribute('data-expanded-class');
+        const mobileQuery = script.getAttribute('data-mobile-query');
+        const mobile = mobileQuery ? window.matchMedia(mobileQuery) : null;
+
+        const applyState = () => {
+            const collapsed = (mobile && mobile.matches) || isCollapsed();
+            if (collapsedClass) target.classList.toggle(collapsedClass, collapsed);
+            if (expandedClass) target.classList.toggle(expandedClass, !collapsed);
+        };
+
+        applyState();
+        // Crossing the breakpoint (resize, rotation) gives the same state as loading the
+        // page at that width: closed on mobile, the saved preference on desktop.
+        if (mobile) mobile.addEventListener('change', applyState);
+    }
+}
