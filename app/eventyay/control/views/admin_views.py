@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import PermissionDenied, ValidationError
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.models.auth import User
 from django.db import transaction
 from django.db.models import Count, F, Max, OuterRef, Subquery
@@ -1092,7 +1093,7 @@ class BBBMoveRoom(AdministratorPermissionRequiredMixin, FormView):
             c = BBBCall.objects.get(room=room)
         except BBBCall.DoesNotExist:
             messages.error(self.request, _("No BBB session found for this room."))
-            return HttpResponseRedirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
         source_server = c.server
         try:
             u = get_url(
@@ -1118,4 +1119,4 @@ class BBBMoveRoom(AdministratorPermissionRequiredMixin, FormView):
         c.server = server
         c.save()
         messages.success(self.request, _("Moved."))
-        return HttpResponseRedirect(self.request.path)
+        return redirect_to_local_url(self.request.path)

@@ -13,8 +13,22 @@ from django.views.generic import TemplateView
 from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models import Review, Submission, SubmissionStates
+from eventyay.base.models.event import Event
+from eventyay.base.models.log import LogEntry
+from eventyay.base.models.organizer import Organizer
+from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
+from eventyay.common.permissions import is_admin_mode_active
+from eventyay.common.text.phrases import phrases
+from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
+from eventyay.event.stages import get_stages
+from eventyay.helpers.http import redirect_to_local_url
+from eventyay.orga.views.submission import SubmissionStatsMixin
+from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
+
+
 def legacy_orga_event_redirect(request, event):
-    from eventyay.base.models import Event
     with scopes_disabled():
         events = Event.objects.filter(slug__iexact=event)
         if events.count() == 1:
@@ -35,20 +49,6 @@ def legacy_orga_event_redirect(request, event):
                     url += '?' + request.META['QUERY_STRING']
                 return redirect(url, permanent=True)
         raise Http404()
-
-from eventyay.base.models import Review, Submission, SubmissionStates
-from eventyay.base.models.profile import SpeakerProfile
-from eventyay.base.models.event import Event
-from eventyay.base.models.log import LogEntry
-from eventyay.base.models.organizer import Organizer
-from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
-from eventyay.common.text.phrases import phrases
-from eventyay.common.permissions import is_admin_mode_active
-from django.db.models.functions import Trim
-from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
-from eventyay.event.stages import get_stages
-from eventyay.orga.views.submission import SubmissionStatsMixin
-from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
 
 
 def start_redirect_view(request):
@@ -166,7 +166,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             internal_note = request.POST.get('internal_note', '')
             if len(internal_note) > 1000:
                 messages.error(request, _('Internal note must be at most 1000 characters.'))
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
             # Keep talks notes separate from tickets Event.comment (control:event.comment).
             request.event.settings.set('orga_internal_note', internal_note)
             request.event.log_action(
@@ -175,7 +175,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 data={'new_note': internal_note},
             )
             messages.success(request, _('Internal note saved.'))
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
         return HttpResponseNotAllowed(['GET', 'POST'])
 
     def enhance_timeline(self, event, stages):

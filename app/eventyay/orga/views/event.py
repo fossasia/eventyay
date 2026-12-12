@@ -15,6 +15,7 @@ from django.views.generic import FormView, ListView, TemplateView, UpdateView, V
 from django_context_decorator import context
 from django_scopes import scope
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.agenda.views.utils import get_schedule_exporters
 from eventyay.base.models import Event, LogEntry, ReviewPhase, ReviewScoreCategory
 from eventyay.base.models.base import CachedFile
@@ -368,7 +369,7 @@ class EventDelete(PermissionRequired, ActionConfirmMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         if request.POST.get('event_name_confirm') != str(self.get_object().name):
             messages.error(self.request, _('The event name you entered was incorrect.'))
-            return redirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
         self.get_object().shred(person=self.request.user)
         messages.success(self.request, _('The event has been deleted.'))
         return redirect(reverse('eventyay_common:dashboard'))
@@ -400,7 +401,7 @@ class EventDeleteTalkData(PermissionRequired, ActionConfirmMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         if request.POST.get('event_name_confirm') != str(self.get_object().name):
             messages.error(self.request, _('The event name you entered was incorrect.'))
-            return redirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
         self.get_object().delete_talk_data()
         self.get_object().log_action('eventyay.event.talk_data.deleted', person=self.request.user, orga=True)
         messages.success(self.request, _('Talk data has been successfully deleted.'))
@@ -542,7 +543,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
         if action == 'save_schedule_html_export':
             return self.handle_save_schedule_html_export()
         messages.error(request, _('Unknown action. Please try again.'))
-        return redirect(request.path)
+        return redirect_to_local_url(request.path)
 
     def handle_import(self):
         import_target = self.request.POST.get('import_target', TargetChoice.SPEAKER)
@@ -564,7 +565,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
             session.save()
         if not session.session_key:
             messages.error(self.request, _('Could not establish a session for file upload. Please try again.'))
-            return redirect(f'{self.request.path}#tab-import')
+            return redirect_to_local_url(f'{self.request.path}#tab-import')
 
         target_config = self.import_targets[target]
         import_filename = target_config['filename']
@@ -634,7 +635,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
 
         if not result:
             messages.warning(self.request, _('No data to be exported'))
-            return redirect(f'{self.request.path}?export_target={target.value}#tab-export')
+            return redirect_to_local_url(f'{self.request.path}?export_target={target.value}#tab-export')
         return result
 
     def handle_save_schedule_html_export(self):
@@ -645,7 +646,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
                 'eventyay.event.update', person=self.request.user, orga=True
             )
             messages.success(self.request, phrases.base.saved)
-            return redirect(f'{self.request.path}#tab-schedule_html_export')
+            return redirect_to_local_url(f'{self.request.path}#tab-schedule_html_export')
         context = self.get_context_data(
             schedule_html_export_form=form,
             active_tab='schedule_html_export',
