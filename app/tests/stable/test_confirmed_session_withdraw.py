@@ -57,7 +57,7 @@ def test_confirmed_session_page_shows_withdraw_section_and_no_deadline(event, us
 
 
 @pytest.mark.django_db
-def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_speaker(event, team, user, room, client):
+def test_single_speaker_withdraw_confirmed_published_session_emails_orga_only(event, team, user, room, client):
     orga_user = User.objects.create_user(email='orga@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
@@ -87,8 +87,7 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
     orga_mails = [m for m in mail.outbox if 'orga@example.com' in m.to]
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
     assert len(orga_mails) == 1
-    assert len(speaker_mails) == 1
-    assert speaker_mails[0].to == [user.email]
+    assert speaker_mails == []
 
     orga_body = orga_mails[0].body
     assert 'Published Keynote' in orga_body
@@ -100,7 +99,8 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_and_spe
         'so the public schedule is up to date:'
     ) in orga_body
 
-    assert 'Published Keynote' in speaker_mails[0].body
+    with scope(event=event):
+        assert not QueuedMail.objects.filter(event=event, to_users=user).exists()
 
 
 @pytest.mark.django_db
@@ -133,19 +133,20 @@ def test_multi_speaker_withdraw_removes_only_withdrawing_speaker(event, team, us
     orga_mails = [m for m in mail.outbox if 'orga2@example.com' in m.to]
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
     assert len(orga_mails) == 1
-    assert len(speaker_mails) == 1
-    assert speaker_mails[0].to == [user.email]
+    assert speaker_mails == []
 
     orga_body = orga_mails[0].body
     assert 'Panel Session' in orga_body
     assert user.get_display_name() in orga_body
     assert 'Remaining speakers: Co Speaker' in orga_body
     assert 'If this session was in the public schedule' not in orga_body
-    assert 'Co Speaker' in speaker_mails[0].body
+
+    with scope(event=event):
+        assert not QueuedMail.objects.filter(event=event, to_users=user).exists()
 
 
 @pytest.mark.django_db
-def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, team, user, client):
+def test_confirmed_withdraw_long_title_emails_orga_and_skips_speaker_mail(event, team, user, client):
     orga_user = User.objects.create_user(email='orga3@example.com', password='secret', fullname='Event Orga')
     with scope(event=event):
         team.members.add(orga_user)
@@ -161,15 +162,11 @@ def test_confirmed_withdraw_long_title_truncates_speaker_mail_subject(event, tea
 
     speaker_mails = [m for m in mail.outbox if user.email in m.to]
     orga_mails = [m for m in mail.outbox if 'orga3@example.com' in m.to]
-    assert len(speaker_mails) == 1
+    assert speaker_mails == []
     assert len(orga_mails) == 1
-    assert speaker_mails[0].to == [user.email]
-    assert len(speaker_mails[0].subject) <= 200
-    assert long_title in speaker_mails[0].body
     assert long_title in orga_mails[0].body
     with scope(event=event):
-        queued = QueuedMail.objects.get(event=event, to_users=user)
-        assert queued.scheduled_at is not None
+        assert not QueuedMail.objects.filter(event=event, to_users=user).exists()
 
 
 @pytest.mark.django_db

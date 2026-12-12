@@ -1,7 +1,6 @@
 import logging
 import urllib
 
-from celery.exceptions import CeleryError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -9,11 +8,8 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
-from django.utils import timezone
 from django.utils.functional import cached_property
-from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 from django.views.generic import (
     DetailView,
     FormView,
@@ -24,10 +20,8 @@ from django.views.generic import (
 )
 from django_context_decorator import context
 from django_scopes import scope
-from kombu.exceptions import KombuError
 
 from eventyay.base.models import (
-    QueuedMail,
     Resource,
     ResourceKind,
     SpeakerInvitation,
@@ -37,15 +31,14 @@ from eventyay.base.models import (
     SubmissionStates,
 )
 from eventyay.base.models.mail import MailTemplateRoles
-from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
-from eventyay.common.exceptions import SendMailException
 from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.person.forms import SpeakerProfileForm
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
@@ -187,16 +180,6 @@ class SubmissionsListView(LoggedInEventPageMixin, ListView):
         return self.request.event.submissions.filter(speakers__in=[self.request.user])
 
 
-def _deliver_queued_mail(event, mail) -> None:
-    if not mail:
-        return
-    with scope(event=event):
-        try:
-            mail.send()
-        except (SendMailException, KombuError, CeleryError, OSError):
-            logger.exception('Failed to deliver speaker withdraw notice pk=%s', mail.pk)
-
-
 class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, DetailView):
     template_name = 'cfp/event/user_submission_withdraw.html'
     model = Submission
@@ -229,50 +212,12 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
             extra_context=extra_context,
         )
 
-    def _create_speaker_withdraw_mail(self, locked, remaining_names):
-        if not self.request.user.email:
-            return None
-        locale = locked.get_email_locale(self.request.user.locale)
-        with override(locale):
-            subject = Truncator(_('Withdrawal confirmed: {title}').format(title=locked.title)).chars(200)
-            if remaining_names:
-                text = _(
-                    'Hi,\n\n'
-                    'You have withdrawn from the session “{title}” at {event}. '
-                    'The session stays confirmed with {remaining_speakers}.\n\n'
-                    'Best regards,\n{event}'
-                ).format(
-                    title=locked.title,
-                    event=locked.event.name,
-                    remaining_speakers=remaining_names,
-                )
-            else:
-                text = _(
-                    'Hi,\n\n'
-                    'You have withdrawn your session “{title}” from {event}.\n\n'
-                    'Best regards,\n{event}'
-                ).format(
-                    title=locked.title,
-                    event=locked.event.name,
-                )
-        mail = QueuedMail.objects.create(
-            event=locked.event,
-            subject=subject,
-            text=text,
-            locale=locale,
-            scheduled_at=timezone.now(),
-        )
-        mail.to_users.add(self.request.user)
-        mail.submissions.add(locked)
-        return mail
-
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
             # Lock, persist any notices with the withdraw, then deliver after
             # commit so a broker failure cannot drop a notice or leave stale state.
             pending_mails = []
-            speaker_mail = None
             removed_only_self = False
             with scope(event=request.event), transaction.atomic():
                 locked = (
@@ -307,7 +252,6 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                         name for s in remaining_speakers if (name := locked.speaker_event_name(s))
                     )
                     pending_mails = self._queue_withdraw_orga_mails(locked, remaining_speaker_names=remaining_names)
-                    speaker_mail = self._create_speaker_withdraw_mail(locked, remaining_names)
                     if remaining_speakers:
                         locked.remove_speaker(request.user, orga=False, user=request.user)
                         removed_only_self = True
@@ -321,8 +265,6 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
 
             if pending_mails:
                 obj.event.deliver_orga_mails(pending_mails)
-            if speaker_mail:
-                _deliver_queued_mail(obj.event, speaker_mail)
             if removed_only_self:
                 messages.success(self.request, _('You have been removed from this session.'))
             else:
