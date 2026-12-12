@@ -24,7 +24,21 @@ themed-buntpapier()
 
 	// Buntpapier hardcodes $font-stack at compile time; platform fonts are runtime CSS vars.
 	.bunt-button, .bunt-link-button, .bunt-input, .bunt-input input, .bunt-input-outline-container textarea, .bunt-tab-header-item, .room-name, .group-title, .vote-count, .ql-container, input:not([type='button']):not([type='submit']):not([type='reset']), textarea
-		font-family: var(--font-family, $font-stack) !important
+		font-family: var(--font-family, $font-stack)
+
+	.bunt-button, .bunt-link-button
+		border-radius: 4px
+		text-transform: none
+		font-weight: normal
+		letter-spacing: normal
+
+	.bunt-input, .bunt-input-outline-container
+		border-radius: 4px
+		&.disabled
+			background-color: #f8fafc
+			.outline
+				stroke-dasharray: none
+				stroke: #cbd5e1
 
 
 themed-button-primary(size = 'normal')

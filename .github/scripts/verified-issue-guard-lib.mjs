@@ -2,6 +2,7 @@
 // The labels are set by .github/workflows/issue-verification.yml.
 
 const VERIFIED_LABEL = 'verified';
+const ALLOWED_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 
 // Single left-to-right pass so delimiters inside code are not treated as HTML comments or nested fences.
 const MASK_PATTERN = new RegExp(
@@ -73,10 +74,10 @@ async function isUnverifiedIssue({ github, owner, repo, number }) {
   try {
     ({ data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number }));
   } catch (err) {
-    if (err?.status === 404 || err?.status === 410) return false;
+    if (err?.status === 404 || err?.status === 410) return true;
     throw err;
   }
-  if (issue.pull_request) return false;
+  if (issue.pull_request) return true;
   return !issue.labels.some((label) => label.name === VERIFIED_LABEL);
 }
 
@@ -85,6 +86,18 @@ async function collectLinkedIssues({ github, owner, repo, body, number }) {
     ...parseClosingReferences(body, { owner, repo }),
     ...(await developmentReferences({ github, owner, repo, number })),
   ]);
+}
+
+async function authorHasWriteAccess({ github, owner, repo, login }) {
+  if (!login) return false;
+  try {
+    const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: login });
+    // role_name keeps "maintain"; the legacy permission field reports it as "write".
+    return ALLOWED_PERMISSIONS.has(data.role_name) || ALLOWED_PERMISSIONS.has(data.permission);
+  } catch (err) {
+    if (err?.status === 404) return false;
+    throw err;
+  }
 }
 
 async function filterUnverified({ github, owner, repo, issueNumbers }) {
@@ -106,10 +119,16 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
     return { closed: false, wouldClose: false };
   }
 
+  if (await authorHasWriteAccess({ github, owner, repo, login: pr.user?.login })) {
+    core.info(`#${number}: skipping, author has admin, maintain, or write access.`);
+    return { closed: false, wouldClose: false };
+  }
+
   const linked = await collectLinkedIssues({ github, owner, repo, body: pr.body, number });
   const unverified = await filterUnverified({ github, owner, repo, issueNumbers: linked });
-  if (unverified.length === 0) {
-    core.info(`#${number}: no unverified linked issue.`);
+  const noLink = linked.size === 0;
+  if (!noLink && unverified.length === 0) {
+    core.info(`#${number}: linked issue(s) are verified.`);
     return { closed: false, wouldClose: false };
   }
 
@@ -127,38 +146,43 @@ export async function runVerifiedIssueGuard({ github, context, core, pr, dryRun 
     repo,
     issueNumbers: unverified.filter((issueNumber) => currentLinked.has(issueNumber)),
   });
-  if (finalUnverified.length === 0) {
-    core.info(`#${number}: unverified linked issue was verified or detached during the check.`);
+  const finalNoLink = noLink && currentLinked.size === 0;
+  if (finalUnverified.length === 0 && !finalNoLink) {
+    core.info(`#${number}: the link changed or the issue was verified during the check.`);
     return { closed: false, wouldClose: false };
   }
 
   const list = finalUnverified.map((n) => `#${n}`).join(', ');
+  const reason = finalNoLink ? 'no linked issue' : `unverified linked issue(s) ${list}`;
   if (dryRun) {
-    core.info(`#${number}: [dry-run] would comment and close, unverified linked issue(s) ${list}.`);
+    core.info(`#${number}: [dry-run] would comment and close, ${reason}.`);
     return { closed: false, wouldClose: true };
   }
 
-  await github.rest.issues.createComment({
-    owner,
-    repo,
-    issue_number: number,
-    body: [
-      `Hi @${pr.user.login}, thanks for your contribution!`,
-      '',
-      `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
-      '',
-      `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
-    ].join('\n'),
-  });
+  const body = finalNoLink
+    ? [
+        `Hi @${pr.user.login}, thanks for your contribution!`,
+        '',
+        'This pull request is not linked to an issue, so we are closing it for now.',
+      ].join('\n')
+    : [
+        `Hi @${pr.user.login}, thanks for your contribution!`,
+        '',
+        `This pull request is linked to ${list}, which a maintainer has not verified yet, so we are closing it for now.`,
+        '',
+        `Once the issue has the **${VERIFIED_LABEL}** label, you are welcome to reopen this pull request. If you linked the wrong issue, fix the link in the description and then reopen.`,
+      ].join('\n');
+
+  await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
 
   const { data: beforeClose } = await github.rest.pulls.get({ owner, repo, pull_number: number });
   if (beforeClose.state !== 'open' || beforeClose.body !== pr.body) {
-    core.info(`#${number}: changed while posting comment, leaving it open for the next run.`);
+    core.info(`#${number}: changed before close, leaving it open for the next run.`);
     return { closed: false, wouldClose: false };
   }
 
   await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
-  core.info(`#${number}: closed, unverified linked issue(s) ${list}.`);
+  core.info(`#${number}: closed, ${reason}.`);
   return { closed: true, wouldClose: true };
 }
 
