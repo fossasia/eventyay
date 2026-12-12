@@ -251,6 +251,20 @@ class DeviceSerializer(serializers.ModelSerializer):
     initialized = serializers.DateTimeField(read_only=True)
     initialization_token = serializers.DateTimeField(read_only=True)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        auth = getattr(request, 'auth', None) if request is not None else None
+        if auth is not None:
+            try:
+                from eventyay.api.models import OAuthAccessToken
+            except Exception:
+                OAuthAccessToken = None
+            if OAuthAccessToken is not None and isinstance(auth, OAuthAccessToken):
+                if not auth.allow_scopes(['write']):
+                    data.pop('initialization_token', None)
+        return data
+
     class Meta:
         model = Device
         fields = (

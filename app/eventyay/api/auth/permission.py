@@ -155,6 +155,8 @@ class EventPermission(BasePermission):
             return False
 
         if isinstance(request.auth, OAuthAccessToken):
+            if not getattr(request.user, 'is_active', True):
+                return False
             if not request.auth.allow_scopes(['write']) and request.method not in SAFE_METHODS:
                 return False
             if not request.auth.allow_scopes(['read']) and request.method in SAFE_METHODS:
@@ -241,6 +243,8 @@ class ProfilePermission(BasePermission):
                 return False
 
         if isinstance(request.auth, OAuthAccessToken):
+            if not getattr(request.user, 'is_active', True):
+                return False
             if (
                 not (request.auth.allow_scopes(['read']) or request.auth.allow_scopes(['profile']))
                 and request.method in SAFE_METHODS
@@ -263,5 +267,8 @@ class AnyAuthenticatedClientPermission(BasePermission):
                 return False
             except SessionReauthRequired:
                 return False
+
+        if isinstance(request.auth, OAuthAccessToken) and not getattr(request.user, 'is_active', True):
+            return False
 
         return True
