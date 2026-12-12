@@ -5,12 +5,14 @@ from collections import OrderedDict
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import transaction
 from django.db.models import F
 from django.forms import ValidationError
 from django.http import HttpResponseNotAllowed
@@ -66,6 +68,7 @@ FIELD_STEP_MAP = {
     'content_locale': 'info',
     'image': 'info',
     'slides': 'info',
+    'session_videos': 'info',
     'do_not_record': 'info',
     # Speaker fields (ProfileStep)
     'fullname': 'profile',
@@ -124,6 +127,10 @@ FIELD_DEFAULTS = {
     'slides': {
         'label': _('Slides'),
         'help_text': '',
+    },
+    'session_videos': {
+        'label': _('Session videos'),
+        'help_text': _('YouTube, Vimeo, or Wikimedia Commons URL.'),
     },
     'do_not_record': {
         'label': _('Don’t record this session.'),
@@ -223,6 +230,59 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
         fields_list.append(field_entry)
 
     return config, field_entry
+
+
+class FlowFieldTexts(NamedTuple):
+    label: str
+    help_text: str
+    has_custom_label: bool
+    has_custom_help_text: bool
+
+
+def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str | None:
+    if hasattr(value, 'localize'):
+        localized = value.localize(locale)
+        return localized if (allow_empty or localized) else None
+    if isinstance(value, dict):
+        if not value:
+            return None
+        if locale in value and (allow_empty or value[locale]):
+            return value[locale]
+        localized = LazyI18nString(value).localize(locale)
+        return localized if (allow_empty or localized) else None
+    if value is None:
+        return None
+    text = str(value)
+    return text if (allow_empty or text) else None
+
+
+def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
+    """Resolve customized label and help_text for a built-in field with default fallback."""
+    _, raw_field = get_flow_field_entry(event, field_key, create=False)
+    field_data = raw_field or {}
+
+    custom_label = (
+        _localize_flow_value(field_data.get('label'), locale, allow_empty=False)
+        if field_data.get('label')
+        else None
+    )
+    label = custom_label or get_field_default(field_key, 'label', locale)
+
+    help_text_val = None
+    if 'help_text' in field_data and field_data['help_text'] is not None:
+        help_text_val = _localize_flow_value(field_data['help_text'], locale)
+
+    has_custom_help_text = help_text_val is not None
+    if not has_custom_help_text:
+        help_text_val = get_field_default(field_key, 'help_text', locale)
+
+    help_text = sanitize_rich_text(str(help_text_val)) if help_text_val else ''
+    return FlowFieldTexts(
+        label=label,
+        help_text=help_text,
+        has_custom_label=bool(custom_label),
+        has_custom_help_text=has_custom_help_text,
+    )
 
 
 
@@ -859,7 +919,8 @@ class UserStep(GenericFlowStep, FormFlowStep):
         return context
 
     def done(self, request, draft=False):
-        if not getattr(request.user, 'is_authenticated', False):
+        needs_login = not getattr(request.user, 'is_authenticated', False)
+        if needs_login:
             form = self.get_form(from_storage=True)
             form.is_valid()
             uid = form.save()
@@ -869,7 +930,8 @@ class UserStep(GenericFlowStep, FormFlowStep):
             raise ValidationError(
                 _('There was an error when logging in. Please contact the organizer for further help.'),
             )
-        login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
+        if needs_login:
+            login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
 
     @property
     def label(self):
@@ -977,42 +1039,9 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['social_link_prefixes'] = social_link_prefixes() if formset is not None else {}
         result['show_social_links'] = formset is not None
 
-        fields_config = self.config.get('fields', [])
-        if isinstance(fields_config, dict):
-            field_data = fields_config.get('social_links', {})
-        else:
-            field_data = next(
-                (f for f in fields_config if isinstance(f, dict) and f.get('key') == 'social_links'),
-                {},
-            )
-
-        social_links_label = None
-        if field_data.get('label'):
-            lbl = field_data['label']
-            social_links_label = (
-                lbl.localize(self.request.LANGUAGE_CODE)
-                if hasattr(lbl, 'localize')
-                else (lbl.get(self.request.LANGUAGE_CODE) if isinstance(lbl, dict) else str(lbl))
-            )
-        if not social_links_label:
-            social_links_label = get_field_default('social_links', 'label', self.request.LANGUAGE_CODE)
-
-        social_links_help_text = None
-        if 'help_text' in field_data and field_data['help_text'] is not None:
-            ht = field_data['help_text']
-            social_links_help_text = (
-                ht.localize(self.request.LANGUAGE_CODE)
-                if hasattr(ht, 'localize')
-                else (ht.get(self.request.LANGUAGE_CODE) if isinstance(ht, dict) else str(ht))
-            )
-        if social_links_help_text is None:
-            social_links_help_text = get_field_default('social_links', 'help_text', self.request.LANGUAGE_CODE)
-
-        if social_links_help_text:
-            social_links_help_text = sanitize_rich_text(str(social_links_help_text))
-
-        result['social_links_label'] = social_links_label
-        result['social_links_help_text'] = social_links_help_text
+        field_texts = get_flow_field_texts(self.event, 'social_links', self.request.LANGUAGE_CODE)
+        result['social_links_label'] = field_texts.label
+        result['social_links_help_text'] = field_texts.help_text
         return result
 
     def post(self, request):
@@ -1211,11 +1240,35 @@ class CfPFlow:
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
         data = self.get_config(data, json_compat=True)
-        self.event.cfp.settings['flow'] = data
-        self.event.cfp.save()
+        with transaction.atomic():
+            if self.event.cfp.pk:
+                locked_cfp = type(self.event.cfp).objects.select_for_update().get(pk=self.event.cfp.pk)
+                self.event.cfp.settings = locked_cfp.settings
+            _, existing_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if existing_sv and data:
+                info_step = data.setdefault('steps', {}).setdefault('info', {})
+                info_fields = info_step.setdefault('fields', [])
+                if isinstance(info_fields, list) and not any(
+                    isinstance(f, dict) and f.get('key') == 'session_videos' for f in info_fields
+                ):
+                    info_fields.append(json.loads(json.dumps(existing_sv, cls=I18nJSONEncoder)))
+            self.event.cfp.settings['flow'] = data
+            self.event.cfp.save(update_fields=['settings'] if self.event.cfp.pk else None)
+            self.config = data
+            _, saved_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if saved_sv != existing_sv and self.event.pk:
+                # Local import avoids circular import with eventyay.submission.forms.question.
+                from eventyay.common.session_video import sync_session_video_question_texts
+
+                sync_session_video_question_texts(self.event)
 
     def reset(self):
-        self.save_config(None)
+        # Local import avoids circular import with eventyay.submission.forms.question.
+        from eventyay.common.session_video import sync_session_video_question_texts
+
+        with transaction.atomic():
+            self.save_config(None)
+            sync_session_video_question_texts(self.event)
 
     def _get_step_config_from_data(self, data):
         step_config = {}

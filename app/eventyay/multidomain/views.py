@@ -255,6 +255,8 @@ class VideoSPAView(View):
                 },
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
+                'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
+                'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),
