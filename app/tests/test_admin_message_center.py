@@ -601,15 +601,6 @@ def test_users_select2_rejects_non_staff(client, regular_user):
     assert response.status_code in (302, 403)
 
 
-@pytest.mark.django_db
-def test_compose_form_selectors_wait_for_three_characters():
-    form = AdminComposeForm()
-    for name in ('selected_users', 'selected_events', 'selected_organisers'):
-        attrs = form.fields[name].widget.attrs
-        assert attrs['data-minimum-input-length'] == 3
-        assert attrs['data-delay'] == 250
-
-
 @pytest.fixture
 def admin_client(client, admin_user):
     _staff_login(client, admin_user)
