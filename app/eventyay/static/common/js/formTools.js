@@ -747,6 +747,22 @@ const initSelect = (element) => {
     if (placeholderValue) {
         instance.removeChoice("")
     }
+    // Choices.js v11 ignores !choice.selected while searching; filter them out
+    // for multi-selects so already-selected options do not reappear in search results.
+    if (element.multiple && instance._searcher && typeof instance._searcher.search === "function") {
+        const originalSearch = instance._searcher.search.bind(instance._searcher)
+        instance._searcher.search = (query) =>
+            originalSearch(query).filter((result) => !result?.item?.selected)
+        const refreshActiveSearch = () => {
+            if (instance._isSearching && instance._currentValue) {
+                const query = instance._currentValue
+                instance._currentValue = ""
+                instance._handleSearch(query)
+            }
+        }
+        element.addEventListener("addItem", refreshActiveSearch)
+        element.addEventListener("removeItem", refreshActiveSearch)
+    }
 }
 
 const originalData = {}
