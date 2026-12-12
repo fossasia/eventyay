@@ -10,9 +10,13 @@
 
 <script>
 import { logOperational } from 'lib/operationalLog'
+import { CAPTION_AUTH_FAILED, captionCloseAction, captionEndpoint } from 'lib/caption-url'
+
+const AUTH_REFRESH_WAIT_MS = 5000
 
 export default {
 	name: 'LiveCaptions',
+	emits: ['auth-failed'],
 	props: {
 		wsUrl: {
 			type: String,
@@ -35,7 +39,8 @@ export default {
 			ws: null,
 			reconnectAttempts: 0,
 			maxReconnectAttempts: 5,
-			reconnectTimeout: null
+			reconnectTimeout: null,
+			authRefreshRequested: false
 		}
 	},
 	computed: {
@@ -50,11 +55,16 @@ export default {
 		}
 	},
 	watch: {
-		wsUrl(newUrl) {
+		wsUrl(newUrl, oldUrl) {
 			this.teardown()
 			this.lines = []
 			this.liveId = null
 			this.reconnectAttempts = 0
+			// A refreshed token changes only the token: keep the refresh attempt, so a
+			// rejected refreshed token stops instead of asking again.
+			if (captionEndpoint(newUrl, window.location.href) !== captionEndpoint(oldUrl, window.location.href)) {
+				this.authRefreshRequested = false
+			}
 			if (newUrl) {
 				this.connect()
 			}
@@ -78,10 +88,28 @@ export default {
 			this.ws.onopen = () => {
 				this.reconnectAttempts = 0
 			}
-			this.ws.onclose = () => {
+			this.ws.onclose = (event) => {
 				this.ws = null
-				// Skip reconnect after teardown / language switch (wsUrl cleared).
-				if (this.wsUrl) {
+				// wsUrl is cleared on teardown / language switch, which skips reconnecting.
+				const action = captionCloseAction(event.code, {
+					hasUrl: Boolean(this.wsUrl),
+					authRefreshRequested: this.authRefreshRequested
+				})
+				if (event.code === CAPTION_AUTH_FAILED) {
+					logOperational({action: 'captions.ws', outcome: 'failure', backend: 'captions', error_code: action === 'stop' ? 'token_rejected_after_refresh' : 'token_rejected'})
+				}
+				if (action === 'stop') {
+					this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
+				} else if (action === 'refresh-token') {
+					// Give the parent time to fetch a new token: a new wsUrl cancels this
+					// timer and reconnects, otherwise retry this URL once.
+					this.authRefreshRequested = true
+					this.$emit('auth-failed')
+					this.reconnectTimeout = setTimeout(() => {
+						this.reconnectTimeout = null
+						this.attemptReconnect()
+					}, AUTH_REFRESH_WAIT_MS)
+				} else if (action === 'reconnect') {
 					this.attemptReconnect()
 				}
 			}
@@ -128,6 +156,8 @@ export default {
 				if (data.type !== 'caption' && data.type !== 'translated_caption') {
 					return
 				}
+				// Captions arrived, so the token works: a later 4001 means it expired.
+				this.authRefreshRequested = false
 				const text = typeof data.text === 'string' ? data.text.trim() : ''
 				if (data.status === 'clear') {
 					// Keep committed finals; Voxbento clears between utterances.
