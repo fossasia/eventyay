@@ -33,6 +33,9 @@
         return null;
       }
 
+      // Enabling or disabling a field changes what is submitted. Keep that as an
+      // edit. Page setup that disables fields before the organizer types is
+      // absorbed when the baseline is retaken, not by ignoring disabled fields.
       if ($field.is(':disabled')) {
         return 'ays-disabled';
       }
@@ -158,6 +161,28 @@
       $(window).bind('beforeunload', function() {
         $dirtyForms = $("form").filter('.' + settings.dirtyClass);
         if ($dirtyForms.length == 0) {
+          return;
+        }
+        // Widget init can mark the form dirty without changing a submitted value.
+        // Prompt only when a tracked field still differs from its baseline.
+        var valuesDiffer = false;
+        $dirtyForms.each(function() {
+          $(this).find(settings.fieldSelector).each(function() {
+            var $field = $(this);
+            var origValue = $field.data('ays-orig');
+            if (undefined === origValue) {
+              return;
+            }
+            if (getValue($field) != origValue) {
+              valuesDiffer = true;
+              return false;
+            }
+          });
+          if (valuesDiffer) {
+            return false;
+          }
+        });
+        if (!valuesDiffer) {
           return;
         }
         // Prevent multiple prompts - seen on Chrome and IE

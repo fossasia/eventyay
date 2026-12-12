@@ -1,11 +1,18 @@
 Deployment and reverse proxy
 ============================
 
-Production deployments need HTTPS, a supported database, Redis, and a reverse
-proxy. The existing NGINX and URL-path configuration is the detailed reverse
-proxy reference.
+Production deployments need HTTPS, PostgreSQL, Redis, and a reverse proxy.
 
-.. toctree::
-   :maxdepth: 1
+The `production deployment guide`_ explains how to configure nginx and
+obtain TLS certificates with Certbot. The `nginx template`_ forwards web
+requests to port 8000 and WebSocket requests to port 8001. It also serves
+the collected static files and uploaded media.
 
-   ../deployment/nginx_and_url_path_config
+For a manual deployment, adapt the server name and file paths in the
+template to your installation. Point the web and WebSocket locations at
+the ports used by the corresponding processes. Use the collected
+``STATIC_ROOT`` directory and the configured ``MEDIA_ROOT`` for static files
+and uploaded media.
+
+.. _production deployment guide: https://github.com/fossasia/eventyay/blob/main/DEPLOYMENT.md
+.. _nginx template: https://github.com/fossasia/eventyay/blob/main/deployment/nginx/enext-direct
