@@ -60,7 +60,7 @@
 			:preparePrint="preparePrint",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
-			@fullscreen-change="isFullscreen = $event",
+			@fullscreen-change="onFullscreenChange($event)",
 			@print-fullscreen-change="isPrintingFullscreen = $event",
 			@print-state-change="onPrintStateChange($event)",
 			@goToNow="goToNow")
@@ -1576,6 +1576,10 @@ export default {
 				}
 			})
 		},
+		onFullscreenChange (active) {
+			this.isFullscreen = Boolean(active)
+			this.$nextTick(() => this.syncFullscreenScrollParent())
+		},
 		onPrintStateChange (active) {
 			this.isPrinting = Boolean(active)
 			if (this.isPrinting && this.schedule?.compact) {
@@ -1583,6 +1587,7 @@ export default {
 			}
 		},
 		async preparePrint () {
+			// Propagates errors to ScheduleToolbar.printSchedule(), which logs and continues best-effort printing.
 			this.isPrinting = true
 			if (this.schedule?.compact) {
 				await this.syncCompactCoverage()
@@ -1592,6 +1597,7 @@ export default {
 		fullscreenScroller () {
 			const root = this.$el
 			if (!root) return null
+			if (this.isFullscreen) return root
 			const shadow = typeof root.getRootNode === 'function' ? root.getRootNode() : null
 			// The widget is a custom element. document.fullscreenElement is the
 			// shadow host; the schedule root inside the shadow is the scroller.
