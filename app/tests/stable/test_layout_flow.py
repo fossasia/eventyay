@@ -204,6 +204,44 @@ def test_packing_preserves_draw_order_around_other_objects():
     ]
 
 
+def test_tightening_leaves_barcode_at_designed_slot():
+    layout = [
+        _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '30',
+            'size': '30',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+            'flow_adopt_slot_style': False,
+        },
+        _textarea(content='attendee_company', bottom='20', fontsize='10.0', flow_adopt_slot_style=False),
+    ]
+    packed = _pack(layout, ['attendee_company'])
+    barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
+    assert barcode['bottom'] == '30'
+
+
+def test_tightening_respects_locked_text_boundary():
+    layout = [
+        _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(
+            content='job',
+            bottom='81.47',
+            fontsize='10.0',
+            flow_adopt_slot_style=False,
+            flow_lock=True,
+        ),
+        _textarea(content='wiki', bottom='70', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(content='home', bottom='60', fontsize='10.0', flow_adopt_slot_style=False),
+    ]
+    packed = _pack(layout, ['home'])
+    wiki = next(obj for obj in packed if obj.get('content') == 'wiki')
+    assert _flow_float(wiki['bottom']) == pytest.approx(70.0)
+
+
 def test_locked_object_does_not_move():
     layout = [
         _textarea(content='attendee_name', bottom='85', fontsize='16.0'),

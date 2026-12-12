@@ -1019,16 +1019,51 @@ def drop_line_emptied_by_placeholder(original_line, resolved_line, emptied_place
     return '{' in (original_line or '')
 
 
-def _tighten_downward_flow_spacing(packed):
-    """Place each downward-flow line below the previous line's box."""
-    if len(packed) < 2:
-        return packed
-    adjusted = [copy.deepcopy(packed[0])]
-    for item in packed[1:]:
+def _flow_member_vertical_span(obj):
+    bottom = _flow_float(obj.get('bottom'))
+    if obj.get('type') == 'textarea':
+        top = bottom - _textarea_extent_mm(obj)
+    else:
+        size = _flow_float(obj.get('size', obj.get('width', 0)))
+        top = bottom - size
+    return top, bottom
+
+
+def _vertical_spans_overlap(span_a, span_b):
+    return span_a[0] < span_b[1] and span_b[0] < span_a[1]
+
+
+def _tighten_downward_flow_spacing(packed, locked_members=None):
+    """Place each downward-flow textarea below the previous textarea's box."""
+    locked_members = locked_members or []
+    textareas = [item for item in packed if item.get('type') == 'textarea']
+    if len(textareas) < 2:
+        return [copy.deepcopy(item) for item in packed]
+
+    adjusted = []
+    last_text = None
+    for item in packed:
         drawn = copy.deepcopy(item)
-        prev = adjusted[-1]
-        drawn['bottom'] = str(_flow_float(prev.get('bottom')) - _textarea_extent_mm(prev))
+        if drawn.get('type') != 'textarea':
+            adjusted.append(drawn)
+            continue
+        slot_bottom = _flow_float(drawn.get('bottom'))
+        if last_text is None:
+            adjusted.append(drawn)
+            last_text = drawn
+            continue
+        target_bottom = _flow_float(last_text.get('bottom')) - _textarea_extent_mm(last_text)
+        new_span = (
+            target_bottom - _textarea_extent_mm(drawn),
+            target_bottom,
+        )
+        for lock in locked_members:
+            if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
+                target_bottom = slot_bottom
+                break
+        drawn['bottom'] = str(target_bottom)
         adjusted.append(drawn)
+        last_text = drawn
     return adjusted
 
 
@@ -1065,6 +1100,7 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
             [index for index in indices if not copies[index].get('flow_lock')],
             key=lambda index: _flow_sort_key(copies[index], direction),
         )
+        locked_members = [copies[index] for index in indices if copies[index].get('flow_lock')]
         unlocked = [copies[index] for index in unlocked_indices]
         visible = [member for member in unlocked if not is_empty(member)]
         skipped_slots = len(visible) < len(unlocked_indices)
@@ -1079,7 +1115,7 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
             packed.append(drawn)
 
         if direction == 'down' and skipped_slots:
-            packed = _tighten_downward_flow_spacing(packed)
+            packed = _tighten_downward_flow_spacing(packed, locked_members)
 
         for slot_idx in unlocked_indices:
             skip_indices.add(slot_idx)
