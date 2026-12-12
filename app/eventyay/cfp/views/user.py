@@ -239,7 +239,7 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
                         template,
                         title=locked.title,
                         speakers=locked.display_speaker_names,
-                        user=request.user.get_display_name(),
+                        user=locked.speaker_event_name(request.user),
                         event_dashboard=request.event.orga_urls.base.full(),
                         url=locked.orga_urls.edit.full(),
                     )
