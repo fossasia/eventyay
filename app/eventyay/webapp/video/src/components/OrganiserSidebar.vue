@@ -181,13 +181,7 @@ aside.c-organiser-sidebar(
 						span.fa.mdi.mdi-file-chart-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Reports') }}
 
-				//- 9. Logs
-				li(v-if="hasPermission('world:update') || isAdminMode")
-					router-link.nav-link(:to="{name: 'admin:logs'}", :class="{active: isLogsActive}", @click="onNavClick")
-						span.fa.mdi.mdi-history(aria-hidden="true")
-						span.sidebar-text {{ $t('Logs') }}
-
-				//- 10. Settings (formerly Video settings, now below Logs)
+				//- 9. Settings (Video activity is reached from the dashboard's "View all activity" link)
 				li(v-if="hasPermission('world:update') || hasPermission('world:rooms.create.stage') || hasPermission('world:rooms.create.bbb') || isAdminMode")
 					router-link.nav-link(:to="{name: 'admin:config'}", :class="{active: isConfigActive}", @click="onNavClick")
 						span.fa.mdi.mdi-cog-outline(aria-hidden="true")
@@ -290,9 +284,6 @@ export default {
 		},
 		isReportsActive() {
 			return this.$route.name === 'admin:reports' || this.$route.name === 'admin:config:reports'
-		},
-		isLogsActive() {
-			return this.$route.name === 'admin:logs' || this.$route.name === 'admin:config:audit-log'
 		},
 		call() {
 			return this.$store.state.chat?.call

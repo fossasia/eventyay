@@ -130,6 +130,42 @@
 					.announcement-text {{ item.text }}
 					.announcement-meta(v-if="item.show_until")
 						span {{ $t('Active until:') }} {{ formatTime(item.show_until) }}
+
+	.section-block.recent-activity(v-if="canViewActivity")
+		.section-header
+			h2
+				i.mdi.mdi-history(aria-hidden="true")
+				span {{ $t('Recent video activity') }}
+		.activity-card
+			.activity-state(v-if="activityLoading && recentActivity === null", role="status")
+				bunt-progress-circular(size="small", :aria-label="$t('Loading')")
+			.activity-state.error-state(v-else-if="activityError")
+				p {{ $t('Failed to load recent activity') }}
+				button.btn-table-action(type="button", @click="loadRecentActivity") {{ $t('Retry') }}
+			.activity-state(v-else-if="!recentActivityRows.length")
+				p {{ $t('No video activity yet.') }}
+			.table-responsive(v-else)
+				table.overview-table.activity-table
+					thead
+						tr
+							th {{ $t('When') }}
+							th {{ $t('User') }}
+							th {{ $t('Type') }}
+							th {{ $t('Reference') }}
+							th {{ $t('Message') }}
+					tbody
+						tr(v-for="row in recentActivityRows", :key="row.id")
+							td.activity-when(:data-label="$t('When')", :title="row.fullTimestamp") {{ row.when }}
+							td.activity-user(:data-label="$t('User')", :class="{muted: !row.hasUser}") {{ row.user }}
+							td(:data-label="$t('Type')")
+								span.activity-badge(:class="`type-${row.category}`")
+									i.mdi(:class="row.icon", aria-hidden="true")
+									span {{ row.categoryLabel }}
+							td.activity-ref(:data-label="$t('Reference')", :class="{muted: !row.reference}") {{ row.reference || '–' }}
+							td.activity-msg(:data-label="$t('Message')") {{ row.message }}
+		router-link.section-link.view-all-activity(:to="{name: 'admin:logs'}")
+			span {{ $t('View all activity') }}
+			i.mdi.mdi-chevron-right(aria-hidden="true")
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -138,18 +174,40 @@ import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import { auditUserLabel, describeAuditEntry, latestEntries } from 'lib/audit-log-display'
+
+const RECENT_ACTIVITY_LIMIT = 10
+const USER_REFERENCE_TYPES = new Set([
+	'auth.user.traits.changed',
+	'auth.user.profile.changed',
+	'auth.user.pretalx_id.changed',
+	'auth.user.banned',
+	'auth.user.deleted',
+	'auth.user.silenced',
+	'auth.user.reactivated',
+	'auth.user.blocked',
+	'auth.user.unblocked'
+])
 
 export default {
 	name: 'VideoOrganiserOverview',
 	components: { OrganiserModuleNav },
 	data() {
 		return {
-			configuredRooms: null
+			configuredRooms: null,
+			recentActivity: null,
+			activityLoading: false,
+			activityError: false,
+			activityRequestId: 0,
+			referencedUserNames: {}
 		}
 	},
 	watch: {
 		connected(connected) {
-			if (connected) this.loadConfiguredRooms()
+			if (connected) {
+				this.loadConfiguredRooms()
+				this.loadRecentActivity()
+			}
 		},
 		rooms(storeRooms) {
 			if (!this.$store.state.connected || !Array.isArray(this.configuredRooms) || !Array.isArray(storeRooms)) return
@@ -160,6 +218,11 @@ export default {
 	},
 	created() {
 		this.loadConfiguredRooms()
+		this.loadRecentActivity()
+	},
+	beforeUnmount() {
+		// Ignore responses that arrive after the dashboard is left.
+		this.activityRequestId++
 	},
 	computed: {
 		...mapState(['world', 'connected', 'rooms', 'roomViewers']),
@@ -249,6 +312,39 @@ export default {
 			if (title && dates) return `${title} · ${dates}`
 			return title || dates || ''
 		},
+		// Same requirement as the admin:logs route guard; the backend additionally
+		// enforces EVENT_UPDATE on event.auditlog.list.
+		canViewActivity() {
+			return this.hasPermission('world:update') || this.isAdminMode
+		},
+		activityRoomNames() {
+			const names = {}
+			for (const room of this.sourceRooms) {
+				const name = typeof room.name === 'string' ? room.name : this.$localize(room.name)
+				if (name) names[String(room.id)] = name
+			}
+			return names
+		},
+		recentActivityRows() {
+			const t = (key, params) => this.$t(key, params)
+			return latestEntries(this.recentActivity, RECENT_ACTIVITY_LIMIT).map(entry => {
+				const description = describeAuditEntry(entry, {
+					t,
+					localize: value => this.$localize(value),
+					roomNames: this.activityRoomNames,
+					userNames: this.referencedUserNames
+				})
+				const timestamp = moment(entry.timestamp)
+				return {
+					id: entry.id,
+					when: timestamp.isValid() ? timestamp.format('L LT') : '–',
+					fullTimestamp: timestamp.isValid() ? timestamp.format('LLLL') : '',
+					user: auditUserLabel(entry.user, t),
+					hasUser: Boolean(entry.user),
+					...description
+				}
+			})
+		},
 	},
 	methods: {
 		async loadConfiguredRooms() {
@@ -259,6 +355,47 @@ export default {
 				this.configuredRooms = Array.isArray(listed) ? listed : null
 			} catch (error) {
 				console.error('Failed to load room configs for the dashboard', error)
+			}
+		},
+		async loadRecentActivity() {
+			if (!this.$store.state.connected || !this.canViewActivity) return
+			const requestId = ++this.activityRequestId
+			this.activityLoading = true
+			this.activityError = false
+			try {
+				const res = await api.call('event.auditlog.list', {
+					page: 1,
+					page_size: RECENT_ACTIVITY_LIMIT,
+					order: 'desc'
+				})
+				if (requestId !== this.activityRequestId) return
+				this.recentActivity = Array.isArray(res?.results) ? res.results : []
+				this.loadReferencedUsers(this.recentActivity)
+			} catch (error) {
+				if (requestId !== this.activityRequestId) return
+				console.error('Failed to load recent video activity', error)
+				this.activityError = true
+			} finally {
+				if (requestId === this.activityRequestId) this.activityLoading = false
+			}
+		},
+		async loadReferencedUsers(entries) {
+			// Resolve display names of users targeted by user/moderation actions.
+			// Best effort: on failure the Reference column just shows a dash.
+			const ids = [...new Set(entries
+				.filter(entry => USER_REFERENCE_TYPES.has(entry.type) && entry.data?.object != null)
+				.map(entry => String(entry.data.object)))]
+			if (!ids.length) return
+			try {
+				const users = await api.call('user.fetch', { ids })
+				const names = {}
+				for (const [id, user] of Object.entries(users || {})) {
+					const name = user?.profile?.display_name
+					if (typeof name === 'string' && name.trim()) names[String(id)] = name.trim()
+				}
+				this.referencedUserNames = names
+			} catch (error) {
+				console.warn('Could not resolve users referenced in recent activity', error)
 			}
 		},
 		getRoomTypeLabel(room) {
@@ -711,4 +848,105 @@ export default {
 					font-size: 11.5px
 					color: #94a3b8
 					margin-top: 3px
+
+	.recent-activity
+		.section-header h2
+			display: inline-flex
+			align-items: center
+			gap: 6px
+
+			.mdi
+				color: #64748b
+				font-size: 18px
+
+		.activity-card
+			background-color: #ffffff
+			min-width: 0
+
+		.activity-state
+			display: flex
+			flex-direction: column
+			align-items: center
+			gap: 10px
+			padding: 24px 16px
+			color: #64748b
+			font-size: 13.5px
+
+			p
+				margin: 0
+
+			&.error-state
+				color: var(--clr-danger, #b23e65)
+
+			.btn-table-action
+				margin-left: 0
+				cursor: pointer
+
+		.activity-table
+			td
+				font-size: 13px
+				height: auto
+				padding-top: 10px
+				padding-bottom: 10px
+
+			.activity-when
+				white-space: nowrap
+				color: #475569
+
+			.activity-ref
+				color: var(--color-primary, #2185d0)
+				font-weight: 500
+				overflow-wrap: anywhere
+
+			.activity-msg
+				overflow-wrap: anywhere
+
+			.muted
+				color: #94a3b8
+				font-weight: 400
+
+			+above('s')
+				min-width: 640px
+
+		.activity-badge
+			display: inline-flex
+			align-items: center
+			gap: 4px
+			padding: 2px 8px
+			border-radius: 12px
+			font-size: 11px
+			font-weight: 600
+			white-space: nowrap
+			background-color: #f3f4f6
+			color: #64748b
+
+			.mdi
+				font-size: 13px
+
+			&.type-room
+				background-color: #e0f2fe
+				color: #0369a1
+
+			&.type-event
+				background-color: #ede9fe
+				color: #6d28d9
+
+			&.type-access
+				background-color: #fef3c7
+				color: #b45309
+
+			&.type-user
+				background-color: #dcfce7
+				color: #15803d
+
+			&.type-moderation
+				background-color: #fee2e2
+				color: #b91c1c
+
+			&.type-chat
+				background-color: #e0e7ff
+				color: #4338ca
+
+		.view-all-activity
+			margin-top: 12px
 </style>
