@@ -714,7 +714,7 @@ def shared_event_placeholders():
             _('The organizer’s name'),
         ),
         SimpleFunctionalMailTextPlaceholder(
-            'event_contact_email',
+            'contact_email',
             ['event'],
             lambda event: event.settings.contact_mail or '',
             lambda event: event.settings.contact_mail or '',
@@ -755,6 +755,13 @@ def base_placeholders(sender: Event, **kwargs):
         # talk/Tiptap alias so both resolve to the event title in order emails.
         SimpleFunctionalMailTextPlaceholder('event', ['event'], lambda event: event.name, lambda event: event.name),
         *shared_event_placeholders(),
+        SimpleFunctionalMailTextPlaceholder(
+            'organizer',
+            ['event'],
+            lambda event: event.organizer.name,
+            lambda event: event.organizer.name,
+            is_visible=False,
+        ),
         SimpleFunctionalMailTextPlaceholder(
             'event',
             ['event_or_subevent'],
