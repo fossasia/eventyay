@@ -260,7 +260,7 @@ def test_video_config_follows_the_event_setting(event):
 
 @pytest.mark.django_db
 def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
-    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    migration = importlib.import_module('eventyay.base.migrations.0110_announcements_enabled_setting')
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
     disabled = Event.objects.create(
         organizer=organizer,
@@ -289,7 +289,7 @@ def test_migration_moves_the_video_flag_to_the_event_setting(organizer, event):
 
 @pytest.mark.django_db
 def test_migration_keeps_truthy_values_and_restores_explicit_false(organizer, event):
-    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    migration = importlib.import_module('eventyay.base.migrations.0110_announcements_enabled_setting')
     Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
     event.config = {'live_features': {'announcements': 1}}
     event.save()
@@ -408,7 +408,7 @@ def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, 
 def test_migration_clears_cached_settings_after_commit_and_handles_null_live_features(
     event, django_capture_on_commit_callbacks
 ):
-    migration = importlib.import_module('eventyay.base.migrations.0108_announcements_enabled_setting')
+    migration = importlib.import_module('eventyay.base.migrations.0110_announcements_enabled_setting')
     event.config = {'live_features': {'announcements': True}}
     event.save()
 
