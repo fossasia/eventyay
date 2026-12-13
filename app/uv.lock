@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "eventyay-stripe"
 version = "1.0.1"
-source = { git = "https://github.com/fossasia/eventyay-stripe.git?branch=main#125bfac99b378fb0717aadad75b9c0fbbe619803" }
+source = { git = "https://github.com/fossasia/eventyay-stripe.git?branch=main#b7af9921207a21f5c66f807d4a355f657361952c" }
 dependencies = [
     { name = "pydantic" },
     { name = "stripe" },
