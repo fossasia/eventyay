@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-12-13 00:03+0000\n"
+"PO-Revision-Date: 2026-12-13 22:53+0000\n"
 "Last-Translator: Milo Ivir <milotype@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Croatian <https://hosted.weblate.org/projects/eventyay/"
 "eventyay/hr/>\n"
@@ -549,7 +549,7 @@ msgstr "Prati"
 #: eventyay/presale/templates/pretixpresale/event/fragment_nav.html:45
 #: eventyay/schedule/phrases.py:18
 msgid "Speakers"
-msgstr "Govornici"
+msgstr "Predavači"
 
 #: eventyay/agenda/templates/agenda/talk_review.html:59
 #: eventyay/base/models/submission.py:224 eventyay/orga/forms/importers.py:202
@@ -695,18 +695,18 @@ msgstr "Gledaj uživo"
 #: eventyay/orga/templates/orga/submission/content_edit.html:50
 msgctxt "noun"
 msgid "Speaker"
-msgstr "Govornik"
+msgstr "Predavač"
 
 #: eventyay/agenda/views/schedule.py:421 eventyay/multidomain/views.py:182
 msgid "Speaker name not provided"
-msgstr "Ime govornika nije zadano"
+msgstr "Ime predavača nije zadano"
 
 #: eventyay/agenda/views/schedule.py:422 eventyay/multidomain/views.py:183
 #: eventyay/presale/templates/pretixpresale/event/index.html:263
 #: eventyay/presale/templates/pretixpresale/event/meetup_index.html:173
 #: eventyay/presale/templates/pretixpresale/event/voucher.html:57
 msgid "Add to Calendar"
-msgstr ""
+msgstr "Dodaj u kalendar"
 
 #: eventyay/agenda/views/schedule.py:424
 msgid ""
@@ -715,7 +715,7 @@ msgstr ""
 
 #: eventyay/agenda/views/schedule.py:426 eventyay/multidomain/views.py:184
 msgid "iCal"
-msgstr ""
+msgstr "iCal"
 
 #: eventyay/agenda/views/schedule.py:427 eventyay/multidomain/views.py:185
 msgid "JSON"
@@ -727,11 +727,11 @@ msgstr "XML"
 
 #: eventyay/agenda/views/schedule.py:429 eventyay/multidomain/views.py:187
 msgid "XCal"
-msgstr ""
+msgstr "XCal"
 
 #: eventyay/agenda/views/schedule.py:430 eventyay/multidomain/views.py:188
 msgid "Google Calendar"
-msgstr ""
+msgstr "Google kalendar"
 
 #: eventyay/agenda/views/schedule.py:431 eventyay/multidomain/views.py:189
 msgid "Webcal"
@@ -795,7 +795,7 @@ msgstr "Da"
 #: eventyay/plugins/checkinlists/exporters.py:967
 #: eventyay/presale/checkoutflowstep/confirm_step.py:81
 msgid "No"
-msgstr ""
+msgstr "Ne"
 
 #: eventyay/agenda/views/schedule.py:434 eventyay/multidomain/views.py:192
 msgid "No speakers found."
@@ -854,7 +854,7 @@ msgstr "Izvezi"
 
 #: eventyay/agenda/views/schedule.py:446 eventyay/multidomain/views.py:204
 msgid "Exports"
-msgstr ""
+msgstr "Izvozi"
 
 #: eventyay/agenda/views/schedule.py:447
 #: eventyay/common/templates/common/question_answer.html:9
@@ -888,7 +888,7 @@ msgstr "Prikaz popisa"
 
 #: eventyay/agenda/views/schedule.py:453 eventyay/multidomain/views.py:211
 msgid "Calendar View"
-msgstr ""
+msgstr "Prikaz kalendara"
 
 #: eventyay/agenda/views/schedule.py:454 eventyay/common/forms/forms.py:12
 #: eventyay/common/forms/widgets.py:349
@@ -963,7 +963,7 @@ msgstr "Uskoro stiže"
 #: eventyay/presale/templates/pretixpresale/event/meetup_index.html:74
 #, python-format
 msgid "+%(count)s more"
-msgstr ""
+msgstr "i još %(count)s"
 
 #: eventyay/agenda/views/schedule.py:463
 #, python-format
@@ -38413,11 +38413,11 @@ msgstr ""
 
 #: eventyay/submission/exporters.py:18 eventyay/submission/exporters.py:63
 msgid "Custom fields data"
-msgstr ""
+msgstr "Podaci prilagođenih polja"
 
 #: eventyay/submission/exporters.py:18
 msgid "speakers"
-msgstr ""
+msgstr "predavači"
 
 #: eventyay/submission/exporters.py:63
 msgid "submissions"
@@ -38425,7 +38425,7 @@ msgstr ""
 
 #: eventyay/submission/forms/feedback.py:20
 msgid "All speakers"
-msgstr "Svi govornici"
+msgstr "Svi predavači"
 
 #: eventyay/submission/forms/feedback.py:28
 msgid ""
