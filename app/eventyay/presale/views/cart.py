@@ -27,6 +27,7 @@ from eventyay.base.models import (
     InvoiceAddress,
     Order,
     OrderPosition,
+    ProductMetaValue,
     QuestionAnswer,
     SubEvent,
     Voucher,
@@ -540,30 +541,37 @@ class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
             email = self.cart_session.get('email')
             if email:
                 # Determine products being added
-                product_ids = set()
-                for pr in products:
-                    if pr.get('product'):
-                        product_ids.add(pr['product'])
+                product_ids = {pr['product'] for pr in products if pr.get('product')}
                 if product_ids:
-                    exists = OrderPosition.objects.filter(
-                        order__event=self.request.event,
-                        order__email=email,
-                        order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID],
-                        product_id__in=product_ids,
-                    ).exists()
-                    if exists:
-                        if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
-                            return JsonResponse(
-                                {
-                                    'redirect': self.get_error_url(),
-                                    'success': False,
-                                    'message': _('Only one ticket per user is allowed for this product. You already have a ticket.'),
-                                }
+                    flagged_product_ids = set(
+                        ProductMetaValue.objects.filter(
+                            product_id__in=product_ids,
+                            property__name='limit_one_per_user',
+                        ).values_list('product_id', flat=True)
+                    )
+                    if flagged_product_ids:
+                        exists = OrderPosition.objects.filter(
+                            order__event=self.request.event,
+                            order__email__iexact=email,
+                            order__status__in=[Order.STATUS_PENDING, Order.STATUS_PAID],
+                            product_id__in=flagged_product_ids,
+                        ).exists()
+                        if exists:
+                            err_msg = _(
+                                'Only one ticket per user is allowed for this product. You already have a ticket.'
                             )
-                        else:
-                            messages.error(self.request, _('Only one ticket per user is allowed for this product. You already have a ticket.'))
-                            return redirect(self.get_error_url())
-            
+                            if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
+                                return JsonResponse(
+                                    {
+                                        'redirect': self.get_error_url(),
+                                        'success': False,
+                                        'message': err_msg,
+                                    }
+                                )
+                            else:
+                                messages.error(self.request, err_msg)
+                                return redirect(self.get_error_url())
+
             return self.do(
                 self.request.event.id,
                 products,
