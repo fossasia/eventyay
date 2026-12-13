@@ -59,6 +59,7 @@ function createLock() {
         queue: Promise.resolve(),
         run(task) {
             const result = this.queue.then(task)
+            // The caller still gets a failure through `result`; later requests must run anyway.
             this.queue = result.catch(() => {})
             return result
         },
@@ -106,6 +107,7 @@ function createOrderSaver(url, sortable, lock = createLock(), drag = createDragS
     let saving = false
     let rollingBack = false
 
+    /** @throws if locking the lists fails; save() logs it. */
     async function send(order) {
         // Another list may have locked while this request was waiting for its turn.
         if (lock.locked) {
@@ -119,6 +121,7 @@ function createOrderSaver(url, sortable, lock = createLock(), drag = createDragS
         return result
     }
 
+    /** @throws if Sortable cannot restore the rows; save() logs it. */
     async function rollBack() {
         rollingBack = true
         // Sorting under an active drag would move its ghost instead of the row.
@@ -155,6 +158,9 @@ function createOrderSaver(url, sortable, lock = createLock(), drag = createDragS
                     alert(gettext('The new order could not be confirmed. Reload the page to see the saved order before reordering again.'))
                 }
             }
+        } catch (error) {
+            // Sortable and the key handler do not await save(), so nothing above can handle this.
+            console.error(`Handling the new order for ${url} failed`, error)
         } finally {
             pendingOrder = null
             saving = false
