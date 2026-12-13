@@ -609,3 +609,24 @@ class QueuedMail(PretalxModel):
         return new_mail
 
     copy_to_draft.alters_data = True
+
+
+class MailDeliveryReceipt(models.Model):
+    """Tracks outbound email delivery claims and completions for task redelivery idempotency."""
+
+    class Status(models.TextChoices):
+        SENDING = 'sending', _('Sending')
+        SENT = 'sent', _('Sent')
+
+    idempotency_key = models.CharField(max_length=255, unique=True)
+    task_id = models.CharField(max_length=255, blank=True, default='', db_index=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SENDING)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ('-created_at',)
+
+    def __str__(self) -> str:
+        return f'MailDeliveryReceipt(key={self.idempotency_key}, status={self.status})'

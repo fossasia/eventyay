@@ -162,7 +162,6 @@ def test_heavy_celery_tasks_routed_to_longrunning():
         'eventyay.base.services.export.*',
         'eventyay.base.services.orderimport.*',
         'eventyay.base.services.event_anonymization.*',
-        'eventyay.base.services.anonymization_export.*',
         'eventyay.features.importers.tasks.*',
         'eventyay.base.services.tickets.generate',
         'eventyay.base.services.tickets.invalidate_cache',

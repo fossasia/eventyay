@@ -1,5 +1,9 @@
+from contextlib import closing
+
+from celery.exceptions import MaxRetriesExceededError, Retry
 from css_inline import inline as inline_css
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.template.loader import get_template
 from django.utils.timezone import override
@@ -8,7 +12,7 @@ from django_scopes import scope, scopes_disabled
 from eventyay.base.i18n import language
 from eventyay.base.models import Event, LogEntry, NotificationSetting, OrganizerFollower, User
 from eventyay.base.notifications import Notification, get_all_notification_types
-from eventyay.base.services.mail import mail_send_task
+from eventyay.base.services.mail import claim_mail_delivery, mail_send_task, release_mail_delivery_claim
 from eventyay.base.services.tasks import ProfiledTask, TransactionAwareTask
 from eventyay.celery_app import app
 from eventyay.helpers.urls import build_absolute_uri
@@ -137,15 +141,16 @@ def send_notification_mail(notification: Notification, user: User):
     )
 
 
-@app.task(base=ProfiledTask, acks_late=True, max_retries=5, default_retry_delay=300)
+@app.task(base=ProfiledTask, bind=True, acks_late=True, max_retries=5, default_retry_delay=300)
 @scopes_disabled()
-def notify_organizer_followers(event_id: int):
+def notify_organizer_followers(self, event_id: int):
     """
     Send an email notification to all followers of an organizer when a new event is published.
 
     This task is dispatched after an event transitions to ``live=True``.
-    It respects the organizer's ``community_follow_enabled`` setting and each
-    follower's locale / timezone.
+    It respects each follower's notification preferences, checkpoints queued
+    followers so retries resume without duplicating notifications, and only logs
+    completion once all followers have been processed.
     """
     with transaction.atomic():
         event = Event.objects.select_for_update().select_related('organizer').get(pk=event_id)
@@ -158,63 +163,106 @@ def notify_organizer_followers(event_id: int):
         if LogEntry.objects.filter(event=event, action_type='eventyay.organizer.follower_notification.sent').exists():
             return
 
-        event.log_action('eventyay.organizer.follower_notification.sent')
+    batch_key = f'organizer_follower:batch:{event.pk}'
+    task_id = getattr(self.request, 'id', None) or ''
+    claim_state = claim_mail_delivery(batch_key, task_id=task_id)
+    if claim_state == 'in_flight':
+        self.retry(countdown=5, args=[event_id])
+        return
 
     try:
-        organizer_url = multidomain_build_absolute_uri(
-            organizer,
-            'presale:organizer.index',
-        )
-        event_url = multidomain_build_absolute_uri(
-            event,
-            'presale:event.index',
-        )
-    except Exception:
-        organizer_url = settings.SITE_URL
-        event_url = settings.SITE_URL
-
-    followers = (
-        OrganizerFollower.objects.filter(organizer=organizer)
-        .select_related('user')
-        .iterator()
-    )
-
-    tpl_html = get_template('pretixbase/email/organizer_follower_new_event.html')
-    tpl_plain = get_template('pretixbase/email/organizer_follower_new_event.txt')
-
-    for follower in followers:
-        user = follower.user
-        if not user.is_active or not user.email:
-            continue
-        if not user.notifications_send:
-            continue
-
-        with language(user.locale or settings.LANGUAGE_CODE):
-            ctx = {
-                'site': settings.INSTANCE_NAME,
-                'site_url': settings.SITE_URL,
-                'organizer_name': organizer.name,
-                'event_name': str(event.name),
-                'event_url': event_url,
-                'organizer_url': organizer_url,
-            }
-            body_plain = tpl_plain.render(ctx)
-            body_html = inline_css(tpl_html.render(ctx))
-
-            subject = '[{}] {}: {}'.format(
-                settings.INSTANCE_NAME,
-                organizer.name,
-                str(event.name),
+        try:
+            organizer_url = multidomain_build_absolute_uri(
+                organizer,
+                'presale:organizer.index',
             )
-
-            mail_send_task.apply_async(
-                kwargs={
-                    'to': [user.email],
-                    'subject': subject,
-                    'body': body_plain,
-                    'html': body_html,
-                    'sender': settings.DEFAULT_FROM_EMAIL,
-                    'headers': {},
-                    'user': user.pk,
-                }
+            event_url = multidomain_build_absolute_uri(
+                event,
+                'presale:event.index',
             )
+        except Exception:
+            organizer_url = settings.SITE_URL
+            event_url = settings.SITE_URL
+
+        already_queued_user_ids = set(
+            LogEntry.all.filter(
+                event=event,
+                action_type='eventyay.organizer.follower_notification.queued',
+            ).values_list('user_id', flat=True)
+        )
+
+        followers = (
+            OrganizerFollower.objects.filter(organizer=organizer)
+            .select_related('user')
+            .order_by('pk')
+            .iterator()
+        )
+
+        tpl_html = get_template('pretixbase/email/organizer_follower_new_event.html')
+        tpl_plain = get_template('pretixbase/email/organizer_follower_new_event.txt')
+        event_content_type = ContentType.objects.get_for_model(event)
+
+        with closing(followers):
+            for follower in followers:
+                user = follower.user
+                if not user.is_active or not user.email or not user.notifications_send:
+                    continue
+                if user.pk in already_queued_user_ids:
+                    continue
+
+                with language(user.locale or settings.LANGUAGE_CODE):
+                    ctx = {
+                        'site': settings.INSTANCE_NAME,
+                        'site_url': settings.SITE_URL,
+                        'organizer_name': organizer.name,
+                        'event_name': str(event.name),
+                        'event_url': event_url,
+                        'organizer_url': organizer_url,
+                    }
+                    body_plain = tpl_plain.render(ctx)
+                    body_html = inline_css(tpl_html.render(ctx))
+
+                    subject = f'[{settings.INSTANCE_NAME}] {organizer.name}: {event.name}'
+
+                    mail_send_task.apply_async(
+                        kwargs={
+                            'to': [user.email],
+                            'subject': subject,
+                            'body': body_plain,
+                            'html': body_html,
+                            'sender': settings.DEFAULT_FROM_EMAIL,
+                            'headers': {},
+                            'user': user.pk,
+                            'idempotency_key': f'organizer_follower:{event.pk}:{user.pk}',
+                        }
+                    )
+                LogEntry.all.create(
+                    content_type=event_content_type,
+                    object_id=event.pk,
+                    event=event,
+                    user=user,
+                    action_type='eventyay.organizer.follower_notification.queued',
+                    visible=False,
+                )
+                already_queued_user_ids.add(user.pk)
+
+        with transaction.atomic():
+            Event.objects.select_for_update().get(pk=event.pk)
+            if not LogEntry.objects.filter(
+                event=event,
+                action_type='eventyay.organizer.follower_notification.sent',
+            ).exists():
+                event.log_action('eventyay.organizer.follower_notification.sent')
+    except Retry:
+        raise
+    except Exception as exc:
+        if claim_state == 'claimed':
+            release_mail_delivery_claim(batch_key, task_id=task_id)
+            claim_state = None
+        try:
+            self.retry(exc=exc, args=[event_id])
+        except MaxRetriesExceededError:
+            raise exc
+    finally:
+        if claim_state == 'claimed':
+            release_mail_delivery_claim(batch_key, task_id=task_id)

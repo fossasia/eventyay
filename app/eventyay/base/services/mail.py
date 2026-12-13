@@ -26,13 +26,13 @@ from django.core.mail import (
     get_connection,
 )
 from django.core.mail.message import SafeMIMEText
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.template import TemplateDoesNotExist
 from django.template.defaultfilters import linebreaksbr
 from django.template.loader import get_template
 from django.utils.html import escape
 from django.utils.safestring import SafeString
-from django.utils.timezone import override
+from django.utils.timezone import now, override
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 from django_scopes import scope, scopes_disabled
@@ -51,6 +51,7 @@ from eventyay.base.models import (
     Event,
     Invoice,
     InvoiceAddress,
+    MailDeliveryReceipt,
     Order,
     OrderPosition,
     User,
@@ -122,6 +123,7 @@ def mail(
     attach_ical=False,
     attach_cached_files: Sequence = None,
     sync_send: bool = False,
+    idempotency_key: str | None = None,
 ):
     """
     Sends out an email to a user. The mail will be sent synchronously or asynchronously depending on the installation.
@@ -342,6 +344,7 @@ def mail(
             attach_cached_files=[(cf.id if isinstance(cf, CachedFile) else cf) for cf in attach_cached_files]
             if attach_cached_files
             else [],
+            idempotency_key=idempotency_key,
         )
 
         if invoices:
@@ -412,6 +415,81 @@ class CustomEmail(EmailMultiAlternatives):
         return msg
 
 
+MAIL_DELIVERY_LEASE_TTL = datetime.timedelta(seconds=120)
+
+
+def claim_mail_delivery(idempotency_key: str, task_id: str = '') -> str:
+    """Claim an idempotency key for outbound email delivery or batch processing.
+
+    Returns ``'already_sent'`` when delivery already completed, ``'in_flight'``
+    when another worker holds an unexpired lease, or ``'claimed'`` when the
+    caller owns the active lease.
+    """
+    current_time = now()
+    lease_expiry = current_time + MAIL_DELIVERY_LEASE_TTL
+    with scopes_disabled():
+        try:
+            with transaction.atomic():
+                receipt, created = MailDeliveryReceipt.objects.select_for_update().get_or_create(
+                    idempotency_key=idempotency_key,
+                    defaults={
+                        'task_id': task_id,
+                        'status': MailDeliveryReceipt.Status.SENDING,
+                        'locked_until': lease_expiry,
+                    },
+                )
+                if created:
+                    return 'claimed'
+        except IntegrityError:
+            pass
+
+        with transaction.atomic():
+            receipt = MailDeliveryReceipt.objects.select_for_update().get(idempotency_key=idempotency_key)
+            if receipt.status == MailDeliveryReceipt.Status.SENT:
+                return 'already_sent'
+            if receipt.locked_until and receipt.locked_until > current_time:
+                return 'in_flight'
+            receipt.task_id = task_id
+            receipt.status = MailDeliveryReceipt.Status.SENDING
+            receipt.locked_until = lease_expiry
+            receipt.save(update_fields=['task_id', 'status', 'locked_until'])
+            return 'claimed'
+
+
+def mark_mail_delivered(idempotency_key: str, task_id: str = '') -> None:
+    """Persist completion of an outbound email delivery."""
+    delivered_at = now()
+    with scopes_disabled():
+        updated = MailDeliveryReceipt.objects.filter(idempotency_key=idempotency_key).update(
+            task_id=task_id,
+            status=MailDeliveryReceipt.Status.SENT,
+            locked_until=None,
+            sent_at=delivered_at,
+        )
+        if not updated:
+            MailDeliveryReceipt.objects.update_or_create(
+                idempotency_key=idempotency_key,
+                defaults={
+                    'task_id': task_id,
+                    'status': MailDeliveryReceipt.Status.SENT,
+                    'locked_until': None,
+                    'sent_at': delivered_at,
+                },
+            )
+
+
+def release_mail_delivery_claim(idempotency_key: str, task_id: str = '') -> None:
+    """Release an incomplete sending lease without clearing a completed delivery."""
+    with scopes_disabled():
+        queryset = MailDeliveryReceipt.objects.filter(
+            idempotency_key=idempotency_key,
+            status=MailDeliveryReceipt.Status.SENDING,
+        )
+        if task_id:
+            queryset = queryset.filter(task_id=task_id)
+        queryset.delete()
+
+
 @app.task(base=TransactionAwareTask, bind=True, acks_late=True)
 def mail_send_task(
     self,
@@ -433,6 +511,7 @@ def mail_send_task(
     attach_cached_files: list[int] = None,
     attach_file_base64: str = None,
     attach_file_name: str = None,
+    idempotency_key: str | None = None,
 ) -> bool:
     # Anonymized orders and attendees keep placeholder addresses that must never receive mail. A message
     # that was addressed only to such recipients is dropped, while one that is sent by BCC only is kept.
@@ -443,6 +522,78 @@ def mail_send_task(
         return False
     if blind_copied and not to and not bcc:
         return False
+
+    task_id = getattr(self.request, 'id', None) or ''
+    effective_key = idempotency_key or (f'task:{task_id}' if task_id else None)
+    claim_owner = False
+    if effective_key:
+        claim_state = claim_mail_delivery(effective_key, task_id=task_id)
+        if claim_state == 'already_sent':
+            logger.info('Skipping duplicate mail_send_task delivery for key %s', effective_key)
+            return True
+        if claim_state == 'in_flight':
+            self.retry(countdown=5, max_retries=5)
+        claim_owner = claim_state == 'claimed'
+
+    try:
+        return _execute_mail_send(
+            self,
+            to=to,
+            subject=subject,
+            body=body,
+            html=html,
+            sender=sender,
+            event=event,
+            position=position,
+            headers=headers,
+            bcc=bcc,
+            invoices=invoices,
+            order=order,
+            attach_tickets=attach_tickets,
+            user=user,
+            attach_ical=attach_ical,
+            attach_cached_files=attach_cached_files,
+            attach_file_base64=attach_file_base64,
+            attach_file_name=attach_file_name,
+            mark_delivered_cb=lambda: _on_mail_delivered(effective_key, task_id),
+            release_claim_cb=lambda: release_mail_delivery_claim(effective_key, task_id)
+            if claim_owner and effective_key
+            else None,
+        )
+    finally:
+        if claim_owner and effective_key:
+            # Release incomplete lease if setup or send raised before completion (including task cancellation).
+            release_mail_delivery_claim(effective_key, task_id)
+
+
+def _on_mail_delivered(effective_key: str | None, task_id: str) -> None:
+    if effective_key:
+        mark_mail_delivered(effective_key, task_id=task_id)
+
+
+def _execute_mail_send(
+    self,
+    *,
+    to: list[str],
+    subject: str,
+    body: str,
+    html: str,
+    sender: str,
+    event: int = None,
+    position: int = None,
+    headers: dict = None,
+    bcc: list[str] = None,
+    invoices: list[int] = None,
+    order: int = None,
+    attach_tickets=False,
+    user=None,
+    attach_ical=False,
+    attach_cached_files: list[int] = None,
+    attach_file_base64: str = None,
+    attach_file_name: str = None,
+    mark_delivered_cb=None,
+    release_claim_cb=None,
+) -> bool:
     email = CustomEmail(subject, body, sender, to=to, bcc=bcc, headers=headers)
     if html is not None:
         html_with_cid, cid_images = replace_images_with_cid_paths(html)
@@ -575,8 +726,16 @@ def mail_send_task(
             email.attach(attach_file_name, attach_file_content, 'application/pdf')
 
         try:
-            backend.send_messages([email])
+            try:
+                backend.send_messages([email])
+            except BaseException:
+                if release_claim_cb is not None:
+                    release_claim_cb()
+                raise
+            if mark_delivered_cb is not None:
+                mark_delivered_cb()
             log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.id if event else None, order_id=order.pk if order else None, mail_type='order' if order else 'transactional')
+            return True
         except (
             GmailRateLimitError,
             GmailTemporaryError,

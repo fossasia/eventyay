@@ -349,7 +349,8 @@ class EmailQueue(models.Model):
             return None
 
     def _finalize_send_status(self):
-        self.sent_at = now() if all(r.sent for r in self.recipients.all()) else None
+        has_unsent = self.recipients.filter(sent=False).exists()
+        self.sent_at = None if has_unsent else now()
         # Clear scheduled_at after the first send attempt so the periodic poller
         # does not keep picking this row up when some recipients permanently
         # failed (bounces, invalid addresses). Users can still retry failed
@@ -360,6 +361,10 @@ class EmailQueue(models.Model):
     def _send_to_recipient(self, recipient, subject, message, async_send=True):
         email = recipient.email
         if not email:
+            return False
+
+        if recipient.pk and EmailQueueToUser.objects.filter(pk=recipient.pk, sent=True).exists():
+            recipient.sent = True
             return False
 
         order_id = recipient.orders[0] if recipient.orders else None
@@ -395,6 +400,9 @@ class EmailQueue(models.Model):
                 user=self.user,
                 auto_email=False,
                 sync_send=not async_send,
+                idempotency_key=f'emailqueue:{self.pk}:recipient:{recipient.pk}'
+                if self.pk and recipient.pk
+                else None,
             )
             recipient.sent = True
             recipient.error = None

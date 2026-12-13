@@ -1169,7 +1169,6 @@ CELERY_TASK_ROUTES = {
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
     'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
-    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},
