@@ -289,10 +289,14 @@ class ReauthForm(forms.Form):
 
     def clean(self):
         self.cleaned_data['email'] = self.user.email
+        if str(self.data.get('webauthn', '')).strip():
+            raise forms.ValidationError(self.error_messages['invalid_login'], code='invalid_login')
         user_cache = self.backend.form_authenticate(self.request, self.cleaned_data)
         if user_cache != self.user:
-            has_only_password_input = 'password' in self.fields and all(
-                field.disabled for name, field in self.fields.items() if name != 'password'
+            has_only_password_input = (
+                'password' in self.fields
+                and not self.fields['password'].disabled
+                and all(field.disabled for name, field in self.fields.items() if name != 'password')
             )
             code = 'invalid_password' if has_only_password_input else 'invalid_login'
             raise forms.ValidationError(self.error_messages[code], code=code)
