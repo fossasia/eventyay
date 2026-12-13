@@ -5,6 +5,7 @@ from urllib.parse import urljoin
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db.models import QuerySet
 from django.http import Http404
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -14,7 +15,7 @@ from django.views.defaults import permission_denied
 from django_scopes import scope
 
 from eventyay.base.middleware import LocaleMiddleware
-from eventyay.base.models import Event, GlobalPluginConfig, Organizer
+from eventyay.base.models import Event, GlobalPluginConfig, Order, Organizer
 from eventyay.multidomain.urlreverse import (
     get_event_domain,
     get_organizer_domain,
@@ -24,8 +25,16 @@ from eventyay.presale.signals import (
     process_response,
     question_form_fields,
 )
+
+
 SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
 logger = logging.getLogger(__name__)
+
+
+def event_orders_for_email(event: Event, email: str) -> QuerySet[Order]:
+    if not email:
+        return event.orders.none()
+    return event.orders.filter(email__iexact=email).order_by('-datetime', '-pk')
 
 
 @scope(organizer=None)
