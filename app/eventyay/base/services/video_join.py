@@ -5,7 +5,9 @@ import logging
 from urllib.parse import urlparse, urlunparse
 
 import jwt
-from django.db import transaction
+from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils.timezone import now
@@ -16,7 +18,7 @@ from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Checkin, CheckinList, Event, Order, OrderPosition
 from eventyay.base.models.auth import User as VideoUser
 from eventyay.base.services.checkin import CheckInError, RequiredQuestionsError, perform_checkin
-from eventyay.eventyay_common.utils import email_token_candidates, encode_normalized_email, normalize_email_for_token
+from eventyay.eventyay_common.utils import email_token_candidates, normalize_email_for_token
 
 
 logger = logging.getLogger(__name__)
@@ -138,26 +140,24 @@ def select_video_position_for_user(
     if not order_list:
         return None, None
 
-    if is_meetup_event(event):
-        return None, order_list[0]
-
     if not event.settings.venueless_all_products and not event.settings.venueless_products:
         return None, None
 
     unassigned_fallback: tuple[OrderPosition, Order] | None = None
     for order in order_list:
+        joining_email = normalized_user or normalize_email_for_token(order.email)
         positions = sorted(order.positions.all(), key=lambda p: p.positionid)
         for pos in positions:
             if not is_position_video_eligible(event, pos):
                 continue
-            if not position_belongs_to_user(pos, normalized_user):
+            if not position_belongs_to_user(pos, joining_email):
                 continue
-            if normalize_email_for_token(pos.attendee_email) == normalized_user:
+            if normalize_email_for_token(pos.attendee_email) == joining_email:
                 return pos, order
             if (
                 unassigned_fallback is None
                 and not normalize_email_for_token(pos.attendee_email)
-                and normalize_email_for_token(pos.order.email) == normalized_user
+                and normalize_email_for_token(pos.order.email) == joining_email
             ):
                 unassigned_fallback = (pos, order)
 
@@ -166,19 +166,21 @@ def select_video_position_for_user(
     return None, None
 
 
-def resolve_email_video_uid(event: Event, raw_email: str | None) -> str:
-    """Return the Video JWT ``uid`` for ``raw_email``, preserving any existing legacy VideoUser."""
+def resolve_email_video_uid(event: Event, raw_email: str | None, *, legacy_email: str | None = None) -> str:
+    """Resolve the UID in normalized, raw, and same-address legacy order."""
     candidates = email_token_candidates(raw_email)
     if not candidates:
         return ''
+    if legacy_email and normalize_email_for_token(legacy_email) == normalize_email_for_token(raw_email):
+        candidates = tuple(dict.fromkeys((*candidates, *email_token_candidates(legacy_email))))
     if len(candidates) > 1:
         with scope(organizer=event.organizer, event=event):
-            has_normalized = VideoUser.objects.filter(event=event, token_id=candidates[0], deleted=False).exists()
-            if (
-                not has_normalized
-                and VideoUser.objects.filter(event=event, token_id=candidates[1], deleted=False).exists()
-            ):
-                return candidates[1]
+            existing = set(
+                VideoUser.objects.filter(event=event, token_id__in=candidates, deleted=False).values_list(
+                    'token_id', flat=True
+                )
+            )
+        return next((candidate for candidate in candidates if candidate in existing), candidates[0])
     return candidates[0]
 
 
@@ -187,7 +189,7 @@ def resolve_position_video_uid(position: OrderPosition, *, event: Event | None =
     raw_email = (position.attendee_email or '').strip() or (position.order.email or '').strip()
     if raw_email:
         target_event = event or position.order.event
-        return resolve_email_video_uid(target_event, raw_email) or encode_normalized_email(raw_email)
+        return resolve_email_video_uid(target_event, raw_email, legacy_email=position.order.email)
     return position.pseudonymization_id
 
 
@@ -272,19 +274,59 @@ def build_video_redirect_url(
     return f'{resolved_base}/#token={token}'.replace('//#', '/#')
 
 
-def record_video_join_checkin(event: Event, position: OrderPosition, include_pending: bool) -> None:
-    """Record video-join check-in without blocking repeat JWT redirects."""
-    list_name = gettext('Eventyay Video')
-    with scope(organizer=event.organizer, event=event):
-        if Checkin.objects.filter(
-            position_id=position.pk,
-            list__event=event,
-            list__name=list_name,
-            type=Checkin.TYPE_ENTRY,
-        ).exists():
-            return
+def authorize_ticket_video_join(
+    event: Event,
+    position: OrderPosition,
+    *,
+    user: VideoUser | AnonymousUser,
+    session_order_code: str | None = None,
+    include_user_claims: bool = True,
+) -> str:
+    """Revalidate ticket access against locked rows before signing the token."""
+    with scope(organizer=event.organizer, event=event), transaction.atomic():
+        order = Order.objects.select_for_update(of=('self',)).filter(pk=position.order_id, event=event).first()
+        if order is None:
+            raise PermissionDenied()
+        position = (
+            OrderPosition.objects.select_for_update(of=('self',))
+            .filter(pk=position.pk, order=order)
+            .select_related('product', 'subevent')
+            .first()
+        )
+        if position is None:
+            raise PermissionDenied()
+        position.order = order
+        if user.is_authenticated:
+            joining_email = user.email
+        elif is_meetup_event(event) and session_order_code and session_order_code == order.code:
+            joining_email = order.email
+        else:
+            raise PermissionDenied()
+        if not position_belongs_to_user(position, joining_email) or not is_position_video_eligible(event, position):
+            raise PermissionDenied()
+        token = build_ticket_video_jwt(event, position, user=user if include_user_claims else None)
+        record_video_join_checkin(event, position, event.settings.venueless_allow_pending)
+        return token
 
-        with transaction.atomic():
+
+def record_video_join_checkin(event: Event, position: OrderPosition, include_pending: bool) -> None:
+    """Record one Video entry per position, rolling back failed check-ins."""
+    list_name = gettext('Eventyay Video')
+    try:
+        with scope(organizer=event.organizer, event=event), transaction.atomic():
+            # Use the same lock order as token issuance for standalone check-ins.
+            Order.objects.select_for_update(of=('self',)).only('pk').get(pk=position.order_id, event=event)
+            OrderPosition.all.select_for_update(of=('self',)).only('pk').get(pk=position.pk, order_id=position.order_id)
+            if Checkin.objects.filter(
+                position_id=position.pk,
+                list__event=event,
+                list__name=list_name,
+                type=Checkin.TYPE_ENTRY,
+            ).exists():
+                return
+
+            # Serialize list creation across positions on different orders.
+            Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
             cl = (
                 CheckinList.objects.filter(
                     event=event,
@@ -306,7 +348,6 @@ def record_video_join_checkin(event: Event, position: OrderPosition, include_pen
                 cl.include_pending = include_pending
                 cl.save(update_fields=['include_pending'])
 
-        try:
             perform_checkin(position, cl, {}, ignore_unpaid=include_pending)
-        except (CheckInError, RequiredQuestionsError):
-            logger.exception('Error during Eventyay Video check-in')
+    except (CheckInError, RequiredQuestionsError, DatabaseError):
+        logger.exception('Error during Eventyay Video check-in')

@@ -74,6 +74,11 @@ from eventyay.base.services.orders import (
 )
 from eventyay.base.services.pricing import get_price
 from eventyay.base.services.tickets import generate, invalidate_cache
+from eventyay.base.services.video_join import (
+    authorize_ticket_video_join,
+    build_video_redirect_url,
+    position_belongs_to_user,
+)
 from eventyay.base.signals import (
     allow_ticket_download,
     order_modified,
@@ -82,13 +87,6 @@ from eventyay.base.signals import (
 from eventyay.base.templatetags.money import money_filter
 from eventyay.base.views.mixins import OrderQuestionsViewMixin
 from eventyay.base.views.tasks import AsyncAction
-from eventyay.base.services.video_join import (
-    build_ticket_video_jwt,
-    build_video_redirect_url,
-    is_position_video_eligible,
-    position_belongs_to_user,
-    record_video_join_checkin,
-)
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
 from eventyay.presale.forms.checkout import InvoiceAddressForm, QuestionsForm
@@ -103,9 +101,6 @@ from eventyay.presale.views.robots import NoSearchIndexViewMixin
 
 
 logger = logging.getLogger(__name__)
-
-
-# Re-exported from eventyay.base.services.video_join for backwards compatibility.
 
 
 class OrderDetailMixin(NoSearchIndexViewMixin):
@@ -223,20 +218,7 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
         if not self.position:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
 
-        if not is_position_video_eligible(request.event, self.position):
-            raise PermissionDenied()
-
-        if not position_belongs_to_user(self.position, request.user.email):
-            raise PermissionDenied()
-
-        token = build_ticket_video_jwt(request.event, self.position)
-
-        record_video_join_checkin(
-            request.event,
-            self.position,
-            request.event.settings.venueless_allow_pending,
-        )
-
+        token = authorize_ticket_video_join(request.event, self.position, user=request.user, include_user_claims=False)
         redirect_url = build_video_redirect_url(
             request.event,
             token,
@@ -441,6 +423,8 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
         self.kwargs = kwargs
         if not self.position:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
+        if request.user.is_authenticated and not position_belongs_to_user(self.position, request.user.email):
+            raise PermissionDenied(_('You are not authorized to access this ticket.'))
         return super().get(request, *args, **kwargs)
 
     @cached_property

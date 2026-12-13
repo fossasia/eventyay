@@ -67,6 +67,12 @@ from eventyay.base.models.product import (
 )
 from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
+from eventyay.base.services.video_join import (
+    authorize_ticket_video_join,
+    build_video_redirect_url,
+    select_video_position_for_user,
+    video_settings_configured,
+)
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.helpers.compat import date_fromisocalendar
 from eventyay.helpers.daterange import format_variation_sales_date
@@ -1236,7 +1242,7 @@ class EventAuth(View):
 class JoinOnlineVideoView(EventViewMixin, View):
     def get(self, request, *args, **kwargs):
         event = self.request.event
-        is_allowed, order_position, order = self.validate_access(request, *args, **kwargs)
+        is_allowed, order_position, _ = self.validate_access(request, *args, **kwargs)
         if not is_allowed:
             log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
             return HttpResponse(status=403, content='user_not_allowed')
@@ -1244,26 +1250,29 @@ class JoinOnlineVideoView(EventViewMixin, View):
         if is_meetup_event(event):
             ensure_video_credentials(event, request=request)
 
-        if (
-            not self.request.event.settings.venueless_url
-            or not self.request.event.settings.venueless_issuer
-            or not self.request.event.settings.venueless_audience
-            or not self.request.event.settings.venueless_secret
-        ):
+        if not video_settings_configured(event):
             log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
             logger.error('Video Online configuration is not available for this event.')
             raise PermissionDenied(_('Please go back and try again.'))
 
-        redirect_url = self.generate_token_url(request, order_position, order)
+        try:
+            token = authorize_ticket_video_join(
+                event,
+                order_position,
+                user=request.user,
+                session_order_code=request.session.get(MEETUP_RSVP_SESSION_KEY.format(event.pk)),
+            )
+        except PermissionDenied:
+            log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
+            return HttpResponse(status=403, content='user_not_allowed')
+        redirect_url = build_video_redirect_url(event, token)
         logger.info('Redirecting to video for event %s', event.slug)
         return redirect_or_json_redirect(request, redirect_url)
 
     def validate_access(self, request, *args, **kwargs):
-        from eventyay.base.services.video_join import select_video_position_for_user
-
         session_order_code = (
             request.session.get(MEETUP_RSVP_SESSION_KEY.format(self.request.event.pk))
-            if is_meetup_event(self.request.event)
+            if not request.user.is_authenticated and is_meetup_event(self.request.event)
             else None
         )
         user_email = request.user.email if request.user.is_authenticated else None
@@ -1272,28 +1281,6 @@ class JoinOnlineVideoView(EventViewMixin, View):
             user_email,
             session_order_code=session_order_code,
         )
-        if order is None:
+        if order_position is None:
             return False, None, None
         return True, order_position, order
-
-    def generate_token_url(self, request, order_position, order):
-        from eventyay.base.services.video_join import (
-            build_ticket_video_jwt,
-            build_video_redirect_url,
-            record_video_join_checkin,
-        )
-
-        if not order_position:
-            order_position = order.positions.first()
-
-        token = build_ticket_video_jwt(
-            self.request.event,
-            order_position,
-            user=self.request.user if self.request.user.is_authenticated else None,
-        )
-        record_video_join_checkin(
-            self.request.event,
-            order_position,
-            self.request.event.settings.venueless_allow_pending,
-        )
-        return build_video_redirect_url(self.request.event, token)

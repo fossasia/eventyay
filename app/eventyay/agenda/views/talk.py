@@ -10,6 +10,7 @@ import vobject
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import PermissionDenied
 from django.db.models import F, Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -30,17 +31,6 @@ from eventyay.agenda.feedback_access import (
     get_feedback_anonymous_mode,
     user_can_give_feedback,
 )
-from eventyay.base.meetup import is_meetup_event
-from eventyay.base.services.video_join import (
-    build_ticket_video_jwt,
-    is_position_video_eligible,
-    position_belongs_to_user,
-    record_video_join_checkin,
-    resolve_email_video_uid,
-    select_video_position_for_user,
-    video_settings_configured,
-)
-from eventyay.eventyay_common.utils import normalize_email_for_token
 from eventyay.agenda.views.utils import (
     WipAgendaPreviewPageMixin,
     build_enriched_schedule_json,
@@ -62,13 +52,19 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.video_join import (
+    authorize_ticket_video_join,
+    build_video_redirect_url,
+    resolve_email_video_uid,
+    select_video_position_for_user,
+    video_settings_configured,
+)
 from eventyay.cfp.views.event import EventPageMixin
 from eventyay.common.urls import get_base_url
 from eventyay.common.utils.language import localize_event_text
 from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.common.views.mixins import (
-    EventPermissionRequired,
     PermissionRequired,
     SocialMediaCardMixin,
 )
@@ -736,9 +732,7 @@ class TalkSocialMediaCard(SocialMediaCardMixin, TalkView):
         return self.submission.image if self.request.event.cfp.public_image else None
 
 
-class OnlineVideoJoin(EventPermissionRequired, View):
-    permission_required = 'base.view_schedule'
-
+class OnlineVideoJoin(View):
     def get(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             # After login, return here so the user continues into the live event.
@@ -756,36 +750,15 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             or request.user.is_superuser
         )
         if not is_schedule_orga:
-            position, order = select_video_position_for_user(event, request.user.email)
-            if position is None and order is not None and is_meetup_event(event):
-                with scope(organizer=event.organizer, event=event):
-                    user_email = normalize_email_for_token(request.user.email)
-                    owned = [
-                        p
-                        for p in sorted(
-                            order.positions.select_related('order', 'order__event', 'product').all(),
-                            key=lambda p: p.positionid,
-                        )
-                        if is_position_video_eligible(event, p) and position_belongs_to_user(p, user_email)
-                    ]
-                    if owned:
-                        owned.sort(
-                            key=lambda p: (
-                                0 if normalize_email_for_token(p.attendee_email) == user_email else 1,
-                                p.positionid,
-                            )
-                        )
-                        position = owned[0]
-            if position is None:
+            position, _ = select_video_position_for_user(event, request.user.email)
+            try:
+                if position is None:
+                    raise PermissionDenied()
+                token = authorize_ticket_video_join(event, position, user=request.user)
+            except PermissionDenied:
                 log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
                 return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.NOT_ALLOWED)
-            token = build_ticket_video_jwt(event, position, user=request.user)
-            record_video_join_checkin(
-                event,
-                position,
-                event.settings.venueless_allow_pending,
-            )
-            redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')
+            redirect_url = build_video_redirect_url(event, token)
             logger.info('Redirecting to video for event %s', event.slug)
             return redirect_or_json_redirect(request, redirect_url)
 
@@ -814,7 +787,7 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             ],
         }
         token = jwt.encode(payload, event.settings.venueless_secret, algorithm='HS256')
-        redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')
+        redirect_url = build_video_redirect_url(event, token)
         logger.info('Redirecting to video for event %s', event.slug)
         return redirect_or_json_redirect(request, redirect_url)
 

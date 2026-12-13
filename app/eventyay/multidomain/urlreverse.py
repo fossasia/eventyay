@@ -7,6 +7,7 @@ import jwt
 from django.conf import settings
 from django.db.models import Q
 from django.urls import reverse
+from django_scopes import scope
 
 from eventyay.base.models import Event, Order, OrderPosition, Organizer
 from eventyay.base.services.video_join import (
@@ -14,7 +15,7 @@ from eventyay.base.services.video_join import (
     position_belongs_to_user,
     resolve_position_video_uid,
 )
-from eventyay.eventyay_common.utils import encode_email
+from eventyay.eventyay_common.utils import encode_email, normalize_email_for_token
 
 from .models import KnownDomain
 
@@ -167,9 +168,28 @@ def build_absolute_uri(obj, urlname, kwargs=None):
     return urljoin(settings.SITE_URL, reversedurl)
 
 
-def build_join_video_url(event: Event, order: Order) -> str:
-    positions = sorted(order.positions.select_related('product', 'order').all(), key=lambda p: p.positionid)
+def build_join_video_url(event: Event, order: Order, *, position: OrderPosition | None = None) -> str:
+    if order.event_id != event.pk:
+        return ''
+    with scope(event=event, organizer=event.organizer):
+        return _build_join_video_url(event, order, position)
+
+
+def _build_join_video_url(event: Event, order: Order, position: OrderPosition | None) -> str:
+    positions = order.positions.select_related('product', 'order', 'subevent')
     buyer_email = (order.email or '').strip()
+    attendee_email = normalize_email_for_token(position.attendee_email) if position else ''
+    if position is not None and attendee_email and attendee_email != normalize_email_for_token(buyer_email):
+        recipient_position = positions.filter(pk=position.pk).first()
+        if (
+            recipient_position
+            and position_belongs_to_user(recipient_position, attendee_email)
+            and is_position_video_eligible(event, recipient_position, ignore_start=True)
+        ):
+            return generate_video_token_url_from_order(event, order, recipient_position)
+        return ''
+
+    positions = list(positions.order_by('positionid'))
     eligible = [
         p
         for p in positions
