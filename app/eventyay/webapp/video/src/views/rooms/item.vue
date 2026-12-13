@@ -447,6 +447,7 @@ export default {
 		async refreshCaptionToken() {
 			// LiveCaptions asks again only after the new token has delivered captions,
 			// so a token VoxBento keeps rejecting cannot cause a reconnect loop.
+			// No catch needed: a failed token request is logged in interpretation-api.js and returns null.
 			if (this.captionTokenRefreshing) return
 			this.captionTokenRefreshing = true
 			const roomId = this.room?.id
