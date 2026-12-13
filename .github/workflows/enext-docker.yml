@@ -1,16 +1,19 @@
+
 name: Docker
+
 on:
   workflow_dispatch:
   push:
-    branches: [ dev, main ]
+    branches: [dev, main]
 
 permissions:
   contents: read
 
 jobs:
   push_to_registry:
-    name: Push Docker image to Docker hub
+    name: Push Docker image to Docker Hub
     runs-on: ubuntu-latest
+
     steps:
       - name: Check out the repo
         uses: actions/checkout@v7
@@ -27,11 +30,9 @@ jobs:
         with:
           images: eventyay/eventyay-next
 
-      # Determine build mode based on branch:
-      # - dev branch: refresh plugins to latest branch commits
-      # - main branch: use locked/pinned dependencies
       - name: Set build mode
         id: build_mode
+        shell: bash
         run: |
           if [ "${{ github.ref_name }}" = "dev" ]; then
             echo "mode=dev" >> "$GITHUB_OUTPUT"
