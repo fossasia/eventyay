@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 import jwt
 import requests
 from django.conf import settings
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from requests.adapters import HTTPAdapter
 
@@ -23,6 +22,8 @@ DEFAULT_FEATURES = {
     "notes": True,
     "whiteboard": True,
     "spatial_chat": True,
+    "chat": False,
+    "poll": False,
 }
 
 
@@ -402,28 +403,6 @@ def resolve_loungemesh_role(
     return "attendee"
 
 
-def is_event_accessible_for_role(event, role: str, now=None) -> tuple[bool, str | None]:
-    """
-    Check whether the event is accessible for the specified role at the given time.
-    Only the host can access outside scheduled event duration (before start or after end).
-    Attendees and moderators can only access during the scheduled event window.
-    Returns (True, None) if access is permitted.
-    Returns (False, 'not_started') if current time is before event.date_from.
-    Returns (False, 'ended') if current time is after event.date_to.
-    """
-    if role == "host":
-        return True, None
-    if not event:
-        return True, None
-
-    current_time = now or timezone.now()
-    if getattr(event, "date_from", None) and current_time < event.date_from:
-        return False, "not_started"
-    if getattr(event, "date_to", None) and current_time > event.date_to:
-        return False, "ended"
-    return True, None
-
-
 def issue_signed_grant(
     event,
     room,
@@ -487,22 +466,20 @@ def issue_signed_grant(
             "notes": bool(enable_notes),
             "whiteboard": bool(enable_whiteboard),
             "spatial_chat": bool(enable_spatial_chat),
+            "chat": False,
+            "poll": False,
         }
     elif isinstance(features, dict):
         features = {
             "notes": bool(features.get("notes", True)),
             "whiteboard": bool(features.get("whiteboard", True)),
             "spatial_chat": bool(features.get("spatial_chat", True)),
+            "chat": bool(features.get("chat", False)),
+            "poll": bool(features.get("poll", False)),
         }
 
     exp_ts = now_ts + expires_in_seconds
     nbf_ts = now_ts - 10
-    if role != "host" and event:
-        if getattr(event, "date_to", None):
-            event_end_ts = int(event.date_to.timestamp())
-            exp_ts = min(exp_ts, max(now_ts + 60, event_end_ts))
-        if getattr(event, "date_from", None) and now_ts < int(event.date_from.timestamp()):
-            nbf_ts = int(event.date_from.timestamp())
 
     is_privileged = role in ("host", "moderator")
     single_user = not is_privileged
@@ -561,20 +538,6 @@ def issue_join_url(
         platform_user=platform_user,
         session_key=session_key,
     )
-    is_host_user = (
-        resolve_loungemesh_role(
-            event,
-            user,
-            is_organizer_area=True,
-            platform_user=platform_user,
-            session_key=session_key,
-        )
-        == "host"
-    )
-    check_role = "host" if is_host_user else assigned_role
-    accessible, _ = is_event_accessible_for_role(event, check_role)
-    if not accessible:
-        return None
 
     grant = issue_signed_grant(
         event,

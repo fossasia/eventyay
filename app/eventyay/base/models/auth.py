@@ -7,7 +7,6 @@ import os
 import time
 import uuid
 from datetime import timedelta
-from hashlib import md5
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 from urllib.parse import urlencode, urljoin
@@ -73,6 +72,13 @@ def public_image_url(image, event=None) -> str:
     if event and getattr(event, 'custom_domain', None):
         return urljoin(event.custom_domain, image_url)
     return urljoin(settings.SITE_URL, image_url)
+
+
+def public_url_for_path(path, event=None) -> str:
+    """Absolute URL for a site-relative path, on the event's domain if it has one."""
+    if event and getattr(event, 'custom_domain', None):
+        return urljoin(event.custom_domain, path)
+    return urljoin(settings.SITE_URL, path)
 
 
 def list_avatar_urls(user, event=None, *, include=True) -> dict:
@@ -372,14 +378,6 @@ class User(
         related_name='default_for_users',
         verbose_name=_('Default organizer'),
     )
-    get_gravatar = models.BooleanField(
-        default=False,
-        verbose_name=_('Retrieve profile picture via gravatar'),
-        help_text=_(
-            'If you have registered with an email address that has a gravatar account, '
-            'we can retrieve your profile picture from there.'
-        ),
-    )
     avatar_source = models.TextField(
         null=True,
         blank=True,
@@ -480,8 +478,6 @@ class User(
                             elif stale:
                                 account_hash_invalidate = stale
 
-        # Check if we need to get the profile picture from gravatar
-        update_gravatar = not update_fields or 'get_gravatar' in update_fields
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
             or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & set(update_fields)
@@ -501,10 +497,6 @@ class User(
                 invalidate_account_hash_cache_for_emails(account_hash_invalidate)
             if account_hash_refresh:
                 refresh_account_hash_cache(*account_hash_refresh)
-        if self.get_gravatar and update_gravatar:
-            from eventyay.person.tasks import gravatar_cache
-
-            gravatar_cache.apply_async(args=(self.pk,), ignore_result=True)
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',
@@ -1081,12 +1073,6 @@ the eventyay team"""
         return str(uuid.uuid5(uuid.NAMESPACE_URL, f'acct:{identifier}'))
 
     @cached_property
-    def gravatar_parameter(self) -> str | None:
-        if not (self.email or '').strip():
-            return None
-        return md5(self.email.strip().encode()).hexdigest()
-
-    @cached_property
     def has_avatar(self) -> bool:
         return (bool(self.avatar) and self.avatar != 'False') or bool(self.external_avatar_url)
 
@@ -1127,9 +1113,7 @@ the eventyay team"""
                 return ''
             if external_avatar_url.startswith(('http://', 'https://')):
                 return external_avatar_url
-            if event and event.custom_domain:
-                return urljoin(event.custom_domain, external_avatar_url)
-            return urljoin(settings.SITE_URL, external_avatar_url)
+            return public_url_for_path(external_avatar_url, event)
 
         if not thumbnail:
             image = self.avatar

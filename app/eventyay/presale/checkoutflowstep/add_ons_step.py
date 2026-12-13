@@ -1,4 +1,5 @@
 from collections import defaultdict
+from copy import copy
 
 from django.conf import settings
 from django.contrib import messages
@@ -117,10 +118,13 @@ class AddOnsStep(CartMixin, AsyncAction, TemplateFlowStep):
                         quota_cache=quota_cache,
                     )
                     product_cache[ckey] = products
-                else:
-                    products = product_cache[ckey]
 
-                for i in products:
+                products = []
+                # Keep selection and price state on the current cart position's form.
+                for product in product_cache[ckey]:
+                    i = copy(product)
+                    i.available_variations = [copy(variation) for variation in product.available_variations]
+                    products.append(i)
                     i.allow_waitinglist = False
 
                     if i.has_variations:

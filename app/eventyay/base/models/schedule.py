@@ -44,7 +44,7 @@ from eventyay.talk_rules.agenda import (
 )
 from eventyay.talk_rules.submission import is_wip, orga_can_change_submissions
 
-from .auth import User, list_avatar_urls, needs_avatar_thumbnails
+from .auth import User
 
 # We use relative imports here to avoid circular imports.
 from .availability import Availability
@@ -979,30 +979,35 @@ class Schedule(PretalxModel):
         to be sent on schedule release."""
 
         mails = []
-        for speaker, data in self.speakers_concerned.items():
-            locale = speaker.get_locale_for_event(self.event)
-            notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
-            slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
-            submissions = [slot.submission for slot in slots]
-            mails.append(
-                self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
-                    user=speaker,
-                    event=self.event,
-                    context_kwargs={'user': speaker},
-                    context={'notifications': notifications},
-                    commit=save,
-                    locale=locale,
-                    submissions=submissions,
-                    attachments=[
-                        {
-                            'name': f'{slot.frab_slug}.ics',
-                            'content': slot.full_ical().serialize(),
-                            'content_type': 'text/calendar',
-                        }
-                        for slot in slots
-                    ],
+        concerned = self.speakers_concerned
+        # Local import: mail context imports schedule notifications.
+        from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
+
+        with preloaded_speaker_names(speaker_names_for(self.event, concerned)):
+            for speaker, data in concerned.items():
+                locale = speaker.get_locale_for_event(self.event)
+                notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
+                slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
+                submissions = [slot.submission for slot in slots]
+                mails.append(
+                    self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
+                        user=speaker,
+                        event=self.event,
+                        context_kwargs={'user': speaker},
+                        context={'notifications': notifications},
+                        commit=save,
+                        locale=locale,
+                        submissions=submissions,
+                        attachments=[
+                            {
+                                'name': f'{slot.frab_slug}.ics',
+                                'content': slot.full_ical().serialize(),
+                                'content_type': 'text/calendar',
+                            }
+                            for slot in slots
+                        ],
+                    )
                 )
-            )
         return mails
 
     generate_notifications.alters_data = True
@@ -1424,7 +1429,7 @@ class Schedule(PretalxModel):
         profile_queryset = SpeakerProfile.objects.filter(
             event=self.event,
             user__in=speakers,
-        ).select_related('user')
+        ).select_related('user', 'event')
         if compact:
             profile_queryset = profile_queryset.defer('biography')
         else:
@@ -1434,7 +1439,7 @@ class Schedule(PretalxModel):
             not respect_public_visibility or self.event.cfp.is_field_public('social_links')
         )
 
-        missing_thumb_user_ids = []
+        missing_thumb_profile_ids = []
         for user in speakers:
             # Avoid calling event_profile() here: it can hit the DB (and even create/save
             # a profile). For schedule JSON, missing profiles should simply result in
@@ -1442,14 +1447,17 @@ class Schedule(PretalxModel):
             profile = speaker_profiles.get(user.pk)
             speaker_data = {
                 'code': user.code,
-                'name': user.fullname or None,
+                'name': profile.public_name if profile else user.fullname or None,
                 'is_featured': bool(getattr(profile, 'is_featured', False)),
                 'featured_position': getattr(profile, 'position', None),
                 'speaker_role': build_public_speaker_role(profile, self.event) if profile else '',
             }
             if not compact:
                 speaker_data['biography'] = getattr(profile, 'biography', '') if show_biography else ''
-            avatar_urls = list_avatar_urls(user, self.event, include=include_avatar)
+            if profile:
+                avatar_urls = profile.list_photo_urls(include=include_avatar)
+            else:
+                avatar_urls = {'avatar': None, 'avatar_thumbnail_default': None, 'avatar_thumbnail_tiny': None}
             if compact:
                 tiny = avatar_urls.get('avatar_thumbnail_tiny')
                 if tiny:
@@ -1464,8 +1472,8 @@ class Schedule(PretalxModel):
                         speaker_data['avatar_thumbnail_default'] = default
             else:
                 speaker_data.update(avatar_urls)
-            if include_avatar and needs_avatar_thumbnails(user, avatar_urls):
-                missing_thumb_user_ids.append(user.pk)
+            if include_avatar and profile and profile.needs_photo_thumbnails(avatar_urls):
+                missing_thumb_profile_ids.append(profile.pk)
             if show_social_links and profile and not compact:
                 speaker_data['social_links'] = [serialize_social_link(link) for link in profile.social_links.all()]
             if not include_featured_speaker_metadata:
@@ -1493,10 +1501,10 @@ class Schedule(PretalxModel):
             apply_compact_shell(result, self, compact_index, view_tz_name, selected_day, show_content_locale)
             if include_text:
                 result['text'] = True
-        if missing_thumb_user_ids:
-            from eventyay.person.tasks import enqueue_missing_avatar_thumbnails
+        if missing_thumb_profile_ids:
+            from eventyay.person.tasks import enqueue_missing_photo_thumbnails
 
-            enqueue_missing_avatar_thumbnails(self.event.pk, missing_thumb_user_ids)
+            enqueue_missing_photo_thumbnails(self.event.pk, missing_thumb_profile_ids)
         return result
 
     def __str__(self) -> str:

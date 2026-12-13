@@ -1,6 +1,6 @@
 # Closes pull requests that are linked to an issue without the "verified" label
-# (see issue-verification.yml). PRs without a linked issue are left alone, as are
-# PRs by bots, owners, members and collaborators.
+# (see issue-verification.yml). PRs without a linked issue and PRs by bots are
+# left alone.
 #
 # Runs when a pull request is opened, reopened, edited, pushed to, or marked
 # ready for review (via Verified issue guard trigger), or manually via

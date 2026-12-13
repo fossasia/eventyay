@@ -56,7 +56,7 @@ DATA_EXPORTS = {
 }
 
 
-@app.task(base=ProfiledEventTask, throws=(ExportError,), queue='longrunning')
+@app.task(base=ProfiledEventTask, throws=(ExportError,))
 def export_anonymization_data(event: Event, file_id: str, categories: list[str]) -> str:
     saved_storage = None
     saved_name = None

@@ -21,9 +21,7 @@
 
         {% for field in profile_form %}
             {% if field.name == 'avatar' %}
-                {% include "common/avatar.html" with user=request.user form=profile_form %}
-            {% elif field.name == 'get_gravatar' %}
-                {# already handled by avatar.html #}
+                {% include "common/avatar.html" with form=profile_form %}
             {% elif field.name == 'availabilities' %}
                 {% include "common/availabilities.html" %}
                 {{ field.as_field_group }}

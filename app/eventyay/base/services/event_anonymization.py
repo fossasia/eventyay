@@ -7,7 +7,7 @@ from functools import partial
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import Max, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.dispatch import receiver
 from django.utils.timezone import now
@@ -24,12 +24,15 @@ from eventyay.base.models import (
     EventDataRetention,
     Invoice,
     Order,
+    SpeakerProfile,
     User,
     Voucher,
     WaitingListEntry,
 )
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
+    delete_speaker_photos_on_commit,
     initialize_snapshot,
     purge_snapshot,
     read_part,
@@ -140,6 +143,36 @@ def clean_cart_meta_info(raw_meta: str | None) -> str | None:
     return json.dumps(meta)
 
 
+# Groups added after encrypted copies already existed. A restore skips them when
+# an older copy does not contain them.
+LATER_EVENT_GROUPS = ('video_speaker_profiles',)
+
+
+def groups_for_snapshot(groups: SnapshotGroups, data) -> SnapshotGroups:
+    if not isinstance(data, dict):
+        return groups
+    return {name: group for name, group in groups.items() if name in data or name not in LATER_EVENT_GROUPS}
+
+
+def fill_profile_names_from_restored_accounts(groups: SnapshotGroups, data) -> None:
+    """Fill speaker profile names after restoring a copy made before they existed.
+
+    Such a copy restores the account names but has no profile names. Empty
+    names of profiles that were not removed take the restored account name.
+    """
+    if not isinstance(data, dict) or 'video_speaker_profiles' in data:
+        return
+    restored_user_ids = list(data.get('video_users') or {})
+    if not restored_user_ids:
+        return
+    profiles, _ = groups['video_speaker_profiles']
+    profiles.filter(user_id__in=restored_user_ids, removed_at__isnull=True).filter(
+        Q(display_name__isnull=True) | Q(display_name='')
+    ).update(
+        display_name=Subquery(User.objects.filter(pk=OuterRef('user_id')).values('fullname')[:1])
+    )
+
+
 def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool = False) -> SnapshotGroups:
     organizers = User.objects.filter(event_grants__event=event, event_grants__role__in=ORGANIZER_ROLES)
     users = (
@@ -155,6 +188,11 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
     messages = EmailQueue.objects.filter(event=event, composing_for=ComposingFor.ATTENDEES)
     return {
         'video_users': (users, ('profile', 'token_id', 'client_id', 'fullname', 'email')),
+        # Speaker profiles copy the account name and photo, so clear those copies with the account.
+        'video_speaker_profiles': (
+            SpeakerProfile.objects.filter(event=event, user__in=users),
+            ('display_name', *SPEAKER_PHOTO_FIELDS, 'photo_source', 'photo_license'),
+        ),
         'waiting_list': (waiting, ('name_parts', 'name_cached', 'email', 'phone')),
         'vouchers': (vouchers, ('comment',)),
         'voucher_logs': (
@@ -183,7 +221,14 @@ def event_record_groups(event: Event, cart_cutoff: datetime, *, restoring: bool 
     }
 
 
+def speaker_photo_rows(groups: SnapshotGroups) -> list[dict]:
+    profiles, _ = groups['video_speaker_profiles']
+    return list(profiles.values(*SPEAKER_PHOTO_FIELDS))
+
+
 def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+    profiles, fields = groups['video_speaker_profiles']
+    profiles.update(**dict.fromkeys(fields))
     users, _ = groups['video_users']
     video_count = users.update(profile={}, token_id=None, client_id=None, fullname=None, email=None)
     waiting, _ = groups['waiting_list']
@@ -299,7 +344,7 @@ class AnonymizationTask(EventTask):
         super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
-@app.task(base=AnonymizationTask, queue='longrunning', acks_late=True, reject_on_worker_lost=True)
+@app.task(base=AnonymizationTask, acks_late=True, reject_on_worker_lost=True)
 def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_id: int | None = None) -> int | None:
     trigger = EventAnonymizationRun.Trigger(trigger)
     with scope(event=event, organizer=event.organizer):
@@ -374,7 +419,10 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
                         continue
                     groups = event_record_groups(locked_event, now())
                     if should_save_snapshot(run):
+                        # The files stay until the copy expires, so a restore can bring them back.
                         save_part(run, EVENT_PART, snapshot_rows(groups))
+                    else:
+                        delete_speaker_photos_on_commit(speaker_photo_rows(groups))
                     run.counts.update(anonymize_event_records(groups))
                     run.status = run.Status.COMPLETED
                     run.finished = now()
@@ -459,7 +507,10 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                     for identifier, snapshot in data.items():
                         handlers[identifier].restore(order, snapshot)
                     Order.objects.filter(event=event, pk=order.pk).update(is_anonymized=False, last_modified=now())
-                restore_rows(event_record_groups(event, now(), restoring=True), read_part(run, EVENT_PART))
+                event_data = read_part(run, EVENT_PART)
+                event_groups = event_record_groups(event, now(), restoring=True)
+                restore_rows(groups_for_snapshot(event_groups, event_data), event_data)
+                fill_profile_names_from_restored_accounts(event_groups, event_data)
                 if not snapshot_is_live(run):
                     raise ValidationError(_('The encrypted copy expired during restoration.'))
                 run.restored_at = now()

@@ -118,26 +118,29 @@ def test_wrong_name_or_missing_invoice_confirmation_is_rejected(client, owner, e
     assert not runs(ended_event)
 
 
-@pytest.mark.parametrize('keep_trash', [False, True])
+@pytest.mark.parametrize('allow_trash', [False, True])
 def test_valid_request_starts_the_run_after_commit(
-    client, owner, ended_event, mocker, django_capture_on_commit_callbacks, keep_trash
+    client, owner, ended_event, mocker, django_capture_on_commit_callbacks, allow_trash
 ):
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', allow_trash)
     start = mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
     open_session(client, owner)
-    assert 'name="keep_trash"' in client.get(url(ended_event)).content.decode()
-    payload = valid_post(ended_event, keep_trash='on') if keep_trash else valid_post(ended_event)
+    assert 'name="keep_trash"' not in client.get(url(ended_event)).content.decode()
     with django_capture_on_commit_callbacks(execute=True):
-        response = client.post(url(ended_event), payload)
+        response = client.post(url(ended_event), valid_post(ended_event))
         start.assert_not_called()
     assert response.status_code == 302
     [run] = runs(ended_event)
     start.assert_called_once_with(args=(ended_event.pk, 'manual', owner.pk), kwargs={'run_id': run.pk})
     assert run.status == run.Status.RUNNING and run.requested_by == owner
-    assert run.keep_trash is keep_trash
+    assert run.keep_trash is allow_trash
     assert ended_event.logentry_set.filter(
         action_type='eventyay.event.ticketing_data.anonymization.requested', user=owner
     ).exists()
-    assert 'Anonymization is running' in client.get(url(ended_event)).content.decode()
+    html = client.get(url(ended_event)).content.decode()
+    assert 'Ticketing data anonymization is in progress.' in html
+    assert 'fa-spin' not in html
+    assert 'are still waiting' not in html
 
 
 def test_second_request_is_refused_while_running_or_done(
@@ -211,7 +214,15 @@ def test_end_to_end_anonymizes_orders(client, owner, ended_event, django_capture
         order.refresh_from_db()
         assert order.is_anonymized and order.email.endswith('@eventyay.invalid')
         assert EventAnonymizationRun.objects.get(event=ended_event).status == 'completed'
-    assert 'was anonymized on' in client.get(url(ended_event)).content.decode()
+    html = client.get(url(ended_event)).content.decode()
+    assert 'Ticketing data anonymization is in progress.' in html
+    assert 'fa-spin' not in html
+    assert 'was anonymized on' not in html
+    with scope(event=ended_event, organizer=ended_event.organizer):
+        EventAnonymizationRun.objects.filter(event=ended_event).update(snapshot_expires=now() - timedelta(seconds=1))
+    expired_html = client.get(url(ended_event)).content.decode()
+    assert 'Ticketing data anonymization is in progress.' in expired_html
+    assert 'was anonymized on' not in expired_html
 
 
 def test_danger_zone_card_is_only_shown_to_the_core_team(client, owner, helper, ended_event):
@@ -469,13 +480,16 @@ def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_even
     assert client.get(result['redirect'], {'ajax': 1}).status_code == 404
 
 
-@pytest.mark.parametrize(('days', 'duration'), [(1, '1 day'), (7, '7 days')])
-def test_manual_and_scheduled_forms_display_configured_trash_duration(client, owner, ended_event, days, duration):
-    GlobalSettingsObject().settings.set('ticketing_retention_trash_days', days)
+def test_manual_and_scheduled_forms_hide_trash_option(client, owner, ended_event):
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', True)
+    GlobalSettingsObject().settings.set('ticketing_retention_trash_days', 7)
     open_session(client, owner)
-    expected = f'Keep an encrypted copy in trash for {duration}'
-    assert expected in client.get(url(ended_event)).content.decode()
-    assert expected in client.get(url(ended_event, 'settings/data-retention')).content.decode()
+    anonymize_html = client.get(url(ended_event)).content.decode()
+    retention_html = client.get(url(ended_event, 'settings/data-retention')).content.decode()
+    assert 'name="keep_trash"' not in anonymize_html
+    assert 'name="keep_trash"' not in retention_html
+    assert 'encrypted copy in trash' not in anonymize_html
+    assert 'encrypted copy in trash' not in retention_html
 
 
 def test_export_cleans_up_stored_archive_if_save_fails(ended_event, mocker):
@@ -597,7 +611,9 @@ def test_danger_zone_shows_completed_anonymization_status(client, owner, ended_e
     client.force_login(owner)
     settings_url = f'/common/event/{ended_event.organizer.slug}/{ended_event.slug}/settings/'
     html = client.get(settings_url).content.decode()
-    assert 'ticketing data was anonymized on' in html
+    assert 'Ticketing data anonymization is in progress.' in html
+    assert '<span class="fa fa-cog fa-spin" aria-hidden="true"></span>' not in html
+    assert 'was anonymized on' not in html
     assert 'View status' in html
 
 
@@ -606,6 +622,7 @@ def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
 ):
     mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
     open_session(client, owner)
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', True)
 
     with scope(event=ended_event, organizer=ended_event.organizer):
         run = EventAnonymizationRun.objects.create(
@@ -617,7 +634,7 @@ def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
         )
 
     with django_capture_on_commit_callbacks(execute=True):
-        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+        client.post(url(ended_event), valid_post(ended_event))
 
     with scope(event=ended_event, organizer=ended_event.organizer):
         run.refresh_from_db()
@@ -627,9 +644,7 @@ def test_retry_unstarted_run_updates_keep_trash_while_partial_progress_locks_it(
             status='failed', last_order_id=42, keep_trash=True
         )
 
-    html = client.get(url(ended_event)).content.decode()
-    assert 'cannot be changed after anonymization has already made progress' in html
-
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', False)
     with django_capture_on_commit_callbacks(execute=True):
         client.post(url(ended_event), valid_post(ended_event))
 
@@ -643,6 +658,7 @@ def test_retry_after_snapshot_expiry_starts_a_fresh_recovery_copy(
 ):
     mocker.patch('eventyay.control.views.event.anonymize_event.apply_async')
     open_session(client, owner)
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', True)
     with scope(event=ended_event, organizer=ended_event.organizer):
         run = EventAnonymizationRun.objects.create(
             event=ended_event,
@@ -654,7 +670,7 @@ def test_retry_after_snapshot_expiry_starts_a_fresh_recovery_copy(
             snapshot_expires=now() - timedelta(days=1),
         )
     with django_capture_on_commit_callbacks(execute=True):
-        client.post(url(ended_event), {**valid_post(ended_event), 'keep_trash': 'on'})
+        client.post(url(ended_event), valid_post(ended_event))
     with scope(event=ended_event, organizer=ended_event.organizer):
         run.refresh_from_db()
         assert run.keep_trash is True

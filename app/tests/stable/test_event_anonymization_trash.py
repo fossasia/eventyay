@@ -5,13 +5,13 @@ from pathlib import Path
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from django.core.files.storage import FileSystemStorage, default_storage
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.anonymizer import OrderContactAnonymizer, PaymentInfoAnonymizer
+from eventyay.base.anonymizer import OrderContactAnonymizer, PaymentInfoAnonymizer, restore_rows
 from eventyay.base.models import (
     CartPosition,
     EventAnonymizationRun,
@@ -20,6 +20,7 @@ from eventyay.base.models import (
     Order,
     Product,
     Quota,
+    SpeakerProfile,
     User,
     WaitingListEntry,
 )
@@ -32,7 +33,14 @@ from eventyay.base.services.anonymization_trash import (
     read_part,
     trash_storage,
 )
-from eventyay.base.services.event_anonymization import anonymize_event, process_order_ids, restore_snapshot
+from eventyay.base.services.event_anonymization import (
+    anonymize_event,
+    event_record_groups,
+    fill_profile_names_from_restored_accounts,
+    groups_for_snapshot,
+    process_order_ids,
+    restore_snapshot,
+)
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.ticketing_retention import process_retention
 from eventyay.base.settings import GlobalSettingsObject
@@ -93,7 +101,11 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
         )
         message = EmailQueue.objects.create(event=event, bcc='bcc@example.org')
         recipient = EmailQueueToUser.objects.create(mail=message, email='mail@example.org', error='error@example.org')
-        video = User.objects.create(event=event, token_id='attendee', client_id='client', email='video@example.org')
+        video = User.objects.create(
+            event=event, token_id='attendee', client_id='client', email='video@example.org', fullname='Video Person'
+        )
+        video_profile = SpeakerProfile.objects.create(user=video, event=event)
+        assert video_profile.display_name == 'Video Person'
         plugin_data = BankTransaction.objects.create(
             event=event,
             import_job=BankImportJob.objects.create(event=event),
@@ -119,8 +131,9 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
         assert b'buyer@example.org' not in path.read_bytes()
         assert read_part(run, order.pk)['order_contact']['order'][str(order.pk)]['email'] == 'buyer@example.org'
 
-        for record in (order, waiting, cart, message, recipient, video, plugin_data):
+        for record in (order, waiting, cart, message, recipient, video, video_profile, plugin_data):
             record.refresh_from_db()
+        assert video.fullname is None and video_profile.display_name is None
         assert order.is_anonymized and is_anonymized_email(order.email)
         assert order.secret != original_secret
         anonymized_at = order.last_modified
@@ -141,8 +154,9 @@ def test_private_snapshot_round_trip(ended_event, django_capture_on_commit_callb
         finally:
             ticketing_data_restored.disconnect(on_restore)
 
-        for record in (order, waiting, cart, message, recipient, video, plugin_data, run):
+        for record in (order, waiting, cart, message, recipient, video, video_profile, plugin_data, run):
             record.refresh_from_db()
+        assert video.fullname == 'Video Person' and video_profile.display_name == 'Video Person'
         assert received == [(event.pk, run.pk, 'buyer@example.org')]
         assert run.restored_at and run.snapshot_path == run.snapshot_key == ''
         assert not storage.exists(directory)
@@ -324,6 +338,7 @@ def test_retry_can_drop_unwritten_copy_and_continue(
         run.refresh_from_db()
         assert run.snapshot_path and run.snapshot_key
 
+    GlobalSettingsObject().settings.set('ticketing_retention_allow_trash', False)
     url = reverse('control:event.anonymize', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     with django_capture_on_commit_callbacks(execute=True):
         assert client.post(url, {'name': str(event.name), 'invoices_downloaded': 'on'}).status_code == 302
@@ -492,3 +507,90 @@ def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker
         invoice.refresh_from_db()
         assert invoice.file.name == original_name
         assert invoice.file.storage.exists(original_name)
+
+
+def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_event):
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        video = User.objects.create(event=event, token_id='attendee', email='video@example.org')
+        removed = User.objects.create(event=event, token_id='removed', email='removed@example.org')
+        profile = SpeakerProfile.objects.create(user=video, event=event)
+        removed_profile = SpeakerProfile.objects.create(user=removed, event=event, removed_at=now())
+        # An account the old copy does not contain, named only after the copy was made.
+        untouched = User.objects.create(event=event, token_id='later', email='later@example.org')
+        untouched_profile = SpeakerProfile.objects.create(user=untouched, event=event)
+        untouched.fullname = 'Later Name'
+        untouched.save(update_fields=['fullname'])
+        assert profile.display_name is None
+
+        groups = event_record_groups(event, now(), restoring=True)
+        # A copy made before speaker profiles held a name: it has no profile group.
+        old_copy = {name: {} for name in groups if name != 'video_speaker_profiles'}
+        old_copy['video_users'] = {
+            str(user.pk): {
+                'profile': {},
+                'token_id': user.token_id,
+                'client_id': None,
+                'fullname': name,
+                'email': user.email,
+            }
+            for user, name in ((video, 'Video Person'), (removed, 'Removed Person'))
+        }
+        selected = groups_for_snapshot(groups, old_copy)
+        assert 'video_speaker_profiles' not in selected
+        restore_rows(selected, old_copy)
+        fill_profile_names_from_restored_accounts(groups, old_copy)
+
+        profile.refresh_from_db()
+        removed_profile.refresh_from_db()
+        assert profile.display_name == 'Video Person'
+        assert removed_profile.display_name is None
+        untouched_profile.refresh_from_db()
+        assert untouched_profile.display_name is None
+        assert groups_for_snapshot(groups, {name: {} for name in groups}).keys() == groups.keys()
+
+
+def make_video_speaker(event, django_capture_on_commit_callbacks):
+    user = User.objects.create(event=event, token_id='speaker', fullname='Video Speaker')
+    user.avatar.save('video.png', ContentFile(b'account photo'))
+    with django_capture_on_commit_callbacks(execute=True):
+        profile = SpeakerProfile.objects.create(user=user, event=event, photo_source='Me', photo_license='CC0')
+    profile.refresh_from_db()
+    assert profile.photo and default_storage.exists(profile.photo.name)
+    return user, profile
+
+
+@pytest.mark.parametrize('outcome', ['no_copy', 'restored', 'expired'])
+def test_speaker_photo_is_cleared_and_its_file_removed_once_unrestorable(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks, outcome
+):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        _user, profile = make_video_speaker(event, django_capture_on_commit_callbacks)
+        photo_name = profile.photo.name
+        run = EventAnonymizationRun.objects.create(event=event, trigger='manual', keep_trash=outcome != 'no_copy')
+
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+
+        profile.refresh_from_db()
+        assert not profile.photo and profile.photo_source is None and profile.photo_license is None
+        # With a copy, the file stays for as long as a restore is possible.
+        assert default_storage.exists(photo_name) == (outcome != 'no_copy')
+        if outcome == 'no_copy':
+            return
+
+        if outcome == 'restored':
+            admin = User.objects.create_user('admin@example.org', is_staff=True)
+            with django_capture_on_commit_callbacks(execute=True):
+                restore_snapshot(event, run.pk, admin)
+        else:
+            EventAnonymizationRun.objects.filter(pk=run.pk).update(snapshot_expires=now() - timedelta(seconds=1))
+            with django_capture_on_commit_callbacks(execute=True):
+                purge_expired_snapshots(sender=None)
+
+        profile.refresh_from_db()
+        assert default_storage.exists(photo_name) == (outcome == 'restored')
+        assert (profile.photo.name == photo_name) == (outcome == 'restored')
+        assert (profile.photo_license == 'CC0') == (outcome == 'restored')

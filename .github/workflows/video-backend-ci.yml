@@ -23,6 +23,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   python-uv-check:
     name: Backend validation (uv + Django checks)
@@ -168,6 +171,7 @@ jobs:
           --splits 4 --group ${{ matrix.group }} --durations-path tests/stable/.test_durations
 
   pytest-integration-result:
+    permissions: {}
     name: Integration tests (pytest)
     runs-on: ubuntu-latest
     needs: pytest-integration
