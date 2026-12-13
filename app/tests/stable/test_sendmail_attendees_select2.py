@@ -300,3 +300,50 @@ def test_attendees_select2_clamps_non_positive_page_and_strips_query(
         response = authenticated_client.get(url, {'query': '  grace@example.org  ', 'page': page})
         assert response.status_code == 200
         assert [result['id'] for result in response.json()['results']] == [position.pk]
+@pytest.mark.django_db
+def test_reopened_draft_formats_selected_individual_attendee_labels(
+    authenticated_client, allow_all_entitlements, team, user, event, attendee_mail_order
+):
+    order, product = attendee_mail_order
+    with scope(event=event, organizer=event.organizer):
+        named_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+            attendee_name_parts={'_legacy': 'Ada Lovelace'},
+            attendee_email='ada@example.org',
+        )
+        unnamed_position = OrderPosition.objects.create(
+            order=order,
+            product=product,
+            price=13,
+        )
+
+    sendmail_url = reverse(
+        'control:event.mail.send',
+        kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+    )
+    save_response = authenticated_client.post(
+        sendmail_url,
+        {
+            'action': 'draft',
+            'recipients': 'individual',
+            'individual_attendees': [named_position.pk, unnamed_position.pk],
+            'subject_0': 'Draft attendee labels',
+            'text_0': 'Hello',
+        },
+    )
+    assert save_response.status_code == 302
+
+    with scope(event=event, organizer=event.organizer):
+        draft = EmailQueue.objects.get(
+            event=event,
+            composing_for=ComposingFor.ATTENDEES,
+            is_draft=True,
+        )
+
+    reopen_response = authenticated_client.get(sendmail_url, {'draft': draft.pk})
+    assert reopen_response.status_code == 200
+    html = reopen_response.content.decode()
+    assert f'<option value="{named_position.pk}" selected>Ada Lovelace · ABCDE · Ticket</option>' in html
+    assert f'<option value="{unnamed_position.pk}" selected>buyer@example.org · ABCDE · Ticket</option>' in html
