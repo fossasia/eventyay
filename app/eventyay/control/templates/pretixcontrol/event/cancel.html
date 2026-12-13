@@ -4,12 +4,13 @@
 {% load static %}
 {% block custom_header %}
     {{ block.super }}
+    <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/cancel-settings.css' %}" />
     <script type="module" src="{% static 'pretixcontrol/js/refund-settings.js' %}"></script>
 {% endblock %}
 {% block inside %}
     {% trans "Cancellation settings" as header_title %}
     {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
-    <form action="" method="post" class="form-horizontal" enctype="multipart/form-data">
+    <form action="" method="post" class="form-horizontal cancel-settings-form" enctype="multipart/form-data">
         {% csrf_token %}
         {% bootstrap_form_errors form %}
         <div class="tabbed-form">

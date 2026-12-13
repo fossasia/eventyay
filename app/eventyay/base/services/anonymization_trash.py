@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Q
@@ -19,6 +19,7 @@ from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import EventAnonymizationRun, EventAnonymizationSnapshotPart
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import periodic_task
 
@@ -101,6 +102,31 @@ def delete_snapshot_files(path: str) -> None:
     storage.delete(path)
 
 
+def delete_speaker_photos_on_commit(rows) -> None:
+    """Delete anonymized speaker photo files once the current transaction commits."""
+    names = [row[field] for row in rows for field in SPEAKER_PHOTO_FIELDS if row.get(field)]
+
+    def _delete() -> None:
+        for name in names:
+            try:
+                default_storage.delete(name)
+            except OSError:
+                logger.warning('Could not delete anonymized speaker photo %s', name)
+
+    if names:
+        transaction.on_commit(_delete, robust=True)
+
+
+def delete_expired_speaker_photos(run: EventAnonymizationRun) -> None:
+    """Delete the photo files named by an encrypted copy that can no longer be restored."""
+    try:
+        data = read_part(run, EVENT_PART)
+    except ValidationError:
+        logger.warning('Could not read speaker photo names for anonymization run %s', run.pk)
+        return
+    delete_speaker_photos_on_commit(data.get('video_speaker_profiles', {}).values())
+
+
 def purge_snapshot(event_id: int, run_id: int) -> None:
     with scope(event=event_id):
         with transaction.atomic():
@@ -110,6 +136,10 @@ def purge_snapshot(event_id: int, run_id: int) -> None:
             if not run.restored_at and (run.snapshot_expires is None or snapshot_is_live(run)):
                 return
             path, expires = run.snapshot_path, run.snapshot_expires
+            # Read the names before the key is dropped. A run that never finished has
+            # no event part and kept its speaker profiles.
+            if not run.restored_at and run.snapshot_key and run.status == run.Status.COMPLETED:
+                delete_expired_speaker_photos(run)
             # Revoke access before storage cleanup. If deletion fails, the path is kept for the next pass.
             run.snapshot_key = ''
             run.save(update_fields=['snapshot_key'])

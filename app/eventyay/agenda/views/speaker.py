@@ -8,7 +8,8 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.storage import Storage
-from django.db.models import Q
+from django.db.models import F, Q, Value
+from django.db.models.functions import Coalesce, NullIf
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect
 from django.template.loader import get_template
@@ -62,7 +63,9 @@ from eventyay.talk_rules.agenda import (
 
 def public_speaker_search_q(event, query: str) -> Q:
     """Search only public, this-event schedule data (name, public bio, visible titles)."""
-    search_q = Q(user__fullname__icontains=query)
+    search_q = Q(display_name__icontains=query) | (
+        (Q(display_name__isnull=True) | Q(display_name='')) & Q(user__fullname__icontains=query)
+    )
     _, include_biography = speaker_public_field_flags(event)
     if include_biography:
         search_q |= Q(biography__icontains=query)
@@ -138,13 +141,15 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
 
     def get_queryset(self):
         event = self.request.event
-        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event)
+        # Removed profiles are not listed or searchable on public pages.
+        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
         qs = qs.select_related('user', 'event', 'event__organizer').prefetch_related('social_links')
         sort = self.request.GET.get('sort')
+        name = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
         if sort == 'a-z':
-            qs = qs.order_by('user__fullname', 'pk')
+            qs = qs.order_by(name.asc(), 'pk')
         elif sort == 'z-a':
-            qs = qs.order_by('-user__fullname', 'pk')
+            qs = qs.order_by(name.desc(), 'pk')
         else:
             qs = qs.order_by('-is_featured', *speaker_profile_display_order())
         featured = (self.request.GET.get('featured') or '').lower()
@@ -331,7 +336,7 @@ class SpeakerTalksIcalView(PermissionRequired, DetailView):
             slot.build_ical(cal, show_abstract=show_abstract)
 
         try:
-            speaker_name = Storage().get_valid_name(name=speaker.user.fullname or speaker.user.code)
+            speaker_name = Storage().get_valid_name(name=speaker.public_name or speaker.user.code)
         except SuspiciousFileOperation:
             speaker_name = Storage().get_valid_name(name=speaker.user.code)
         return HttpResponse(
@@ -410,7 +415,7 @@ class SpeakerTalksExportView(EventPermissionRequired, View):
                     'persons': [
                         {
                             'code': p.code,
-                            'name': p.get_display_name(),
+                            'name': p.event_profile(event).get_display_name(),
                             'biography': localize_event_text(p.event_profile(event).biography)
                             if show_biography
                             else '',

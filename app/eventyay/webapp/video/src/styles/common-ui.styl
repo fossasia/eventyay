@@ -1,12 +1,14 @@
-.ui-page-header
+.v-app .ui-page-header
 	flex: none
 	display: flex
+	flex-wrap: wrap
 	align-items: center
-	padding: 0 16px
-	height: 56px
-	min-height: 56px
+	padding: 16px 44px 0 44px
+	min-height: 44px
+	height: auto
 	box-sizing: border-box
-	border-bottom: border-separator()
+	border-bottom: none
+	margin-bottom: 8px
 	background-color: $clr-white
 	gap: 8px
 
@@ -15,33 +17,323 @@
 		margin-right: 4px
 
 	h1, h2
-		flex: auto
-		font-size: 20px
-		font-weight: 600
+		flex: 1 1 auto
+		min-width: 0
+		max-width: 100%
+		font-size: 30px
+		font-weight: 500
+		color: #000000
 		margin: 0
-		ellipsis()
+		line-height: 1.35
+		overflow: hidden
+		text-overflow: ellipsis
+		white-space: nowrap
+		padding-top: 0.05em
+		padding-bottom: 0.12em
+		box-sizing: content-box
+
+	.title-row
+		display: flex
+		align-items: center
+		gap: 8px
+		min-width: 0
+		flex: 1 1 auto
+		h1, h2
+			flex: 1 1 auto
+			min-width: 0
+		.c-video-provider-dropdown,
+		.btn-create, #btn-create
+			flex: none
+			width: auto
+			margin: 0
+			align-items: flex-end
 
 	.actions
 		display: flex
 		align-items: center
+		flex-wrap: wrap
+		justify-content: flex-end
 		gap: 8px
 		margin-left: auto
+		min-width: 0
+		+below('m')
+			display: contents
+
+	// Title and module nav share the first row. Search and create drop to the next row.
+	> .header-filters,
+	> .actions:has(.search),
+	> .actions:has(.bunt-input),
+	> .actions:has(.btn-create),
+	> .actions:has(#btn-create)
+		order: 1
+		flex: 1 1 100%
+		width: 100%
+		margin-left: 0
+		justify-content: flex-end
+
+	.header-filters
+		display: flex
+		flex-wrap: wrap
+		align-items: center
+		justify-content: flex-end
+		gap: 8px
+		flex: 1 1 100%
+		width: 100%
+		min-width: 0
+		margin: 0
+		+below('m')
+			display: contents
+
+	+below('m')
+		flex-direction: column
+		flex-wrap: nowrap
+		align-items: stretch
+		padding: 12px 16px 10px 16px
+		gap: 12px
+		.actions
+			display: contents
+		> .bunt-icon-button:first-child
+			order: 2
+			align-self: flex-start
+		.title-row
+			order: 2
+			flex: none
+			width: 100%
+			max-width: 100%
+			h1, h2
+				width: auto
+				max-width: none
+				font-size: 30px
+				font-weight: 500
+			.c-video-provider-dropdown,
+			.btn-create, #btn-create
+				flex: none
+				width: auto
+				max-width: none
+		> h1, > h2
+			order: 2
+			flex: none
+			width: 100%
+			max-width: 100%
+			font-size: 30px
+			font-weight: 500
+		.header-filters
+			display: contents
+		.search, .bunt-input.search, .search-bar
+			order: 3
+			flex: none
+			width: 100%
+			max-width: 100%
+			margin: 0
+		.bunt-link-button.btn-create,
+		#btn-create
+			order: 3
+			align-self: flex-start
+			flex: none
+			width: auto
+			max-width: 100%
+			margin: 0
+		> .c-video-provider-dropdown,
+		> .btn-create, > #btn-create
+			order: 2
+			flex: none
+			width: auto
+			max-width: none
+			margin: 0
+			align-self: flex-end
+
+.v-app .ui-page-header .actions
+	+below('m')
+		display: contents
+		flex: unset
+		margin-left: 0
+		width: auto
+		max-width: none
+
+@css {
+	@container admin-content (max-width: 720px) {
+		.ui-page-header {
+			flex-direction: column;
+			flex-wrap: nowrap;
+			align-items: stretch;
+			padding: 12px 16px 10px 16px;
+			gap: 10px;
+		}
+		.ui-page-header .actions,
+		.v-app .ui-page-header .actions {
+			display: contents;
+			flex: unset;
+			margin-left: 0;
+		}
+
+		.ui-page-header > .bunt-icon-button:first-child {
+			order: 2;
+			align-self: flex-start;
+		}
+		.ui-page-header .title-row {
+			order: 2;
+			flex: none;
+			width: 100%;
+			max-width: 100%;
+		}
+		.ui-page-header .title-row h1,
+		.ui-page-header .title-row h2 {
+			width: auto;
+			max-width: none;
+			font-size: 30px;
+			font-weight: 500;
+		}
+		.ui-page-header .title-row .c-video-provider-dropdown,
+		.ui-page-header .title-row .btn-create,
+		.ui-page-header .title-row #btn-create {
+			flex: none;
+			width: auto;
+			max-width: none;
+		}
+		.ui-page-header > h1,
+		.ui-page-header > h2 {
+			order: 2;
+			flex: none;
+			width: 100%;
+			max-width: 100%;
+			font-size: 30px;
+			font-weight: 500;
+		}
+		.ui-page-header .header-filters {
+			display: contents;
+		}
+		.ui-page-header .search,
+		.ui-page-header .bunt-input.search,
+		.ui-page-header .search-bar {
+			order: 3;
+			flex: none;
+			width: 100%;
+			max-width: 100%;
+			margin: 0;
+		}
+		.ui-page-header .bunt-link-button.btn-create,
+		.ui-page-header #btn-create {
+			order: 3;
+			align-self: flex-start;
+			flex: none;
+			width: auto;
+			max-width: 100%;
+			margin: 0;
+		}
+		.ui-page-header > .c-video-provider-dropdown,
+		.ui-page-header > .btn-create,
+		.ui-page-header > #btn-create {
+			order: 2;
+			flex: none;
+			width: auto;
+			margin: 0;
+			align-self: flex-end;
+		}
+	}
+}
 
 .ui-form-actions
 	flex: none
 	display: flex
+	flex-direction: row
+	flex-wrap: wrap
 	align-items: center
-	padding: 8px
-	height: 56px
+	justify-content: flex-end
+	gap: 12px
+	margin: 15px 0 0 0
+	padding: 15px
+	min-height: 0
 	box-sizing: border-box
-	border-top: border-separator()
-	background-color: $clr-grey-50
-	.btn-save
+	border: none
+	border-radius: 0
+	background-color: #eeeeee
+	text-align: right
+	+below('m')
+		padding: 15px
+	.btn-save.bunt-button,
+	.bunt-button.btn-save
 		themed-button-primary()
+		display: inline-flex
+		align-items: center
+		justify-content: center
+		position: relative
+		order: 2
+		float: none
+		margin: 0
+		border-radius: 4px
+		font-size: 18px
+		font-weight: normal
+		line-height: 1.333
+		height: auto
+		min-height: 46px
+		min-width: 96px
+		padding: 10px 16px
+		border: none
+		box-shadow: none
 	.errors
+		order: 1
+		margin-right: auto
+		text-align: left
 		color: $clr-danger
 		font-weight: 600
-		margin-left: 16px
+		line-height: 46px
+		&:empty
+			display: none
+
+.ui-page-header
+	.search, .bunt-input.search, .search-bar
+		flex: none
+		max-width: 100%
+		margin: 0
+		padding: 0
+		background-color: #ffffff
+		box-sizing: border-box
+		+above('m')
+			width: 280px
+		+below('m')
+			width: 100%
+	.search-bar
+		display: flex
+		align-items: center
+		height: 37px
+		border: 1px solid #c0c0c0
+		border-radius: 4px
+		box-sizing: border-box
+		padding: 0 6px 0 10px
+		transition: border-color 0.15s ease, box-shadow 0.15s ease
+		&:focus-within
+			border-color: var(--color-primary, #2185d0)
+			box-shadow: 0 0 0 1px var(--color-primary, #2185d0)
+		.search-icon
+			font-size: 18px
+			color: #999999
+			margin-right: 6px
+			flex: none
+			line-height: 1
+		.search-spinner
+			margin-right: 6px
+			flex: none
+		.search-input
+			flex: 1 1 auto
+			min-width: 0
+			height: 100%
+			border: none
+			outline: none
+			background: transparent
+			padding: 0
+			font-size: 14px
+			color: #333333
+			&::placeholder
+				color: #999999
+	.bunt-input.search
+		input-style(size: compact)
+		border-radius: 4px
+		.bunt-input-icon-container,
+		.bunt-input-outline-container
+			min-height: 37px
+		input
+			font-size: 14px
+			height: 37px
 
 .ui-form-actions-wrapper
 	position: fixed
@@ -52,7 +344,10 @@
 	flex: auto
 	display: flex
 	flex-direction: column
-	padding: 16px
+	padding: 8px 44px 24px 44px
+	box-sizing: border-box
+	+below('m')
+		padding: 8px 16px 24px 16px
 
 	h2
 		font-size: 24px
@@ -81,7 +376,7 @@
 	left: 0
 	width: 100vw
 	height: var(--vh100)
-	z-index: 800
+	z-index: 400
 
 .ui-radio-options
 	display: flex

@@ -22,6 +22,7 @@
             <link rel="stylesheet" type="text/css" href="{% static "pretixcontrol/css/advanced-filter.css" %}" />
             <link rel="stylesheet" type="text/css" href="{% static 'common/css/_event_nav.css' %}" />
             <link rel="stylesheet" type="text/css" href="{% static 'common/css/_component_nav_mobile.css' %}" />
+            <link rel="stylesheet" type="text/css" href="{% static 'common/css/_drag_handle.css' %}" />
             <link rel="stylesheet" href="{% static 'eventyay-common/css/dashboard.css' %}">
 
             <link rel="stylesheet" href="{% static 'eventyay-common/css/settings.css' %}" />
@@ -98,6 +99,7 @@
             <script type="module" src="{% static 'eventyay-common/js/language-grid.js' %}"></script>
             <script type="module" src="{% static 'eventyay-common/js/image-preview-dialog.js' %}"></script>
 		{% endcompress %}
+        <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
         {{ html_head|safe }}
 
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -138,6 +140,7 @@
                         <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" />
                         {{ settings.INSTANCE_NAME }}
                     </a>
+                    {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
                     {% if request.event %}
                         {% if has_domain and not request.event.live %}
                             <form action="{% eventurl request.event 'presale:event.auth' %}" method="post"
@@ -162,6 +165,7 @@
                     {% endif %}
                 </div>
                 <ul class="nav navbar-nav navbar-top-links navbar-left flip hidden-xs">
+                    {% include 'common/fragment_navbar_dashboard_link.html' %}
                     {% if request.event %}
                         <li>
                             {% if has_domain and not request.event.live %}
@@ -196,27 +200,11 @@
                             </li>
                         {% endfor %}
                     {% endif %}
-                    {% if request.user.is_staff and not staff_session %}
-                        <li>
-                            <form action="{% url 'control:user.sudo' %}?next={{ request.path|add:"?"|add:request.GET.urlencode|urlencode }}" method="post">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-link" id="button-sudo" aria-label="{% trans 'Admin mode' %}">
-                                    <i class="fa fa-id-card" aria-hidden="true"></i> <span class="hidden-xs">{% trans "Admin mode" %}</span>
-                                </button>
-                            </form>
-                        </li>
-                    {% elif request.user.is_staff and staff_session %}
-                        <li>
-                            <a href="{% url 'control:user.sudo.stop' %}" class="danger" aria-label="{% trans 'End admin session' %}">
-                                <i class="fa fa-id-card" aria-hidden="true"></i> <span class="hidden-xs">{% trans "End admin session" %}</span>
-                            </a>
-                        </li>
-                    {% endif %}
+                    {% include 'common/fragment_navbar_admin_session.html' %}
                     {% include "common/fragment_language_switch.html" %}
                     {{ 'popover-profile'|json_script:"popover_toggle" }}
                     {{ base_path|json_script:"base_path" }}
                     {{ staff_session|json_script:"is_admin_mode" }}
-                    {{ talk_hostname|json_script:"talk_hostname_url" }}
                     {% include "common/fragment_profile_dropdown.html" %}
                 </ul>
                 <div class="navbar-default sidebar hidden-print" role="navigation">
@@ -352,13 +340,7 @@
                 <div class="container-fluid">
                     {% signal "eventyay.control.signals.html_page_start" request %}
                     <span id="organizer-messages"></span>
-                    {% if messages %}
-                        {% for message in messages %}
-                            <div class="alert {{ message.tags }}">
-                                {{ message|linebreaksbr }}
-                            </div>
-                        {% endfor %}
-                    {% endif %}
+                    {% include 'common/includes/flash_messages.html' with flash_linebreaks=True %}
                     {% if complain_testmode_orders %}
                         <div class="alert alert-warning">
                             {% blocktrans trimmed %}

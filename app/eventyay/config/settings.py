@@ -129,7 +129,6 @@ class BaseSettings(_BaseSettings):
     # or you will get "DisallowedHost" error.
     site_url: HttpUrl = 'http://localhost:8000'
     short_url: HttpUrl = 'http://localhost:8000'
-    talk_hostname: str = 'http://localhost:8000'
     sentry_dsn: str = ''
     instance_name: str = 'eventyay'
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
@@ -1136,6 +1135,7 @@ HAS_CELERY = True
 CELERY_BROKER_URL = 'memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 1)
 CELERY_RESULT_BACKEND = 'cache+memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 2)
 CELERY_TASK_ALWAYS_EAGER = True if DOCS_BUILD else conf.celery_always_eager
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_DEFAULT_QUEUE = 'default'
@@ -1164,6 +1164,9 @@ CELERY_TASK_ROUTES = {
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
+    'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
+    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.ticketing_retention.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},
@@ -1541,10 +1544,6 @@ BOOTSTRAP3 = {
         'checkout': 'eventyay.presale.forms.renderers.CheckoutFieldRenderer',
     },
 }
-
-# TODO: The value is an URL (https://...) but the name is "hostname". Rename it.
-# Also, after merging eventyay-xxx components, we may not need this.
-TALK_HOSTNAME = conf.talk_hostname
 
 # TODO: Remove, why we have to get this information from settings?
 EVENTYAY_VERSION = __version__

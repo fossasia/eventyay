@@ -299,6 +299,11 @@ def _format_invite_expiry(invite) -> str:
     return f'{date_format(expires, "SHORT_DATETIME_FORMAT")} ({timezone.key})'
 
 
+def _log_team_invite_url_if_debug(invite) -> None:
+    if settings.DEBUG:
+        logger.info('Team invitation URL for %s: %s', invite.email, invite.invitation_url)
+
+
 def send_team_invite(invite, *, locale=None, reminder=False) -> bool:
     """Send the invitation (or reminder) email that matches the invitee's account status."""
     team = invite.team
@@ -316,6 +321,7 @@ def send_team_invite(invite, *, locale=None, reminder=False) -> bool:
         'url': invite.invitation_url,
         'expires': _format_invite_expiry(invite),
     }
+    _log_team_invite_url_if_debug(invite)
     try:
         mail(
             invite.email,
@@ -364,6 +370,7 @@ def invite_to_team(team, email, *, invited_by=None, locale=None, log_kwargs=None
         data={'email': invite.email, 'user': user.pk if user else None},
         **log_kwargs,
     )
+    _log_team_invite_url_if_debug(invite)
     transaction.on_commit(lambda: send_team_invite(invite, locale=locale))
     return invite
 

@@ -85,8 +85,8 @@
                     {% endif %}
                     <th class="speaker-list-name-cell">
                         {% translate "Name" %}
-                        <a href="{% querystring sort='user__fullname' page=None %}" class="sort-link{% if current_sort == 'user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='-user__fullname' page=None %}" class="sort-link{% if current_sort == '-user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        <a href="{% querystring sort='speaker_name' page=None %}" class="sort-link{% if current_sort == 'speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
+                        <a href="{% querystring sort='-speaker_name' page=None %}" class="sort-link{% if current_sort == '-speaker_name' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
                     </th>
                     <th class="numeric">
                         {% translate "Accepted Proposals" %}
@@ -131,17 +131,17 @@
                                            id="select_speaker_{{ profile.pk }}"
                                            class="speaker-checkbox"
                                            data-profile-id="{{ profile.pk }}"
-                                           data-speaker-name="{{ profile.user.get_display_name }}"
+                                           data-speaker-name="{{ profile.get_display_name }}"
                                            data-voucher-state="{{ profile.voucher_row_state }}"
                                            data-voucher-needs-code="{% if profile.voucher_needs_new_code %}1{% else %}0{% endif %}"
-                                           aria-label="{% blocktranslate trimmed with name=profile.user.get_display_name %}Select {{ name }}{% endblocktranslate %}">
+                                           aria-label="{% blocktranslate trimmed with name=profile.get_display_name %}Select {{ name }}{% endblocktranslate %}">
                                     <label for="select_speaker_{{ profile.pk }}" aria-hidden="true"></label>
                                 </div>
                             </td>
                         {% endif %}
                         <td class="speaker-list-name-cell">
-                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.user.get_display_name }}">
-                                {% include "orga/includes/user_name.html" with user=profile.user %}
+                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.get_display_name }}">
+                                {% include "orga/includes/user_name.html" with speaker_profile=profile %}
                             </a>
                         </td>
                         <td class="numeric">{{ profile.accepted_submission_count }}</td>
@@ -276,7 +276,8 @@
         <dialog id="speaker-voucher-bulk-confirm"
                 class="orga-confirm-dialog speaker-voucher-bulk-dialog"
                 aria-labelledby="speaker-voucher-bulk-confirm-title"
-                data-vouchers-remaining="{{ voucher_batch_remaining }}">
+                data-vouchers-remaining="{{ voucher_batch_remaining }}"
+                data-batch-total="{{ voucher_batch_total }}">
             <h4 id="speaker-voucher-bulk-confirm-title">{% translate "Send speaker vouchers?" %}</h4>
             <dl class="speaker-voucher-confirm-summary" id="speaker-voucher-bulk-summary-list">
                 <dt>{% translate "Voucher batch" %}</dt>
@@ -287,6 +288,8 @@
                 <dd id="speaker-voucher-bulk-resend-count">0</dd>
                 <dt>{% translate "Vouchers used" %}</dt>
                 <dd id="speaker-voucher-bulk-used-count">0</dd>
+                <dt id="speaker-voucher-bulk-create-label" class="d-none">{% translate "New codes to create" %}</dt>
+                <dd id="speaker-voucher-bulk-create-count" class="d-none">0</dd>
                 <dt>{% translate "Vouchers remaining after send" %}</dt>
                 <dd id="speaker-voucher-bulk-remaining-count">0</dd>
             </dl>
