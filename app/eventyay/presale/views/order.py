@@ -540,7 +540,9 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         ctx['viewer_email'] = self.request.user.email if self.request.user.is_authenticated else ''
         ctx['can_modify_order'] = self.order.is_modification_allowed_by(ctx.get('viewer_email'))
 
-        if self.request.user.is_authenticated and not is_order_owner(self.request, self.order):
+        is_owner = not self.request.user.is_authenticated or is_order_owner(self.request, self.order)
+        ctx['is_order_owner'] = is_owner
+        if not is_owner:
             ctx['can_pay'] = False
             ctx['can_generate_invoice'] = False
             ctx['can_modify_order'] = False
@@ -603,6 +605,9 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
             ctx['download_buttons'] if ctx['can_download'] else [],
         )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
+        ctx['is_order_owner'] = not self.request.user.is_authenticated or is_order_owner(
+            self.request, self.order, self.position
+        )
         return ctx
 
 
