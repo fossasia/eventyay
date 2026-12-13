@@ -266,6 +266,8 @@ class PasswordForgotForm(TurnstileValidationMixin, forms.Form):
 class ReauthForm(forms.Form):
     error_messages = {
         'invalid_login': _('This combination of credentials is not known to our system.'),
+        # Email is disabled on this form, so when password is the only editable input, failure means wrong password.
+        'invalid_password': _('The password you entered was invalid, please try again.'),
         'inactive': _('This account is inactive.'),
         'spam': SPAM_ACCOUNT_ERROR,
     }
@@ -289,7 +291,11 @@ class ReauthForm(forms.Form):
         self.cleaned_data['email'] = self.user.email
         user_cache = self.backend.form_authenticate(self.request, self.cleaned_data)
         if user_cache != self.user:
-            raise forms.ValidationError(self.error_messages['invalid_login'], code='invalid_login')
+            has_only_password_input = 'password' in self.fields and all(
+                field.disabled for name, field in self.fields.items() if name != 'password'
+            )
+            code = 'invalid_password' if has_only_password_input else 'invalid_login'
+            raise forms.ValidationError(self.error_messages[code], code=code)
         else:
             self.confirm_login_allowed(user_cache)
 
