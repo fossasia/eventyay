@@ -324,6 +324,30 @@ test('a rollback waits for a drag in progress, and that drop is not saved', { ti
     assert.deepEqual(alerts, [MESSAGE])
 })
 
+test('an unexpected error is logged with the URL and does not block later saves', { timeout: 5000 }, async (t) => {
+    const log = t.mock.method(console, 'error')
+    const sortable = fakeSortable(['a', 'b'])
+    sortable.sort = () => {
+        throw new Error('sort failed')
+    }
+    const save = createOrderSaver(URL_, sortable)
+
+    const failed = drop(sortable, save, ['b', 'a'])
+    await settle()
+    requests[0].resolve({ ok: false, status: 404 })
+    await failed
+
+    const [message, error] = log.mock.calls.at(-1).arguments
+    assert.ok(message.includes(URL_))
+    assert.equal(error.message, 'sort failed')
+
+    const next = drop(sortable, save, ['a', 'b'])
+    await settle()
+    assert.equal(requests.length, 2)
+    requests[1].resolve({ ok: true, status: 200 })
+    await next
+})
+
 function fakeRows(names) {
     const order = [...names]
     const row = (name) => ({
