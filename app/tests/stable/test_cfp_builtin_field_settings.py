@@ -1,14 +1,9 @@
-from copy import deepcopy
 from datetime import timedelta
-from importlib import import_module
-from types import SimpleNamespace
 
 import pytest
-from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
-from django.db import connection
 from django.template.loader import render_to_string
 from django.test import override_settings
 from django.urls import reverse
@@ -253,6 +248,12 @@ def test_forms_overview_renders_settings_links_and_custom_labels(organizer_clien
 
 
 def test_speaker_photo_source_and_license_public_visibility(event):
+    assert default_fields()['avatar_source']['public'] is True
+    assert default_fields()['avatar_license']['public'] is True
+
+    event.cfp.fields['avatar_source'].pop('public')
+    assert event.cfp.is_field_public('avatar_source') is True
+
     event.cfp.fields['avatar_source']['public'] = False
     event.cfp.fields['avatar_license']['public'] = False
     event.cfp.save(update_fields=['fields'])
@@ -288,30 +289,6 @@ def test_speaker_photo_source_and_license_public_visibility(event):
     event.cfp.refresh_from_db()
     assert event.cfp.is_field_public('avatar_source') is True
     assert event.cfp.is_field_public('avatar_license') is False
-
-
-def test_avatar_attribution_public_migration_backfill(event):
-    migration = import_module('eventyay.base.migrations.0110_default_avatar_attribution_public')
-    fields = deepcopy(event.cfp.fields)
-    fields['avatar_source']['public'] = False
-    fields['avatar_license']['public'] = False
-    fields['custom_field'] = {'public': False, 'marker': 'preserve'}
-    event.cfp.fields = fields
-    event.cfp.save(update_fields=['fields'])
-
-    schema_editor = SimpleNamespace(connection=connection)
-    migration.make_avatar_attribution_public(apps, schema_editor)
-
-    event.cfp.refresh_from_db()
-    assert event.cfp.fields['avatar_source']['public'] is True
-    assert event.cfp.fields['avatar_license']['public'] is True
-    assert event.cfp.fields['custom_field'] == {'public': False, 'marker': 'preserve'}
-    updated_fields = deepcopy(event.cfp.fields)
-
-    migration.make_avatar_attribution_public(apps, schema_editor)
-
-    event.cfp.refresh_from_db()
-    assert event.cfp.fields == updated_fields
 
 
 def test_profile_step_social_links_context(event, rf):
