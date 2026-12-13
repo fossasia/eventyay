@@ -26,7 +26,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models import Product as Item
 from eventyay.base.models.auth import User as VideoUser
-from eventyay.base.services.user import build_admin_ticket_rows_by_token, get_user
+from eventyay.base.services.user import apply_video_jwt_contact_to_profile, build_admin_ticket_rows_by_token, get_user
 from eventyay.base.services.video_join import (
     authorize_ticket_video_join,
     record_video_join_checkin,
@@ -273,6 +273,16 @@ class MultiAttendeeVideoJoinTest(TestCase):
         self.addCleanup(cache.delete, cache_key)
         self.assertIn(token, build_admin_ticket_rows_by_token(self.event.pk, [token]))
 
+    @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+    def test_repeated_profile_lookup_reuses_ticket_hash_miss(self):
+        token = encode_normalized_email('no-ticket@example.com')
+        video_user = VideoUser(event=self.event, token_id=token)
+        with patch('eventyay.base.services.user.resolve_account_fields_by_token_ids', return_value={}):
+            apply_video_jwt_contact_to_profile(video_user, self.event.pk, token)
+            with patch('eventyay.base.services.user._order_email_hash_keys') as hash_email:
+                apply_video_jwt_contact_to_profile(video_user, self.event.pk, token)
+        hash_email.assert_not_called()
+
     def test_legacy_mixed_case_token_id_preserved(self):
         with scopes_disabled():
             mixed_user = User.objects.create_user(email='MixedCase@Example.com', password='pw')
@@ -319,6 +329,20 @@ class MultiAttendeeVideoJoinTest(TestCase):
         self.assertEqual(claims['uid'], encode_normalized_email(self.colleague.email))
         self.assertIn(f'eventyay-video-product-{self.vip.pk}', claims['traits'])
         self.assertNotIn(f'eventyay-video-product-{self.standard.pk}', claims['traits'])
+
+    @scopes_disabled()
+    def test_video_link_honors_supplied_position_with_buyer_email(self):
+        earlier_position = self.pos_colleague
+        earlier_position.attendee_email = self.order.email
+        earlier_position.save(update_fields=['attendee_email'])
+
+        link = build_join_video_url(self.event, self.order, position=self.pos_buyer)
+        claims = _decode_redirect_token(link)
+        self.assertIn(f'eventyay-video-product-{self.standard.pk}', claims['traits'])
+        self.assertNotIn(f'eventyay-video-product-{self.vip.pk}', claims['traits'])
+
+        OrderPosition.objects.filter(pk=self.pos_buyer.pk).update(canceled=True)
+        self.assertEqual(build_join_video_url(self.event, self.order, position=self.pos_buyer), '')
 
     def test_email_link_selects_buyers_own_position_and_pending_checkin_recorded(self):
         with scopes_disabled():

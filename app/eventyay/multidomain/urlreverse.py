@@ -178,12 +178,12 @@ def build_join_video_url(event: Event, order: Order, *, position: OrderPosition 
 def _build_join_video_url(event: Event, order: Order, position: OrderPosition | None) -> str:
     positions = order.positions.select_related('product', 'order', 'subevent')
     buyer_email = (order.email or '').strip()
-    attendee_email = normalize_email_for_token(position.attendee_email) if position else ''
-    if position is not None and attendee_email and attendee_email != normalize_email_for_token(buyer_email):
+    if position is not None:
+        recipient_email = normalize_email_for_token(position.attendee_email) or buyer_email
         recipient_position = positions.filter(pk=position.pk).first()
         if (
             recipient_position
-            and position_belongs_to_user(recipient_position, attendee_email)
+            and position_belongs_to_user(recipient_position, recipient_email)
             and is_position_video_eligible(event, recipient_position, ignore_start=True)
         ):
             return generate_video_token_url_from_order(event, order, recipient_position)

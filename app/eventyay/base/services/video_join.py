@@ -284,16 +284,18 @@ def authorize_ticket_video_join(
 ) -> str:
     """Revalidate ticket access against locked rows before signing the token."""
     with scope(organizer=event.organizer, event=event), transaction.atomic():
-        order = Order.objects.select_for_update(of=('self',)).filter(pk=position.order_id, event=event).first()
-        if order is None:
-            raise PermissionDenied()
+        # Serialize Video list creation before taking any ticket locks.
+        Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
         position = (
             OrderPosition.objects.select_for_update(of=('self',))
-            .filter(pk=position.pk, order=order)
+            .filter(pk=position.pk, order__event=event)
             .select_related('product', 'subevent')
             .first()
         )
         if position is None:
+            raise PermissionDenied()
+        order = Order.objects.select_for_update(of=('self',)).filter(pk=position.order_id, event=event).first()
+        if order is None:
             raise PermissionDenied()
         position.order = order
         if user.is_authenticated:
@@ -315,8 +317,11 @@ def record_video_join_checkin(event: Event, position: OrderPosition, include_pen
     try:
         with scope(organizer=event.organizer, event=event), transaction.atomic():
             # Use the same lock order as token issuance for standalone check-ins.
+            Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
+            OrderPosition.all.select_for_update(of=('self',)).only('pk').get(
+                pk=position.pk, order_id=position.order_id, order__event=event
+            )
             Order.objects.select_for_update(of=('self',)).only('pk').get(pk=position.order_id, event=event)
-            OrderPosition.all.select_for_update(of=('self',)).only('pk').get(pk=position.pk, order_id=position.order_id)
             if Checkin.objects.filter(
                 position_id=position.pk,
                 list__event=event,
@@ -325,8 +330,6 @@ def record_video_join_checkin(event: Event, position: OrderPosition, include_pen
             ).exists():
                 return
 
-            # Serialize list creation across positions on different orders.
-            Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
             cl = (
                 CheckinList.objects.filter(
                     event=event,

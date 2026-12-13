@@ -34,6 +34,7 @@ _WIKI_PROFILE_FIELD_KEYS = (
 # Non-empty sentinel: Redis cache may not round-trip empty strings reliably.
 _EMAIL_HASH_CACHE_MISS = "-"
 _EMAIL_HASH_CACHE_TTL = 1800
+_TICKET_HASH_MISS_TTL = 60
 # Negative account lookups use a shorter TTL and cache.add so a concurrent
 # account create can overwrite (or block) a stale miss.
 _ACCOUNT_HASH_MISS_TTL = 60
@@ -90,7 +91,7 @@ def _make_ticket_row(order_code, ticket_code, contact_email):
 
 
 def _email_hash_cache_key(event_id, token_hash):
-    return f'video:email_hash:{event_id}:{token_hash}'
+    return f'video:email_hash:v2:{event_id}:{token_hash}'
 
 
 def _account_hash_cache_key(token_hash):
@@ -454,10 +455,10 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         uncached = set()
         for h in need_hash_upper:
             val = cache.get(_email_hash_cache_key(event_id, h))
-            if val and val != _EMAIL_HASH_CACHE_MISS:
-                hash_to_email[h] = val
-            else:
+            if val is None:
                 uncached.add(h)
+            elif val != _EMAIL_HASH_CACHE_MISS:
+                hash_to_email[h] = val
 
         # Stream DB only for tokens that were not in cache.
         if uncached:
@@ -484,6 +485,10 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                                 uncached.discard(h)
                     if not uncached:
                         break
+            _add_hash_cache_misses(
+                (_email_hash_cache_key(event_id, h) for h in uncached),
+                ttl=_TICKET_HASH_MISS_TTL,
+            )
         resolved = [
             hash_to_email[t.upper()]
             for t in need_hash
