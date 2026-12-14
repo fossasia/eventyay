@@ -6,7 +6,8 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0107_queuedmail_outbox_body'),
+        ('base', '0108_order_refund_batch'),
+        ('base', '0109_queuedmail_is_system_notice'),
     ]
 
     operations = [
