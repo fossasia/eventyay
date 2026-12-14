@@ -58,7 +58,11 @@
                     <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ django_settings.INSTANCE_NAME }}" />
                     <span class="hidden-xs">{{ django_settings.INSTANCE_NAME }}</span>
                 </a>
+                {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
             </div>
+            <ul class="nav navbar-nav navbar-top-links navbar-left flip hidden-xs">
+                {% include 'common/fragment_navbar_dashboard_link.html' %}
+            </ul>
             <ul class="nav navbar-nav navbar-top-links navbar-right flip">
                 {% if show_link_in_header_for_all_pages %}
                     {% for page in show_link_in_header_for_all_pages %}
@@ -69,24 +73,7 @@
                         </li>
                     {% endfor %}
                 {% endif %}
-                {% if request.user.is_staff and not staff_session %}
-                    <li>
-                        <form action="{% url 'control:user.sudo' %}?next={{ request.get_full_path|urlencode }}" method="post">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-link" id="button-sudo" aria-label="{% trans 'Admin mode' %}">
-                                <i class="fa fa-id-card" aria-hidden="true"></i>
-                                <span class="hidden-xs">{% trans 'Admin mode' %}</span>
-                            </button>
-                        </form>
-                    </li>
-                {% elif request.user.is_staff and staff_session %}
-                    <li>
-                        <a href="{% url 'control:user.sudo.stop' %}" class="danger" aria-label="{% trans 'End admin session' %}">
-                            <i class="fa fa-id-card" aria-hidden="true"></i>
-                            <span class="hidden-xs">{% trans 'End admin session' %}</span>
-                        </a>
-                    </li>
-                {% endif %}
+                {% include 'common/fragment_navbar_admin_session.html' %}
                 {% include "common/fragment_language_switch_public.html" %}
                 {% if request.user.is_authenticated %}
                     {% include "common/fragment_profile_dropdown.html" %}
@@ -138,11 +125,6 @@
     {% block content %}
     {% endblock %}
     <footer>
-        {% with "href='https://eventyay.com'" as a_attr %}
-            {% blocktrans trimmed %}
-                powered by <a {{ a_attr }}>eventyay</a>
-            {% endblocktrans %}
-        {% endwith %}
         <ul class="list-inline text-center startpage-footer-links">
             {% if show_link_in_footer_for_all_pages %}
                 {% for page in show_link_in_footer_for_all_pages %}
@@ -155,6 +137,13 @@
             {% endif %}
         </ul>
         {% include "common/includes/core_footer.html" %}
+        <div class="footer-attribution">
+            {% with "href='https://eventyay.com'" as a_attr %}
+                {% blocktrans trimmed %}
+                    powered by <a {{ a_attr }}>eventyay</a>
+                {% endblocktrans %}
+            {% endwith %}
+        </div>
     </footer>
 </div>
 </body>
