@@ -29,11 +29,11 @@ from channels.security.websocket import AllowedHostsOriginValidator
 from django.conf import settings
 from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 
-from eventyay.base.migration_wait import wait_for_migrations
+from eventyay.base.migration_wait import program_name, wait_for_migrations
 from eventyay.features.live import routing as live
 
 # Only the Daphne server process waits. Tests and tools also import this module.
-if os.path.basename(sys.argv[0]) == 'daphne':
+if program_name(sys.argv[0]) == 'daphne':
     wait_for_migrations('daphne')
 
 # Configure ASGI application with WebSocket and HTTP support

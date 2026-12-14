@@ -10,6 +10,7 @@ needs no change to the deployment's Compose file.
 import logging
 import os
 import sys
+from pathlib import PurePath
 from time import monotonic, sleep
 
 import django
@@ -45,6 +46,12 @@ def celery_subcommand(argv: list[str]) -> str | None:
     return None
 
 
+def program_name(argv0: str) -> str:
+    """Name of the program in ``argv[0]``, also for ``python -m <package>`` (``<package>/__main__.py``)."""
+    path = PurePath(argv0)
+    return path.parent.name if path.name == '__main__.py' else path.name
+
+
 def is_celery_beat_process() -> bool:
     """Whether this process is the ``celery`` command running its ``beat`` subcommand.
 
@@ -52,7 +59,7 @@ def is_celery_beat_process() -> bool:
     signal, so beat has to wait while its module is imported instead. Only the
     subcommand counts: ``celery worker -Q beat`` or ``pytest -k beat`` are not beat.
     """
-    return os.path.basename(sys.argv[0]) == 'celery' and celery_subcommand(sys.argv) == 'beat'
+    return program_name(sys.argv[0]) == 'celery' and celery_subcommand(sys.argv) == 'beat'
 
 
 def count_pending_migrations(connection) -> int:
@@ -73,25 +80,30 @@ def wait_for_migrations(service: str) -> None:
     connection = connections[DEFAULT_DB_ALIAS]
     last_report = None
     while True:
+        now = monotonic()
+        report = last_report is None or now - last_report >= REPORT_SECONDS
         try:
             pending = count_pending_migrations(connection)
         except OperationalError as error:
             # PostgreSQL may still be starting, or the connection was dropped.
             connection.close()
-            problem, problem_args = 'database unavailable (%s)', (error,)
+            if report:
+                logger.warning('%s: waiting for database migrations: database unavailable (%s).', service, error)
         except InconsistentMigrationHistory as error:
             # An operator has to fix this; keep the service parked and keep saying why.
             connection.close()
-            problem, problem_args = 'inconsistent migration history (%s)', (error,)
+            if report:
+                logger.warning(
+                    '%s: waiting for database migrations: inconsistent migration history (%s).', service, error
+                )
         else:
             if not pending:
                 # Do not hand an open connection to forked worker processes.
                 connections.close_all()
                 logger.info('%s: database migrations are up to date.', service)
                 return
-            problem, problem_args = '%d migration(s) pending', (pending,)
-        now = monotonic()
-        if last_report is None or now - last_report >= REPORT_SECONDS:
-            logger.warning('%s: waiting for database migrations: ' + problem + '.', service, *problem_args)
+            if report:
+                logger.warning('%s: waiting for database migrations: %d migration(s) pending.', service, pending)
+        if report:
             last_report = now
         sleep(POLL_SECONDS)

@@ -1,8 +1,10 @@
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
+from celery.signals import worker_init
 from django.db import OperationalError, ProgrammingError
 from django.db.migrations.exceptions import InconsistentMigrationHistory
 
@@ -45,7 +47,11 @@ def test_wait_polls_until_database_is_ready(mocker, waiter):
 
 def test_wait_reports_progress_once_per_interval(mocker, waiter, caplog):
     mocker.patch.object(migration_wait, 'count_pending_migrations', side_effect=[3, 3, 3, 0])
-    mocker.patch.object(migration_wait, 'monotonic', side_effect=[0, 10, migration_wait.REPORT_SECONDS + 1])
+    mocker.patch.object(
+        migration_wait,
+        'monotonic',
+        side_effect=[0, 10, migration_wait.REPORT_SECONDS + 1, migration_wait.REPORT_SECONDS + 2],
+    )
 
     with caplog.at_level('WARNING', logger=migration_wait.logger.name):
         migration_wait.wait_for_migrations('worker')
@@ -69,7 +75,8 @@ def test_wait_can_be_disabled(mocker, value):
 def test_celery_worker_waits_before_starting(mocker):
     wait = mocker.patch.object(celery_app, 'wait_for_migrations')
 
-    celery_app.wait_for_migrations_before_worker(sender=object())
+    # Dispatch through the signal so the test fails if the receiver is not connected.
+    worker_init.send(sender=None)
 
     wait.assert_called_once_with('celery worker')
 
@@ -85,16 +92,29 @@ def test_unexpected_migration_check_error_stops_the_process(mocker):
 
 
 @pytest.mark.parametrize(
+    ('argv0', 'expected'),
+    [
+        ('/usr/local/bin/daphne', 'daphne'),
+        ('/usr/local/lib/python3.12/site-packages/daphne/__main__.py', 'daphne'),
+        ('/usr/local/bin/pytest', 'pytest'),
+    ],
+)
+def test_program_name_handles_python_dash_m(argv0, expected):
+    assert migration_wait.program_name(argv0) == expected
+
+
+@pytest.mark.parametrize(
     ('argv', 'expected'),
     [
         (['/usr/local/bin/celery', '-A', 'eventyay', 'beat', '-l', 'info'], True),
         (['/usr/local/bin/celery', '--app=eventyay', 'beat'], True),
         (['/usr/local/bin/celery', '--app', 'eventyay', '-q', 'beat'], True),
         (['/usr/local/bin/celery', 'beat', '-A', 'eventyay'], True),
+        (['/usr/local/lib/python3.12/site-packages/celery/__main__.py', '-A', 'eventyay', 'beat'], True),
         (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '-Q', 'beat'], False),
         (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '--hostname', 'beat'], False),
         (['/usr/local/bin/celery', '-A', 'beat', 'worker'], False),
-        (['/usr/local/lib/pytest/__main__.py', '-k', 'beat'], False),
+        (['/usr/local/lib/python3.12/site-packages/pytest/__main__.py', '-k', 'beat'], False),
         (['/usr/local/bin/pytest', 'tests', '-k', 'beat'], False),
         (['/usr/local/bin/gunicorn', 'eventyay.config.wsgi:application'], False),
         (['/usr/local/bin/celery'], False),
@@ -106,7 +126,7 @@ def test_detects_celery_beat_process(mocker, argv, expected):
     assert migration_wait.is_celery_beat_process() is expected
 
 
-def run_entrypoint(tmp_path, migrate_results):
+def run_entrypoint(tmp_path, migrate_results, **extra_environment):
     """Run the web entrypoint with stubbed tools; ``migrate_results`` are the exit codes of successive migrates."""
     environment = {
         **os.environ,
@@ -114,6 +134,7 @@ def run_entrypoint(tmp_path, migrate_results):
         'POSTGRES_HOST': 'db',
         'POSTGRES_PORT': '5432',
         'MIGRATE_ATTEMPTS': '3',
+        **extra_environment,
     }
     for name in ('nc', 'rsync', 'sleep'):
         stub = tmp_path / name
@@ -121,12 +142,14 @@ def run_entrypoint(tmp_path, migrate_results):
         stub.chmod(0o755)
     results = tmp_path / 'results'
     results.write_text('\n'.join(str(code) for code in migrate_results) + '\n')
+    quoted = shlex.quote(str(results))
+    quoted_next = shlex.quote(f'{results}.next')
     python = tmp_path / 'python'
     python.write_text(
         '#!/bin/sh\n'
         'echo "$2"\n'
         '[ "$2" = "migrate" ] || exit 0\n'
-        f'code=$(head -n 1 {results}); tail -n +2 {results} > {results}.next; mv {results}.next {results}\n'
+        f'code=$(head -n 1 {quoted}); tail -n +2 {quoted} > {quoted_next}; mv {quoted_next} {quoted}\n'
         'exit "${code:-0}"\n'
     )
     python.chmod(0o755)
@@ -138,9 +161,7 @@ def run_entrypoint(tmp_path, migrate_results):
         env=environment,
         timeout=10,
     )
-    commands = [
-        line for line in result.stdout.splitlines() if not line.startswith('=') and 'migrate failed' not in line
-    ]
+    commands = [line for line in result.stdout.splitlines() if line in {'migrate', 'updatestyles', 'service'}]
     return result, commands
 
 
@@ -155,4 +176,15 @@ def test_web_entrypoint_retries_a_transient_migrate_failure(tmp_path):
     result, commands = run_entrypoint(tmp_path, [1, 1, 0])
 
     assert result.returncode == 0, result.stderr
-    assert commands == ['migrate'] * 3 + ['updatestyles', 'service']
+    # updatestyles runs in the background, so it and the service can print in either order.
+    assert commands[:3] == ['migrate'] * 3
+    assert sorted(commands[3:]) == ['service', 'updatestyles']
+
+
+@pytest.mark.parametrize('attempts', ['abc', '1.5', '', '0', '-1'])
+def test_web_entrypoint_ignores_invalid_attempt_count(tmp_path, attempts):
+    # Falls back to 12 attempts instead of retrying forever.
+    result, commands = run_entrypoint(tmp_path, [1] * 20, MIGRATE_ATTEMPTS=attempts)
+
+    assert result.returncode == 1, result.stderr
+    assert commands == ['migrate'] * 12

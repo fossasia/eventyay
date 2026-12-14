@@ -34,9 +34,9 @@ def wait_for_migrations_or_exit(service: str) -> None:
     """
     try:
         wait_for_migrations(service)
-    except Exception:
+    except Exception as error:
         logger.exception('%s: cannot check database migrations, exiting.', service)
-        raise SystemExit(1) from None
+        raise SystemExit(1) from error
 
 
 @worker_init.connect(weak=False)
