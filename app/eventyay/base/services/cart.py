@@ -65,6 +65,14 @@ class CartError(Exception):
         log_event('tickets', 'cart.error', OUTCOME_FAILURE, error_code='cart_error')
 
 
+
+class VoucherNotFound(CartError):
+    """
+    Raised when a submitted voucher code matches no voucher. Views count it as a failed attempt for
+    the voucher rate limit.
+    """
+
+
 error_messages = {
     'busy': _('We were not able to process your request completely as the server was too busy. Please try again.'),
     'empty': _('You did not select any products.'),
@@ -698,11 +706,11 @@ class CartManager:
             raise CartError('Applying a voucher to the whole cart should not be combined with other operations.')
         voucher_code = voucher_code.strip()
         if voucher_code_too_long(voucher_code):
-            raise CartError(error_messages['voucher_invalid'])
+            raise VoucherNotFound(error_messages['voucher_invalid'])
         try:
             voucher = self.event.vouchers.get(code__iexact=voucher_code)
         except Voucher.DoesNotExist:
-            raise CartError(error_messages['voucher_invalid'])
+            raise VoucherNotFound(error_messages['voucher_invalid'])
         voucher_use_diff = Counter()
         ops = []
 
@@ -795,11 +803,11 @@ class CartManager:
             if i.get('voucher'):
                 voucher_code = i.get('voucher').strip()
                 if voucher_code_too_long(voucher_code):
-                    raise CartError(error_messages['voucher_invalid'])
+                    raise VoucherNotFound(error_messages['voucher_invalid'])
                 try:
                     voucher = self.event.vouchers.get(code__iexact=voucher_code)
                 except Voucher.DoesNotExist:
-                    raise CartError(error_messages['voucher_invalid'])
+                    raise VoucherNotFound(error_messages['voucher_invalid'])
                 else:
                     voucher_use_diff[voucher] += i['count']
 
