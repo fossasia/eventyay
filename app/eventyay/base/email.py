@@ -113,7 +113,7 @@ class SendGridEmail:
             html_content = None
             plain_text_content = None
             try:
-                message_context = email.message().as_bytes(linesep='\r\n')
+                message_context = email.message().as_bytes()
                 msg = BytesParser(policy=policy.default).parsebytes(message_context)
                 for part in msg.walk():
                     content_type = part.get_content_type()
