@@ -63,18 +63,19 @@ def get_send_mail_exceptions(request):
         return errors
 
 
+def to_users_prefetch() -> Prefetch:
+    return Prefetch(
+        'to_users',
+        queryset=User.objects.order_by(display_name_sort_key(), 'pk'),
+    )
+
+
 class MailRecipientSortMixin:
     """Sort QueuedMail lists by displayed recipients (`to_users`, then `to`)."""
 
-    def _to_users_prefetch(self):
-        return Prefetch(
-            'to_users',
-            queryset=User.objects.order_by(display_name_sort_key(), 'pk'),
-        )
-
     def sort_queryset(self, qs):
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
-        if sort_key.lstrip('-') != 'to':
+        if sort_key not in ('to', '-to'):
             return super().sort_queryset(qs)
 
         # Match the To column display order: linked users first, then raw `to` addresses.
@@ -119,7 +120,7 @@ class OutboxList(EventPermissionRequired, MailRecipientSortMixin, Sortable, Filt
     def get_base_queryset(self):
         return (
             self.request.event.queued_mails.prefetch_related(
-                self._to_users_prefetch(),
+                to_users_prefetch(),
                 'submissions',
                 'submissions__track',
             )
@@ -165,7 +166,7 @@ class SentMail(EventPermissionRequired, MailRecipientSortMixin, Sortable, Filter
     def get_queryset(self):
         qs = (
             self.request.event.queued_mails.prefetch_related(
-                self._to_users_prefetch(),
+                to_users_prefetch(),
                 'submissions',
                 'submissions__track',
             )

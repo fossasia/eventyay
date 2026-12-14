@@ -132,12 +132,6 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         )
         return (direction, 'speaker_name')
 
-    @context
-    def current_sort(self) -> str:
-        if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:
-            self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
-        return super().current_sort()
-
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:

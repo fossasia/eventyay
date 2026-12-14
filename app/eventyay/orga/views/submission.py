@@ -1210,18 +1210,13 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
     @context
     def current_sort(self) -> str:
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
-        if not sort_key or sort_key == 'default':
-            return ''
-        plain_key = sort_key.lstrip('-')
-        if plain_key == 'speakers':
+        if sort_key in ('speakers', '-speakers'):
             return sort_key if self.can_view_speakers else ''
-        if plain_key not in self.sortable_fields:
-            return ''
-        return sort_key
+        return super().current_sort()
 
     def sort_queryset(self, qs):
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
-        if sort_key.lstrip('-') != 'speakers' or not self.can_view_speakers:
+        if sort_key not in ('speakers', '-speakers') or not self.can_view_speakers:
             return super().sort_queryset(qs)
         # Sort by the first speaker shown in the Speakers column, so a session with
         # several speakers has exactly one, predictable position. Sessions without

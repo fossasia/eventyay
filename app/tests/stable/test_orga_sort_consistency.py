@@ -84,12 +84,8 @@ def _seed_all_tables(event, user: User) -> dict[str, object]:
         type_talk.default_duration = 90
         type_talk.position = 1
         type_talk.save()
-        type_keynote = SubmissionType.objects.create(
-            event=event, name='Keynote', default_duration=45, position=0
-        )
-        type_lightning = SubmissionType.objects.create(
-            event=event, name='Lightning', default_duration=15, position=2
-        )
+        type_keynote = SubmissionType.objects.create(event=event, name='Keynote', default_duration=45, position=0)
+        type_lightning = SubmissionType.objects.create(event=event, name='Lightning', default_duration=15, position=2)
 
         track_beta = Track.objects.create(event=event, name='Beta', color='#222222', position=0)
         track_alpha = Track.objects.create(event=event, name='Alpha', color='#111111', position=1)
@@ -505,7 +501,7 @@ def test_click_active_sort_arrow_removes_sort_and_restores_default_order(
         assert 'dragsort-url' not in sorted_res.text
         assert 'dragsort-button' not in sorted_res.text
 
-    reset_res = orga_client.get(f"{url}{active_link['href']}")
+    reset_res = orga_client.get(f'{url}{active_link["href"]}')
     assert reset_res.status_code == 200
     assert _row_pks(reset_res, context_key) == default_order
     assert _active_sort_links(reset_res) == []
@@ -513,7 +509,7 @@ def test_click_active_sort_arrow_removes_sort_and_restores_default_order(
         assert 'dragsort-url' in reset_res.text
         assert 'dragsort-button' in reset_res.text
         reordered = list(reversed(default_order))
-        reorder_res = orga_client.post(f"{url}{active_link['href']}", {'order': ','.join(map(str, reordered))})
+        reorder_res = orga_client.post(f'{url}{active_link["href"]}', {'order': ','.join(map(str, reordered))})
         assert reorder_res.status_code in (200, 204)
 
 
@@ -555,7 +551,7 @@ def test_sort_apply_and_remove_keep_filters_and_reset_to_page_one(
     for key, val in extra_query.items():
         assert apply_query.get(key) == [val]
 
-    applied = orga_client.get(f"{url}{target_link['href']}")
+    applied = orga_client.get(f'{url}{target_link["href"]}')
     assert applied.status_code == 200
     assert applied.context['page_obj'].number == 1
 
@@ -571,7 +567,7 @@ def test_sort_apply_and_remove_keep_filters_and_reset_to_page_one(
     for key, val in extra_query.items():
         assert remove_query.get(key) == [val]
 
-    removed = orga_client.get(f"{url}{active_links[0]['href']}")
+    removed = orga_client.get(f'{url}{active_links[0]["href"]}')
     assert removed.status_code == 200
     assert removed.context['page_obj'].number == 1
     assert _active_sort_links(removed) == []
@@ -643,3 +639,39 @@ def test_email_to_column_sorts_by_displayed_recipients(
         mail_alice.pk,
         mail_empty.pk,
     ]
+
+    default_res = orga_client.get(url)
+    assert default_res.status_code == 200
+    malformed_res = orga_client.get(url, {'sort': '--to'})
+    assert malformed_res.status_code == 200
+    assert _row_pks(malformed_res, 'mails') == _row_pks(default_res, 'mails')
+    assert _row_pks(malformed_res, 'mails') != _row_pks(desc_res, 'mails')
+    assert malformed_res.context['current_sort'] == ''
+    assert _active_sort_links(malformed_res) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('malformed_sort', 'desc_sort'), [('--speakers', '-speakers'), ('--title', '-title')])
+def test_submission_list_rejects_malformed_sort_keys(
+    orga_client: Client,
+    event,
+    user: User,
+    malformed_sort: str,
+    desc_sort: str,
+) -> None:
+    _seed_all_tables(event, user)
+    url = _table_url(event, 'orga:submissions.list')
+
+    default_res = orga_client.get(url)
+    assert default_res.status_code == 200
+    default_order = _row_pks(default_res, 'submissions')
+
+    desc_res = orga_client.get(url, {'sort': desc_sort})
+    assert desc_res.status_code == 200
+    assert _row_pks(desc_res, 'submissions') != default_order
+
+    malformed_res = orga_client.get(url, {'sort': malformed_sort})
+    assert malformed_res.status_code == 200
+    assert _row_pks(malformed_res, 'submissions') == default_order
+    assert malformed_res.context['current_sort'] == ''
+    assert _active_sort_links(malformed_res) == []

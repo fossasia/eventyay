@@ -77,12 +77,12 @@ class Sortable:
     Lower() if so.
 
     In the main class, you'll have to call sort_queryset() in get_queryset.
-    In the template, do this:
+    In the template, load `orga_sort` and use `sort_links`:
 
+    {% load i18n orga_sort %}
     <th>
-        {% trans "Title" %}
-        <a href="{% querystring sort='-title' %}"><i class="fa fa-caret-down"></i></a>
-        <a href="{% querystring sort='title' %}"><i class="fa fa-caret-up"></i></a>
+        {% translate "Title" %}
+        {% sort_links 'title' _('title') 'text' %}
     </th>
     """
 
