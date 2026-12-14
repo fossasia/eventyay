@@ -50,6 +50,7 @@
         <table class="table table-sm table-flip-sticky">
             <thead>
                 <tr>
+                    <th class="dragsort-handle-column"></th>
                     <th>{% translate "Custom field" %}</th>
                     <th>{% translate "Target" %}</th>
                     <th class="text-center">{% translate "Required" %}</th>
@@ -59,9 +60,16 @@
                     <th></th>
                 </tr>
             </thead>
-            <tbody dragsort-url="{{ request.event.cfp.urls.questions }}">
+            <tbody {% if can_reorder and not request.GET.q %}dragsort-url="{{ request.event.cfp.urls.questions }}"{% endif %}>
                 {% for question in question_list %}
                 <tr dragsort-id="{{ question.id }}">
+                    <td class="dragsort-handle-column">
+                        {% if can_reorder and not request.GET.q %}
+                            {% include 'common/includes/drag_handle.html' %}
+                        {% else %}
+                            {% include 'common/includes/drag_handle.html' with disabled=True %}
+                        {% endif %}
+                    </td>
                     <td>
                         <a href="{{ question.urls.base }}">{{ question.question }}</a>
                     </td>
@@ -108,7 +116,6 @@
                     </td>
                     <td class="numeric">{{ question.answer_count }}</td>
                     <td class="text-right">
-                        {% include 'common/includes/drag_handle.html' %}
                         <a href="{{ question.urls.edit }}" class="btn btn-sm btn-info mr-1" title="{{ phrases.base.edit }}">
                             <i class="fa fa-edit"></i>
                         </a>
@@ -120,8 +127,7 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    {# 7 columns: Question, Target, Required, Active, Public, Answers, Actions #}
-                    <td colspan="7" class="w-75">{% translate "You have configured no custom fields yet." %}</td>
+                    <td colspan="8" class="w-75">{% translate "You have configured no custom fields yet." %}</td>
                 </tr>
                 {% endfor %}
             </tbody>

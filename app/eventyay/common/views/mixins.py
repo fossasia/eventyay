@@ -560,6 +560,8 @@ class ActionConfirmMixin:
 class OrderActionMixin:
     """Change an ordered model with a POST endpoint to a CRUDView list view."""
 
+    reorder_visible_page = False
+
     extra_actions = {
         'list': {'post': 'order_handler'},
     }
@@ -580,6 +582,21 @@ class OrderActionMixin:
         if order:
             order = order.split(',')
             queryset = self.get_queryset()
+            if self.reorder_visible_page:
+                # Substitute only the visible rows, preserving the order of other pages.
+                current = {str(obj.pk): obj for obj in queryset}
+                submitted = set(order)
+                if len(submitted) != len(order) or not submitted.issubset(current):
+                    raise Http404
+                replacements = iter(order)
+                changed = []
+                for index, pk in enumerate(current):
+                    obj = current[next(replacements)] if pk in submitted else current[pk]
+                    if obj.position != index:
+                        obj.position = index
+                        changed.append(obj)
+                self.model.objects.bulk_update(changed, ['position'])
+                return self.list(request, *args, **kwargs)
             for index, pk in enumerate(order):
                 obj = get_object_or_404(queryset, pk=pk)
                 obj.position = index

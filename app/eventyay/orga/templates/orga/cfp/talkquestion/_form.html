@@ -144,6 +144,9 @@
                         {{ form.DELETE }}
                     </div>
                     <div class="question-option-row flip ml-auto col-md-9 mb-2 d-flex hide-label">
+                        {% if action != "view" %}
+                            {% include 'common/includes/drag_handle.html' %}
+                        {% endif %}
                         <div class="question-option-input w-100{% if action == "view" %} disabled{% endif %}">
                             {% include "common/forms/errors.html" %}
                             {{ form.answer.as_field_group }}
@@ -151,8 +154,6 @@
                         </div>
                         {% if action != "view" %}
                         <div class="question-option-delete d-flex align-items-start">
-                            {% include 'common/includes/drag_handle.html' %}
-
                             <button type="button" class="btn btn-danger" data-formset-delete-button>
                                 <i class="fa fa-trash"></i>
                             </button>
@@ -170,12 +171,14 @@
                         {{ formset.empty_form.DELETE }}
                         </div>
                         <div class="question-option-row flip ml-auto col-md-9 mb-2 d-flex hide-label">
+                        {% if action != "view" %}
+                            {% include 'common/includes/drag_handle.html' %}
+                        {% endif %}
                         <div class="question-option-input w-100">
                         {{ formset.empty_form.answer.as_field_group }}
                         {{ formset.empty_form.position.as_hidden }}
                         </div>
                         <div class="question-option-delete d-flex align-items-start">
-                        {% include 'common/includes/drag_handle.html' %}
                         <button type="button" class="btn btn-danger" data-formset-delete-button>
                         <i class="fa fa-trash"></i></button>
                         </div>

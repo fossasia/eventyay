@@ -6,12 +6,11 @@ from collections import defaultdict
 
 from csp.decorators import csp_update
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.db.models import Count, Q
 from django.db.models.deletion import ProtectedError
 from django.forms.models import inlineformset_factory
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -809,52 +808,8 @@ class CfPQuestionRemind(EventPermissionRequired, FormView):
         return self.request.event.orga_urls.outbox
 
 
-class CfPListOrderMixin(OrderActionMixin):
-    """Drag-and-drop reordering for the tracks and session types lists."""
-
-    def has_reorder_permission(self):
-        return self.request.user.has_perm(self.model.get_perm('update'), self.request.event)
-
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        if self.action == 'list':
-            ctx['has_reorder_permission'] = self.has_reorder_permission()
-        return ctx
-
-    def order_handler(self, request, *args, **kwargs):
-        if not self.has_reorder_permission():
-            raise PermissionDenied
-        if not self.can_reorder():
-            return HttpResponseBadRequest('Reordering is only allowed in default position order.')
-        order = request.POST.get('order')
-        if order:
-            pks = order.split(',')
-            if len(pks) != len(set(pks)):
-                return HttpResponseBadRequest('Duplicate IDs in order.')
-            self.save_order(pks)
-        return self.list(request, *args, **kwargs)
-
-    @transaction.atomic
-    def save_order(self, pks):
-        """Save a new order, which may cover only one page of a paginated list."""
-        # Locking the whole list makes concurrent reorders wait for each other.
-        locked = self.model.objects.select_for_update().filter(pk__in=self.get_queryset().values('pk'))
-        objects = {str(obj.pk): obj for obj in locked.order_by('pk')}
-        submitted = set(pks)
-        if not submitted <= objects.keys():
-            raise Http404
-        # Submitted items swap places among themselves; all others stay where they are.
-        replacements = iter(pks)
-        current = [str(obj.pk) for obj in self.get_queryset() if str(obj.pk) in objects]
-        merged = [next(replacements) if pk in submitted else pk for pk in current]
-        for position, pk in enumerate(merged):
-            obj = objects[pk]
-            if obj.position != position:
-                obj.position = position
-                obj.save(update_fields=['position'])
-
-
-class SubmissionTypeView(Sortable, CfPListOrderMixin, OrgaCRUDView):
+class SubmissionTypeView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = SubmissionType
     form_class = SubmissionTypeForm
     template_namespace = 'orga/cfp'
@@ -876,6 +831,8 @@ class SubmissionTypeView(Sortable, CfPListOrderMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_detail'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
@@ -925,7 +882,8 @@ class SubmissionTypeDefault(PermissionRequired, View):
         return redirect(request.event.cfp.urls.types)
 
 
-class TrackView(Sortable, CfPListOrderMixin, OrgaCRUDView):
+class TrackView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = Track
     form_class = TrackForm
     template_namespace = 'orga/cfp'
@@ -947,6 +905,8 @@ class TrackView(Sortable, CfPListOrderMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_view'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
