@@ -30,7 +30,7 @@ from eventyay.base.models.speaker_voucher import (
     SpeakerVoucherSettings,
     SpeakerVoucherStatus,
 )
-from eventyay.base.models.submission import SubmissionStates
+from eventyay.base.models.submission import SubmissionStates, load_speaker_event_names
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
     assignment_needs_replacement,
@@ -794,7 +794,8 @@ class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):
 
     def action_object_name(self):
         user = self.get_object()
-        return f'{user.get_display_name()} ({user.email})'
+        name = load_speaker_event_names(self.request.event, [user.pk]).get(user.pk)
+        return f'{str(name) if name else user.get_display_name()} ({user.email})'
 
     def action_back_url(self):
         return self.get_object().event_profile(self.request.event).orga_urls.base
