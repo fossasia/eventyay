@@ -20,12 +20,15 @@ if (configElement && klaro) {
     // is added to the notice and to the preference modal here. Klaro re-renders
     // its own markup, so the link is restored whenever it is dropped.
     const cookiePolicy = config.eventyayCookiePolicy;
-    if (cookiePolicy) {
+    const cookiePolicyUrl = cookiePolicy?.url && URL.canParse(cookiePolicy.url, window.location.href)
+        ? new URL(cookiePolicy.url, window.location.href)
+        : null;
+    if (cookiePolicyUrl && ['https:', 'http:'].includes(cookiePolicyUrl.protocol)) {
         const buildCookiePolicyLink = () => {
             const paragraph = document.createElement('p');
             paragraph.className = 'eventyay-cookie-policy';
             const link = document.createElement('a');
-            link.href = cookiePolicy.url;
+            link.href = cookiePolicyUrl.href;
             link.textContent = cookiePolicy.label;
             paragraph.appendChild(link);
             return paragraph;
