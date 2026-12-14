@@ -12,6 +12,14 @@
 			img(src="/eventyay-logo.svg", alt="eventyay")
 			span.brand-text eventyay
 		a.nav-view-event(
+			v-if="showDashboardLink",
+			:href="dashboardUrl",
+			:title="dashboardLabel",
+			:aria-label="dashboardLabel"
+		)
+			i.fa.fa-tachometer(aria-hidden="true")
+			span {{ dashboardLabel }}
+		a.nav-view-event(
 			v-if="showPublicVideoLink",
 			:href="publicVideoUrl",
 			:title="publicVideoLabel",
@@ -22,17 +30,8 @@
 			i.fa.fa-eye(aria-hidden="true")
 			span {{ publicVideoLabel }}
 	.nav-actions
-		.admin-session-actions(v-if="showAdminModeStart || showAdminModeEnd")
-			button.admin-mode-btn(
-				v-if="showAdminModeStart"
-				type="button"
-				@click="startAdminSession"
-				:aria-label="$t('Admin mode')"
-			)
-				i.fa.fa-id-card(aria-hidden="true")
-				span {{ $t('Admin mode') }}
+		.admin-session-actions(v-if="showAdminModeEnd")
 			button.admin-mode-btn.admin-mode-btn--end(
-				v-if="showAdminModeEnd"
 				type="button"
 				@click="endAdminSession"
 				:aria-label="$t('End admin session')"
@@ -110,6 +109,7 @@ const ICON_CLASSES = {
 	organizers: 'fa fa-users',
 	account: 'fa fa-user',
 	admin: 'fa fa-cog',
+	adminMode: 'fa fa-id-card',
 	logout: 'fa fa-sign-out',
 	tickets: 'fa fa-ticket',
 	control: 'fa fa-cogs',
@@ -124,6 +124,7 @@ const PROFILE_MENU_ITEM_DEFS = [
 	{ key: 'organizers', externalPath: 'common/organizers/', icon: 'organizers' },
 	{ key: 'profile', route: { name: 'preferences' }, separatorBefore: true, icon: 'profile' },
 	{ key: 'account', externalPath: 'common/account/general', icon: 'account' },
+	{ key: 'adminMode', icon: 'adminMode', action: 'startAdminSession', adminModeInactiveOnly: true },
 	{ key: 'admin', externalPath: 'admin/', icon: 'admin', adminOnly: true },
 	{ key: 'logout', action: 'logout', icon: 'logout', separatorBefore: true }
 ]
@@ -222,6 +223,19 @@ const showAdminModeEnd = computed(() => {
 })
 
 const isAnonymous = computed(() => Object.keys(user.value.profile || {}).length === 0)
+const isPlatformAuthenticated = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.isAuthenticated != null) {
+		return Boolean(window.eventyay.isAuthenticated)
+	}
+	return !isAnonymous.value
+})
+const showDashboardLink = computed(() => props.showUser && isPlatformAuthenticated.value)
+const dashboardUrl = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.dashboardUrl) {
+		return window.eventyay.dashboardUrl
+	}
+	return '/common/'
+})
 
 function buildMenuExternalHref(item) {
 	const base = buildBaseSansVideo()
@@ -250,15 +264,24 @@ const menuItems = computed(() => {
 		organizers: i18n.t('Organizers'),
 		profile: i18n.t('Profile'),
 		account: i18n.t('Account'),
+		adminMode: i18n.t('Admin mode'),
 		admin: i18n.t('Admin'),
 		logout: i18n.t('Logout'),
 	}
 	return PROFILE_MENU_ITEM_DEFS
-		.filter(item => !item.adminOnly || isAdminMode.value)
+		.filter(item => {
+			if (item.adminOnly && !isAdminMode.value) return false
+			if (item.adminModeInactiveOnly && !showAdminModeStart.value) return false
+			return true
+		})
 		.map(item => ({
 			...item,
 			label: labels[item.key]
 		}))
+})
+const dashboardLabel = computed(() => {
+	userLocale.value
+	return i18n.t('Dashboard')
 })
 const languageToggleLabel = computed(() => {
 	userLocale.value
@@ -416,6 +439,11 @@ function onMenuItem(item) {
 		closeProfileMenu()
 		return
 	}
+	if (item.action === 'startAdminSession') {
+		startAdminSession()
+		closeProfileMenu()
+		return
+	}
 	if (item.route) {
 		router.push(item.route).catch(() => {})
 		closeProfileMenu()
@@ -441,6 +469,7 @@ function onMenuItem(item) {
 
 function getItemHref(item) {
 	if (item.action === 'logout') return '#logout'
+	if (item.action === 'startAdminSession') return '#admin-mode'
 	if (item.route) return router.resolve(item.route).href
 	if (item.externalPath) {
 		try {
