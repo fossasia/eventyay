@@ -40,14 +40,15 @@ from eventyay.base.services.cart import (
     remove_cart_position,
     voucher_code_too_long,
 )
+from eventyay.base.services.voucher_ratelimit import (
+    record_voucher_failure,
+    voucher_attempts_blocked,
+    voucher_failure_key,
+    voucher_rate_limited_response,
+)
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.multidomain.urlreverse import eventreverse
-from eventyay.presale.voucher_ratelimit import (
-    record_voucher_failure,
-    voucher_attempts_blocked,
-    voucher_rate_limited_response,
-)
 from eventyay.presale.views import (
     EventViewMixin,
     allow_cors_if_namespaced,
@@ -64,42 +65,6 @@ try:
     widget_data_cache = caches['redis']
 except InvalidCacheBackendError:
     widget_data_cache = caches['default']
-
-
-class VoucherRateLimitMixin:
-    """
-    Counts unknown voucher codes from an async cart task as failed attempts and blocks voucher
-    submissions once the limit is reached.
-    """
-
-    voucher_post_field = None
-
-    def dispatch(self, request, *args, **kwargs):
-        if (
-            request.method == 'POST'
-            and request.POST.get(self.voucher_post_field)
-            and voucher_attempts_blocked(request)
-        ):
-            return voucher_rate_limited_response(request)
-        return super().dispatch(request, *args, **kwargs)
-
-    def _record_if_voucher_not_found(self, exception):
-        if isinstance(exception, dict):
-            exc_type = exception.get('exc_type')
-        else:
-            exc_type = exception.__class__.__name__
-        if exc_type == 'VoucherNotFound':
-            record_voucher_failure(self.request)
-
-    def error(self, exception):
-        self._record_if_voucher_not_found(exception)
-        return super().error(exception)
-
-    def _return_ajax_result(self, res, timeout=0.5):
-        data = super()._return_ajax_result(res, timeout=timeout)
-        if data.get('ready') and data.get('success') is False:
-            self._record_if_voucher_not_found(res.info)
-        return data
 
 
 class CartActionMixin:
@@ -408,22 +373,24 @@ def cart_session(request):
 
 
 @method_decorator(allow_frame_if_namespaced, 'dispatch')
-class CartApplyVoucher(VoucherRateLimitMixin, EventViewMixin, CartActionMixin, AsyncAction, View):
+class CartApplyVoucher(EventViewMixin, CartActionMixin, AsyncAction, View):
     task = apply_voucher
     known_errortypes = ['CartError', 'VoucherNotFound']
-    voucher_post_field = 'voucher'
 
     def get_success_message(self, value):
         return _('We applied the voucher to as many products in your cart as we could.')
 
     def post(self, request, *args, **kwargs):
         if 'voucher' in request.POST:
+            if voucher_attempts_blocked(request):
+                return voucher_rate_limited_response(request)
             return self.do(
                 self.request.event.id,
                 request.POST.get('voucher'),
                 get_or_create_cart_id(self.request),
                 translation.get_language(),
                 request.sales_channel.identifier,
+                voucher_failure_key=voucher_failure_key(request),
             )
         else:
             if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
@@ -484,10 +451,9 @@ class CartClear(EventViewMixin, CartActionMixin, AsyncAction, View):
 @method_decorator(allow_cors_if_namespaced, 'dispatch')
 @method_decorator(allow_frame_if_namespaced, 'dispatch')
 @method_decorator(iframe_entry_view_wrapper, 'dispatch')
-class CartAdd(VoucherRateLimitMixin, EventViewMixin, CartActionMixin, AsyncAction, View):
+class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
     task = add_products_to_cart
     known_errortypes = ['CartError', 'VoucherNotFound']
-    voucher_post_field = '_voucher_code'
 
     def get_success_url(self, value=None):
         kwargs = {}
@@ -579,6 +545,9 @@ class CartAdd(VoucherRateLimitMixin, EventViewMixin, CartActionMixin, AsyncActio
             widget_data = cs.get('widget_data', {})
 
         products = self._products_from_post_data()
+        # Vouchers can come from `_voucher_code` or from the `raw` product list, so check the parsed products.
+        if products and any(p.get('voucher') for p in products) and voucher_attempts_blocked(request):
+            return voucher_rate_limited_response(request)
         if products:
             # Check one ticket per user per product restriction at add-to-cart time
             email = self.cart_session.get('email')
@@ -616,6 +585,7 @@ class CartAdd(VoucherRateLimitMixin, EventViewMixin, CartActionMixin, AsyncActio
                 self.invoice_address.pk,
                 widget_data,
                 self.request.sales_channel.identifier,
+                voucher_failure_key=voucher_failure_key(request),
             )
         else:
             if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
@@ -701,7 +671,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         if v and voucher_code_too_long(v.strip()):
             # Oversized input can never match a voucher or gift card; skip the database lookups.
             err = error_messages['voucher_invalid']
-            record_voucher_failure(request)
+            record_voucher_failure(voucher_failure_key(request))
         elif v:
             v = v.strip()
             try:
@@ -728,7 +698,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
                     err = error_messages['gift_card']
                 else:
                     err = error_messages['voucher_invalid']
-                record_voucher_failure(request)
+                record_voucher_failure(voucher_failure_key(request))
         else:
             return redirect(self.get_index_url())
 

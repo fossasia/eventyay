@@ -5,6 +5,9 @@ Failed lookups (unknown voucher codes, oversized codes and gift card secrets ent
 counted per client IP and event. Once a client has failed ``VOUCHER_FAILURE_LIMIT`` times within
 ``VOUCHER_FAILURE_WINDOW`` seconds, further attempts get a 429 response until the window ends.
 Successful redemptions are never counted.
+
+The counter key is computed in the view, where the request is available, and passed to the cart tasks
+so that a failure is recorded when the task fails, even if nobody polls the task result.
 """
 
 import hashlib
@@ -21,7 +24,7 @@ VOUCHER_FAILURE_LIMIT = 10
 VOUCHER_FAILURE_WINDOW = 300
 
 
-def _cache_key(request):
+def voucher_failure_key(request):
     client_ip = get_client_ip(request)
     if not client_ip:
         return None
@@ -30,14 +33,13 @@ def _cache_key(request):
 
 
 def voucher_attempts_blocked(request) -> bool:
-    key = _cache_key(request)
+    key = voucher_failure_key(request)
     if key is None:
         return False
     return (cache.get(key) or 0) >= VOUCHER_FAILURE_LIMIT
 
 
-def record_voucher_failure(request) -> None:
-    key = _cache_key(request)
+def record_voucher_failure(key) -> None:
     if key is None:
         return
     # add() only sets the key if it does not exist, so the window starts at the first failure.

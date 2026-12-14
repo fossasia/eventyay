@@ -41,6 +41,7 @@ from eventyay.base.services.pricing import get_price
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.base.services.system_questions import get_system_question_asked_required
 from eventyay.base.services.tasks import ProfiledEventTask
+from eventyay.base.services.voucher_ratelimit import record_voucher_failure
 from eventyay.base.settings import PERSON_NAME_SCHEMES, GlobalSettingsObject
 from eventyay.base.signals import validate_cart_addons
 from eventyay.base.templatetags.rich_text import rich_text
@@ -1732,12 +1733,14 @@ def add_products_to_cart(
     invoice_address: int = None,
     widget_data=None,
     sales_channel='web',
+    voucher_failure_key: str = None,
 ) -> dict:
     """
     Adds a list of products to a user's cart.
     :param event: The event ID in question
     :param products: A list of dicts with the keys product, variation, count, custom_price, voucher, seat ID
     :param cart_id: Session ID of a guest
+    :param voucher_failure_key: Rate-limit counter to increase if a voucher code is unknown
     :raises CartError: On any error that occurred
     :returns: {'success': bool, 'warning': str (optional)}
     """
@@ -1759,7 +1762,11 @@ def add_products_to_cart(
                     widget_data=widget_data,
                     sales_channel=sales_channel,
                 )
-                cm.add_new_products(products)
+                try:
+                    cm.add_new_products(products)
+                except VoucherNotFound:
+                    record_voucher_failure(voucher_failure_key)
+                    raise
                 cm.commit()
                 
                 warning = cm.get_last_warning()
@@ -1807,18 +1814,24 @@ def apply_voucher(
     cart_id: str = None,
     locale='en',
     sales_channel='web',
+    voucher_failure_key: str = None,
 ) -> None:
     """
     Removes a list of products from a user's cart.
     :param event: The event ID in question
     :param voucher: A voucher code
     :param session: Session ID of a guest
+    :param voucher_failure_key: Rate-limit counter to increase if the voucher code is unknown
     """
     with language(locale):
         try:
             try:
                 cm = CartManager(event=event, cart_id=cart_id, sales_channel=sales_channel)
-                cm.apply_voucher(voucher)
+                try:
+                    cm.apply_voucher(voucher)
+                except VoucherNotFound:
+                    record_voucher_failure(voucher_failure_key)
+                    raise
                 cm.commit()
                 log_event('tickets', 'voucher.apply', OUTCOME_SUCCESS, event_id=event.pk)
             except LockTimeoutException:
