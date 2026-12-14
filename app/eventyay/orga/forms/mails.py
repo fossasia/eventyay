@@ -38,7 +38,14 @@ from eventyay.common.language import language
 from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import SplitDateTimeField
 from eventyay.helpers.placeholders import escape_stray_braces
-from eventyay.mail.context import get_available_placeholders, get_invalid_placeholders, get_malformed_placeholders
+from eventyay.mail.context import (
+    get_available_placeholders,
+    get_invalid_placeholders,
+    get_malformed_placeholders,
+    preloaded_speaker_names,
+    speaker_names_for,
+)
+from eventyay.orga.speaker_names import label_users_by_event_name
 from eventyay.submission.forms import SubmissionFilterForm
 
 
@@ -180,16 +187,21 @@ class DraftRemindersForm(MailTemplateForm):
         if recipients is None:
             recipients = self.get_recipients()
         template = self.instance
+        people = []
         for submission, user in recipients:
-            template.to_mail(
-                user=user,
-                event=self.event,
-                locale=submission.get_email_locale(user.locale),
-                context_kwargs={'submission': submission, 'user': user},
-                skip_queue=True,
-                commit=False,
-            )
-            self.sent_count += 1
+            people.append(user)
+            people.extend(submission.speakers.all())
+        with preloaded_speaker_names(speaker_names_for(self.event, people)):
+            for submission, user in recipients:
+                template.to_mail(
+                    user=user,
+                    event=self.event,
+                    locale=submission.get_email_locale(user.locale),
+                    context_kwargs={'submission': submission, 'user': user},
+                    skip_queue=True,
+                    commit=False,
+                )
+                self.sent_count += 1
 
         return self.sent_count
 
@@ -242,6 +254,7 @@ class MailDetailForm(ScheduledAtValidationMixin, ReadOnlyFlag, forms.ModelForm):
                 | Q(teams__in=self.instance.event.teams.all())
             ).distinct()
             self.fields['to_users'].required = False
+            label_users_by_event_name(self.fields['to_users'], self.instance.event)
 
     @classmethod
     def supports_editor_body(cls, body: str) -> bool:
@@ -451,24 +464,25 @@ class WriteTeamsMailForm(WriteMailBaseForm):
         send_template = self.build_send_template()
         result = []
         users = self.get_recipients()
-        for user in users:
-            # This happens when there are template errors
-            with suppress(SendMailException):
-                mail = send_template.to_mail(
-                    user=None,
-                    event=self.event,
-                    locale=user.locale,
-                    context_kwargs={'user': user, 'event': self.event},
-                    skip_queue=False,
-                    commit=False,
-                    allow_empty_address=True,
-                )
-                self.attach_template_reference(mail)
-                mail.save()
-                mail.to_users.add(user)
-                if send:
-                    mail.send(requestor=self.user)
-                result.append(mail)
+        with preloaded_speaker_names(speaker_names_for(self.event, users)):
+            for user in users:
+                # This happens when there are template errors
+                with suppress(SendMailException):
+                    mail = send_template.to_mail(
+                        user=None,
+                        event=self.event,
+                        locale=user.locale,
+                        context_kwargs={'user': user, 'event': self.event},
+                        skip_queue=False,
+                        commit=False,
+                        allow_empty_address=True,
+                    )
+                    self.attach_template_reference(mail)
+                    mail.save()
+                    mail.to_users.add(user)
+                    if send:
+                        mail.send(requestor=self.user)
+                    result.append(mail)
         return result
 
 
@@ -522,6 +536,7 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
             (sub.code, sub.title) for sub in self.event.submissions.all().order_by('title')
         ]
         self.fields['speakers'].queryset = self.event.submitters.all().order_by('fullname')
+        label_users_by_event_name(self.fields['speakers'], self.event)
         # Deleted proposals are not valid email recipients (build_recipients queries the
         # default manager, which excludes them), so drop that option from the filter.
         if 'state' in self.fields:
@@ -650,21 +665,29 @@ class WriteSessionMailForm(SubmissionFilterForm, WriteMailBaseForm):
 
         mails_by_user = defaultdict(list)
         contexts = self.get_recipients()
+        people = []
         for context in contexts:
-            with suppress(SendMailException):  # This happens when there are template errors
-                locale = context['user'].locale
-                if submission := context.get('submission'):
-                    locale = submission.get_email_locale(context['user'].locale)
-                mail = send_template.to_mail(
-                    user=None,
-                    event=self.event,
-                    locale=locale,
-                    context_kwargs=context,
-                    commit=False,
-                    allow_empty_address=True,
-                )
-                self.attach_template_reference(mail)
-                mails_by_user[context['user']].append((mail, context))
+            people.append(context['user'])
+            submission = context.get('submission')
+            if submission is not None:
+                people.extend(submission.speakers.all())
+        event_names = speaker_names_for(self.event, people)
+        with preloaded_speaker_names(event_names):
+            for context in contexts:
+                with suppress(SendMailException):  # This happens when there are template errors
+                    locale = context['user'].locale
+                    if submission := context.get('submission'):
+                        locale = submission.get_email_locale(context['user'].locale)
+                    mail = send_template.to_mail(
+                        user=None,
+                        event=self.event,
+                        locale=locale,
+                        context_kwargs=context,
+                        commit=False,
+                        allow_empty_address=True,
+                    )
+                    self.attach_template_reference(mail)
+                    mails_by_user[context['user']].append((mail, context))
 
         result = []
         scheduled_at = self.cleaned_data.get('scheduled_at')
