@@ -146,6 +146,10 @@ class VoucherCodeLengthTest(CartTestMixin, TestCase):
         response = self.client.get(self.base, {'voucher': voucher.code})
         assert response.status_code == 200
         assert subevent in response.context['subevent_list']
+        # The date links to the redeem page with the voucher and the date preselected.
+        doc = BeautifulSoup(response.content.decode(), 'lxml')
+        links = [a['href'] for a in doc.select('a[href*="/redeem"]')]
+        assert any(f'voucher={voucher.code}' in href and f'subevent={subevent.pk}' in href for href in links), links
 
     def test_widget_product_list_accepts_code_at_max_length(self):
         with scopes_disabled():
