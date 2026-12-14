@@ -186,7 +186,10 @@ def _event_kind(event: Event) -> dict[str, str]:
 def _event_badges(event: Event) -> list[dict[str, str]]:
     badges: list[dict[str, str]] = []
     if event.presale_is_running:
-        badges.append({'label': str(_('Tickets on sale')), 'tone': 'success'})
+        with scope(event=event):
+            has_tickets = event.active_quotas.exists()
+        if has_tickets:
+            badges.append({'label': str(_('Tickets on sale')), 'tone': 'success'})
     if _event_cfp_is_open(event):
         badges.append({'label': str(_('Call for proposals')), 'tone': 'accent'})
     return badges
