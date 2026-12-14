@@ -158,8 +158,10 @@
                         </th>
                         {% if session_videos_enabled %}
                         <th class="text-center">
-                            {% translate "Video" %}
-                            <i class="fa fa-question-circle" data-toggle="tooltip" title="{% translate 'Add a YouTube, Vimeo, or Wikimedia Commons link shown as an embed on the public session page.' %}"></i>
+                            {{ session_videos_column_label }}
+                            {% if session_videos_tooltip %}
+                            <i class="fa fa-question-circle" data-toggle="tooltip" title="{{ session_videos_tooltip }}"></i>
+                            {% endif %}
                         </th>
                         {% endif %}
                         <th></th>
@@ -303,7 +305,10 @@
             data-max-rows="{{ session_video_url_limit }}"
         >
             <form method="dialog" id="submission-video-form">
-                <h3 id="submission-video-dialog-title">{% translate "Session videos" %}</h3>
+                <h3 id="submission-video-dialog-title">{{ session_videos_label }}</h3>
+                {% if session_videos_has_custom_help_text and session_videos_help_text %}
+                    <div class="text-muted small mb-2">{{ session_videos_help_text|safe }}</div>
+                {% endif %}
                 <p class="text-muted" id="submission-video-session-title"></p>
                 <div id="submission-video-url-list" class="submission-video-url-list"></div>
                 <button type="button" class="btn btn-sm btn-outline-primary" id="submission-video-add">

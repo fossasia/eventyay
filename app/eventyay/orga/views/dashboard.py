@@ -446,7 +446,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 (Q(biography__isnull=True) | Q(biography='') | Q(user__avatar__isnull=True) | Q(user__avatar=''))
             ).distinct().count()
 
-            pending_notifications_count = event.queued_mails.filter(sent__isnull=True).count()
+            pending_notifications_count = event.queued_mails.filter(
+                sent__isnull=True, is_system_notice=False
+            ).count()
         
             result['action_required'] = {
                 'unconfirmed_sessions': unconfirmed_sessions_count,
@@ -488,7 +490,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             rejected_proposals_count = event.submissions.filter(state=SubmissionStates.REJECTED).count()
             withdrawn_proposals_count = event.submissions.filter(state__in=[SubmissionStates.WITHDRAWN, SubmissionStates.CANCELED]).count()
         
-            emails_sent_count = event.queued_mails.filter(sent__isnull=False).count()
+            emails_sent_count = event.queued_mails.filter(
+                sent__isnull=False, is_system_notice=False
+            ).count()
             current_schedule_version = getattr(event.current_schedule, 'version', None) if getattr(event, 'current_schedule', None) else None
         
             active_reviewers_count = Review.objects.filter(submission__event=event).values('user').distinct().count()

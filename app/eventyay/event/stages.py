@@ -146,18 +146,10 @@ def _build_stage_check_cache(event):
         cache['has_first_schedule'] = current_schedule is not None or bool(
             wip_schedule and wip_schedule.talks.filter(start__isnull=False).exists()
         )
-        with override(event.locale):
-            orga_notice_subject = str(_('News from your content system'))
-        cache['has_sent_mails'] = (
-            event.queued_mails.filter(sent__isnull=False)
-            .exclude(
-                template__isnull=True,
-                to_users__isnull=True,
-                submissions__isnull=True,
-                subject=orga_notice_subject,
-            )
-            .exists()
-        )
+        cache['has_sent_mails'] = event.queued_mails.filter(
+            sent__isnull=False,
+            is_system_notice=False,
+        ).exists()
         return cache
 
 
