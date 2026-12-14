@@ -3,7 +3,7 @@ import os
 
 from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
@@ -21,6 +21,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.cfp import default_fields
 from eventyay.base.models.resource import get_slide_resources
+from eventyay.base.models.submission import SpeakerRole
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import ImageField
 from eventyay.common.forms.mixins import ConfiguredFieldOrderMixin, PublicContent, QuestionFieldsMixin, RequestRequire
@@ -36,6 +37,7 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.common.text.phrases import phrases
 from eventyay.common.utils.language import localize_event_text
 from eventyay.common.views.mixins import Filterable
+from eventyay.orga.speaker_names import users_with_event_speaker_name
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.forms.resource import (
     SlidesField,
@@ -918,7 +920,34 @@ class SubmissionFilterForm(forms.Form):
 
         search = self.cleaned_data.get('q')
         if search:
-            qs = Filterable.handle_search(qs, search, self.search_fields)
+            filters = []
+            for field in self.search_fields:
+                if field != 'speakers__fullname__icontains':
+                    filters.append(Q(**{field: search}))
+                    continue
+                # Match names through submission ids. A speakers join, ORed with
+                # another condition, would return one row per speaker.
+                filters.append(
+                    Q(
+                        pk__in=Subquery(
+                            SpeakerRole.objects.filter(user__fullname__icontains=search).values('submission_id')
+                        )
+                    )
+                )
+                filters.append(
+                    Q(
+                        pk__in=Subquery(
+                            SpeakerRole.objects.filter(
+                                user_id__in=Subquery(users_with_event_speaker_name(self.event, search))
+                            ).values('submission_id')
+                        )
+                    )
+                )
+            if filters:
+                combined = filters[0]
+                for extra in filters[1:]:
+                    combined |= extra
+                qs = qs.filter(combined)
 
         qs = self._filter_question(
             qs,
