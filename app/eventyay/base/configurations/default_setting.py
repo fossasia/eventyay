@@ -1159,6 +1159,12 @@ DEFAULT_SETTINGS = {
         'default': 'True',
         'type': bool,
     },
+    # Attendee-facing badge downloads/email attachments are opt-in so enabling the
+    # Badges plugin for check-in stations does not expose badges to attendees.
+    'ticketoutput_badge__enabled': {
+        'default': 'False',
+        'type': bool,
+    },
     'ticket_download_date': {
         'default': None,
         'type': RelativeDateWrapper,
