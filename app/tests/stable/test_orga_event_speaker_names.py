@@ -1,9 +1,11 @@
 import pytest
+from bs4 import BeautifulSoup
 from django import forms
-from django.test import RequestFactory
+from django.test import Client, RequestFactory
+from django.utils import timezone
 from django_scopes import scope
 
-from eventyay.base.models import Review, SpeakerProfile, Submission, SubmissionStates, User
+from eventyay.base.models import QueuedMail, Review, SpeakerProfile, Submission, SubmissionStates, User
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
     label_users_by_event_name,
@@ -151,3 +153,85 @@ def test_review_count_is_not_multiplied_by_speaker_joins(event, user):
         assert counts[one.pk] == 1
         assert counts[two.pk] == 2
         assert order.index(one.pk) < order.index(two.pk)
+
+
+@pytest.fixture
+def orga_client(client: Client, user: User, team) -> Client:
+    team.can_change_submissions = True
+    team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+    return client
+
+
+@pytest.mark.django_db
+def test_password_reset_confirmation_uses_the_event_speaker_name(orga_client, event):
+    with scope(event=event):
+        speaker = _user('ana@example.com', 'Ana Account')
+        profile = _name_for_event(speaker, event, 'Ana at A')
+        url = profile.orga_urls.password_reset
+    response = orga_client.get(url)
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content, 'html.parser')
+    labels = [el.get_text(strip=True) for el in doc.select('p > strong')]
+    assert 'Ana at A (ana@example.com)' in labels
+    assert 'Ana Account' not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_password_reset_confirmation_falls_back_to_the_account_name(orga_client, event):
+    with scope(event=event):
+        speaker = _user('bea@example.com', 'Bea Account')
+        profile, _created = speaker.profiles.get_or_create(event=event)
+        profile.display_name = ''
+        profile.save(update_fields=['display_name'])
+        url = profile.orga_urls.password_reset
+    response = orga_client.get(url)
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content, 'html.parser')
+    labels = [el.get_text(strip=True) for el in doc.select('p > strong')]
+    assert 'Bea Account (bea@example.com)' in labels
+
+
+@pytest.mark.django_db
+def test_multiple_profiles_and_renaming_refresh_across_orga_screens(orga_client, event, team):
+    team.is_reviewer = True
+    team.save(update_fields=['is_reviewer'])
+    with scope(event=event):
+        speaker = _user('ana@example.com', 'Ana Account')
+        _submission(event, speaker)
+        SpeakerProfile.objects.create(event=event, user=speaker, display_name='First Stage Name')
+        latest = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Second Stage Name')
+        outbox_mail = QueuedMail.objects.create(event=event, subject='Outbox subject', text='Body')
+        outbox_mail.to_users.add(speaker)
+        sent_mail = QueuedMail.objects.create(event=event, subject='Sent subject', text='Body', sent=timezone.now())
+        sent_mail.to_users.add(speaker)
+        urls = (
+            event.orga_urls.submissions,
+            event.orga_urls.reviews,
+            f'{event.orga_urls.reviews}bulk/',
+            event.orga_urls.outbox,
+            event.orga_urls.sent_mails,
+            outbox_mail.urls.base,
+            sent_mail.urls.base,
+            event.orga_urls.compose_mails_sessions,
+        )
+
+    for url in urls:
+        response = orga_client.get(url)
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert 'Second Stage Name' in body
+        assert 'First Stage Name' not in body
+        assert 'Ana Account' not in body
+
+    with scope(event=event):
+        latest.display_name = 'Renamed Stage Name'
+        latest.save(update_fields=['display_name'])
+
+    for url in urls:
+        response = orga_client.get(url)
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert 'Renamed Stage Name' in body
+        assert 'Second Stage Name' not in body
