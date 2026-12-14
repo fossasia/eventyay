@@ -114,7 +114,11 @@
                     <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ site_name }}" />
                     <span class="hidden-xs">{{ site_name }}</span>
                 </a>
+                {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
             </div>
+            <ul class="nav navbar-nav navbar-top-links navbar-left flip hidden-xs">
+                {% include 'common/fragment_navbar_dashboard_link.html' %}
+            </ul>
             <ul class="nav navbar-nav navbar-top-links navbar-right flip">
                 {% block search_nav %}
                 {% if not search_query %}
@@ -154,24 +158,7 @@
                         </li>
                     {% endfor %}
                 {% endif %}
-                {% if request.user.is_staff and not staff_session %}
-                    <li>
-                        <form action="{% url 'control:user.sudo' %}?next={{ request.get_full_path|urlencode }}" method="post">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-link" id="button-sudo" aria-label="{% trans 'Admin mode' %}">
-                                <i class="fa fa-id-card" aria-hidden="true"></i>
-                                <span class="hidden-xs">{% trans 'Admin mode' %}</span>
-                            </button>
-                        </form>
-                    </li>
-                {% elif request.user.is_staff and staff_session %}
-                    <li>
-                        <a href="{% url 'control:user.sudo.stop' %}" class="danger" aria-label="{% trans 'End admin session' %}">
-                            <i class="fa fa-id-card" aria-hidden="true"></i>
-                            <span class="hidden-xs">{% trans 'End admin session' %}</span>
-                        </a>
-                    </li>
-                {% endif %}
+                {% include 'common/fragment_navbar_admin_session.html' %}
                 {% include "common/fragment_language_switch_public.html" %}
                 {% if request.user.is_authenticated %}
                     {% include "common/fragment_profile_dropdown.html" %}
@@ -248,16 +235,9 @@
                 </main>
             </div>
             <footer>
-                {% include "common/powered_by.html" %}
-                {% if footer_text %}
-                    · {{ footer_text|safe }}
-                {% endif %}
-                {% for footer in footer_links %}
-                    · <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
-                {% endfor %}
                 {% include "common/includes/core_footer.html" %}
-                <ul class="list-inline text-center startpage-footer-links">
-                    {% if show_link_in_footer_for_start_page %}
+                {% if show_link_in_footer_for_start_page %}
+                    <ul class="list-inline text-center startpage-footer-links">
                         {% for page in show_link_in_footer_for_start_page %}
                             <li>
                                 <a href='{% url "page" slug=page.slug %}' title='{{ page.title|safe }}'>
@@ -265,8 +245,17 @@
                                 </a>
                             </li>
                         {% endfor %}
+                    </ul>
+                {% endif %}
+                <div class="footer-attribution">
+                    {% include "common/powered_by.html" %}
+                    {% if footer_text %}
+                        · {{ footer_text|safe }}
                     {% endif %}
-                </ul>
+                    {% for footer in footer_links %}
+                        · <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
+                    {% endfor %}
+                </div>
             </footer>
         </div>
         {% include "pretixpresale/includes/share_dialog.html" %}

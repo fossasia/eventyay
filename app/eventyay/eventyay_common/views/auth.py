@@ -33,6 +33,7 @@ from django_otp import match_token
 from oauth2_provider.views import AuthorizationView
 from webauthn.helpers import generate_challenge
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.auth import get_auth_backends
 from eventyay.base.forms.auth import (
     PASSWORD_COMPLEXITY_ERROR,
@@ -211,7 +212,7 @@ def _respond_to_invite(request, invite):
             decline_team_invite(invite, request.user)
         else:
             messages.error(request, _('Please accept or decline the invitation.'))
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
     except TeamInviteError as e:
         messages.error(request, str(e))
         return redirect('eventyay_common:dashboard')
@@ -303,7 +304,7 @@ def invite(request: HttpRequest, token):
                         inv.team.name
                     ),
                 )
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
     ctx['form'] = form
     ctx['password_requirement'] = PASSWORD_COMPLEXITY_ERROR
     pw_errors = form.errors.get('password', []) if form.is_bound else []
