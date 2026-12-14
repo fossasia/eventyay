@@ -292,7 +292,7 @@
             {% endif %}
         </div>
     </div>
-    {% eventsignal event "eventyay.presale.signals.order_info" order=order request=request %}
+    {% eventsignal event "eventyay.presale.signals.order_info" order=order request=request is_order_owner=is_order_owner %}
     <div class="row">
         {% if invoices %}
             <div class="col-xs-12 col-md-6">

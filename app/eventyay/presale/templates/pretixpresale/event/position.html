@@ -48,5 +48,5 @@
             </p>
         </div>
     </div>
-    {% eventsignal event "eventyay.presale.signals.position_info" order=order position=position request=request %}
+    {% eventsignal event "eventyay.presale.signals.position_info" order=order position=position request=request is_order_owner=is_order_owner %}
 {% endblock %}

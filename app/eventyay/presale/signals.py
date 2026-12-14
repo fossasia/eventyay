@@ -250,7 +250,7 @@ argument will contain the request object.
 
 order_info = EventPluginSignal()
 """
-Arguments: ``order``, ``request``
+Arguments: ``order``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on the order detail page
 
@@ -259,7 +259,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 position_info = EventPluginSignal()
 """
-Arguments: ``order``, ``position``, ``request``
+Arguments: ``order``, ``position``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on the position detail page
 
@@ -268,7 +268,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 order_info_top = EventPluginSignal()
 """
-Arguments: ``order``, ``request``
+Arguments: ``order``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on top of the order detail page
 
@@ -277,7 +277,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 position_info_top = EventPluginSignal()
 """
-Arguments: ``order``, ``position``, ``request``
+Arguments: ``order``, ``position``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on top of the position detail page
 

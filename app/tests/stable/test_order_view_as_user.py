@@ -533,3 +533,51 @@ def test_organizer_download_access_and_permission_enforcement(organizer, event):
         invoice_url,
     ):
         assert denied_client.get(denied_url).status_code == 403
+
+
+@pytest.mark.django_db
+def test_organizer_remains_view_only_on_order_without_email(organizer, event):
+    order, position = create_order_fixture(organizer, event, email='', attendee_email='')
+    orga_user = User.objects.create_user('emailless-orga@example.com', 'testpass123')
+    buyer_user = User.objects.create_user('emailless-buyer@example.com', 'testpass123')
+
+    with scope(organizer=organizer):
+        team = Team.objects.create(
+            organizer=organizer,
+            name='Emailless Order Viewers',
+            all_events=True,
+            can_view_orders=True,
+        )
+        team.members.add(orga_user)
+
+    kwargs = {'order': order.code, 'secret': order.secret}
+    order_url = eventreverse(event, 'presale:event.order', kwargs=kwargs)
+    pos_url = eventreverse(
+        event,
+        'presale:event.order.position',
+        kwargs={'order': order.code, 'secret': position.web_secret, 'position': position.positionid},
+    )
+
+    orga_client = client_for_user(orga_user)
+    order_resp = orga_client.get(order_url)
+    assert order_resp.status_code == 200
+    body = order_resp.content.decode('utf-8')
+    assert 'View in backend' in body
+    assert 'Pay now' not in body
+    assert 'Change order' not in body
+    assert 'Change details' not in body
+    assert 'Cancel order' not in body
+    assert 'Cancel selected tickets' not in body
+    assert orga_client.get(pos_url).status_code == 200
+
+    for url_name in (
+        'presale:event.order.pay.change',
+        'presale:event.order.change',
+        'presale:event.order.cancel',
+        'presale:event.order.cancel.positions',
+    ):
+        assert orga_client.get(eventreverse(event, url_name, kwargs=kwargs)).status_code == 403
+
+    # Non-organizer signed-in users with the secret link keep existing behavior for emailless orders.
+    buyer_client = client_for_user(buyer_user)
+    assert buyer_client.get(eventreverse(event, 'presale:event.order.cancel', kwargs=kwargs)).status_code == 200

@@ -219,7 +219,9 @@ def is_order_owner(request, order, position=None) -> bool:
         allowed_emails.add(position.attendee_email.lower())
 
     allowed_emails.discard('')
-    return not allowed_emails or user_email in allowed_emails
+    if not allowed_emails:
+        return not is_order_organizer(request, order)
+    return user_email in allowed_emails
 
 
 def is_order_organizer(request, order) -> bool:
