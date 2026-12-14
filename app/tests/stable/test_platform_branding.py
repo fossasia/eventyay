@@ -487,7 +487,7 @@ def test_platform_branding_consistent_across_components_and_languages(client, st
         video_req.user = staff_user
         video_req.session = client.session
         video_req.ui_language = 'ar'
-        with scope(event=event), patch('eventyay.multidomain.views.os.path.isfile', return_value=False):
+        with scope(event=event), patch('eventyay.multidomain.views.Path.is_file', return_value=False):
             video_resp = VideoSPAView.as_view(is_organizer=True)(
                 video_req, organizer=organizer.slug, event=event.slug
             )
