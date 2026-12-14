@@ -22,6 +22,7 @@ from eventyay.base.decimal import round_decimal
 from eventyay.base.models.vouchers import InvoiceVoucher
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.signals import is_legacy_billing_collection_disabled
+from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
 from eventyay.helpers.stripe_utils import (
     confirm_payment_intent,
     process_auto_billing_charge_stripe,
@@ -71,6 +72,7 @@ def send_team_webhook(self, user_id, team):
             webhook_url,
             json=payload,
             headers=headers,
+            timeout=HTTP_REQUEST_TIMEOUT,
         )
         response.raise_for_status()  # Raise exception for bad status codes
     except requests.RequestException as e:

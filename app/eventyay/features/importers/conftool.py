@@ -8,6 +8,8 @@ import requests
 from django.utils.timezone import make_aware
 from lxml import etree
 
+from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
+
 
 def escape_markdown(text):
     text = text.replace("*", r"\*")
@@ -23,7 +25,8 @@ def fetch_schedule_from_conftool(url, password):
         f"&form_export_sessions_options[]=presentations_abstracts&form_export_sessions_options[]=presentations_subpapers"
         f"&form_export_sessions_options[]=presentations_downloads"
         f"&export_form_export_sessions_options[]=presentations_authors_extended_firstname"
-        f"&form_export_sessions_options[]=all"
+        f"&form_export_sessions_options[]=all",
+        timeout=HTTP_REQUEST_TIMEOUT,
     )
     r.encoding = "utf-8"
     root = etree.fromstring(r.text.encode())
