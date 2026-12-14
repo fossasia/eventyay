@@ -1,0 +1,33 @@
+{% load i18n %}
+{% comment %}
+  Shared six-dot vertical drag handle matching Video -> Rooms & Stages
+  (RoomListItem.vue: .handle.mdi.mdi-drag-vertical, 24x24).
+  Accepts:
+  - label: accessible name for the handle (defaults to "Move item")
+  - title: tooltip text when enabled (defaults to "Move item")
+  - disabled: render a muted, non-draggable handle when sorting is unavailable
+  - disabled_label: tooltip/accessible text when disabled
+{% endcomment %}
+{% translate 'Move item' as default_label %}
+{% translate 'Reordering is only available in the default sort order.' as default_disabled_label %}
+{% if disabled %}
+  <span
+    class='dragsort-handle disabled'
+    role='img'
+    aria-disabled='true'
+    title='{{ disabled_label|default:default_disabled_label }}'
+    aria-label='{{ disabled_label|default:default_disabled_label }}'
+  >
+    {% include 'common/includes/drag_handle_icon.html' %}
+  </span>
+{% else %}
+  <button
+    type='button'
+    draggable='true'
+    class='dragsort-button dragsort-handle'
+    title='{{ title|default:default_label }}'
+    aria-label='{{ label|default:default_label }}'
+  >
+    {% include 'common/includes/drag_handle_icon.html' %}
+  </button>
+{% endif %}

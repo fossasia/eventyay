@@ -40,8 +40,8 @@ window.showConfirmDialog = function showConfirmDialog(options) {
     }
 
     titleEl.textContent = options.title || gettextSafe('Please confirm');
-    if (options.isHtml) {
-        messageEl.innerHTML = message;
+    if (options.content instanceof HTMLElement) {
+        messageEl.replaceChildren(options.content);
     } else {
         messageEl.textContent = message;
     }
