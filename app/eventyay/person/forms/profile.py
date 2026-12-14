@@ -40,6 +40,7 @@ from eventyay.common.forms.mixins import (
     QuestionFieldsMixin,
     ReadOnlyFlag,
     RequestRequire,
+    add_word_counter_attrs,
 )
 from eventyay.common.forms.renderers import InlineFormLabelRenderer, InlineFormRenderer
 from eventyay.common.forms.widgets import (
@@ -218,7 +219,6 @@ class SpeakerProfileForm(
         cfp_defaults = default_fields()
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         count_length_in = (_cfp.settings.get('count_length_in', 'chars') if _cfp else 'chars')
-        count_chars = count_length_in == 'chars'
         for key in ('avatar_source', 'avatar_license', 'additional_speaker'):
             if key not in self.fields:
                 continue
@@ -235,22 +235,21 @@ class SpeakerProfileForm(
             min_value = config.get('min_length')
             max_value = config.get('max_length')
             if min_value or max_value:
-                if min_value and count_chars:
-                    field.widget.attrs['minlength'] = min_value
-                if max_value and count_chars:
-                    field.widget.attrs['maxlength'] = max_value
+                add_word_counter_attrs(field.widget, min_value, max_value, count_in=count_length_in)
                 field.validators.append(
                     partial(
                         self.validate_field_length,
                         min_length=min_value,
                         max_length=max_value,
                         count_in=count_length_in,
+                        required=field.required,
                     )
                 )
                 field.original_help_text = getattr(field, 'original_help_text', field.help_text)
                 field.added_help_text = self.get_help_text('', min_value, max_value, count_length_in)
+                # The model's help_text is a lazy translation, which str.join() rejects.
                 field.help_text = ' '.join(
-                    part for part in (field.original_help_text, field.added_help_text) if part
+                    str(part) for part in (field.original_help_text, field.added_help_text) if part
                 )
 
         if not (_cfp and _cfp.request_avatar):
