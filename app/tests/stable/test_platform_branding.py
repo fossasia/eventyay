@@ -1,3 +1,4 @@
+import html
 import io
 import json
 import re
@@ -413,7 +414,7 @@ def test_jinja_account_template_escapes_configured_platform_name():
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_platform_branding_consistent_across_components_and_languages(client, staff_user, organizer, event):
+def test_platform_branding_consistent_across_components_and_languages(client, staff_user, organizer, event, tmp_path):
     start_staff_session(client, staff_user)
     with scope(organizer=organizer):
         team = Team.objects.create(
@@ -481,18 +482,28 @@ def test_platform_branding_consistent_across_components_and_languages(client, st
         ar_jinja = BeautifulSoup(render_to_string('account/base.jinja'), 'html.parser')
         assert 'فعاليات مفتوحة' in ar_jinja.select_one('nav.navbar .navbar-brand').get_text()
 
-        # Verify Video SPA injects localized branding payload and title
+        # Verify Video SPA injects localized branding payload and replaces <title> on built HTML
+        (tmp_path / 'index.html').write_text(
+            '<!doctype html><html><head><title>eventyay</title>'
+            '<script type="module" src="/main.js"></script></head><body></body></html>',
+            encoding='utf-8',
+        )
         factory = RequestFactory()
         video_req = factory.get(f'/video/event/{organizer.slug}/{event.slug}/')
         video_req.user = staff_user
         video_req.session = client.session
         video_req.ui_language = 'ar'
-        with scope(event=event), patch('eventyay.multidomain.views.Path.is_file', return_value=False):
+        with (
+            scope(event=event),
+            override_settings(VITE_DEV_MODE=False),
+            patch('eventyay.multidomain.views.VIDEO_DIST_DIR', tmp_path),
+        ):
             video_resp = VideoSPAView.as_view(is_organizer=True)(
                 video_req, organizer=organizer.slug, event=event.slug
             )
         assert video_resp.status_code == 200
         video_html = video_resp.content.decode('utf-8')
+        assert f'<title>{html.escape(f"{event.name} :: فعاليات مفتوحة")}</title>' in video_html
         match = re.search(r'window\.eventyay=(\{.*?\})</script>', video_html)
         assert match is not None
         injected = json.loads(match.group(1))
@@ -500,6 +511,21 @@ def test_platform_branding_consistent_across_components_and_languages(client, st
         assert injected['platformBranding']['iconUrl'] == expected_icon_url
         assert injected['platformBranding']['translations']['en'] == 'FOSS Events'
         assert injected['platformBranding']['translations']['ar'] == 'فعاليات مفتوحة'
+
+        # Verify Video SPA title escaping and callable re.sub replacement with HTML chars and backslashes
+        gs.settings.set('platform_name', LazyI18nString({'ar': r'A & B <Hub> \1'}))
+        with (
+            scope(event=event),
+            override_settings(VITE_DEV_MODE=False),
+            patch('eventyay.multidomain.views.VIDEO_DIST_DIR', tmp_path),
+        ):
+            escaped_video_resp = VideoSPAView.as_view(is_organizer=True)(
+                video_req, organizer=organizer.slug, event=event.slug
+            )
+        assert escaped_video_resp.status_code == 200
+        expected_escaped_title = html.escape(f'{event.name} :: A & B <Hub> \\1')
+        assert f'<title>{expected_escaped_title}</title>' in escaped_video_resp.content.decode('utf-8')
+        gs.settings.set('platform_name', LazyI18nString({'en': 'FOSS Events', 'ar': 'فعاليات مفتوحة'}))
 
         # Verify auth page uses configured custom platform icon rather than hardcoded eventyay-logo.svg
         anon_client = client.__class__()
