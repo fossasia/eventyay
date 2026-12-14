@@ -88,6 +88,10 @@
   }
 }
 
+#questions_group #invoice textarea.form-control {
+  resize: vertical;
+}
+
 .addons {
   fieldset {
     margin-top: 20px;

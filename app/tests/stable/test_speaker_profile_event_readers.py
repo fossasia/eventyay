@@ -896,3 +896,46 @@ def test_failed_photo_import_does_not_change_another_events_speaker(event, other
     other_profile.user.refresh_from_db()
     assert other_profile.user.external_avatar_url == ''
     assert not other_profile.has_photo
+
+
+def _submit_proposal_through_wizard(client, event, display_name):
+    response = client.get(event.cfp.urls.submit, follow=True)
+    info_url = response.redirect_chain[-1][0]
+    assert '/info/' in info_url
+    response = client.post(
+        info_url,
+        data={
+            'title': 'Wizard talk',
+            'content_locale': 'en',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'notes': '',
+            'slot_count': 1,
+            'submission_type': event.cfp.default_type.pk,
+        },
+        follow=True,
+    )
+    profile_url = response.redirect_chain[-1][0]
+    assert '/profile/' in profile_url
+    return client.post(profile_url, data={'fullname': display_name, 'biography': 'Bio'})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('account_name', 'expected_account_name'),
+    [('Account Name', 'Account Name'), ('', 'Stage Name')],
+)
+def test_signed_in_speaker_submits_proposal_through_wizard(client, event, account_name, expected_account_name):
+    event.talks_published = True
+    event.save(update_fields=['talks_published'])
+    speaker = User.objects.create_user(email='wizard@example.com', password='wizardpass123', fullname=account_name)
+    client.force_login(speaker)
+
+    response = _submit_proposal_through_wizard(client, event, 'Stage Name')
+
+    assert response.status_code == 302
+    with scope(event=event):
+        assert Submission.all_objects.filter(event=event, title='Wizard talk', speakers=speaker).exists()
+        assert SpeakerProfile.objects.get(user=speaker, event=event).display_name == 'Stage Name'
+    speaker.refresh_from_db()
+    assert speaker.fullname == expected_account_name

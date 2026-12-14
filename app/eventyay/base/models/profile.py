@@ -29,7 +29,7 @@ from eventyay.talk_rules.person import (
 from eventyay.talk_rules.submission import orga_can_change_submissions
 from eventyay.base.models.submission import SubmissionStates
 
-from .auth import public_image_url, public_url_for_path
+from .auth import User, public_image_url, public_url_for_path
 from .mixins import PretalxModel
 
 
@@ -393,8 +393,7 @@ def give_account_first_name(user, name) -> bool:
     if not name or not user or not user.pk:
         return False
     updated = (
-        type(user)
-        .objects.filter(pk=user.pk)
+        User.objects.filter(pk=user.pk)
         .filter(models.Q(fullname__isnull=True) | models.Q(fullname=''))
         .update(fullname=name)
     )

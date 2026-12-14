@@ -217,6 +217,11 @@ const initDragsort = () => {
         if (!el) return;
 
         evt.dataTransfer.effectAllowed = "move";
+        if (handle.classList.contains("dragsort-handle") && typeof evt.dataTransfer.setDragImage === "function") {
+            // Show the whole row under the pointer rather than only the 24x24 handle icon.
+            const rowRect = el.getBoundingClientRect();
+            evt.dataTransfer.setDragImage(el, evt.clientX - rowRect.left, evt.clientY - rowRect.top);
+        }
         // Changing the element’s class in the dragstart handler will immediately
         // fire the dragend handler in Chrome, for cursed reasons, so we do it
         // outside the event.
