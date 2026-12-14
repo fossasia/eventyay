@@ -10,7 +10,9 @@ from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 from kombu.exceptions import OperationalError as KombuOperationalError
 
+from eventyay.base.email import SendGridEmail
 from eventyay.base.models import (
+    Event,
     GiftCard,
     LogEntry,
     Order,
@@ -982,6 +984,31 @@ def test_code_bearing_refund_mail_checks_the_recipient_at_delivery(event, email,
         'eventyay.event.order.email.refund_sent' if delivered else 'eventyay.event.order.email.refund_suppressed',
     ]
     assert all('Gift card code' not in (data or '') for _, data in logs)
+
+
+@pytest.mark.parametrize('status_code, sent', [(202, True), (302, False)])
+def test_sendgrid_refund_mail_logs_only_accepted_messages(event, status_code, sent):
+    order = create_paid_order(event, code='MAILSG', amount='10.00', email='attendee@example.com')
+    with (
+        patch.object(Event, 'get_mail_backend', return_value=SendGridEmail(api_key='test-key')),
+        patch('eventyay.base.email.SendGridAPIClient') as client,
+    ):
+        send = client.return_value.send
+        send.return_value.status_code = status_code
+        mail_send_task(
+            to=[order.email],
+            subject='Refund update',
+            body='Gift card code',
+            html=None,
+            sender='orders@example.com',
+            event=event.pk,
+            order=order.pk,
+            require_current_order_email=True,
+        )
+
+    send.assert_called_once()
+    with scope(event=event, organizer=event.organizer):
+        assert order.all_logentries().filter(action_type='eventyay.event.order.email.refund_sent').exists() is sent
 
 
 def test_ordinary_order_mail_uses_legacy_task_signature(event):

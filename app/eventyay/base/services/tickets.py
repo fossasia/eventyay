@@ -164,11 +164,10 @@ def get_tickets_for_order(order, base_position=None):
         positions = [p for p in positions if p.pk == base_position.pk or p.addon_to_id == base_position.pk]
 
     for p in providers:
-        if not p.is_enabled:
-            continue
-
         if p.multi_download_enabled and not base_position:
             try:
+                if not p.is_available_for_order(order):
+                    continue
                 if len(positions) == 0:
                     continue
                 ct = None
@@ -193,6 +192,8 @@ def get_tickets_for_order(order, base_position=None):
         else:
             for pos in positions:
                 try:
+                    if not p.is_available_for_position(pos):
+                        continue
                     ct = None
                     if p.identifier not in _PROVIDERS_WITHOUT_TICKET_CACHE:
                         ct = CachedTicket.objects.filter(

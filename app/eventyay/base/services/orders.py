@@ -6,7 +6,6 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from celery.exceptions import MaxRetriesExceededError
-from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
@@ -39,7 +38,6 @@ from eventyay.base.i18n import (
     get_language_without_region,
     language,
 )
-from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import (
     CartPosition,
@@ -67,6 +65,7 @@ from eventyay.base.models.orders import (
 from eventyay.base.models.organizer import TeamAPIToken
 from eventyay.base.models.product import ProductBundle, ProductMetaValue
 from eventyay.base.models.tax import TaxRule
+from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import BasePaymentProvider, PaymentException
 from eventyay.base.reldate import RelativeDateWrapper
 from eventyay.base.secrets import assign_ticket_secret
@@ -101,6 +100,9 @@ from eventyay.base.signals import (
 from eventyay.celery_app import app
 from eventyay.helpers.models import modelcopy
 from eventyay.helpers.periodic import minimum_interval
+
+
+ORDER_ACCOUNT_ID_HEADER = 'eventyay_order_account_id'
 
 
 error_messages = {
@@ -980,11 +982,18 @@ def _create_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     p = None
     sales_channel = get_all_sales_channels()[sales_channel]
 
     with transaction.atomic():
+        # The primary email can change between submitting checkout and running this task.
+        if account_id is not None and not User.objects.select_for_update().filter(
+            pk=account_id, email=email or consts.EVENTYAY_EMAIL_NONE_VALUE
+        ).exists():
+            raise OrderError(_('Your account email changed during checkout. Please review your order and try again.'))
+
         # Determine if this order should be treated as a test mode order
         # Check both public test mode and private test mode (for tickets specifically)
         effective_testmode = event.testmode or event.private_testmode_tickets_enabled
@@ -1167,6 +1176,7 @@ def _perform_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     if payment_provider:
         pprov = event.get_payment_providers().get(payment_provider)
@@ -1261,6 +1271,7 @@ def _perform_order(
             sales_channel=sales_channel,
             gift_cards=gift_cards,
             shown_total=shown_total,
+            account_id=account_id,
         )
 
         free_order_flow = (
@@ -2548,7 +2559,7 @@ class OrderChangeManager:
                 fee.delete()
 
         self.order.total = total + payment_fee
-        self.order.save()
+        self.order.save(update_fields=['total'])
 
     def _payment_fee_diff(self):
         total = self.order.total + self._totaldiff
@@ -2616,6 +2627,9 @@ class OrderChangeManager:
                 locked_order = lock_order_for_identity_edit(self.order)
                 if locked_order.is_anonymized and not self.order.is_anonymized:
                     raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
+                self.order.email = locked_order.email
+                self.order.meta_info = locked_order.meta_info
+                self.order.__dict__.pop('meta_info_data', None)
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
                 if check_quotas:
@@ -2665,8 +2679,17 @@ class OrderChangeManager:
         return pprov
 
 
+class CheckoutOrderTask(ProfiledEventTask):
+    def __call__(self, *args, **kwargs):
+        # Celery 5.4 can discard request headers in the base task's eager call.
+        account_id = (self.request.headers or {}).get(ORDER_ACCOUNT_ID_HEADER)
+        if account_id is not None:
+            kwargs['account_id'] = account_id
+        return super().__call__(*args, **kwargs)
+
+
 @app.task(
-    base=ProfiledEventTask,
+    base=CheckoutOrderTask,
     bind=True,
     max_retries=5,
     default_retry_delay=1,
@@ -2684,6 +2707,7 @@ def perform_order(
     sales_channel: str = 'web',
     gift_cards: list = None,
     shown_total=None,
+    account_id: int | None = None,
 ):
     with language(locale):
         try:
@@ -2699,6 +2723,7 @@ def perform_order(
                     sales_channel,
                     gift_cards,
                     shown_total,
+                    account_id=account_id,
                 )
             except LockTimeoutException:
                 self.retry()
