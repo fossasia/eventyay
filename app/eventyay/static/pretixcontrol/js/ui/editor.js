@@ -507,15 +507,19 @@ var editor = {
         editor._replace_pdf_file(data.url, keepPageSizeFields);
     },
 
-    _finish_save_button: function ($btn, defaultLabel, ok) {
+    _finish_save_button: function ($btn, defaultLabel, ok, savedData, savedBackgroundId) {
         $btn.find("span.fa-spin").remove();
         $btn.prop("disabled", false);
         if (!ok) {
             alert(gettext("Saving failed."));
             return;
         }
-        editor.dirty = false;
-        editor.uploaded_file_id = null;
+        var layoutChanged = typeof savedData !== "undefined" && JSON.stringify(editor.dump()) !== savedData;
+        var backgroundChanged = typeof savedBackgroundId !== "undefined" && editor.uploaded_file_id !== savedBackgroundId;
+        if (!backgroundChanged) {
+            editor.uploaded_file_id = null;
+        }
+        editor.dirty = layoutChanged || backgroundChanged;
         $btn.html('<span class="fa fa-check"></span> ' + gettext("Saved"));
         window.setTimeout(function () {
             $btn.text(defaultLabel);
@@ -1912,15 +1916,17 @@ var editor = {
         }
         $btn.prop("disabled", true).prepend('<span class="fa fa-cog fa-spin"></span> ');
         editor._sync_active_text_object_from_toolbox();
+        var savedData = JSON.stringify(editor.dump());
+        var savedBackgroundId = editor.uploaded_file_id;
         var payload = {
-            data: JSON.stringify(editor.dump()),
+            data: savedData,
             csrfmiddlewaretoken: editor._csrf_token(),
         };
-        if (editor.uploaded_file_id) {
-            payload.background = editor.uploaded_file_id;
+        if (savedBackgroundId) {
+            payload.background = savedBackgroundId;
         }
         $.post(window.location.href, payload, function (data) {
-            editor._finish_save_button($btn, defaultLabel, data.status === "ok");
+            editor._finish_save_button($btn, defaultLabel, data.status === "ok", savedData, savedBackgroundId);
         }, "json").fail(function () {
             editor._finish_save_button($btn, defaultLabel, false);
         });

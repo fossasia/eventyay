@@ -1,5 +1,8 @@
 import json
+import shutil
+import subprocess
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
@@ -152,3 +155,114 @@ def test_pinned_state_does_not_alter_rendered_pdf(organizer, event):
     pinned_text = [page.extract_text() for page in PdfReader(BytesIO(pinned_pdf)).pages]
     assert len(unpinned_pdf) == len(pinned_pdf)
     assert unpinned_text == pinned_text
+
+
+def test_pinning_during_inflight_save_keeps_editor_dirty():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test editor.js save state tracking.'
+
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'pretixcontrol' / 'js' / 'ui' / 'editor.js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const pendingPosts = [];
+const elements = {};
+const vals = { '#toolbox-content': 'event_name', '#pdf-info-locale': 'en', '#toolbox-fontsize': '16.0' };
+const makeJq = (sel) => {
+    if (typeof sel === 'function') return {};
+    const key = typeof sel === 'object' ? '__obj' : sel;
+    if (elements[key]) return elements[key];
+    const jq = {
+        length: 1,
+        val: (v) => {
+            if (v !== undefined) { vals[key] = v; return jq; }
+            return key === '#toolbox-content option' ? 'event_name' : vals[key] || '';
+        },
+        data: (k, v) => (v !== undefined ? ((jq['_' + k] = v), jq) : jq['_' + k]),
+        text: (v) => (v !== undefined ? ((jq._t = v), jq) : jq._t || 'Save'),
+        attr: (k) => (key === '#toolbox-content option' && k === 'data-sample' ? 'Sample Event' : ''),
+        prop: (k, v) => (v === undefined ? false : jq),
+        is: () => false, hasClass: () => false,
+        filter: (fn) => { if (fn) fn.call(jq); return jq; },
+        first: () => jq, find: () => jq, closest: () => jq, prepend: () => jq,
+        html: () => jq, css: () => jq, toggleClass: () => jq, toggle: () => jq,
+        append: () => jq, remove: () => jq, bind: () => jq,
+    };
+    return (elements[key] = jq);
+};
+makeJq.trim = (s) => (s || '').trim();
+makeJq.post = (_url, payload, cb) => { pendingPosts.push({ payload, cb }); return { fail: () => ({}) }; };
+
+const pinBtn = { classList: { toggle() {}, remove() {} }, setAttribute() {} };
+const fontEl = { id: 'toolbox-fontsize', value: '16.0' };
+const noop = () => {};
+const sandbox = {
+    $: makeJq, jQuery: makeJq, gettext: (s) => s, PDFJS: {}, alert: noop, setTimeout: noop, console,
+    window: { location: { href: 'http://testserver/editor' }, setTimeout: noop },
+    document: {
+        activeElement: null, querySelectorAll: () => [], addEventListener: noop,
+        getElementById: (id) => ({ 'toolbox-pin': pinBtn, 'toolbox-fontsize': fontEl }[id] || null),
+        createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 10 }) }) }),
+    },
+    fabric: {
+        util: {
+            createClass: (_p, def) => Object.assign(function () {}, { prototype: def }),
+            object: { extend: Object.assign },
+        },
+        Image: noop, Rect: noop, Textbox: noop, Object: { _fromObject: noop },
+        Color: function () { return { _source: [0, 0, 0, 1] }; },
+    },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+
+const editor = sandbox.editor;
+const textObj = {
+    type: 'textarea', left: 10, top: 20, width: 100, height: 20, scaleX: 1, scaleY: 1,
+    fill: 'rgb(0,0,0)', fontSize: 16, maxFontPt: 16, lineHeight: 1, fontFamily: 'Open Sans',
+    fontWeight: 'normal', fontStyle: 'normal', downward: false, autofit_width: false,
+    content: 'event_name', text: 'Sample Event', angle: 0, textAlign: 'left',
+    pinned: false, lockRotation: false,
+    set(k, v) { this[k] = v; }, setCoords: noop, rotate(r) { this.angle = r; }, initDimensions: noop, _clearCache: noop,
+};
+editor.pdf_page = { userUnit: 1 };
+editor.pdf_scale = 1;
+editor.pdf_viewport = { width: 595, height: 842 };
+editor.fabric = {
+    getObjects: () => [textObj],
+    getActiveObject: () => textObj,
+    getActiveObjects: () => [textObj],
+    renderAll: noop,
+};
+editor.history = [editor.dump()];
+
+// Pinning during an in-flight save must keep editor.dirty true.
+editor.dirty = true;
+editor._save();
+const firstSave = pendingPosts.shift();
+assert.strictEqual(JSON.parse(firstSave.payload.data)[0].pinned, false);
+editor._toggle_pin();
+assert.strictEqual(textObj.pinned, true);
+firstSave.cb({ status: 'ok' });
+assert.strictEqual(editor.dirty, true);
+
+// Control: saving with no concurrent edits clears editor.dirty.
+editor._save();
+const secondSave = pendingPosts.shift();
+assert.strictEqual(JSON.parse(secondSave.payload.data)[0].pinned, true);
+secondSave.cb({ status: 'ok' });
+assert.strictEqual(editor.dirty, false);
+
+// Pre-blur toolbox input edit during an in-flight save must keep editor.dirty true.
+editor._save();
+const thirdSave = pendingPosts.shift();
+vals['#toolbox-fontsize'] = '24.0';
+editor._update_values_from_toolbox({ type: 'input', target: fontEl });
+assert.strictEqual(textObj.maxFontPt, 24);
+thirdSave.cb({ status: 'ok' });
+assert.strictEqual(editor.dirty, true);
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True)
