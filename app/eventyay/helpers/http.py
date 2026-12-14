@@ -4,6 +4,7 @@ import socket
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponsePermanentRedirect, HttpResponseRedirect, StreamingHttpResponse
+from django.utils.http import url_has_allowed_host_and_scheme
 
 
 SMTP_REACHABLE_CACHE_TTL_BASE = 300
@@ -32,6 +33,20 @@ def get_client_ip(request):
 def redirect_to_url(to, permanent=False):
     redirect_class = HttpResponsePermanentRedirect if permanent else HttpResponseRedirect
     return redirect_class(to)
+
+
+def redirect_to_local_url(
+    target: str, *, permanent: bool = False
+) -> HttpResponseRedirect | HttpResponsePermanentRedirect:
+    if (
+        not target.startswith('/')
+        or target.startswith('//')
+        or not url_has_allowed_host_and_scheme(target, allowed_hosts=None)
+    ):
+        return HttpResponseRedirect('/')
+    if permanent:
+        return HttpResponsePermanentRedirect(target)
+    return HttpResponseRedirect(target)
 
 
 def smtp_reachable(host: str | None, port: int | None, timeout: int | float | None = None) -> bool:
