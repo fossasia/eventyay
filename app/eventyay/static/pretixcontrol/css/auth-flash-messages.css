@@ -1,5 +1,0 @@
-/* Center flash messages above the form on auth pages (login, password recovery, re-authentication). */
-.container > .alert.alert-dismissible:has(> .flash-message-text) {
-    max-width: 420px;
-    margin: 20px auto;
-}
