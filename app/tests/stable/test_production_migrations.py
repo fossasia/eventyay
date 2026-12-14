@@ -88,11 +88,16 @@ def test_unexpected_migration_check_error_stops_the_process(mocker):
     ('argv', 'expected'),
     [
         (['/usr/local/bin/celery', '-A', 'eventyay', 'beat', '-l', 'info'], True),
+        (['/usr/local/bin/celery', '--app=eventyay', 'beat'], True),
+        (['/usr/local/bin/celery', '--app', 'eventyay', '-q', 'beat'], True),
         (['/usr/local/bin/celery', 'beat', '-A', 'eventyay'], True),
-        (['/x/celery/__main__.py', '-A', 'eventyay', 'beat'], True),
-        (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '-l', 'info'], False),
-        (['/usr/local/bin/pytest', 'tests', 'beat'], False),
+        (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '-Q', 'beat'], False),
+        (['/usr/local/bin/celery', '-A', 'eventyay', 'worker', '--hostname', 'beat'], False),
+        (['/usr/local/bin/celery', '-A', 'beat', 'worker'], False),
+        (['/usr/local/lib/pytest/__main__.py', '-k', 'beat'], False),
+        (['/usr/local/bin/pytest', 'tests', '-k', 'beat'], False),
         (['/usr/local/bin/gunicorn', 'eventyay.config.wsgi:application'], False),
+        (['/usr/local/bin/celery'], False),
     ],
 )
 def test_detects_celery_beat_process(mocker, argv, expected):
@@ -101,21 +106,30 @@ def test_detects_celery_beat_process(mocker, argv, expected):
     assert migration_wait.is_celery_beat_process() is expected
 
 
-def test_web_entrypoint_stops_when_migrate_fails(tmp_path):
+def run_entrypoint(tmp_path, migrate_results):
+    """Run the web entrypoint with stubbed tools; ``migrate_results`` are the exit codes of successive migrates."""
     environment = {
         **os.environ,
         'PATH': f'{tmp_path}:{os.environ["PATH"]}',
         'POSTGRES_HOST': 'db',
         'POSTGRES_PORT': '5432',
+        'MIGRATE_ATTEMPTS': '3',
     }
-    for name in ('nc', 'rsync'):
+    for name in ('nc', 'rsync', 'sleep'):
         stub = tmp_path / name
         stub.write_text('#!/bin/sh\nexit 0\n')
         stub.chmod(0o755)
+    results = tmp_path / 'results'
+    results.write_text('\n'.join(str(code) for code in migrate_results) + '\n')
     python = tmp_path / 'python'
-    python.write_text('#!/bin/sh\nprintf "%s\\n" "$2"\n[ "$2" = "migrate" ] && exit 42\nexit 0\n')
+    python.write_text(
+        '#!/bin/sh\n'
+        'echo "$2"\n'
+        '[ "$2" = "migrate" ] || exit 0\n'
+        f'code=$(head -n 1 {results}); tail -n +2 {results} > {results}.next; mv {results}.next {results}\n'
+        'exit "${code:-0}"\n'
+    )
     python.chmod(0o755)
-
     result = subprocess.run(
         ['sh', str(ENTRYPOINT), 'sh', '-c', 'echo service'],
         check=False,
@@ -124,6 +138,21 @@ def test_web_entrypoint_stops_when_migrate_fails(tmp_path):
         env=environment,
         timeout=10,
     )
+    commands = [
+        line for line in result.stdout.splitlines() if not line.startswith('=') and 'migrate failed' not in line
+    ]
+    return result, commands
+
+
+def test_web_entrypoint_stops_after_repeated_migrate_failures(tmp_path):
+    result, commands = run_entrypoint(tmp_path, [42, 42, 42, 42])
 
     assert result.returncode == 42, result.stderr
-    assert [line for line in result.stdout.splitlines() if not line.startswith('=')] == ['migrate']
+    assert commands == ['migrate'] * 3
+
+
+def test_web_entrypoint_retries_a_transient_migrate_failure(tmp_path):
+    result, commands = run_entrypoint(tmp_path, [1, 1, 0])
+
+    assert result.returncode == 0, result.stderr
+    assert commands == ['migrate'] * 3 + ['updatestyles', 'service']

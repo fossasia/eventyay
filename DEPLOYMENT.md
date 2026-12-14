@@ -239,6 +239,6 @@ On new server
 
 ### Migration-aware startup
 
-Only `web` runs `python manage.py migrate`, and it exits if the migration fails. The Celery worker, Celery beat and the websocket server wait inside the image until every migration shipped with that image is applied, so a Watchtower update needs no Compose change. While waiting they log `waiting for database migrations` at startup and then once a minute. Set `EVY_WAIT_FOR_MIGRATIONS=false` in a service's environment to skip the wait.
+Only `web` runs `python manage.py migrate`. It retries a failed migrate every 5 seconds, up to 12 attempts, because PostgreSQL can accept connections while it is still recovering after an unclean shutdown. If the last attempt fails, `web` exits. The Celery worker, Celery beat and the websocket server wait inside the image until every migration shipped with that image is applied, so a Watchtower update needs no Compose change. While waiting they log `waiting for database migrations` at startup and then once a minute. Set `EVY_WAIT_FOR_MIGRATIONS=false` in a service's environment to skip the wait.
 
 After a failed migration, `web` stays stopped and the other services keep waiting. Fix the cause, then run `docker compose up -d web`. For schema changes that break compatibility with the running release, stop the affected services before applying the migration.

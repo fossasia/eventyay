@@ -28,13 +28,31 @@ def is_wait_enabled() -> bool:
     return os.environ.get(ENABLE_ENV_VAR, 'true').strip().lower() not in {'0', 'false', 'no', 'off'}
 
 
+# Global ``celery`` options that consume the next argument.
+CELERY_OPTIONS_WITH_VALUE = frozenset(
+    {'-A', '--app', '-b', '--broker', '--result-backend', '--loader', '--config', '--workdir'}
+)
+
+
+def celery_subcommand(argv: list[str]) -> str | None:
+    """Return the ``celery`` subcommand: the first argument that is not an option or its value."""
+    arguments = iter(argv[1:])
+    for argument in arguments:
+        if argument in CELERY_OPTIONS_WITH_VALUE:
+            next(arguments, None)
+        elif not argument.startswith('-'):
+            return argument
+    return None
+
+
 def is_celery_beat_process() -> bool:
-    """Whether this process is ``celery ... beat``.
+    """Whether this process is the ``celery`` command running its ``beat`` subcommand.
 
     Celery builds the beat scheduler, which reads the database, before it sends any
-    signal, so beat has to wait while its module is imported instead.
+    signal, so beat has to wait while its module is imported instead. Only the
+    subcommand counts: ``celery worker -Q beat`` or ``pytest -k beat`` are not beat.
     """
-    return os.path.basename(sys.argv[0]) in {'celery', '__main__.py'} and 'beat' in sys.argv[1:]
+    return os.path.basename(sys.argv[0]) == 'celery' and celery_subcommand(sys.argv) == 'beat'
 
 
 def count_pending_migrations(connection) -> int:
