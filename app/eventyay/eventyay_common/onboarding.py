@@ -183,13 +183,44 @@ def _event_kind(event: Event) -> dict[str, str]:
     }
 
 
+def _quota_has_available_product(quota: Any) -> bool:
+    active_products = getattr(quota, 'active_products', None)
+    active_variations = getattr(quota, 'active_variations', None)
+    if active_products is not None or active_variations is not None:
+        return bool(active_products or active_variations)
+    items = getattr(quota, 'items', None)
+    if items is not None:
+        if hasattr(items, 'exists'):
+            return bool(items.exists())
+        return bool(items)
+    return True
+
+
+def _has_available_tickets(event: Event) -> bool:
+    if not event.presale_is_running:
+        return False
+
+    prefetched_quotas = getattr(event, 'active_quotas', None)
+    if isinstance(prefetched_quotas, list):
+        return any(_quota_has_available_product(q) for q in prefetched_quotas)
+
+    with scope(event=event):
+        if prefetched_quotas is not None and hasattr(prefetched_quotas, 'exists'):
+            quotas = list(prefetched_quotas.all())
+        else:
+            quotas_attr = getattr(event, 'quotas', None)
+            if quotas_attr is not None and hasattr(quotas_attr, 'filter'):
+                quotas = list(quotas_attr.filter(active=True))
+            else:
+                return False
+
+    return any(_quota_has_available_product(q) for q in quotas)
+
+
 def _event_badges(event: Event) -> list[dict[str, str]]:
     badges: list[dict[str, str]] = []
-    if event.presale_is_running:
-        with scope(event=event):
-            has_tickets = event.active_quotas.exists()
-        if has_tickets:
-            badges.append({'label': str(_('Tickets on sale')), 'tone': 'success'})
+    if _has_available_tickets(event):
+        badges.append({'label': str(_('Tickets on sale')), 'tone': 'success'})
     if _event_cfp_is_open(event):
         badges.append({'label': str(_('Call for proposals')), 'tone': 'accent'})
     return badges
@@ -198,9 +229,10 @@ def _event_badges(event: Event) -> list[dict[str, str]]:
 def _event_primary_action(event: Event) -> dict[str, str]:
     url = eventreverse(event, 'presale:event.index')
     cfp_open = _event_cfp_is_open(event)
-    if cfp_open and not event.presale_is_running:
+    has_tickets = _has_available_tickets(event)
+    if cfp_open and not has_tickets:
         return {'label': str(_('Submit proposal')), 'url': url}
-    if event.presale_is_running:
+    if has_tickets:
         return {'label': str(_('Register')), 'url': url}
     return {'label': str(_('View event')), 'url': url}
 
