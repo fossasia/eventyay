@@ -11,7 +11,7 @@ ANONYMIZED_ORDER_EDIT_ERROR = _('Personal data cannot be edited on an anonymized
 
 
 def lock_order_for_identity_edit(order: Order) -> Order:
-    with scope(event=order.event_id):
+    with scope(organizer=order.event.organizer_id, event=order.event_id):
         return Order.objects.select_for_update().get(event_id=order.event_id, pk=order.pk)
 
 

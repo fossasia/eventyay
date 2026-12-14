@@ -93,7 +93,7 @@
                             {% endif %}
                         </td>
                         <td>
-                            {{ r.payment_provider.verbose_name }}
+                            {{ r.payment_provider.verbose_name|default:r.provider }}
                         </td>
                         <td>{{ r.created|date:"SHORT_DATETIME_FORMAT" }}</td>
                         <td>{{ r.get_source_display }}</td>

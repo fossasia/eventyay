@@ -110,6 +110,14 @@ class QuestionsStep(QuestionsViewMixin, CartMixin, TemplateFlowStep):
                 if 'disabled' in val and fname in f.fields:
                     f.fields[fname].disabled = val['disabled']
 
+        user = self.request.user
+        if 'email' in f.fields and user.is_authenticated and user.email:
+            f.initial['email'] = user.email
+            f.fields['email'].disabled = True
+            f.fields['email'].help_text = _('Order emails will be sent to your account email address.')
+            f.fields['email'].widget.attrs.pop('autofocus', None)
+            f.fields.pop('email_repeat', None)
+
         return f
 
     def get_question_override_sets(self, cart_position):

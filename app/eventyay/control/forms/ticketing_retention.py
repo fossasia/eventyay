@@ -1,0 +1,28 @@
+from django import forms
+from django.utils.translation import gettext_lazy as _
+
+from eventyay.base.models import EventDataRetention
+
+
+class EventRetentionForm(forms.ModelForm):
+    enabled = forms.BooleanField(label=_('Automatically anonymize ticketing data'), required=False)
+    days = forms.TypedChoiceField(label=_('Days to keep ticketing data after the event'), coerce=int)
+
+    class Meta:
+        model = EventDataRetention
+        fields = ('enabled', 'days')
+
+    def __init__(self, *args, platform_settings, **kwargs):
+        super().__init__(*args, **kwargs)
+        periods = set(platform_settings.ticketing_retention_periods)
+        if self.instance.pk:
+            periods.add(self.instance.days)
+        elif self.instance.days not in periods:
+            self.initial['days'] = min(periods)
+        self.fields['days'].choices = [(days, days) for days in sorted(periods)]
+
+
+class PostponeRetentionForm(forms.Form):
+    def __init__(self, *args, max_days: int | None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['days'] = forms.IntegerField(label=_('Additional days'), min_value=1, max_value=max_days)

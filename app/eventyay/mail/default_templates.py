@@ -130,23 +130,95 @@ The {event_name} organisers"""
     )
 )
 
-SPEAKER_VOUCHER_SUBJECT = LazyI18nString.from_gettext(_('Your ticket voucher — {event_name}'))
+SPEAKER_VOUCHER_SUBJECT = LazyI18nString.from_gettext(_('Your speaker ticket for {event_name}'))
+WITHDRAW_ORGA_SUBJECT = LazyI18nString.from_gettext(_('Talk withdrawn: {title}'))
+WITHDRAW_ORGA_TEXT = LazyI18nString.from_gettext(
+    _(
+        """Hi,
+
+{speaker} withdrew from the {state} session "{title}" at {event_name}.
+
+Link to the session:
+{session_link}
+
+{schedule_paragraph}
+
+{other_speakers_line}
+
+Best regards,
+eventyay"""
+    )
+)
+
+EVENT_CREATED_SUBJECT = LazyI18nString.from_gettext(_('Your event dashboard is ready'))
+EVENT_CREATED_TEXT = LazyI18nString.from_gettext(
+    _(
+        """Hi,
+
+we hope you’re happy with eventyay as your event’s CfP system.
+These links may be helpful in the coming days and weeks:
+
+- Your event’s dashboard: {event_dashboard}
+- A list of proposals: {event_submissions}
+- Your schedule editor: {event_schedule}
+
+If there is anything you’re missing, please contact us via our website on eventyay.com.
+"""
+    )
+)
+
+CFP_CLOSED_SUBJECT = LazyI18nString.from_gettext(_('CfP closed for {event_name}'))
+CFP_CLOSED_TEXT = LazyI18nString.from_gettext(
+    _(
+        """Hi,
+
+just writing you to let you know that your Call for Participation is now
+closed. Here is a list of links that should be useful in the next days:
+
+- You’ll find a list of all your {submission_count} proposals here:
+  {event_submissions}
+- You can add reviewers here:
+  {event_team}
+- You can review proposals here:
+  {event_review}
+- And create your schedule here, once you have accepted proposals:
+  {event_schedule}
+"""
+    )
+)
+
+EVENT_OVER_SUBJECT = LazyI18nString.from_gettext(_('Event wrap-up for {event_name}'))
+EVENT_OVER_TEXT = LazyI18nString.from_gettext(
+    _(
+        """Hi,
+
+congratulations, your event is over! Hopefully it went well. Here are some
+statistics you might find interesting:
+
+- You had {submission_count} proposals,
+- Of which you selected {talk_count} sessions.
+- The reviewers wrote {review_count} reviews.
+- You released {schedule_count} schedules in total.
+- Over the course of the event, you sent {mail_count} mails.
+
+If there is anything you’re missing, please contact us via our website on eventyay.com.
+"""
+    )
+)
+
 SPEAKER_VOUCHER_TEXT = LazyI18nString.from_gettext(
     _(
-        """Hi {name}!
+        """Hi {name},
 
-Thank you for speaking at {event_name}. As a speaker, you receive a ticket voucher.
+Thank you for speaking at {event_name}! Here is your ticket voucher.
+Use the code or link below when you get your ticket — it may cover a free or discounted ticket:
 
 Voucher code: {voucher_code}
 
-Redeem your ticket here: {voucher_url}
+Get your ticket: {voucher_url}
 
-This voucher is for your personal use and can only be redeemed once. Please use it to get your ticket before the event.
-
-If you have any questions, reply to this email and we will be happy to help.
-
-See you at {event_name}!
-The {event_name} organisers"""
+See you at the event!
+The {event_name} team"""
     )
 )
 
@@ -161,6 +233,22 @@ def get_default_template(role):
         MailTemplateRoles.NEW_SUBMISSION_INTERNAL: (
             NEW_SUBMISSION_SUBJECT,
             NEW_SUBMISSION_TEXT,
+        ),
+        MailTemplateRoles.SUBMISSION_WITHDRAWN: (
+            WITHDRAW_ORGA_SUBJECT,
+            WITHDRAW_ORGA_TEXT,
+        ),
+        MailTemplateRoles.EVENT_CREATED: (
+            EVENT_CREATED_SUBJECT,
+            EVENT_CREATED_TEXT,
+        ),
+        MailTemplateRoles.CFP_CLOSED: (
+            CFP_CLOSED_SUBJECT,
+            CFP_CLOSED_TEXT,
+        ),
+        MailTemplateRoles.EVENT_OVER: (
+            EVENT_OVER_SUBJECT,
+            EVENT_OVER_TEXT,
         ),
         MailTemplateRoles.NEW_SCHEDULE: (UPDATE_SUBJECT, UPDATE_TEXT),
         MailTemplateRoles.QUESTION_REMINDER: (QUESTION_SUBJECT, QUESTION_TEXT),

@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -10,8 +11,10 @@ from django_scopes import scope, scopes_disabled
 from rest_framework.test import APIClient
 
 from eventyay.base.models import Event, Organizer, Team, TeamInvite, User
+from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.services.teams import (
     TeamInviteError,
+    accept_team_invite,
     get_team_invitation_url,
     invite_to_team,
     process_team_invites,
@@ -209,6 +212,53 @@ def test_send_team_invite_links_to_invitation_page(invitation_organizer, user):
     assert invite.invitation_url in djmail.outbox[0].body
 
 
+def _send_invite_and_capture_logs(invite, caplog):
+    teams_logger = logging.getLogger('eventyay.base.services.teams')
+    teams_logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger='eventyay.base.services.teams'):
+            assert send_team_invite(invite) is True
+    finally:
+        teams_logger.removeHandler(caplog.handler)
+    return caplog.text
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=False)
+def test_team_invite_url_is_not_logged_in_production(invitation_organizer, user, caplog):
+    djmail.outbox = []
+    team = Team.objects.create(organizer=invitation_organizer, name='Log Team', all_events=True)
+    invite = team.invites.create(email=user.email, user=user)
+    logs = _send_invite_and_capture_logs(invite, caplog)
+    assert invite.invitation_url not in logs
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=True)
+def test_invite_to_team_logs_url_before_email_send(
+    helpers_team, django_capture_on_commit_callbacks, caplog
+):
+    teams_logger = logging.getLogger('eventyay.base.services.teams')
+    teams_logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger='eventyay.base.services.teams'):
+            with django_capture_on_commit_callbacks(execute=False):
+                invite = invite_to_team(helpers_team, 'pending-log@example.org')
+    finally:
+        teams_logger.removeHandler(caplog.handler)
+    assert invite.invitation_url in caplog.text
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=True)
+def test_team_invite_url_is_logged_in_debug(invitation_organizer, user, caplog):
+    djmail.outbox = []
+    team = Team.objects.create(organizer=invitation_organizer, name='Log Team', all_events=True)
+    invite = team.invites.create(email=user.email, user=user)
+    logs = _send_invite_and_capture_logs(invite, caplog)
+    assert invite.invitation_url in logs
+
+
 @pytest.mark.django_db
 def test_inviting_existing_user_creates_pending_invite_without_membership(
     helpers_team, invitee, django_capture_on_commit_callbacks
@@ -287,6 +337,20 @@ def test_invite_new_user_sends_invitation_link(
 
 
 # Accepting and declining
+
+
+@pytest.mark.django_db
+def test_core_team_invite_requires_currently_active_account(invitation_organizer, user, invitee):
+    team = create_core_team(invitation_organizer, user)
+    invite = TeamInvite.objects.create(team=team, email=invitee.email, user=invitee)
+    User.objects.filter(pk=invitee.pk).update(is_active=False)
+
+    with pytest.raises(TeamInviteError, match='active account'):
+        accept_team_invite(invite, invitee)
+
+    invite.refresh_from_db()
+    assert invite.state == TeamInvite.State.PENDING
+    assert list(team.members.values_list('pk', flat=True)) == [user.pk]
 
 
 @pytest.mark.django_db

@@ -104,8 +104,24 @@ services:
     env_file:
       - ./.env.dev
 
-  # --- VIDEO TEST SERVERS ---
+  # Applies VIDEO_SERVER_TEST_MODE on `docker compose up`.
+  video-test-sync:
+    image: docker:cli
+    container_name: eventyay-video-test-sync
+    env_file:
+      - ./.env.dev
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/repo:ro
+    working_dir: /repo
+    environment:
+      VIDEO_TEST_SYNC_SELF_REMOVE: "1"
+    entrypoint: ["/repo/deployment/video-servers/local-test/sync-test-servers.sh"]
+    restart: "no"
+
+  # --- VIDEO TEST SERVERS (profile: video) ---
   janus:
+    profiles: ["video"]
     image: canyan/janus-gateway:latest
     platform: linux/amd64
     container_name: eventyay-janus
@@ -119,6 +135,7 @@ services:
       - ./.env.dev
 
   coturn:
+    profiles: ["video"]
     image: coturn/coturn:latest
     platform: linux/amd64
     container_name: eventyay-coturn
@@ -141,6 +158,7 @@ services:
       - ./.env.dev
 
   jitsi-prosody:
+    profiles: ["video"]
     image: jitsi/prosody:stable-10888
     platform: linux/amd64
     container_name: eventyay-jitsi-prosody
@@ -160,6 +178,7 @@ services:
           - xmpp.meet.jitsi
 
   jitsi-jicofo:
+    profiles: ["video"]
     image: jitsi/jicofo:stable-10888
     platform: linux/amd64
     container_name: eventyay-jitsi-jicofo
@@ -174,6 +193,7 @@ services:
       - jitsi-prosody
 
   jitsi-jvb:
+    profiles: ["video"]
     image: jitsi/jvb:stable-10888
     platform: linux/amd64
     container_name: eventyay-jitsi-jvb
@@ -189,6 +209,7 @@ services:
       - jitsi-prosody
 
   jitsi-web:
+    profiles: ["video"]
     image: jitsi/web:stable-10888
     platform: linux/amd64
     container_name: eventyay-jitsi-web

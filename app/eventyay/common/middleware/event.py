@@ -116,7 +116,16 @@ class EventPermissionMiddleware:
             return get_login_redirect(request)
         return None
 
+    def _set_admin_mode_flag(self, request):
+        user = getattr(request, 'user', None)
+        if user is not None and getattr(user, 'is_authenticated', False):
+            session_key = request.session.session_key if hasattr(request, 'session') else None
+            user.admin_mode_active = user.has_active_staff_session(session_key)
+        elif user is not None:
+            user.admin_mode_active = False
+
     def __call__(self, request):
+        self._set_admin_mode_flag(request)
         url = resolve(request.path_info)
 
         organizer_slug = url.kwargs.get('organizer')

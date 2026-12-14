@@ -15,6 +15,25 @@ from ..exporter import BaseExporter
 from ..signals import register_data_exporters
 
 
+def _as_dict(value) -> dict:
+    # Shredded payment info replaces nested objects with a placeholder string.
+    return value if isinstance(value, dict) else {}
+
+
+def _bank_transfer_reference(order) -> str:
+    """Rebuild the reference given to buyers by the removed bank transfer payment method."""
+    settings = order.event.settings
+    prefix = settings.get('payment_banktransfer_prefix', default='')
+    invoice = order.invoices.last()
+    include_number = settings.get('payment_banktransfer_include_invoice_number', as_type=bool)
+    invoice_number = invoice.number if include_number and invoice else ''
+
+    reference = ' '.join((prefix, order.full_code, invoice_number)).strip(' ')
+    if settings.get('payment_banktransfer_omit_hyphen', as_type=bool):
+        reference = reference.replace('-', '')
+    return reference
+
+
 class DekodiNREIExporter(BaseExporter):
     identifier = 'dekodi_nrei'
     verbose_name = 'dekodi NREI (JSON)'
@@ -61,7 +80,7 @@ class DekodiNREIExporter(BaseExporter):
             )
         ):
             if p.provider == 'paypal':
-                paypal_email = p.info_data.get('payer', {}).get('payer_info', {}).get('email')
+                paypal_email = _as_dict(_as_dict(p.info_data.get('payer')).get('payer_info')).get('email')
                 try:
                     ppid = p.info_data['transactions'][0]['related_resources'][0]['sale']['id']
                 except:
@@ -83,7 +102,7 @@ class DekodiNREIExporter(BaseExporter):
                     {
                         'PTID': '4',
                         'PTN': 'Vorkasse',
-                        'PTNo4': p.info_data.get('reference') or p.payment_provider._code(invoice.order),
+                        'PTNo4': p.info_data.get('reference') or _bank_transfer_reference(invoice.order),
                         'PTNo7': round(float(p.amount), 2),
                         'PTNo8': str(self.event.currency),
                         'PTNo10': p.info_data.get('payer') or '',
@@ -111,16 +130,16 @@ class DekodiNREIExporter(BaseExporter):
                         }
                     )
             elif p.provider.startswith('stripe'):
-                src = p.info_data.get('source', p.info_data)
+                src = _as_dict(p.info_data.get('source', p.info_data))
                 payments.append(
                     {
                         'PTID': '81',
                         'PTN': 'Stripe',
                         'PTNo1': p.info_data.get('id') or '',
-                        'PTNo5': src.get('card', {}).get('last4') or '',
+                        'PTNo5': _as_dict(src.get('card')).get('last4') or '',
                         'PTNo7': round(float(p.amount), 2) or '',
                         'PTNo8': str(self.event.currency) or '',
-                        'PTNo10': src.get('owner', {}).get('verified_name') or src.get('owner', {}).get('name') or '',
+                        'PTNo10': _as_dict(src.get('owner')).get('verified_name') or _as_dict(src.get('owner')).get('name') or '',
                         'PTNo15': p.full_id or '',
                     }
                 )

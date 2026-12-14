@@ -3,7 +3,6 @@ import { persistLanguage, changeLanguage } from 'i18n'
 import { jwtDecode } from 'jwt-decode'
 import api, { initApi } from 'lib/api'
 import { logOperational } from 'lib/operationalLog'
-import { doesTraitsMatchGrants } from 'lib/traitGrants'
 import announcement from './announcement'
 import chat from './chat'
 import question from './question'
@@ -64,7 +63,6 @@ export default new Vuex.Store({
 		mediaSourcePlaceholderRect: null,
 		userLocale: null, // only used to force UI render
 		userTimezone: null,
-		autoplayUserSetting: !localStorage.disableAutoplay ? null : localStorage.disableAutoplay !== 'true',
 		stageStreamCollapsed: false,
 		streamPollInterval: null,
 		streamBoundaryTimer: null,
@@ -104,12 +102,6 @@ export default new Vuex.Store({
 			} catch {
 				return false
 			}
-		},
-		autoplay(state) {
-			if (state.autoplayUserSetting !== null) return state.autoplayUserSetting
-			if (!state.token) return true
-			const token = jwtDecode(state.token)
-			return !doesTraitsMatchGrants(token.traits, state.world.onsite_traits)
 		},
 		roomsLookup(state) {
 			return state.rooms?.reduce((lookup, room) => {
@@ -616,11 +608,6 @@ export default new Vuex.Store({
 			moment.tz.setDefault(timezone)
 			state.userTimezone = timezone
 			localStorage.userTimezone = timezone // TODO this bakes the auto-detected timezone into localStorage on first load, do we really want this?
-		},
-		setAutoplay({state, getters}, autoplay) {
-			if (getters.autoplay === autoplay) return
-			state.autoplayUserSetting = autoplay
-			localStorage.disableAutoplay = !autoplay
 		},
 		unblockIframeDomain({state, commit}, domain) {
 			commit('addUnblockedIframeDomain', domain)

@@ -74,6 +74,7 @@ IS_TESTING = active_environment == RunningEnvironment.TESTING
 IS_PRODUCTION = active_environment == RunningEnvironment.PRODUCTION
 
 DEFAULT_AUTH_BACKENDS = ('eventyay.base.auth.NativeAuthBackend',)
+DEFAULT_EXCLUDED_PLUGINS = ('eventyay_paypal', 'eventyay_bitpay')
 
 
 class BaseSettings(_BaseSettings):
@@ -121,6 +122,7 @@ class BaseSettings(_BaseSettings):
     email_use_tls: bool = True
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
+    csrf_trusted_origins: list[str] = ['https://eventyay.com']
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -128,13 +130,12 @@ class BaseSettings(_BaseSettings):
     # or you will get "DisallowedHost" error.
     site_url: HttpUrl = 'http://localhost:8000'
     short_url: HttpUrl = 'http://localhost:8000'
-    talk_hostname: str = 'http://localhost:8000'
     sentry_dsn: str = ''
     instance_name: str = 'eventyay'
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
-    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=tuple)]
+    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
@@ -1135,6 +1136,7 @@ HAS_CELERY = True
 CELERY_BROKER_URL = 'memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 1)
 CELERY_RESULT_BACKEND = 'cache+memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 2)
 CELERY_TASK_ALWAYS_EAGER = True if DOCS_BUILD else conf.celery_always_eager
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_DEFAULT_QUEUE = 'default'
@@ -1175,6 +1177,7 @@ CELERY_TASK_ROUTES = {
     # Registered name in eventyay.agenda.tasks (legacy pretalx namespace).
     'pretalx.agenda.export_schedule_html': {'queue': 'longrunning'},
     'eventyay.person.ensure_avatar_thumbnails': {'queue': 'longrunning'},
+    'eventyay.base.services.ticketing_retention.*': {'queue': 'longrunning'},
 }
 
 # The folder where static files are collected to. It is shared with Nginx.
@@ -1264,8 +1267,7 @@ SERVER_EMAIL = DEFAULT_FROM_EMAIL = conf.default_from_email
 SESSION_COOKIE_NAME = 'eventyay_session'
 LANGUAGE_COOKIE_NAME = 'eventyay_language'
 CSRF_COOKIE_NAME = 'eventyay_csrftoken'
-# TODO: After merging eventyay-xxx componenents, we may not need this.
-CSRF_TRUSTED_ORIGINS = ['http://localhost:1337', 'http://next.eventyay.com:1337', 'https://next.eventyay.com']
+CSRF_TRUSTED_ORIGINS = list(conf.csrf_trusted_origins)
 SESSION_COOKIE_HTTPONLY = True
 # TODO: Remove. We always use Nginx or we are even behind CloudFlare,
 # so trusting X-Forwarded-For is a must, if we want to get real client IP.
@@ -1546,10 +1548,6 @@ BOOTSTRAP3 = {
         'checkout': 'eventyay.presale.forms.renderers.CheckoutFieldRenderer',
     },
 }
-
-# TODO: The value is an URL (https://...) but the name is "hostname". Rename it.
-# Also, after merging eventyay-xxx components, we may not need this.
-TALK_HOSTNAME = conf.talk_hostname
 
 # TODO: Remove, why we have to get this information from settings?
 EVENTYAY_VERSION = __version__

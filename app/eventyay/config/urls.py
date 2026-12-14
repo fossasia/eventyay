@@ -18,9 +18,11 @@ import eventyay.presale.urls
 from eventyay.api.views.stripe import stripe_webhook_view
 from eventyay.base.views import cachedfiles, csp, health, js_catalog, js_helpers, metrics, redirect
 from eventyay.control.views import pages
-from eventyay.presale.views.organizer import OrganizerIndex
 from eventyay.eventyay_common.views import auth, organizer_request
+from eventyay.eventyay_common.views.account.email import EmailAddressManagementView
 from eventyay.eventyay_common.views.custom import ConfirmEmailView, SignupView
+from eventyay.presale.views.organizer import OrganizerIndex
+
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +61,16 @@ def plugin_webhook_compat_paths(module_name: str, slug: str) -> list:
     ]
 
 
+def paypal_webhook_compat_paths(excluded_plugins) -> list:
+    """Retain PayPal webhook aliases when an operator explicitly opts back in to eventyay_paypal."""
+    if 'eventyay_paypal' in excluded_plugins:
+        return []
+    return plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+
+
 # Stripe payment plugin webhook compatibility (#2463).
 _stripe_webhook_aliases = plugin_webhook_compat_paths('eventyay_stripe', '_stripe')
-_paypal_webhook_aliases = plugin_webhook_compat_paths('eventyay_paypal', '_paypal')
+_paypal_webhook_aliases = paypal_webhook_compat_paths(settings.EVENTYAY_PLUGINS_EXCLUDE)
 
 
 base_patterns = [
@@ -116,6 +125,7 @@ base_patterns = [
     # Override django-allauth's signup view at the same URL and name so all
     # account_signup references in the app route to our customized Jinja view.
     path('accounts/signup/', SignupView.as_view(), name='account_signup'),
+    path('accounts/email/', EmailAddressManagementView.as_view(), name='account_email'),
     path('accounts/', include('allauth.urls')),
     path('login/', auth.login, name='auth.login'),
     path('login/2fa/', auth.Login2FAView.as_view(), name='auth.login.2fa'),

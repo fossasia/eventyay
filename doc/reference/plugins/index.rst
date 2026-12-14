@@ -12,7 +12,6 @@ If you want to **create** a plugin, please go to the
    :maxdepth: 2
 
    list
-   banktransfer
    ticketoutputpdf
    badges
    campaigns

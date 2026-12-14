@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Count, Max, OuterRef, Q, Subquery
+from django.db.models import Count, Max, OuterRef, Prefetch, Q, Subquery
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -16,7 +16,7 @@ from django.views.generic import FormView, TemplateView
 from django_context_decorator import context
 from django_scopes import scope
 
-from eventyay.base.models import Review, ReviewScore, Submission, SubmissionStates
+from eventyay.base.models import Answer, Review, ReviewScore, Submission, SubmissionStates, TalkQuestionVariant
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.permissions import is_admin_mode_active
 from eventyay.common.text.phrases import phrases
@@ -44,6 +44,7 @@ from eventyay.orga.views.submission import BaseSubmissionList
 from eventyay.submission.forms import SubmissionFilterForm, TalkQuestionsForm
 from eventyay.submission.permissions import can_view_reviews
 from eventyay.talk_rules.submission import (
+    annotate_reviewer_access,
     can_be_reviewed,
     get_missing_reviews,
     get_reviewable_submissions,
@@ -82,44 +83,53 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
         return queryset
 
     def get_queryset(self):
-        aggregate_method = self.request.event.review_settings['aggregate_method']
+        event = self.request.event
+        user = self.request.user
+        aggregate_method = event.review_settings['aggregate_method']
         aggregate_scores = statistics.median if aggregate_method == 'median' else statistics.fmean
-        queryset = (
-            self._get_base_queryset(for_review=True)
-            .filter(state__in=self.usable_states)
-            .annotate(
-                review_count=Count('reviews', distinct=True),
-                review_nonnull_count=Count('reviews', distinct=True, filter=Q(reviews__score__isnull=False)),
+        with scope(event=event):
+            queryset = (
+                self._get_base_queryset(for_review=True)
+                .filter(state__in=self.usable_states)
+                .annotate(
+                    review_count=Count('reviews', distinct=True),
+                    review_nonnull_count=Count('reviews', distinct=True, filter=Q(reviews__score__isnull=False)),
+                )
             )
-        )
-        queryset = self.filter_range(queryset)
-
-        user_reviews = Review.objects.filter(user=self.request.user, submission_id=OuterRef('pk')).values('score')
-
-        queryset = (
-            queryset.annotate(user_score=Subquery(user_reviews))
-            .select_related('track', 'submission_type')
-            .prefetch_related(
-                'speakers',
-                'reviews',
-                'reviews__user',
-                'reviews__scores',
-                'reviews__scores__category',
-                'tags',
-                'answers',
+            queryset = self.filter_range(queryset)
+            user_reviews = Review.objects.filter(user=user, submission_id=OuterRef('pk')).values('score')
+            queryset = (
+                annotate_reviewer_access(queryset, event, user)
+                .annotate(user_score=Subquery(user_reviews))
+                .select_related(None)
+                .select_related('track', 'submission_type')
+                .prefetch_related('reviews__scores__category', 'tags')
             )
-        )
+            if self.short_questions:
+                answers = (
+                    Answer.objects.filter(question__in=self.short_questions)
+                    .select_related('question')
+                    .prefetch_related('options', 'question__event')
+                )
+                queryset = queryset.prefetch_related(Prefetch('answers', queryset=answers))
 
-        for submission in queryset:
-            submission_categories = {
-                category.pk: category for category in submission.score_categories
-            }
-            submission.score_category_ids = set(submission_categories)
-            submission.can_update_score = (
-                has_reviewer_access(self.request.user, submission)
-                and can_be_reviewed(self.request.user, submission)
-            )
-            reviews = [review for review in submission.reviews.all() if review.user == self.request.user]
+            submissions = list(queryset)
+            global_category_ids = set()
+            category_ids_by_track = defaultdict(set)
+            for category in self.active_score_categories:
+                tracks = category.limit_tracks.all()
+                if not tracks:
+                    global_category_ids.add(category.pk)
+                for track in tracks:
+                    category_ids_by_track[track.pk].add(category.pk)
+
+        independent_ids = {category.pk for category in self.independent_categories}
+        for submission in submissions:
+            # Reuse the review phase and organizer already loaded for this request.
+            submission.event = event
+            submission.score_category_ids = global_category_ids | category_ids_by_track[submission.track_id]
+            submission.can_update_score = submission.reviewer_has_access and can_be_reviewed(user, submission)
+            reviews = [review for review in submission.reviews.all() if review.user_id == user.pk]
             if self.can_see_all_reviews:
                 submission.current_score = (
                     submission.median_score if aggregate_method == 'median' else submission.mean_score
@@ -131,15 +141,10 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                     if not score.category.is_independent
                 }
                 submission.dashboard_scores = [
-                    (
-                        submission_categories.get(category.pk, category),
-                        user_scores.get(category.pk),
-                    )
-                    for category in self.dashboard_score_categories
+                    (category, user_scores.get(category.pk)) for category in self.dashboard_score_categories
                 ]
 
                 if self.independent_categories:  # Assemble medians/means on the fly. Yay.
-                    independent_ids = [cat.pk for cat in self.independent_categories]
                     mapping = defaultdict(list)
                     for review in submission.reviews.all():
                         for score in review.scores.all():
@@ -161,11 +166,7 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                         if not score.category.is_independent
                     }
                     submission.dashboard_scores = [
-                        (
-                            submission_categories.get(category.pk, category),
-                            user_scores.get(category.pk),
-                        )
-                        for category in self.dashboard_score_categories
+                        (category, user_scores.get(category.pk)) for category in self.dashboard_score_categories
                     ]
                     if self.independent_categories:
                         mapping = {score.category_id: score.value for score in review.scores.all()}
@@ -189,7 +190,7 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                     for question in self.short_questions
                 ]
 
-        return self.sort_queryset(queryset)
+        return self.sort_queryset(submissions)
 
     def sort_queryset(self, qs):
         order_prevalence = {
@@ -263,8 +264,6 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
     @context
     @cached_property
     def short_questions(self):
-        from eventyay.base.models import TalkQuestionVariant
-
         queryset = self.request.event.talkquestions.filter(
             target='submission',
             variant__in=[
@@ -282,18 +281,23 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
             queryset = queryset.filter(is_visible_to_reviewers=True)
         return queryset
 
+    @cached_property
+    def active_score_categories(self):
+        return list(
+            self.request.event.score_categories.filter(active=True)
+            .prefetch_related('limit_tracks', 'scores')
+            .order_by('id')
+        )
+
     @context
     @cached_property
     def independent_categories(self):
-        return self.request.event.score_categories.all().filter(is_independent=True, active=True)
+        return [category for category in self.active_score_categories if category.is_independent]
 
     @context
     @cached_property
     def dashboard_score_categories(self):
-        return self.request.event.score_categories.filter(
-            active=True,
-            is_independent=False,
-        ).prefetch_related('scores').order_by('id')
+        return [category for category in self.active_score_categories if not category.is_independent]
 
     @context
     @cached_property

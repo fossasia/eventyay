@@ -578,7 +578,7 @@ class SingleExportView(EventPageMixin, TalkMixin, View):
                     'persons': [
                         {
                             'code': p.code,
-                            'name': p.get_display_name(),
+                            'name': sub.speaker_event_name(p),
                             'biography': localize_event_text(p.event_profile(event).biography)
                             if show_biography
                             else '',

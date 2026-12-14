@@ -24,17 +24,13 @@
                             <div class="provider-body">
 
                                 {# Logo icon #}
-                                {% if provider.identifier == 'banktransfer' %}
-                                    <div class="provider-logo bg-banktransfer">
-                                        <i class="fa fa-university"></i>
-                                    </div>
-                                {% elif provider.identifier == 'paypal' %}
+                                {% if provider.identifier == 'paypal' %}
                                     <div class="provider-logo bg-paypal">
                                         <i class="fa fa-paypal"></i>
                                     </div>
                                 {% elif 'stripe' in provider.identifier %}
                                     <div class="provider-logo bg-stripe">
-                                        <i class="fa fa-cc-stripe icon-lg"></i>
+                                        <img src="{% static 'pretixcontrol/img/stripe-logo.svg' %}" alt="">
                                     </div>
                                 {% elif provider.identifier == 'bitpay' %}
                                     <div class="provider-logo bg-bitpay">
@@ -56,7 +52,7 @@
 
                                 <div class="provider-content">
 
-                                    {# Row 1 — name + ? | badge + settings, all on one line #}
+                                    {# On narrow screens, badges and settings stack below the provider name. #}
                                     <div class="provider-row-title">
                                         <div class="provider-name-group">
                                             <span class="provider-name">{{ provider.verbose_name }}</span>
@@ -67,9 +63,7 @@
                                                 <div class="provider-help-panel">
                                                     <div class="provider-help-panel-arrow"></div>
                                                     <p class="provider-help-desc">
-                                                        {% if provider.identifier == 'banktransfer' %}
-                                                            {% trans "Allow attendees to pay directly to your bank account." %}
-                                                        {% elif provider.identifier == 'paypal' %}
+                                                        {% if provider.identifier == 'paypal' %}
                                                             {% trans "Allow attendees to pay using their PayPal account." %}
                                                         {% elif 'stripe' in provider.identifier %}
                                                             {% trans "Accept online card payments and supported digital payments." %}
@@ -84,9 +78,7 @@
                                                         {% endif %}
                                                     </p>
                                                     <p class="provider-help-hint">
-                                                        {% if provider.identifier == 'banktransfer' %}
-                                                            {% trans "Attendees will receive bank details after placing the order. You may need to confirm the payment manually." %}
-                                                        {% elif provider.identifier == 'paypal' %}
+                                                        {% if provider.identifier == 'paypal' %}
                                                             {% trans "Attendees will be redirected to PayPal to complete their payment securely." %}
                                                         {% elif 'stripe' in provider.identifier %}
                                                             {% trans "Payments are securely processed by Stripe. Attendees can pay using cards and other supported payment methods." %}
@@ -106,7 +98,7 @@
                                         </div>
                                         <div class="provider-row-right">
                                             {% if 'stripe' in provider.identifier %}
-                                                {% if provider.settings.secret_key or provider.settings.stripe_account %}
+                                                {% if provider.settings.connect_user_id or provider.settings.secret_key %}
                                                     <span class="provider-badge badge-connected"><i class="fa fa-link"></i> {% trans "Connected" %}</span>
                                                 {% else %}
                                                     <span class="provider-badge badge-not-connected" title="{% trans 'Please configure your Stripe account settings' %}"><i class="fa fa-chain-broken"></i> {% trans "Not connected" %}</span>
@@ -137,9 +129,7 @@
                                     {# Best-for tag — compact, always visible #}
                                     <div class="provider-best-for">
                                         <strong>{% trans "Best for:" %}</strong>
-                                        {% if provider.identifier == 'banktransfer' %}
-                                            {% trans "Offline payments and manual workflows." %}
-                                        {% elif provider.identifier == 'paypal' %}
+                                        {% if provider.identifier == 'paypal' %}
                                             {% trans "Attendees who prefer PayPal." %}
                                         {% elif 'stripe' in provider.identifier %}
                                             {% trans "Fast, automatic online payments." %}

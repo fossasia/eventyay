@@ -142,7 +142,7 @@
         {% if download %}
             <div class="download-desktop">
             {% if line.generate_ticket %}
-                {% for b in download_buttons %}
+                {% for b in line.download_buttons %}
                     <form action="{% if position_page and line.addon_to %}{% eventurl event "presale:event.order.position.download" secret=line.addon_to.web_secret order=order.code output=b.identifier pid=line.pk position=line.addon_to.positionid %}{% elif position_page %}{% eventurl event "presale:event.order.position.download" secret=line.web_secret order=order.code output=b.identifier pid=line.pk position=line.positionid %}{% else %}{% eventurl event "presale:event.order.download" secret=order.secret order=order.code output=b.identifier position=line.pk %}{% endif %}"
                             method="post" data-asynctask data-asynctask-download class="download-btn-form{% if b.javascript_required %} requirejs{% endif %}">
                         {% csrf_token %}
@@ -191,6 +191,10 @@
                         data-asynctask-text="{% blocktrans with time=global_settings.reservation_time %}Once the products are in your cart, you will have {{ time }} minutes to complete your purchase.{% endblocktrans %}"
                     method="post" data-asynctask>
                     <input type="hidden" name="subevent" value="{{ line.subevent_id|default_if_none:"" }}" />
+                    {% if line.voucher %}
+                        <input type="hidden" name="_voucher_code" value="{{ line.voucher.code }}" />
+                        <input type="hidden" name="_voucher_row" value="1" />
+                    {% endif %}
                     {% csrf_token %}
                     {% if line.variation %}
                         <input type="hidden" name="variation_{{ line.product.id }}_{{ line.variation.id }}"

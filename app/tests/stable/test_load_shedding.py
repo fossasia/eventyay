@@ -1,3 +1,4 @@
+
 from contextlib import contextmanager
 from unittest.mock import MagicMock
 
@@ -162,6 +163,7 @@ def test_heavy_celery_tasks_routed_to_longrunning():
         'eventyay.base.services.export.*',
         'eventyay.base.services.orderimport.*',
         'eventyay.base.services.event_anonymization.*',
+        'eventyay.base.services.ticketing_retention.*',
         'eventyay.features.importers.tasks.*',
         'eventyay.base.services.tickets.generate',
         'eventyay.base.services.tickets.invalidate_cache',

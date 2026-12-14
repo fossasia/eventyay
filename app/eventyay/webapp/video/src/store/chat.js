@@ -72,7 +72,12 @@ export default {
 		},
 		directMessageChannelName(state, getters, rootState) {
 			return function(channel) {
-				return channel.members.filter(user => user.id !== rootState.user.id).map(user => user.profile.display_name).join(', ')
+				const members = Array.isArray(channel?.members) ? channel.members : []
+				return members
+					.filter(user => user?.id !== rootState.user?.id)
+					.map(user => user?.profile?.display_name || user?.profile?.name || '')
+					.filter(Boolean)
+					.join(', ')
 			}
 		}
 	},

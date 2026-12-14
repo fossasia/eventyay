@@ -5,7 +5,8 @@ import nh3
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import CharField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -15,6 +16,7 @@ from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy
 from django.views.generic import CreateView, DeleteView, FormView, ListView, TemplateView, UpdateView, View
+from django_scopes import scope
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.i18n import language
@@ -75,39 +77,67 @@ def preview_validation_error(form) -> JsonResponse:
 
 @event_permission_required('can_change_orders')
 def attendees_select2(request, **kwargs):
-    query = request.GET.get('query', '')
+    query = request.GET.get('query', '').strip()
     try:
-        page = int(request.GET.get('page', '1'))
+        page = max(int(request.GET.get('page', '1')), 1)
     except ValueError:
         page = 1
 
-    qs = OrderPosition.objects.filter(
-        order__event=request.event,
-        canceled=False
-    ).select_related('order')
-
-    if query:
-        qs = qs.filter(
-            Q(attendee_name_cached__icontains=query) |
-            Q(attendee_email__icontains=query) |
-            Q(order__code__icontains=query)
+    with scope(event=request.event):
+        positions = OrderPosition.objects.filter(
+            order__event=request.event,
+            canceled=False
         )
 
-    qs = qs.order_by('attendee_name_cached', 'order__code')
-
-    total = qs.count()
-    pagesize = 20
-    offset = (page - 1) * pagesize
+        # A buyer email is a fallback recipient only for positions without
+        # their own attendee address.
+        matching_positions = positions.annotate(
+            stripped_attendee_email=Coalesce(
+                Trim('attendee_email'),
+                Value('', output_field=CharField()),
+                output_field=CharField(),
+            ),
+            effective_email=Coalesce(
+                NullIf(Trim('attendee_email'), Value('')),
+                NullIf(Trim('order__email'), Value('')),
+                Value('', output_field=CharField()),
+                output_field=CharField(),
+            )
+        ).exclude(effective_email='')
+        if query:
+            buyer_email_matches = Q(order__email__icontains=query, stripped_attendee_email='')
+            matching_positions = matching_positions.filter(
+                Q(attendee_name_cached__icontains=query) |
+                Q(attendee_email__icontains=query) |
+                buyer_email_matches |
+                Q(order__code__icontains=query)
+            )
+        matching_positions = matching_positions.select_related('order', 'product', 'variation').order_by(
+            'attendee_name_cached', 'order__code', 'pk'
+        )
+        pagesize = 20
+        offset = (page - 1) * pagesize
+        page_positions = list(matching_positions[offset : offset + pagesize + 1])
+        more = len(page_positions) > pagesize
+        results = []
+        for op in page_positions[:pagesize]:
+            email = (op.attendee_email or '').strip() or (op.order.email or '').strip()
+            name = op.attendee_name_cached or ''
+            ticket_type = str(op.product)
+            if op.variation:
+                ticket_type += f' - {op.variation}'
+            results.append({
+                'id': op.pk,
+                'text': f'{email or op.order.code} ({op.order.code})',
+                'attendee_name': name,
+                'email': email,
+                'order_code': op.order.code,
+                'ticket_type': ticket_type,
+            })
 
     doc = {
-        'results': [
-            {
-                'id': op.pk,
-                'text': f"{op.attendee_name_cached or op.attendee_email or op.order.code} ({op.order.code})",
-            }
-            for op in qs[offset : offset + pagesize]
-        ],
-        'pagination': {'more': total >= (offset + pagesize)},
+        'results': results,
+        'pagination': {'more': more},
     }
     return JsonResponse(doc)
 

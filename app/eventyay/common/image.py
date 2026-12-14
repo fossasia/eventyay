@@ -2,15 +2,14 @@ import logging
 import os
 import re
 import tempfile
-from functools import partial
 from io import BytesIO
 from pathlib import Path
 
-from csp.decorators import csp_update
 from defusedxml import ElementTree as DefusedElementTree
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from PIL import Image, ImageOps
 from PIL.Image import MAX_IMAGE_PIXELS, DecompressionBombError, Resampling
@@ -90,13 +89,6 @@ def invalidate_speaker_avatar_caches(user):
     for event in events:
         clear_schedule_caches(event, speaker=user)
 
-gravatar_csp = partial(
-    csp_update,
-    {
-        'img-src': 'https://www.gravatar.com',
-        'connect-src': 'https://www.gravatar.com',
-    },
-)
 
 
 def is_svg_filename(filename):
@@ -306,16 +298,38 @@ def encode_optimized(img, original_ext, max_dimensions=None, keep_format=False):
 
 
 
+def _delete_after_commit(storage, name):
+    """Delete a replaced file once the row pointing away from it is committed.
+
+    Deleting it straight away would leave the row pointing at a missing file if the
+    surrounding transaction rolls back. Outside a transaction this runs immediately.
+    """
+
+    def delete():
+        try:
+            storage.delete(name)
+        except OSError:
+            logger.warning('Could not delete replaced file %s', name, exc_info=True)
+
+    transaction.on_commit(delete)
+
+
 def _generate_thumbnails(image):
     for size in THUMBNAIL_SIZES:
         create_thumbnail(image, size)
 
 
-def process_image(*, image, generate_thumbnail=False):
+def process_image(*, image, generate_thumbnail=False, on_rename=None):
     """
     This function receives an image that has been uploaded, and processes it
     by reducing its file size and stripping its metadata.
     Image must be an ImageFieldFile, e.g. user.avatar.
+
+    When the processed file gets a new name, the owning row is saved with it
+    and the original file is deleted. A caller can pass
+    ``on_rename(original_name, new_name)`` to store the new name itself; it
+    must delete whichever file is no longer used and return whether the new
+    name was stored.
 
     Returns True when processing completed (including intentional skips such as
     animated GIF originals), False when the image could not be processed.
@@ -392,14 +406,16 @@ def process_image(*, image, generate_thumbnail=False):
                 final_name = image.storage.save(new_name, ContentFile(buf.getvalue()), max_length=max_length)
                 
                 # 2. Update the database and delete the old file (only if name changed or extension changed)
-                if final_name != original_name:
+                if final_name != original_name and on_rename is not None:
+                    if not on_rename(original_name, final_name):
+                        # The caller kept the original; nothing more to do with this file.
+                        return True
+                    image.name = final_name
+                elif final_name != original_name:
                     image.name = final_name
                     if getattr(image, 'instance', None) is not None and getattr(image, 'field', None) is not None:
                         image.instance.save(update_fields=[image.field.name])
-                    try:
-                        image.storage.delete(original_name)
-                    except OSError:
-                        pass
+                    _delete_after_commit(image.storage, original_name)
             
     except (OSError, ValueError, DecompressionBombError, AttributeError, NotImplementedError):
         logger.exception('Failed to save processed image %s', getattr(image, 'name', image))
@@ -410,14 +426,27 @@ def process_image(*, image, generate_thumbnail=False):
     return True
 
 
+def _thumbnail_field_name(field_name, size):
+    if size == 'default':
+        return f'{field_name}_thumbnail'
+    return f'{field_name}_thumbnail_{size}'
+
+
 def get_thumbnail_field_name(image, size):
-    thumbnail_field_name = f'{image.field.name}_thumbnail'
-    if size != 'default':
-        thumbnail_field_name += f'_{size}'
-    return thumbnail_field_name
+    return _thumbnail_field_name(image.field.name, size)
 
 
-def create_thumbnail(image, size):
+def get_thumbnail_field_names(field_name):
+    """Return the companion fields a model needs to store thumbnails of ``field_name``."""
+    return [_thumbnail_field_name(field_name, size) for size in THUMBNAIL_SIZES]
+
+
+def create_thumbnail(image, size, *, save=True):
+    """Create and store a thumbnail of ``image``.
+
+    With ``save=False`` the file is written but the owning row is not saved,
+    so the caller can store the name without overwriting newer edits.
+    """
     if size not in THUMBNAIL_SIZES:
         return
     thumbnail_field_name = get_thumbnail_field_name(image, size)
@@ -452,10 +481,25 @@ def create_thumbnail(image, size):
     # Write the image to a BytesIO object
     img_byte_array = BytesIO()
     img.save(img_byte_array, format=save_format, **save_kwargs)
+    previous_name = thumbnail_field.name
     thumbnail_field.save(
         thumbnail_name,
         ContentFile(img_byte_array.getvalue()),
+        save=False,
     )
+    if not save:
+        # The caller stores the new name and removes the old file itself.
+        return thumbnail_field
+    instance = image.instance
+    if instance._state.adding:
+        instance.save()
+    else:
+        # Writing only this column keeps a stale instance from restoring the names of
+        # other thumbnails, whose old files may already have been cleaned up.
+        instance.save(update_fields=[thumbnail_field_name])
+    if previous_name and previous_name != thumbnail_field.name:
+        # Storage picks a fresh name when the old thumbnail is still there, so remove it.
+        _delete_after_commit(thumbnail_field.storage, previous_name)
     return thumbnail_field
 
 

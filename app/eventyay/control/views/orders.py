@@ -1,10 +1,11 @@
+import hashlib
 import json
 import logging
 import mimetypes
 import os
 import re
 from datetime import datetime, time, timedelta
-from decimal import Decimal, DecimalException
+from decimal import Decimal
 from functools import partial
 from typing import TypedDict
 from urllib.parse import quote, urlencode
@@ -38,7 +39,6 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import formats
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme as is_safe_url
 from django.utils.timezone import make_aware, now
@@ -165,6 +165,7 @@ from eventyay.control.forms.orders import (
     OrderRefundForm,
     OtherOperationsForm,
     ReactivateOrderForm,
+    RefundAmountField,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
@@ -886,7 +887,7 @@ class OrderPaymentCancel(OrderView):
         ):
             try:
                 with transaction.atomic():
-                    self.payment.payment_provider.cancel_payment(self.payment)
+                    self.payment.cancel()
                     self.order.log_action(
                         'eventyay.event.order.payment.canceled',
                         {
@@ -1152,6 +1153,11 @@ class OrderPaymentConfirm(OrderView):
         )
 
 
+def _clean_refund_amount(amount_field: RefundAmountField, raw_value: str) -> Decimal:
+    """Validate a typed refund amount, treating an empty input as zero."""
+    return amount_field.clean(raw_value or '0')
+
+
 class OrderRefundView(OrderView):
     permission = 'can_change_orders'
 
@@ -1169,6 +1175,11 @@ class OrderRefundView(OrderView):
             },
         )
 
+    def _refund_revision(self) -> str:
+        entries = self.order.refunds.order_by('pk').values_list('pk', 'state', 'amount')
+        payload = ';'.join(f'{pk}:{state}:{amount}' for pk, state, amount in entries)
+        return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
     def choose_form(self):
         payments = list(self.order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED))
         comment = self.request.POST.get('comment') or self.request.GET.get('comment') or None
@@ -1178,26 +1189,35 @@ class OrderRefundView(OrderView):
             full_refund = self.start_form.cleaned_data.get('partial_amount')
         full_refund = round_decimal(full_refund, self.request.event.currency)
 
-        if self.request.GET.get('giftcard', 'false') == 'true':
+        allow_giftcard = self.order.event.allows_refund('giftcard')
+        allow_manual = self.order.event.allows_refund('manual')
+        proposals = self.order.propose_auto_refunds(full_refund, payments=payments)
+        if self.request.GET.get('giftcard', 'false') == 'true' and allow_giftcard:
             proposals = {None: full_refund}
             giftcard_proposal = full_refund
         else:
-            proposals = self.order.propose_auto_refunds(full_refund, payments=payments)
             giftcard_proposal = Decimal('0.00')
         to_refund = full_refund - sum(proposals.values())
         for p in payments:
             p.propose_refund = proposals.get(p, 0)
 
+        revision = self._refund_revision()
         if 'perform' in self.request.POST:
             refund_selected = Decimal('0.00')
             refunds = []
+            completed_giftcard = None
 
             is_valid = True
-            manual_value = self.request.POST.get('refund-manual', '0') or '0'
-            manual_value = formats.sanitize_separators(manual_value)
+            amount_field = RefundAmountField(
+                min_value=0,
+                max_digits=10,
+                decimal_places=self.start_form.fields['partial_amount'].decimal_places,
+                localize=True,
+            )
+            manual_value = Decimal('0.00')
             try:
-                manual_value = Decimal(manual_value)
-            except (DecimalException, TypeError):
+                manual_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-manual', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
@@ -1219,22 +1239,15 @@ class OrderRefundView(OrderView):
                         )
                     )
 
-            giftcard_value = self.request.POST.get('refund-new-giftcard', '0') or '0'
-            giftcard_value = formats.sanitize_separators(giftcard_value)
+            giftcard_value = Decimal('0.00')
             try:
-                giftcard_value = Decimal(giftcard_value)
-            except (DecimalException, TypeError):
+                giftcard_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-new-giftcard', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
                 if giftcard_value:
                     refund_selected += giftcard_value
-                    giftcard = self.request.organizer.issued_gift_cards.create(
-                        expires=self.request.organizer.default_gift_card_expiry,
-                        currency=self.request.event.currency,
-                        testmode=self.order.testmode,
-                    )
-                    giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
                     refunds.append(
                         OrderRefund(
                             order=self.order,
@@ -1245,15 +1258,13 @@ class OrderRefundView(OrderView):
                             amount=giftcard_value,
                             provider='giftcard',
                             comment=comment,
-                            info=json.dumps({'gift_card': giftcard.pk}),
                         )
                     )
 
-            offsetting_value = self.request.POST.get('refund-offsetting', '0') or '0'
-            offsetting_value = formats.sanitize_separators(offsetting_value)
+            offsetting_value = Decimal('0.00')
             try:
-                offsetting_value = Decimal(offsetting_value)
-            except (DecimalException, TypeError):
+                offsetting_value = _clean_refund_amount(amount_field, self.request.POST.get('refund-offsetting', '0'))
+            except ValidationError:
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
@@ -1285,12 +1296,15 @@ class OrderRefundView(OrderView):
                             )
                         )
 
+            if (giftcard_value and not allow_giftcard) or ((manual_value or offsetting_value) and not allow_manual):
+                messages.error(self.request, _('This refund method is disabled in the event cancellation settings.'))
+                is_valid = False
             for identifier, prov in self.request.event.get_payment_providers().items():
-                prof_value = self.request.POST.get(f'newrefund-{identifier}', '0') or '0'
-                prof_value = formats.sanitize_separators(prof_value)
+                if not self.order.event.allows_refund(identifier):
+                    continue
                 try:
-                    prof_value = Decimal(prof_value)
-                except (DecimalException, TypeError):
+                    prof_value = _clean_refund_amount(amount_field, self.request.POST.get(f'newrefund-{identifier}', '0'))
+                except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
                     continue
@@ -1309,16 +1323,18 @@ class OrderRefundView(OrderView):
                         refunds.append(refund)
 
             for p in payments:
-                value = self.request.POST.get('refund-{}'.format(p.pk), '0') or '0'
-                value = formats.sanitize_separators(value)
                 try:
-                    value = Decimal(value)
-                except (DecimalException, TypeError):
+                    value = _clean_refund_amount(amount_field, self.request.POST.get(f'refund-{p.pk}', '0'))
+                except ValidationError:
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
                 else:
                     if value == 0:
                         continue
+                    elif not (p.partial_refund_possible or p.full_refund_possible):
+                        messages.error(self.request, _('This payment does not support the selected refund.'))
+                        is_valid = False
+                        break
                     elif value > p.available_amount:
                         messages.error(
                             self.request,
@@ -1348,6 +1364,7 @@ class OrderRefundView(OrderView):
                         )
 
             any_success = False
+            any_failed = False
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
                 for r in refunds:
@@ -1361,11 +1378,40 @@ class OrderRefundView(OrderView):
                         user=self.request.user,
                     )
                     if r.provider != 'manual':
+                        is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
+                        prev_info = r.info
+                        giftcard = None
                         try:
-                            r.payment_provider.execute_refund(r)
+                            if is_new_giftcard:
+                                with transaction.atomic():
+                                    card_id = r.info_data.get('gift_card')
+                                    if not card_id:
+                                        giftcard = self.request.organizer.issued_gift_cards.create(
+                                            expires=self.request.organizer.default_gift_card_expiry,
+                                            currency=self.request.event.currency,
+                                            testmode=self.order.testmode,
+                                        )
+                                        giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
+                                        info = dict(r.info_data)
+                                        info['gift_card'] = giftcard.pk
+                                        r.info_data = info
+                                        r.save(update_fields=['info'])
+                                    else:
+                                        giftcard = self.request.organizer.issued_gift_cards.get(pk=card_id)
+                                    r.payment_provider.execute_refund(r)
+                            else:
+                                r.payment_provider.execute_refund(r)
                         except PaymentException as e:
+                            any_failed = True
+                            if is_new_giftcard:
+                                r.info = prev_info
                             r.state = OrderRefund.REFUND_STATE_FAILED
                             r.save()
+                            self.order.log_action(
+                                'eventyay.event.order.refund.failed',
+                                {'local_id': r.local_id, 'provider': r.provider, 'error_code': 'payment_exception'},
+                                user=self.request.user,
+                            )
                             messages.error(
                                 self.request,
                                 _(
@@ -1375,11 +1421,30 @@ class OrderRefundView(OrderView):
                                 ).format(str(e)),
                             )
                         else:
+                            if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
+                                any_failed = True
+                                r.save(update_fields=['state'])
+                                self.order.log_action(
+                                    'eventyay.event.order.refund.failed',
+                                    {'local_id': r.local_id, 'provider': r.provider},
+                                    user=self.request.user,
+                                )
+                                messages.error(self.request, _('The payment provider declined the refund.'))
+                                continue
                             any_success = True
                             if r.state == OrderRefund.REFUND_STATE_DONE:
+                                if is_new_giftcard and giftcard:
+                                    completed_giftcard = giftcard
                                 messages.success(
                                     self.request,
                                     _('A refund of {} has been processed.').format(
+                                        money_filter(r.amount, self.request.event.currency)
+                                    ),
+                                )
+                            elif r.state == OrderRefund.REFUND_STATE_TRANSIT:
+                                messages.info(
+                                    self.request,
+                                    _('A refund of {} has been started and is currently in transit.').format(
                                         money_filter(r.amount, self.request.event.currency)
                                     ),
                                 )
@@ -1394,10 +1459,34 @@ class OrderRefundView(OrderView):
                                 )
                     else:
                         any_success = True
+                        if r.state == OrderRefund.REFUND_STATE_DONE:
+                            r.done(user=self.request.user)
 
-                if any_success:
+                note = self.request.POST.get('internal_note', '').strip()
+                if note:
+                    self.order.log_action('eventyay.event.order.refund.note', {'note': note}, user=self.request.user)
+                successful_refunds = [
+                    r
+                    for r in refunds
+                    if r.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
+                ]
+                if self.request.POST.get('notify_attendee') and self.order.email and any_success and successful_refunds:
+                    with language(self.order.locale, self.order.event.settings.region):
+                        summary = '\n'.join(
+                            f'{money_filter(r.amount, self.order.event.currency)} — {r.get_state_display()}'
+                            for r in successful_refunds
+                        )
+                        transaction.on_commit(partial(
+                            self.order.send_mail, gettext('Refund update for your order'),
+                            LazyI18nString(gettext('Your refund status:') + '\n' + summary),
+                            context={}, user=self.request.user,
+                        ), robust=True)
+                if any_success and not any_failed:
                     if self.start_form.cleaned_data.get('action') == 'mark_refunded':
-                        mark_order_refunded(self.order, user=self.request.user)
+                        try:
+                            mark_order_refunded(self.order, user=self.request.user)
+                        except OrderError as e:
+                            messages.error(self.request, str(e))
                     elif self.start_form.cleaned_data.get('action') == 'mark_pending':
                         if not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
                             self.order.status = Order.STATUS_PENDING
@@ -1409,40 +1498,40 @@ class OrderRefundView(OrderView):
                             )
                             self.order.save(update_fields=['status', 'expires'])
 
-                    if giftcard_value and self.order.email:
-                        messages.success(
-                            self.request,
-                            _('A new gift card was created. You can now send the user their gift card code.'),
-                        )
-                        with language(self.order.locale, self.request.event.settings.region):
-                            return redirect(
-                                reverse(
-                                    'control:event.order.sendmail',
-                                    kwargs={
-                                        'event': self.request.event.slug,
-                                        'organizer': self.request.event.organizer.slug,
-                                        'code': self.order.code,
-                                    },
-                                )
-                                + '?'
-                                + urlencode(
-                                    {
-                                        'subject': gettext('Your gift card code'),
-                                        'message': gettext(
-                                            'Hello,\n\nwe have refunded you {amount} for your order.\n\nYou can use the gift '
-                                            'card code {giftcard} to pay for future ticket purchases in our shop.\n\n'
-                                            'Your {event} team'
-                                        ).format(
-                                            event='{event}',
-                                            amount=money_filter(
-                                                giftcard_value,
-                                                self.request.event.currency,
-                                            ),
-                                            giftcard=giftcard.secret,
-                                        ),
-                                    }
-                                )
+                if completed_giftcard and self.order.email:
+                    messages.success(
+                        self.request,
+                        _('A new gift card was created. You can now send the user their gift card code.'),
+                    )
+                    with language(self.order.locale, self.request.event.settings.region):
+                        return redirect(
+                            reverse(
+                                'control:event.order.sendmail',
+                                kwargs={
+                                    'event': self.request.event.slug,
+                                    'organizer': self.request.event.organizer.slug,
+                                    'code': self.order.code,
+                                },
                             )
+                            + '?'
+                            + urlencode(
+                                {
+                                    'subject': gettext('Your gift card code'),
+                                    'message': gettext(
+                                        'Hello,\n\nwe have refunded you {amount} for your order.\n\nYou can use the gift '
+                                        'card code {giftcard} to pay for future ticket purchases in our shop.\n\n'
+                                        'Your {event} team'
+                                    ).format(
+                                        event='{event}',
+                                        amount=money_filter(
+                                            giftcard_value,
+                                            self.request.event.currency,
+                                        ),
+                                        giftcard=completed_giftcard.secret,
+                                    ),
+                                }
+                            )
+                        )
                 return redirect(self.get_order_url())
             else:
                 messages.error(
@@ -1452,13 +1541,39 @@ class OrderRefundView(OrderView):
 
         new_refunds = []
         for identifier, prov in self.request.event.get_payment_providers().items():
+            if not self.order.event.allows_refund(identifier):
+                continue
             form = prov.new_refund_control_form_render(self.request, self.order)
             if form:
                 new_refunds.append((prov, form))
 
+        payments = [p for p in payments if self.order.event.allows_refund(p.provider, original=True)]
         for p in payments:
             if p.payment_provider:
                 p.html_info = (p.payment_provider.payment_control_render_short(p) or '').strip()
+            # A payment can take part of this refund only while its provider can refund what is left of it.
+            # A full-only provider refunds the whole payment or nothing, so the payment must be untouched
+            # and fit within the refund total.
+            p.refund_selectable = p.available_amount > 0 and (
+                p.partial_refund_possible
+                or (p.full_refund_possible and p.available_amount == p.amount and p.amount <= full_refund)
+            )
+            if p.refund_selectable:
+                p.refund_unavailable_reason = ''
+            elif not (p.partial_refund_possible or p.full_refund_possible):
+                p.refund_unavailable_reason = _('This payment method does not support automatic refunds.')
+            elif p.available_amount <= 0:
+                p.refund_unavailable_reason = _('This payment has already been refunded in full.')
+            else:
+                p.refund_unavailable_reason = _('This payment can only be refunded automatically for its full amount.')
+
+        # Manual refunds come with "Transfer to other order", so they add two methods.
+        refund_method_count = (
+            sum(1 for p in payments if p.refund_selectable)
+            + len(new_refunds)
+            + (1 if allow_giftcard else 0)
+            + (2 if allow_manual else 0)
+        )
 
         return render(
             self.request,
@@ -1466,6 +1581,11 @@ class OrderRefundView(OrderView):
             {
                 'payments': payments,
                 'new_refunds': new_refunds,
+                'allow_manual': allow_manual,
+                'allow_giftcard': allow_giftcard,
+                'show_split_refund': refund_method_count > 1,
+                'refund_revision': revision,
+                'refund_amount': full_refund,
                 'remainder': to_refund,
                 'order': self.order,
                 'comment': comment,
@@ -1479,7 +1599,17 @@ class OrderRefundView(OrderView):
             },
         )
 
+    @transaction.atomic
     def post(self, *args, **kwargs):
+        self.order = get_object_or_404(self.request.event.orders.select_for_update(), code=self.kwargs['code'].upper())
+        # Check for a stale page before validating the amount step: a refund made meanwhile (another tab or a
+        # repeated click) can lower the refundable balance below the amount the page still carries.
+        if 'perform' in self.request.POST and self.request.POST.get('refund_revision') != self._refund_revision():
+            messages.error(
+                self.request,
+                _('The refund history changed. Review the current balance before continuing.'),
+            )
+            return self._redirect_back()
         if self.start_form.is_valid():
             return self.choose_form()
         return self.get(*args, **kwargs)
@@ -1547,7 +1677,7 @@ class OrderTransition(OrderView):
                 ):
                     try:
                         with transaction.atomic():
-                            p.payment_provider.cancel_payment(p)
+                            p.cancel()
                             self.order.log_action(
                                 'eventyay.event.order.payment.canceled',
                                 {
@@ -2772,19 +2902,6 @@ class OrderGo(EventPermissionRequiredMixin, View):
             )
 
 
-def get_banktransfer_import_context(request):
-    if (
-        'eventyay.plugins.banktransfer' in request.event.get_plugins()
-        and request.user.has_event_permission(
-            request.organizer, request.event, 'can_manage_bank_transfers', request=request
-        )
-    ):
-        from eventyay.plugins.banktransfer.views import get_event_banktransfer_context
-
-        return get_event_banktransfer_context(request)
-    return {}
-
-
 # The order of the exporters inside their group on the export page. Exporters that are not listed
 # here, e.g. from plugins, follow in alphabetical order.
 EXPORTER_ORDER = (
@@ -2873,36 +2990,22 @@ class ExportMixin:
         ctx = super().get_context_data(**kwargs)
         ctx['exporters'] = self.exporters
         ctx['exporter_groups'], ctx['advanced_exporters'] = group_exporters(self.exporters)
-        ctx.update(get_banktransfer_import_context(self.request))
-        # The bank transfer refunds export is a link to another page, so it is hidden when one export is shown.
-        ctx['show_banktransfer_refunds'] = (
-            ctx.get('banktransfer_active', False)
-            and 'identifier' not in self.request.GET
-            and 'exporter' not in self.request.POST
-        )
-
         can_view_orders = 'can_view_orders' in self.request.eventpermset
         can_change_orders = 'can_change_orders' in self.request.eventpermset
-        has_banktransfer = (
-            'can_manage_bank_transfers' in self.request.eventpermset
-            and 'eventyay.plugins.banktransfer' in self.request.event.get_plugins()
-        )
 
         default_tab = 'export'
-        if not can_view_orders:
-            if can_change_orders or has_banktransfer:
-                default_tab = 'import'
+        if not can_view_orders and can_change_orders:
+            default_tab = 'import'
 
         active_tab = self.request.GET.get('tab', default_tab)
-        if active_tab == 'export' and not can_view_orders:
+        if active_tab not in ('export', 'import'):
             active_tab = default_tab
-        elif active_tab == 'import' and not (can_change_orders or has_banktransfer):
+        elif active_tab == 'export' and not can_view_orders:
             active_tab = default_tab
-        elif active_tab == 'banktransfer':
-            active_tab = 'import'
+        elif active_tab == 'import' and not can_change_orders:
+            active_tab = default_tab
 
         ctx['active_tab'] = active_tab
-        ctx['has_banktransfer'] = has_banktransfer
         ctx['can_change_orders'] = can_change_orders
         return ctx
 
@@ -2981,7 +3084,7 @@ class InvoiceDownloadsView(EventPermissionRequiredMixin, TemplateView):
 
 
 class ExportView(EventPermissionRequiredMixin, ExportMixin, TemplateView):
-    permission = ('can_view_orders', 'can_change_orders', 'can_manage_bank_transfers')
+    permission = ('can_view_orders', 'can_change_orders')
     template_name = 'pretixcontrol/orders/import_export.html'
 
 

@@ -403,11 +403,7 @@ def get_event_navigation(request: HttpRequest):
             ]
         )
 
-    has_banktransfer = (
-        'eventyay.plugins.banktransfer' in request.event.get_plugins()
-        and 'can_manage_bank_transfers' in request.eventpermset
-    )
-    if 'can_view_orders' in request.eventpermset or 'can_change_orders' in request.eventpermset or has_banktransfer:
+    if 'can_view_orders' in request.eventpermset or 'can_change_orders' in request.eventpermset:
         children.append(
             {
                 'label': _('Import / Export'),
@@ -422,7 +418,6 @@ def get_event_navigation(request: HttpRequest):
                     'event.orders.import_export' in url.url_name
                     or 'event.orders.export' in url.url_name
                     or 'event.orders.import' in url.url_name
-                    or (url.namespace == 'plugins:banktransfer' and url.url_name in ('import', 'refunds.list', 'import.job'))
                 ),
             }
         )

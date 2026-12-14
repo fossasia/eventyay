@@ -1,6 +1,7 @@
 import re
 
 import pytest
+from bs4 import BeautifulSoup
 from django.http import HttpResponse
 from django.test import Client
 from django_scopes import scope
@@ -62,6 +63,22 @@ def _active_sort_hrefs(response: HttpResponse) -> list[str]:
 
 @pytest.mark.django_db
 class TestSessionListSpeakerSort:
+    def test_actions_appear_below_event_navigation(self, orga_client, event) -> None:
+        response = orga_client.get(event.orga_urls.submissions)
+        assert response.status_code == 200
+
+        doc = BeautifulSoup(response.content, 'html.parser')
+        actions = doc.select_one('#event-nav + [data-ajax-sync="submission-actions"]')
+        assert actions is not None
+        title = doc.select_one('#event-nav [data-ajax-sync="submission-count"]')
+        assert title is not None
+        count = response.context['page_obj'].paginator.count
+        title_text = title.get_text(' ', strip=True)
+        assert title_text.startswith(f'{count} ')
+        assert title_text[len(str(count)) :].strip()
+        assert actions.find('a', href=str(event.orga_urls.new_submission)) is not None
+        assert actions.find('a', href=str(event.orga_urls.submission_feed)) is not None
+
     def test_ascending_sorts_by_first_speaker_and_puts_empty_last(self, orga_client, event, sessions) -> None:
         response = orga_client.get(event.orga_urls.submissions, {'sort': 'speakers'})
 

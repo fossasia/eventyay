@@ -1,5 +1,6 @@
 'use strict';
 
+import { ensureAlertCloseButton, setAlertMessageText } from '../../common/js/dismissAlert.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -9,21 +10,27 @@ function getCsrfToken(form) {
 }
 
 function setFeedback(feedbackEl, status, message) {
-    let alertClass = 'alert alert-danger';
+    let alertClass = 'alert alert-danger alert-dismissible';
+    let role = 'alert';
     if (status === 'success') {
-        alertClass = 'alert alert-success';
+        alertClass = 'alert alert-success alert-dismissible';
+        role = 'status';
     } else if (status === 'warning') {
-        alertClass = 'alert alert-warning';
+        alertClass = 'alert alert-warning alert-dismissible';
+        role = 'status';
+    } else if (status === 'info') {
+        alertClass = 'alert alert-info alert-dismissible';
+        role = 'status';
     }
     feedbackEl.className = alertClass;
-    feedbackEl.textContent = message;
-    feedbackEl.removeAttribute('hidden');
+    feedbackEl.setAttribute('role', role);
+    setAlertMessageText(feedbackEl, message);
+    ensureAlertCloseButton(feedbackEl, { hide: true });
+    feedbackEl.hidden = false;
 }
 
 function showLoading(feedbackEl, message) {
-    feedbackEl.className = 'alert alert-info';
-    feedbackEl.textContent = message;
-    feedbackEl.removeAttribute('hidden');
+    setFeedback(feedbackEl, 'info', message);
 }
 
 function validateRecipients(recipients, input) {
@@ -42,7 +49,7 @@ function validateRecipients(recipients, input) {
 
 async function sendTestEmail(form, input, btn, feedbackEl) {
     if (btn.disabled) return;
-    
+
     const loadingText = btn.dataset.loadingText;
     const invalidText = btn.dataset.invalidText;
     const genericErrorText = btn.dataset.errorText;
@@ -66,7 +73,7 @@ async function sendTestEmail(form, input, btn, feedbackEl) {
             headers: {
                 'X-CSRFToken': getCsrfToken(form),
                 'Content-Type': 'application/x-www-form-urlencoded',
-                'Accept': 'application/json',
+                Accept: 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
             },
             body,

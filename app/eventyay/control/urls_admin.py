@@ -6,6 +6,7 @@ from django.views.generic.base import RedirectView
 from eventyay.control.views import (
     admin,
     admin_messages,
+    anonymization,
     gmail_oauth,
     global_settings,
     organizer_request_forms,
@@ -69,6 +70,16 @@ urlpatterns = [
     url(r'^$', admin.AdminDashboard.as_view(), name='admin.dashboard'),
     url(r'^organizers/$', admin.OrganizerList.as_view(), name='admin.organizers'),
     url(r'^events/$', admin.AdminEventList.as_view(), name='admin.events'),
+    path(
+        'events/anonymization/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.events.anonymization',
+    ),
+    path(
+        'events/anonymization/<int:pk>/restore/',
+        anonymization.AnonymizationRunRestore.as_view(),
+        name='admin.events.anonymization.restore',
+    ),
     path('events/startpage-toggle/', admin.AdminEventStartpageToggle.as_view(), name='admin.events.startpage.toggle'),
     path('attendees/', admin.AttendeeListView.as_view(), name='admin.attendees'),
     path('submissions/', admin.SubmissionListView.as_view(), name='admin.submissions'),

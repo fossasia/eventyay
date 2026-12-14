@@ -1,8 +1,8 @@
 /*
  * Limit how many variations of a product can be chosen in one order,
- * based on data-variation-max-total on the product's <details> element.
+ * based on data-variation-max-total on the product's .item-with-variations wrapper.
  */
-const DETAILS_SELECTOR = 'details.item-with-variations[data-variation-max-total]';
+const DETAILS_SELECTOR = '.item-with-variations[data-variation-max-total]';
 
 // Only the selected quantities count towards the limit: the checkboxes and the quantity inputs.
 // Other number inputs, such as the price of a pay-what-you-want variation, are not counted or changed.
@@ -93,7 +93,9 @@ const isCorrectedValue = (input) => {
 };
 
 const showVariations = (details) => {
-    details.open = true;
+    if (details.tagName === 'DETAILS') {
+        details.open = true;
+    }
     details.classList.add('details-open');
     for (const child of details.children) {
         if (child.tagName !== 'SUMMARY') {
