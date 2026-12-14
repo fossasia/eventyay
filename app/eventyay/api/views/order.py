@@ -1662,8 +1662,9 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         try:
             r.payment_provider.execute_refund(r)
         except PaymentException as exc:
-            r.state = OrderRefund.REFUND_STATE_FAILED
-            r.save()
+            OrderRefund.objects.filter(pk=r.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+                state=OrderRefund.REFUND_STATE_FAILED
+            )
             # Provider exception text can contain payment or API details.
             logger.warning(
                 'Payment refund failed (payment=%s, refund=%s, provider=%s, cause=%s)',

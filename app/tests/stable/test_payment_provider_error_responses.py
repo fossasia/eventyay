@@ -27,7 +27,7 @@ def test_payment_provider_error_is_handled_without_disclosing_details(
     monkeypatch.setattr(OrderRefund, 'payment_provider', PropertyMock(return_value=provider))
     monkeypatch.setattr(type(event), 'allows_refund', Mock(return_value=True))
     user = SimpleNamespace(is_authenticated=False)
-    request = SimpleNamespace(data={}, auth=None, user=user)
+    request = SimpleNamespace(data={}, auth=None, user=user, event=event)
     view = PaymentViewSet()
     view.request = request
 
