@@ -1,11 +1,11 @@
 import pytest
 from bs4 import BeautifulSoup
-from django.core.cache import cache
 from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import AnswerOption, SubmissionType, TalkQuestion, Track
 from eventyay.base.models.question import TalkQuestionTarget, TalkQuestionVariant
+from eventyay.base.services.stale_cache import invalidate_catalog_cache
 
 
 @pytest.fixture
@@ -86,20 +86,28 @@ def test_list_order_still_persists(request, orga_client, event, model, fixture_n
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    'model, fixture_name, url_name, api_url_name',
+    'model, fixture_name, url_name, api_url_name, catalog_name',
     [
-        (Track, 'tracks', 'tracks', 'api-v1:track-list'),
-        (SubmissionType, 'session_types', 'types', 'api-v1:submission_type-list'),
+        (Track, 'tracks', 'tracks', 'api-v1:track-list', 'tracks'),
+        (SubmissionType, 'session_types', 'types', 'api-v1:submission_type-list', 'submission-types'),
     ],
 )
 def test_bulk_reorder_invalidates_api_catalog_cache(
-    request, orga_client, event, django_capture_on_commit_callbacks, model, fixture_name, url_name, api_url_name
+    request,
+    orga_client,
+    event,
+    django_capture_on_commit_callbacks,
+    model,
+    fixture_name,
+    url_name,
+    api_url_name,
+    catalog_name,
 ):
     request.getfixturevalue(fixture_name)
     api_url = reverse(api_url_name, kwargs={'event': event.slug})
     with scope(event=event):
         original = list(model.objects.filter(event=event).order_by('position', 'pk').values_list('pk', flat=True))
-    cache.clear()
+    invalidate_catalog_cache(event.pk, catalog_name)
     try:
         # Prime the catalog cache with the initial order.
         initial = orga_client.get(api_url)
@@ -118,7 +126,7 @@ def test_bulk_reorder_invalidates_api_catalog_cache(
         assert refreshed.status_code == 200
         assert [item['id'] for item in refreshed.json()] == original[::-1]
     finally:
-        cache.clear()
+        invalidate_catalog_cache(event.pk, catalog_name)
 
 
 @pytest.mark.django_db
