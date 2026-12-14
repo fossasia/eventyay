@@ -170,6 +170,7 @@ from eventyay.control.forms.orders import (
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
 from eventyay.control.views import PaginationMixin
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.safedownload import check_token
 from eventyay.presale.utils import build_position_additional_fields
 
@@ -931,22 +932,26 @@ class OrderRefundCancel(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-            OrderRefund.REFUND_STATE_EXTERNAL,
-        ):
-            with transaction.atomic():
-                self.refund.state = OrderRefund.REFUND_STATE_CANCELED
-                self.refund.save()
+        with transaction.atomic():
+            # Lock and recheck so a refund completed concurrently, e.g. by a bulk refund, is never canceled.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            cancelable = refund.state in (
+                OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_EXTERNAL,
+            )
+            if cancelable:
+                refund.state = OrderRefund.REFUND_STATE_CANCELED
+                refund.save(update_fields=['state'])
                 self.order.log_action(
                     'eventyay.event.order.refund.canceled',
                     {
-                        'local_id': self.refund.local_id,
-                        'provider': self.refund.provider,
+                        'local_id': refund.local_id,
+                        'provider': refund.provider,
                     },
                     user=self.request.user,
                 )
+        if cancelable:
             messages.success(self.request, _('The refund has been canceled.'))
         else:
             messages.error(self.request, _('This refund can not be canceled at the moment.'))
@@ -1016,11 +1021,13 @@ class OrderRefundDone(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-        ):
-            self.refund.done(user=self.request.user)
+        with transaction.atomic():
+            # Lock and recheck so a refund canceled concurrently is never completed.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            completable = refund.can_mark_done_manually()
+            if completable:
+                refund.done(user=self.request.user)
+        if completable:
             messages.success(self.request, _('The refund has been marked as done.'))
         else:
             messages.error(self.request, _('This refund can not be processed at the moment.'))

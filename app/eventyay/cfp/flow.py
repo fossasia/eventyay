@@ -39,6 +39,7 @@ from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
 from eventyay.common.utils.language import get_current_event_language
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.person.forms import (
     SpeakerProfileForm,
     UserForm,
@@ -737,7 +738,7 @@ class FormFlowStep(TemplateFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         if not form.is_valid():
             # Merge any newly uploaded files into the session and remove session
@@ -751,7 +752,7 @@ class FormFlowStep(TemplateFlowStep):
         self.set_data(form.cleaned_data)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def set_data(self, data):
         self.cfp_session['data'][self.identifier] = json.loads(
@@ -1094,6 +1095,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
+        result['allow_save_as_default'] = True
         return result
 
     def get_extra_form_kwargs(self):
@@ -1169,7 +1171,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         form_valid = form.is_valid()
         formset_valid = self.social_media_formset_is_valid(formset)
@@ -1181,20 +1183,26 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             warning_messages = getattr(form, 'warning_messages', None) or []
             for warning in filter(None, warning_messages):
                 messages.warning(self.request, warning)
-            form.hide_top_errors = True
+            form.hide_top_errors = not form.non_field_errors()
             return self.render(form=form, social_media_formset=formset)
         self.set_data(form.cleaned_data)
         if formset is not None:
             self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def done(self, request, draft=False):
         form = self.get_form(from_storage=True)
         form.is_valid()
         form.user = request.user
+        # SubmitWizard undoes a default photo copy if its transaction rolls back later.
+        rollback_forms = getattr(request, 'default_photo_rollback_forms', None)
+        if rollback_forms is not None:
+            rollback_forms.append(form)
         form.save()
+        for warning in getattr(form, 'warning_messages', ()):
+            messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()
         submission = getattr(request, 'submission', None)

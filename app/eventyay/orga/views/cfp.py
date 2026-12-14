@@ -20,6 +20,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import FormView, TemplateView, UpdateView, View
 from django_context_decorator import context
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.models import (
     BUILTIN_FIELD_KEYS,
     AnswerOption,
@@ -348,7 +349,7 @@ class CfPForms(EventPermissionRequired, TemplateView):
         if self.sform.is_valid():
             self.sform.save()
             messages.success(request, phrases.base.saved)
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
         messages.error(request, phrases.base.error_saving_changes)
         return self.get(request, *args, **kwargs)
 
@@ -1123,7 +1124,7 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
         )
 
         messages.success(request, _('Reset to default values.'))
-        return redirect(request.path)
+        return redirect_to_local_url(request.path)
 
     def form_valid(self, form):
         form.save()
@@ -1134,7 +1135,7 @@ class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
             data={'field': self.kwargs['field']},
         )
         messages.success(self.request, phrases.base.saved)
-        return redirect(self.request.path)
+        return redirect_to_local_url(self.request.path)
 
 
 class CfPStepIntroSettings(EventPermissionRequired, FormView):

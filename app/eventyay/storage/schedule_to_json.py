@@ -48,7 +48,7 @@ def _as_tzinfo(timezone):
 
 def to_iso(value, timezone=None):
     if not isinstance(value, dt.datetime):
-        raise Exception("Not a valid date and time.")
+        raise ValueError("Not a valid date and time.")
     tz = _as_tzinfo(timezone)
     if tz:
         value = make_aware(value, tz)
@@ -108,10 +108,10 @@ def transform_data(data, table_name, field_mapping, mandatory_fields, methods=No
         for field, excel in field_mapping.items():
             try:
                 row_result[field] = transformers[field](row.get(excel))
-            except Exception as e:
+            except (TypeError, ValueError) as exc:
                 raise ValidationError(
-                    f"Error in sheet {table_name}, row {_ + 1} when importing column {excel}: {e}"
-                )
+                    f"Invalid value in sheet {table_name}, row {_ + 1}, column {excel}."
+                ) from exc
         result.append(row_result)
     return result
 
