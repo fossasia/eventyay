@@ -156,6 +156,12 @@ body.auth-page nav.navbar .navbar-header > .navbar-brand {
     margin: 20px auto 20px;
 }
 
+// Kept separate so browsers without :has() support still apply the rule above.
+.container > .alert.alert-dismissible:has(> .flash-message-text) {
+    max-width: 420px;
+    margin: 20px auto;
+}
+
 .impersonate-warning {
 	background-color: #ffe761;
 	background-image: -webkit-linear-gradient(-45deg, rgba(0, 0, 0, .04) 25%, transparent 25%, transparent 50%, rgba(0, 0, 0, .04) 50%, rgba(0, 0, 0, .04) 75%, transparent 75%, transparent);

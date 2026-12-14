@@ -9,7 +9,7 @@ from django.utils.translation import pgettext_lazy
 
 from eventyay import consts
 from eventyay.base.models.orders import Order, OrderPayment
-from eventyay.base.services.orders import perform_order
+from eventyay.base.services.orders import ORDER_ACCOUNT_ID_HEADER, perform_order
 from eventyay.base.templatetags.rich_text import rich_text_snippet
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.multidomain.urlreverse import eventreverse
@@ -146,6 +146,10 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
         for receiver, response in order_meta_from_request.send(sender=request.event, request=request):
             meta_info.update(response)
 
+        task_headers = {}
+        if request.user.is_authenticated and request.user.email:
+            task_headers[ORDER_ACCOUNT_ID_HEADER] = request.user.pk
+
         return self.do(
             self.request.event.id,
             self.payment_provider.identifier if self.payment_provider else None,
@@ -157,7 +161,7 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
             request.sales_channel.identifier,
             self.cart_session.get('gift_cards'),
             self.cart_session.get('shown_total'),
-            account_id=request.user.pk if request.user.is_authenticated and request.user.email else None,
+            task_headers=task_headers,
         )
 
     def get_success_message(self, value):

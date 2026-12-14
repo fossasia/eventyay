@@ -155,9 +155,19 @@ const initNavOverflow = () => {
   const reflow = () => {
     rafId = null;
 
+    // Remember focus inside More (trigger or link) before the tabs move.
+    const focusedInMore = overflowMenu.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const firstTabInMore = overflowItems.querySelector(':scope > .header-tab');
     if (overflowMenu.open) {
-      needsReflowAfterClose = true;
-      return;
+      if (scrollContainer.clientWidth === lastWidth) {
+        needsReflowAfterClose = true;
+        return;
+      }
+      // The bar changed width under the open menu; close it so the tabs
+      // re-measure instead of sliding under the header controls.
+      overflowMenu.open = false;
     }
 
     const width = scrollContainer.clientWidth;
@@ -195,6 +205,20 @@ const initNavOverflow = () => {
     scrollContainer.classList.remove(MEASURING_CLASS);
     scrollContainer.classList.add(READY_CLASS);
     needsReflowAfterClose = false;
+
+    if (focusedInMore) {
+      // Moving or hiding the focused control drops focus to <body>; keep it on
+      // a visible one. A link still in More falls back to the trigger, and a
+      // hidden More falls back to the first tab that came back into the bar.
+      let target =
+        focusedInMore.parentNode === scrollContainer ? focusedInMore : overflowTrigger;
+      if (target === overflowTrigger && overflowMenu.hidden) {
+        target = firstTabInMore;
+      }
+      if (target) {
+        target.focus();
+      }
+    }
   };
 
   const scheduleReflow = () => {
