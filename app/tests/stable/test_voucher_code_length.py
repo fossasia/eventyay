@@ -114,6 +114,39 @@ class VoucherCodeLengthTest(CartTestMixin, TestCase):
         assert response.json()['error'] == str(error_messages['voucher_invalid'])
         assert_no_code_lookup(ctx.captured_queries)
 
+    def make_series_with_hidden_date(self):
+        # A sold-out date is hidden from the list unless a valid voucher is given.
+        with scopes_disabled():
+            self.event.has_subevents = True
+            self.event.save()
+            subevent = self.event.subevents.create(
+                name='Sold-out date',
+                active=True,
+                date_from=self.event.date_from,
+            )
+            quota = self.event.quotas.create(name='Sold out', size=0, subevent=subevent)
+            quota.products.add(self.ticket)
+        self.event.settings.event_list_type = 'list'
+        self.event.settings.event_list_available_only = True
+        self.event.cache.clear()
+        return subevent
+
+    def test_multi_date_index_rejects_oversized_code_without_lookup(self):
+        subevent = self.make_series_with_hidden_date()
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(self.base, {'voucher': TOO_LONG})
+        assert response.status_code == 200
+        assert_no_code_lookup(ctx.captured_queries)
+        assert subevent not in response.context['subevent_list']
+
+    def test_multi_date_index_keeps_voucher_aware_list_at_max_length(self):
+        subevent = self.make_series_with_hidden_date()
+        with scopes_disabled():
+            voucher = Voucher.objects.create(event=self.event, code='E' * MAX_LENGTH)
+        response = self.client.get(self.base, {'voucher': voucher.code})
+        assert response.status_code == 200
+        assert subevent in response.context['subevent_list']
+
     def test_widget_product_list_accepts_code_at_max_length(self):
         with scopes_disabled():
             voucher = Voucher.objects.create(event=self.event, product=self.ticket, code='D' * MAX_LENGTH)
