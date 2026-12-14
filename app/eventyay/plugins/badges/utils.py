@@ -232,17 +232,25 @@ def get_badge_layout_assignment_maps(event):
         assignment.voucher_id: assignment.layout
         for assignment in BadgeVoucher.objects.select_related('layout').filter(voucher__event=event)
     }
+    ambiguous_default = False
     try:
         default_layout = event.badge_layouts.get(default=True)
     except BadgeLayout.DoesNotExist:
         default_layout = None
+    except BadgeLayout.MultipleObjectsReturned:
+        logger.warning(
+            'Multiple default badge layouts found for event %s; ignoring default fallback.',
+            event.pk,
+        )
+        default_layout = None
+        ambiguous_default = True
 
     maps = (product_map, voucher_map, default_layout)
-    setattr(event, _ASSIGNMENT_CACHE_ATTR, (version, maps))
+    setattr(event, _ASSIGNMENT_CACHE_ATTR, (version, maps, ambiguous_default))
     return maps
 
 
-def get_badge_layout_for_position(event, position):
+def get_badge_layout_for_position(event, position, *, raise_on_ambiguous_default=False):
     product_map, voucher_map, default_layout = get_badge_layout_assignment_maps(event)
 
     if position.voucher_id and position.voucher_id in voucher_map:
@@ -250,6 +258,12 @@ def get_badge_layout_for_position(event, position):
 
     if position.product_id in product_map:
         return product_map[position.product_id]
+    if default_layout is None and raise_on_ambiguous_default:
+        cached = getattr(event, _ASSIGNMENT_CACHE_ATTR, None)
+        if cached is not None and len(cached) > 2 and cached[2]:
+            raise BadgeLayout.MultipleObjectsReturned(
+                'Multiple default badge layouts exist for this event.'
+            )
     return default_layout
 
 
