@@ -204,10 +204,13 @@ export default {
 		display: flex
 		flex-direction: column
 		min-width: 220px
+		max-height: 50vh
+		overflow-y: auto
 		position: relative
 		z-index: 1200
 	.provider-option
 		display: flex
+		flex: none
 		align-items: center
 		gap: 8px
 		width: 100%
