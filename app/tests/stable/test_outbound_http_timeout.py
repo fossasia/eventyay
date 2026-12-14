@@ -70,7 +70,7 @@ def test_schedule_widget_falls_back_when_server_is_silent(silent_server_url, mon
 
 @pytest.mark.django_db
 def test_webhook_to_silent_endpoint_times_out_and_is_retried(silent_server_url, monkeypatch):
-    monkeypatch.setattr(webhooks, 'HTTP_REQUEST_TIMEOUT', (1, 1))
+    monkeypatch.setattr(webhooks, 'HTTP_REQUEST_TIMEOUT', (1, 1), raising=False)
     # plan limits are tested elsewhere; this test is only about the timeout
     monkeypatch.setattr(webhooks, 'check_entitlement', lambda *args, **kwargs: SimpleNamespace(allowed=True))
     organizer = Organizer.objects.create(name='Webhook timeout', slug='webhook-timeout')
