@@ -34,8 +34,8 @@ test('OrganiserSidebar event entry updates background, icon badge, and event nam
 		/\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.dropdown-toggle:hover,\s*\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.dropdown-toggle:focus\s*\{([^}]*)\}/
 	)
 	assert.ok(hoverBlockMatch, 'hover/focus rule for .dropdown-toggle must exist')
-	assert.match(hoverBlockMatch[1], /background-color:\s*var\(--color-grey-pale,\s*(?:#eeeeee|#eee)\)/)
-	assert.match(hoverBlockMatch[1], /color:\s*var\(--color-primary-text-dark,\s*#145a8c\)/)
+	assert.match(hoverBlockMatch[1], /(?:^|;)\s*background-color:\s*var\(--color-grey-pale,\s*(?:#eeeeee|#eee)\)/m)
+	assert.match(hoverBlockMatch[1], /(?:^|;)\s*color:\s*var\(--color-primary-text-dark,\s*#145a8c\)/m)
 
 	const badgeHoverMatch = css.match(
 		/\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.dropdown-toggle:hover\s+\.context-icon-badge,\s*\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.dropdown-toggle:focus\s+\.context-icon-badge\s*\{([^}]*)\}/
@@ -47,11 +47,23 @@ test('OrganiserSidebar event entry updates background, icon badge, and event nam
 		/\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.context-name\s*\{([^}]*)\}/
 	)
 	assert.ok(nameMatch, '.context-name rule must exist')
-	assert.match(nameMatch[1], /color:\s*inherit\b/, '.context-name must inherit color so it responds to .dropdown-toggle hover/focus')
+	assert.match(nameMatch[1], /(?:^|;)\s*color:\s*inherit\b/m, '.context-name must inherit color so it responds to .dropdown-toggle hover/focus')
 
 	const metaMatch = css.match(
 		/\.c-organiser-sidebar\s+\.startpage-sidebar-context\s+\.context-meta\s*\{([^}]*)\}/
 	)
 	assert.ok(metaMatch, '.context-meta rule must exist')
-	assert.match(metaMatch[1], /color:\s*var\(--color-text-lighter,\s*(?:#777777|#777)\)/)
+	assert.match(metaMatch[1], /(?:^|;)\s*color:\s*var\(--color-text-lighter,\s*(?:#777777|#777)\)/m)
+
+	for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+		if (!selector.includes('.context-meta')) continue
+		if (!/(?::hover|:focus)/.test(selector)) continue
+		if (/(?:^|;)\s*color\s*:/m.test(body)) {
+			assert.match(
+				body,
+				/(?:^|;)\s*color:\s*var\(--color-text-lighter,\s*(?:#777777|#777)\)/m,
+				'.context-meta must remain legible on hover/focus'
+			)
+		}
+	}
 })

@@ -36,14 +36,29 @@ def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
     context_lines = context_block.splitlines()
 
     hover_block, _ = _extract_stylus_section(context_lines, '&:hover, &:focus')
-    assert 'background-color: var(--color-grey-pale, #eeeeee)' in hover_block
-    assert 'color: var(--color-primary-text-dark, #145a8c)' in hover_block
+    assert re.search(
+        r'^\t{4}background-color:\s*var\(--color-grey-pale,\s*#eeeeee\)\s*$',
+        hover_block,
+        re.MULTILINE,
+    )
+    assert re.search(
+        r'^\t{4}color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$',
+        hover_block,
+        re.MULTILINE,
+    )
+    assert '.context-meta' not in hover_block
 
     badge_hover_block, _ = _extract_stylus_section(hover_block.splitlines(), '.context-icon-badge')
-    assert 'background-color: var(--color-primary-text-dark, #145a8c)' in badge_hover_block
+    assert re.search(
+        r'^\t{5}background-color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$',
+        badge_hover_block,
+        re.MULTILINE,
+    )
 
     name_block, _ = _extract_stylus_section(lines, '.context-name', start_index=ctx_idx)
     assert re.search(r'^\t+color:\s*inherit\s*$', name_block, re.MULTILINE)
+    assert ':hover' not in name_block and ':focus' not in name_block
 
     meta_block, _ = _extract_stylus_section(lines, '.context-meta', start_index=ctx_idx)
-    assert 'color: var(--color-text-lighter, #777777)' in meta_block
+    assert re.search(r'^\t+color:\s*var\(--color-text-lighter,\s*#777777\)\s*$', meta_block, re.MULTILINE)
+    assert ':hover' not in meta_block and ':focus' not in meta_block
