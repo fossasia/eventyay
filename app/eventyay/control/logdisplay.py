@@ -13,7 +13,7 @@ from django.utils.formats import date_format
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import ngettext, pgettext_lazy
 from django_scopes import ScopeError, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
@@ -746,6 +746,16 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
                 data['value'] = '?'
         else:
             data['value'] = LazyI18nString(data['value'])
+
+    if action_type == 'eventyay.event.orders.bulk_refund.started':
+        order_count = data.get('order_count') if isinstance(data, dict) else None
+        if isinstance(order_count, int) and not isinstance(order_count, bool):
+            return ngettext(
+                'A bulk refund batch was started for %(count)d order.',
+                'A bulk refund batch was started for %(count)d orders.',
+                order_count,
+            ) % {'count': order_count}
+        return _('A bulk refund batch was started.')
 
     if action_type in plains:
         data = defaultdict(lambda: '?', data)
