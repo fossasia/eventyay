@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-12-13 22:53+0000\n"
+"PO-Revision-Date: 2026-12-14 05:45+0000\n"
 "Last-Translator: Milo Ivir <milotype@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Croatian <https://hosted.weblate.org/projects/eventyay/"
 "eventyay/hr/>\n"
@@ -968,7 +968,7 @@ msgstr "i još %(count)s"
 #: eventyay/agenda/views/schedule.py:463
 #, python-format
 msgid "+%(count)s more speakers"
-msgstr ""
+msgstr "i još %(count)s predavača"
 
 #: eventyay/agenda/views/schedule.py:464 eventyay/multidomain/views.py:216
 msgid "No schedule has been published yet. Please check back later."
@@ -6281,7 +6281,7 @@ msgstr ""
 
 #: eventyay/base/models/event.py:3559
 msgid "Required for events"
-msgstr ""
+msgstr "Obavezno za događanja"
 
 #: eventyay/base/models/event.py:3561
 msgid ""
@@ -12529,7 +12529,7 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/startpage.html:82
 #: eventyay/presale/templates/pretixpresale/startpage.html:84
 msgid "Past events"
-msgstr "Prošli događaji"
+msgstr "Prošla događanja"
 
 #: eventyay/cfp/views/locale.py:46
 msgid "Your locale preferences have been saved."
@@ -15199,11 +15199,11 @@ msgstr ""
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/edit.html:62
 #: eventyay/orga/templates/orga/base.html:237
 msgid "All events"
-msgstr "Svi događaji"
+msgstr "Sva događanja"
 
 #: eventyay/control/forms/filter.py:1010
 msgid "Ongoing events"
-msgstr ""
+msgstr "Trenutačna događanja"
 
 #: eventyay/control/forms/filter.py:1011
 msgid "Recent events"
@@ -18301,7 +18301,7 @@ msgstr ""
 
 #: eventyay/control/navigation.py:554
 msgid "All Events"
-msgstr "Svi događaji"
+msgstr "Sva događanja"
 
 #: eventyay/control/navigation.py:560
 msgid "All Organizers"
@@ -18507,7 +18507,7 @@ msgstr "Kloniraj"
 
 #: eventyay/control/templates/control/event_list.html:65
 msgid "No events yet."
-msgstr ""
+msgstr "Još nema događanja."
 
 #: eventyay/control/templates/control/event_update.html:6
 msgid "Update event"
@@ -18995,7 +18995,7 @@ msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:521
 msgid "No upcoming events."
-msgstr ""
+msgstr "Nema nadolazećih događanja."
 
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:533
 msgid "Recently Created Events"
@@ -19247,7 +19247,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/organizers/detail.html:43
 #: eventyay/eventyay_common/templates/eventyay_common/events/index.html:44
 msgid "Search events…"
-msgstr ""
+msgstr "Traži događanja…"
 
 #: eventyay/control/templates/pretixcontrol/admin/events/index.html:88
 #: eventyay/control/templates/pretixcontrol/subevents/index.html:77
@@ -20422,7 +20422,7 @@ msgstr ""
 #: eventyay/eventyay_common/templates/eventyay_common/dashboard/dashboard.html:15
 #: eventyay/orga/templates/orga/event_list.html:25
 msgid "Your upcoming events"
-msgstr ""
+msgstr "Tvoji nadolazeći događaji"
 
 #: eventyay/control/templates/pretixcontrol/dashboard.html:20
 #: eventyay/control/templates/pretixcontrol/organizers/detail.html:18
@@ -20462,7 +20462,7 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/startpage.html:48
 #: eventyay/presale/templates/pretixpresale/startpage.html:62
 msgid "View all upcoming events"
-msgstr ""
+msgstr "Prikaži sva nadolazeća događanja"
 
 #: eventyay/control/templates/pretixcontrol/dashboard.html:58
 #: eventyay/eventyay_common/templates/eventyay_common/dashboard/dashboard.html:62
@@ -27693,7 +27693,7 @@ msgstr "Beta"
 
 #: eventyay/eventyay_common/templates/eventyay_common/dashboard/dashboard.html:50
 msgid "You have no upcoming events"
-msgstr ""
+msgstr "Nemaš nadolazećih događaja"
 
 #: eventyay/eventyay_common/templates/eventyay_common/dashboard/dashboard.html:140
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:104
@@ -37650,24 +37650,24 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/events/followed.html:4
 #: eventyay/presale/templates/pretixpresale/events/followed.html:16
 msgid "Events from Followed Organizers"
-msgstr ""
+msgstr "Događanja od praćenih organizatora"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:15
 msgid "Events from followed organizers"
-msgstr ""
+msgstr "Događanja od praćenih organizatora"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:32
 msgid "View all events from this organizer"
-msgstr ""
+msgstr "Prikaži sva događanja ovog organizatora"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:38
 msgid "No upcoming events from organizers you follow."
-msgstr ""
+msgstr "Nema nadolazećih događanja organizatora kojeg pratiš."
 
 #: eventyay/presale/templates/pretixpresale/events/past.html:3
 #: eventyay/presale/templates/pretixpresale/events/past.html:15
 msgid "Past Events"
-msgstr ""
+msgstr "Prošla događanja"
 
 #: eventyay/presale/templates/pretixpresale/events/past.html:20
 msgid "No past events."
@@ -37676,7 +37676,7 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/events/upcoming.html:20
 #: eventyay/presale/templates/pretixpresale/startpage.html:58
 msgid "No upcoming events available yet."
-msgstr ""
+msgstr "Još nema nadolazećih događaja."
 
 #: eventyay/presale/templates/pretixpresale/fragment_calendar.html:93
 #, python-format
@@ -37973,7 +37973,7 @@ msgstr ""
 
 #: eventyay/presale/templates/pretixpresale/organizers/index.html:121
 msgid "No public upcoming events found."
-msgstr ""
+msgstr "Nema nadolazećih javnih događanja."
 
 #: eventyay/presale/templates/pretixpresale/startpage.html:7
 msgid "Live events"
@@ -37984,7 +37984,7 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/startpage_base.html:97
 #: eventyay/presale/templates/pretixpresale/startpage_base.html:98
 msgid "Search events"
-msgstr ""
+msgstr "Traži događanja"
 
 #: eventyay/presale/templates/pretixpresale/startpage.html:30
 msgid "No matching events. Try a different search term."
