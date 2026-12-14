@@ -6,12 +6,14 @@
 			VideoProviderDropdown.create-room-mobile(
 				:label="$t('Create Room')",
 				:show-empty-message="true",
+				strategy="fixed",
 				@select="createRoomWithProvider"
 			)
 		.header-filters
 			VideoProviderDropdown.create-room-desktop(
 				:label="$t('Create Room')",
 				:show-empty-message="true",
+				strategy="fixed",
 				@select="createRoomWithProvider"
 			)
 			bunt-input.search(name="search", :placeholder="$t('Search rooms')", icon="search", v-model="search")
@@ -158,7 +160,7 @@ export default {
 	flex-direction: column
 	min-height: 0
 	min-width: 0
-	overflow-x: hidden
+	overflow-x: clip
 	background-color: $clr-white
 	.ui-page-header
 		.title-row
