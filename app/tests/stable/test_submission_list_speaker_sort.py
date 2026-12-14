@@ -155,6 +155,15 @@ class TestSessionListSpeakerSort:
         response = orga_client.get(event.orga_urls.submissions, {'sort': '-speakers'})
 
         assert _active_sort_hrefs(response) == ['?']
+        doc = BeautifulSoup(_thead(response), 'html.parser')
+        active = doc.select_one('a.sort-link.sort-active[aria-current="true"]')
+        assert active is not None
+        icon = active.select_one('i.fa')
+        assert icon is not None
+        assert 'fa-caret-down' in icon.get('class', [])
+        header_cell = active.find_parent('th')
+        assert header_cell is not None
+        assert header_cell.select_one('a.sort-link[href="?sort=speakers"]') is not None
 
     def test_sort_links_reset_page_and_keep_filters(self, orga_client: Client, event, sessions) -> None:
         response = orga_client.get(event.orga_urls.submissions, {'q': 'talk', 'page': '1', 'sort': 'title'})

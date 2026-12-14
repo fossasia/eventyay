@@ -675,3 +675,83 @@ def test_submission_list_rejects_malformed_sort_keys(
     assert _row_pks(malformed_res, 'submissions') == default_order
     assert malformed_res.context['current_sort'] == ''
     assert _active_sort_links(malformed_res) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('sort', 'expected_names'),
+    [
+        ('user__fullname', ['Alice Tester', 'Zoe Tester']),
+        ('-user__fullname', ['Zoe Tester', 'Alice Tester']),
+        ('-accepted_submission_count', ['Alice Tester', 'Zoe Tester']),
+        ('accepted_submission_count', ['Zoe Tester', 'Alice Tester']),
+        ('-submission_count', ['Alice Tester', 'Zoe Tester']),
+        ('submission_count', ['Zoe Tester', 'Alice Tester']),
+        ('-has_arrived', ['Zoe Tester', 'Alice Tester']),
+        ('has_arrived', ['Alice Tester', 'Zoe Tester']),
+    ],
+)
+def test_speaker_list_sorts_by_column(
+    orga_client: Client,
+    event,
+    sort: str,
+    expected_names: list[str],
+) -> None:
+    with scope(event=event):
+        submission_type = event.submission_types.first()
+        alice = User.objects.create_user(email='alice-col@example.org', password='x', fullname='Alice Tester')
+        zoe = User.objects.create_user(email='zoe-col@example.org', password='x', fullname='Zoe Tester')
+        SpeakerProfile.objects.create(event=event, user=alice, has_arrived=False)
+        SpeakerProfile.objects.create(event=event, user=zoe, has_arrived=True)
+
+        accepted = Submission.objects.create(
+            event=event,
+            code='AL1',
+            title='Alice Accepted',
+            submission_type=submission_type,
+            state=SubmissionStates.ACCEPTED,
+        )
+        accepted.speakers.add(alice)
+
+        submitted = Submission.objects.create(
+            event=event,
+            code='AL2',
+            title='Alice Submitted',
+            submission_type=submission_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        submitted.speakers.add(alice)
+
+        zoe_sub = Submission.objects.create(
+            event=event,
+            code='ZO1',
+            title='Zoe Submitted',
+            submission_type=submission_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        zoe_sub.speakers.add(zoe)
+
+    response = orga_client.get(event.orga_urls.speakers, {'sort': sort}, follow=True)
+    assert response.status_code == 200
+
+    doc = BeautifulSoup(response.content, 'html.parser')
+    tbody = doc.select_one('table tbody')
+    assert tbody is not None
+    rendered_names = [link.get_text(strip=True) for link in tbody.select('td a[href*="/speakers/"]')]
+    assert rendered_names == expected_names
+
+    active_links = _active_sort_links(response)
+    assert len(active_links) == 1
+    active = active_links[0]
+    assert active.get('aria-current') == 'true'
+    assert 'sort=' not in active['href']
+    assert active['href'] == '?'
+
+    canonical_sort = sort.replace('user__fullname', 'speaker_name')
+    expected_direction = 'down' if canonical_sort.startswith('-') else 'up'
+    assert _caret_direction(active) == expected_direction
+
+    opposite_key = canonical_sort[1:] if canonical_sort.startswith('-') else f'-{canonical_sort}'
+    header_cell = active.find_parent('th')
+    assert header_cell is not None
+    assert _link_for(header_cell.select('a.sort-link'), opposite_key) is not None
