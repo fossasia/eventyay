@@ -63,12 +63,10 @@ def export(self, event: Event, fileid: str, provider: str, form_data: Dict[str, 
                 except ExportError:
                     raise
                 except Exception as e:
-                    logger.exception(f'Error during export with provider {provider}.')
-                    # Provide specific error message based on exception type
-                    error_msg = str(e) if str(e) else type(e).__name__
+                    logger.exception('Error during export with provider %s.', provider)
                     msg = gettext(
-                        'An error occurred while generating your export: {error}. Please try again or contact support if the problem persists.'
-                    ).format(error=error_msg)
+                        'An error occurred while generating your export. Please try again or contact support if the problem persists.'
+                    )
                     raise ExportError(msg) from e
                 if d is None:
                     raise ExportError(gettext('Your export did not contain any data.'))
@@ -137,11 +135,10 @@ def multiexport(
                 except ExportError:
                     raise
                 except Exception as e:
-                    logger.exception(f'Error during multi-event export with provider {provider}.')
-                    error_msg = str(e) if str(e) else type(e).__name__
+                    logger.exception('Error during multi-event export with provider %s.', provider)
                     msg = gettext(
-                        'An error occurred while generating your export: {error}. Please try again or contact support if the problem persists.'
-                    ).format(error=error_msg)
+                        'An error occurred while generating your export. Please try again or contact support if the problem persists.'
+                    )
                     raise ExportError(msg) from e
                 if d is None:
                     raise ExportError(gettext('Your export did not contain any data.'))
