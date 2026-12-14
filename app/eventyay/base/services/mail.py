@@ -122,6 +122,7 @@ def mail(
     attach_ical=False,
     attach_cached_files: Sequence = None,
     sync_send: bool = False,
+    require_current_order_email: bool = False,
 ):
     """
     Sends out an email to a user. The mail will be sent synchronously or asynchronously depending on the installation.
@@ -326,7 +327,7 @@ def mail(
 
         send_task = mail_send_task.si(
             to=[email] if isinstance(email, str) else list(email),
-            bcc=bcc,
+            bcc=[] if require_current_order_email else bcc,
             subject=subject,
             body=body_plain,
             html=body_html,
@@ -338,6 +339,7 @@ def mail(
             position=position.pk if position else None,
             attach_tickets=attach_tickets,
             attach_ical=attach_ical,
+            require_current_order_email=require_current_order_email,
             user=user.pk if user else None,
             attach_cached_files=[(cf.id if isinstance(cf, CachedFile) else cf) for cf in attach_cached_files]
             if attach_cached_files
@@ -433,6 +435,7 @@ def mail_send_task(
     attach_cached_files: list[int] = None,
     attach_file_base64: str = None,
     attach_file_name: str = None,
+    require_current_order_email: bool = False,
 ) -> bool:
     # Anonymized orders and attendees keep placeholder addresses that must never receive mail. A message
     # that was addressed only to such recipients is dropped, while one that is sent by BCC only is kept.
@@ -573,6 +576,21 @@ def mail_send_task(
         if attach_file_base64:
             attach_file_content = base64.b64decode(attach_file_base64)
             email.attach(attach_file_name, attach_file_content, 'application/pdf')
+
+        if require_current_order_email:
+            # Recheck after the email filters and just before handing the message to the transport.
+            if (
+                not event
+                or not order
+                or order.is_anonymized
+                or list(email.to) != [order.email]
+                or email.bcc
+                or email.cc
+            ):
+                return False
+            with scope(organizer=event.organizer, event=event):
+                if not event.orders.filter(pk=order.pk, email=order.email, is_anonymized=False).exists():
+                    return False
 
         try:
             backend.send_messages([email])
