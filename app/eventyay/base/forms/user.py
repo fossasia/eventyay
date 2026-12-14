@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 
@@ -9,14 +10,20 @@ from django.contrib.auth.password_validation import (
     validate_password,
 )
 from django.core.files.uploadedfile import SimpleUploadedFile, UploadedFile
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.translation import gettext_lazy as _
-from eventyay.timezones import common_timezones
 
 from eventyay.base.models import User
+from eventyay.common.forms.widgets import RichTextWidget
 from eventyay.common.image import validate_image
+from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.control.forms import SingleLanguageWidget
 from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.helpers.timezone import format_timezone_name
+from eventyay.timezones import common_timezones
+
+
+SPEAKER_DEFAULT_FIELDS = ('default_job_title', 'default_organization', 'default_biography')
 
 
 class UserSettingsForm(forms.ModelForm):
@@ -32,12 +39,16 @@ class UserSettingsForm(forms.ModelForm):
         label=_('Profile picture'),
         validators=[validate_image],
         widget=forms.FileInput(attrs={'data-eventyay-file-wrapper': 'disabled'}),
-        help_text=_('We recommend uploading a square image at least 400px wide.'),
+        help_text=_(
+            'We recommend uploading a square image at least 400px wide. '
+            'Also used as your default speaker photo for new events.'
+        ),
     )
     clear_profile_picture = forms.BooleanField(
         required=False,
         label=_('Remove profile picture'),
     )
+    speaker_defaults_snapshot = forms.CharField(required=False, widget=forms.HiddenInput)
     old_pw = forms.CharField(
         max_length=255,
         required=False,
@@ -67,13 +78,32 @@ class UserSettingsForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ['fullname', 'wikimedia_username', 'profile_picture', 'locale', 'timezone', 'email']
-        widgets = {'locale': SingleLanguageWidget}
+        fields = [
+            'fullname',
+            'wikimedia_username',
+            'profile_picture',
+            *SPEAKER_DEFAULT_FIELDS,
+            'locale',
+            'timezone',
+            'email',
+        ]
+        widgets = {
+            'locale': SingleLanguageWidget,
+            'default_biography': RichTextWidget,
+        }
 
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop('user')
         self.requires_password_reset = kwargs.pop('require_password_reset', False)
         super().__init__(*args, **kwargs)
+        snapshot_values = [self.instance.pk, *(self.initial.get(field) or '' for field in SPEAKER_DEFAULT_FIELDS)]
+        self.initial['speaker_defaults_snapshot'] = salted_hmac(
+            'eventyay.account.speaker_defaults', json.dumps(snapshot_values), algorithm='sha256'
+        ).hexdigest()
+        if self.is_bound:
+            for field in SPEAKER_DEFAULT_FIELDS:
+                if self.add_prefix(field) not in self.data:
+                    self.fields[field].disabled = True
         # Email addresses are managed via the dedicated email management page (allauth).
         # The account settings page does not submit an email field, so keep it read-only here.
         self.fields['email'].required = False
@@ -126,6 +156,12 @@ class UserSettingsForm(forms.ModelForm):
     def clean_email(self):
         return self.instance.email
 
+    def clean_default_biography(self):
+        value = self.cleaned_data.get('default_biography')
+        if is_empty_rich_text(value):
+            return ''
+        return value
+
     def clean_new_pw(self):
         password1 = self.cleaned_data.get('new_pw', '')
         if password1 and validate_password(password1, user=self.user) is not None:
@@ -177,6 +213,18 @@ class UserSettingsForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if set(SPEAKER_DEFAULT_FIELDS).intersection(self.changed_data) and not constant_time_compare(
+            cleaned_data.get('speaker_defaults_snapshot', ''), self.initial['speaker_defaults_snapshot']
+        ):
+            # A retry from the error page should use the current saved values.
+            data = self.data.copy()
+            for field in (*SPEAKER_DEFAULT_FIELDS, 'speaker_defaults_snapshot'):
+                data[self.add_prefix(field)] = self.initial.get(field) or ''
+            self.data = data
+            raise forms.ValidationError(
+                _('Your speaker defaults changed while this form was open. Review them and try again.')
+            )
+
         has_new_profile_picture_upload = bool(self.files and self.files.get('profile_picture'))
         if cleaned_data.get('clear_profile_picture') and has_new_profile_picture_upload:
             raise forms.ValidationError(

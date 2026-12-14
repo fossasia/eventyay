@@ -179,6 +179,85 @@ def ensure_speaker_photo_thumbnails(event_id, profile_ids):
         bump_schedule_cache_version_on_commit(event.pk)
 
 
+@app.task(name='eventyay.person.process_user_profile_picture')
+def process_user_profile_picture(user_id):
+    """Compress a user's profile picture and build its thumbnails safely.
+
+    Writes only the relevant image column(s) conditionally on ``profile_picture``
+    still matching the value read by this task, so concurrent account edits and
+    newer photo uploads are never overwritten.
+    """
+    if not user_id:
+        return
+    with scopes_disabled():
+        user = User.objects.filter(pk=user_id).first()
+        if not user or not user.has_profile_picture:
+            return
+        storage = user.profile_picture.storage
+        stale = False
+
+        def store_new_name(original_name, new_name):
+            nonlocal stale
+            updated = User.objects.filter(pk=user.pk, profile_picture=original_name).update(
+                profile_picture=new_name
+            )
+            unused = original_name if updated else new_name
+            if not updated:
+                stale = True
+            try:
+                storage.delete(unused)
+            except OSError:
+                logger.warning('Could not delete profile picture %s', unused)
+            return bool(updated)
+
+        if not process_image(image=user.profile_picture, generate_thumbnail=False, on_rename=store_new_name):
+            logger.error('Could not process profile picture %s', user.profile_picture.name)
+            return
+        if stale:
+            return
+
+        photo_name = user.profile_picture.name
+        if not photo_name or is_svg_filename(photo_name):
+            if photo_name and (user.profile_picture_thumbnail or user.profile_picture_thumbnail_tiny):
+                User.objects.filter(pk=user.pk, profile_picture=photo_name).update(
+                    profile_picture_thumbnail=None,
+                    profile_picture_thumbnail_tiny=None,
+                )
+            return
+
+        for size in ('tiny', 'default'):
+            field_name = get_thumbnail_field_name(user.profile_picture, size)
+            stored = getattr(user, field_name, None)
+            old_name = stored.name if stored is not None else None
+            old_storage = stored.storage if old_name else None
+            try:
+                thumbnail = create_thumbnail(user.profile_picture, size, save=False)
+            except (OSError, ValueError, UnidentifiedImageError) as exc:
+                logger.warning(
+                    'Failed to create %s profile picture thumbnail for user %s: %s',
+                    size,
+                    user.pk,
+                    exc,
+                )
+                continue
+            if not thumbnail or not thumbnail.name:
+                continue
+            updated = User.objects.filter(pk=user.pk, profile_picture=photo_name, **{field_name: old_name}).update(
+                **{field_name: thumbnail.name}
+            )
+            if not updated:
+                try:
+                    thumbnail.storage.delete(thumbnail.name)
+                except OSError:
+                    logger.warning('Could not delete unused profile picture thumbnail %s', thumbnail.name)
+                continue
+            if old_name and old_name != thumbnail.name:
+                try:
+                    old_storage.delete(old_name)
+                except OSError:
+                    logger.warning('Could not delete old profile picture thumbnail %s', old_name)
+
+
 @receiver(signal=periodic_task)
 @minimum_interval(minutes_after_success=60)
 def run_update_check(sender, **kwargs):
