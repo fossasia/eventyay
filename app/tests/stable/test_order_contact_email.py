@@ -157,9 +157,11 @@ def test_primary_email_change_only_moves_orders_to_verified_address(
     new_email = 'new-primary@example.com'
     EmailAddress.objects.create(user=user, email=new_email, verified=verified)
     old_email = user.email
+    old_timestamps = {}
     for shop in (event, other_event):
         with scope(event=shop, organizer=shop.organizer):
-            Order.objects.create(event=shop, email=user.email.upper(), total=Decimal('0.00'))
+            matching = Order.objects.create(event=shop, email=user.email.upper(), total=Decimal('0.00'))
+            old_timestamps[shop.pk] = matching.last_modified
             Order.objects.create(event=shop, email='other-buyer@example.com', total=Decimal('0.00'))
 
     client.force_login(user)
@@ -183,6 +185,7 @@ def test_primary_email_change_only_moves_orders_to_verified_address(
             order = shop.orders.get(email=expected_contact)
             logs = order.all_logentries().filter(action_type='eventyay.event.order.contact.changed')
             if verified:
+                assert order.last_modified > old_timestamps[shop.pk]
                 log = logs.get()
                 assert log.user_id == user.pk
                 assert log.json_data == {'old_email': old_email.upper(), 'new_email': new_email}
@@ -253,3 +256,36 @@ def test_add_account_email_sends_confirmation_outside_primary_change_transaction
 
     assert response.status_code == 302
     confirmation.assert_called_once()
+
+
+def test_primary_email_change_records_malformed_meta_info_skip(
+    client, event, user, caplog, mocker
+):
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    new_email = 'new-primary@example.com'
+    EmailAddress.objects.create(user=user, email=new_email, verified=True)
+    old_email = user.email
+    with scope(event=event, organizer=event.organizer):
+        order = Order.objects.create(event=event, email=old_email, total=Decimal('0.00'), meta_info='{broken-json')
+
+    client.force_login(user)
+    mocker.patch('eventyay.api.webhooks.notify_webhooks.run')
+    mocker.patch('eventyay.base.services.notifications.notify.run')
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    with caplog.at_level('WARNING'):
+        response = client.post(
+            reverse('eventyay_common:account.email'), {'email': new_email, 'action_primary': ''}, secure=True
+        )
+
+    assert response.status_code == 302
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+        assert order.email == new_email
+        assert order.meta_info == '{broken-json'
+        log = order.all_logentries().filter(action_type='eventyay.event.order.contact.changed').get()
+        assert log.json_data == {
+            'old_email': old_email,
+            'new_email': new_email,
+            'meta_info_skipped': True,
+        }
+    assert f'Could not parse meta_info JSON for order {order.code}' in caplog.text

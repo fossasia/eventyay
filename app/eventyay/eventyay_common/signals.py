@@ -1,4 +1,5 @@
 import json
+import logging
 
 from allauth.account.models import EmailAddress
 from allauth.account.signals import email_changed
@@ -9,13 +10,22 @@ from django_scopes import scope, scopes_disabled
 from eventyay.base.models import Event, Order, User
 
 
+logger = logging.getLogger(__name__)
+
+
 def update_order_contact_email(order: Order, new_email: str, user: User) -> None:
     old_email = order.email
     order.email = new_email
     fields = ['email']
+    log_data = {'old_email': old_email, 'new_email': new_email}
     try:
         meta_info = order.meta_info_data
     except json.JSONDecodeError:
+        logger.warning(
+            'Could not parse meta_info JSON for order %s while syncing contact email',
+            order.code,
+        )
+        log_data['meta_info_skipped'] = True
         meta_info = None
     if isinstance(meta_info, dict):
         contact = meta_info.get('contact_form_data')
@@ -26,7 +36,7 @@ def update_order_contact_email(order: Order, new_email: str, user: User) -> None
     order.save(update_fields=fields)
     order.log_action(
         'eventyay.event.order.contact.changed',
-        data={'old_email': old_email, 'new_email': new_email},
+        data=log_data,
         user=user,
     )
 
@@ -43,6 +53,9 @@ def update_order_contact_emails(
         or from_email_address.email == to_email_address.email
     ):
         return
+
+    if user and user.pk:
+        User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
 
     order_filter = {'email__iexact': from_email_address.email, 'is_anonymized': False}
     # Account orders can span organizers, so discover the affected events across scopes.
