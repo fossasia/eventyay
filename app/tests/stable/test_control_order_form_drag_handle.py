@@ -19,29 +19,29 @@ def questions(event):
         ]
 
 
-def _url(event, name):
+def control_url(event, name):
     return reverse(name, kwargs={'organizer': event.organizer.slug, 'event': event.slug})
 
 
-def _sortable_lists(client, event):
-    response = client.get(_url(event, 'control:event.products.orderforms'))
+def sortable_lists(client, event):
+    response = client.get(control_url(event, 'control:event.products.orderforms'))
     assert response.status_code == 200
     return BeautifulSoup(response.content.decode(), 'lxml').select('tbody[data-dnd-url]')
 
 
-def _row_ids(tbody):
+def row_ids(tbody):
     return [row['data-dnd-id'] for row in tbody.select('tr[data-dnd-id]')]
 
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, questions):
-    customer, attendee = _sortable_lists(organizer_client, event)
+    customer, attendee = sortable_lists(organizer_client, event)
 
-    reorder_url = _url(event, 'control:event.products.questions.reorder')
+    reorder_url = control_url(event, 'control:event.products.questions.reorder')
     assert customer['data-dnd-url'] == attendee['data-dnd-url'] == reorder_url
-    assert _row_ids(customer) == CUSTOMER_FIELDS
-    assert {str(q.pk) for q in questions} <= set(_row_ids(attendee))
+    assert row_ids(customer) == CUSTOMER_FIELDS
+    assert {str(q.pk) for q in questions} <= set(row_ids(attendee))
 
     for row in customer.select('tr[data-dnd-id]') + attendee.select('tr[data-dnd-id]'):
         handles = row.select('button.dragsort-handle.dragsort-button')
@@ -66,17 +66,17 @@ def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, qu
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 def test_both_sections_keep_their_order_after_reload(organizer_client, event, questions):
-    customer, attendee = _sortable_lists(organizer_client, event)
-    customer_ids = _row_ids(customer)[::-1]
-    attendee_ids = _row_ids(attendee)[::-1]
+    customer, attendee = sortable_lists(organizer_client, event)
+    customer_ids = row_ids(customer)[::-1]
+    attendee_ids = row_ids(attendee)[::-1]
 
     response = organizer_client.post(
-        _url(event, 'control:event.products.questions.reorder'),
+        control_url(event, 'control:event.products.questions.reorder'),
         data={'ids': customer_ids + attendee_ids},
         content_type='application/json',
     )
 
     assert response.status_code == 200
-    customer, attendee = _sortable_lists(organizer_client, event)
-    assert _row_ids(customer) == customer_ids
-    assert _row_ids(attendee) == attendee_ids
+    customer, attendee = sortable_lists(organizer_client, event)
+    assert row_ids(customer) == customer_ids
+    assert row_ids(attendee) == attendee_ids

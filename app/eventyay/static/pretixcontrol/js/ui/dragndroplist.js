@@ -1,9 +1,8 @@
 /* global Sortable, gettext */
 
-const lists = [...document.querySelectorAll('[data-dnd-url]')]
 let pendingSave = Promise.resolve()
 
-function saveOrder(url) {
+function saveOrder(url, lists) {
     // The endpoint replaces the whole order, including the other section of the form.
     const ids = lists.filter(list => list.dataset.dndUrl === url)
         .flatMap(list => [...list.querySelectorAll('[data-dnd-id]')].map(row => row.dataset.dndId))
@@ -28,26 +27,36 @@ function saveOrder(url) {
     })
 }
 
-for (const list of lists) {
-    // Sortable makes the row draggable. Native button dragging would move just the icon.
-    for (const handle of list.querySelectorAll('.dragsort-handle')) handle.draggable = false
+function initDragAndDropLists() {
+    // django-compressor strips module deferral in production, so query only after DOM is ready.
+    const lists = [...document.querySelectorAll('[data-dnd-url]')]
+    for (const list of lists) {
+        // Sortable makes the row draggable. Native button dragging would move just the icon.
+        for (const handle of list.querySelectorAll('.dragsort-handle')) handle.draggable = false
 
-    Sortable.create(list, {
-        handle: '.dragsort-handle',
-        onUpdate: () => saveOrder(list.dataset.dndUrl),
-    })
+        Sortable.create(list, {
+            handle: '.dragsort-handle',
+            onUpdate: () => saveOrder(list.dataset.dndUrl, lists),
+        })
 
-    list.addEventListener('keydown', event => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-        const handle = event.target.closest('.dragsort-handle')
-        if (!handle) return
-        event.preventDefault()
-        const row = handle.closest('[data-dnd-id]')
-        const up = event.key === 'ArrowUp'
-        const neighbour = up ? row.previousElementSibling : row.nextElementSibling
-        if (!neighbour) return
-        neighbour.insertAdjacentElement(up ? 'beforebegin' : 'afterend', row)
-        handle.focus()
-        saveOrder(list.dataset.dndUrl)
-    })
+        list.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+            const handle = event.target.closest('.dragsort-handle')
+            if (!handle) return
+            event.preventDefault()
+            const row = handle.closest('[data-dnd-id]')
+            const up = event.key === 'ArrowUp'
+            const neighbour = up ? row.previousElementSibling : row.nextElementSibling
+            if (!neighbour) return
+            neighbour.insertAdjacentElement(up ? 'beforebegin' : 'afterend', row)
+            handle.focus()
+            saveOrder(list.dataset.dndUrl, lists)
+        })
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initDragAndDropLists)
+} else {
+    initDragAndDropLists()
 }
