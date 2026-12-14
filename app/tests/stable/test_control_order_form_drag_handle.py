@@ -1,12 +1,10 @@
-import json
-
 import pytest
 from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
-from django_scopes import scope, scopes_disabled
+from django_scopes import scope
 
-from eventyay.base.models import Event, Question
+from eventyay.base.models import Question
 
 
 CUSTOMER_FIELDS = ['order_email', 'order_phone', 'name_address']
@@ -35,19 +33,6 @@ def _row_ids(tbody):
     return [row['data-dnd-id'] for row in tbody.select('tr[data-dnd-id]')]
 
 
-def _post_order(client, event, ids):
-    return client.post(
-        _url(event, 'control:event.products.questions.reorder'),
-        data=json.dumps({'ids': ids}),
-        content_type='application/json',
-    )
-
-
-def _saved_system_order(event):
-    with scopes_disabled():
-        return Event.objects.get(pk=event.pk).settings.system_question_order
-
-
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
 def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, questions):
@@ -61,7 +46,7 @@ def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, qu
     for row in customer.select('tr[data-dnd-id]') + attendee.select('tr[data-dnd-id]'):
         handles = row.select('button.dragsort-handle.dragsort-button')
         assert len(handles) == 1, row['data-dnd-id']
-        # The handle sits in the row's name cell on the left, like Rooms & Stages.
+        # The handle comes before the field label and settings.
         assert handles[0].find_parent(['th', 'td']) is row.find(['th', 'td'])
         assert handles[0]['type'] == 'button', 'must not submit the order form'
         assert handles[0]['aria-label'] == 'Move item'
@@ -80,36 +65,18 @@ def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, qu
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_reordering_attendee_fields_saves_questions_and_system_order(organizer_client, event, questions):
-    dietary, shirt = questions
-    ids = ['company', str(shirt.pk), 'attendee_name_parts', 'attendee_email', str(dietary.pk), 'job_title', 'street']
+def test_both_sections_keep_their_order_after_reload(organizer_client, event, questions):
+    customer, attendee = _sortable_lists(organizer_client, event)
+    customer_ids = _row_ids(customer)[::-1]
+    attendee_ids = _row_ids(attendee)[::-1]
 
-    response = _post_order(organizer_client, event, ids)
-
-    assert response.status_code == 200
-    with scope(organizer=event.organizer, event=event):
-        dietary.refresh_from_db()
-        shirt.refresh_from_db()
-    assert (shirt.position, dietary.position) == (1, 4)
-    saved = _saved_system_order(event)
-    assert saved['company'] == 0
-    assert saved['attendee_name_parts'] == 2
-    assert saved['street'] == 6
-
-    _customer, attendee = _sortable_lists(organizer_client, event)
-    assert _row_ids(attendee) == ids
-
-
-@pytest.mark.django_db
-@override_settings(SITE_URL='https://testserver')
-def test_reordering_customer_fields_saves_system_order(organizer_client, event):
-    ids = ['order_phone', 'name_address', 'order_email']
-
-    response = _post_order(organizer_client, event, ids)
+    response = organizer_client.post(
+        _url(event, 'control:event.products.questions.reorder'),
+        data={'ids': customer_ids + attendee_ids},
+        content_type='application/json',
+    )
 
     assert response.status_code == 200
-    saved = _saved_system_order(event)
-    assert [saved[field] for field in ids] == [0, 1, 2]
-
-    customer, _attendee = _sortable_lists(organizer_client, event)
-    assert _row_ids(customer) == ids
+    customer, attendee = _sortable_lists(organizer_client, event)
+    assert _row_ids(customer) == customer_ids
+    assert _row_ids(attendee) == attendee_ids

@@ -22,6 +22,7 @@
         <table class="table table-hover table-quotas table-flip tickets-table">
             <thead>
             <tr>
+                <th class="dragsort-handle-column"></th>
                 <th>{% trans "Custom Field" %}</th>
                 <th>{% trans "Type" %}</th>
                 <th class="iconcol"></th>
@@ -34,26 +35,22 @@
             <tbody data-dnd-url="{% url "control:event.products.questions.reorder" organizer=request.event.organizer.slug event=request.event.slug %}">
             {% for q in questions %}
                 <tr data-dnd-id="{{ q.id }}">
+                    <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                     <td class="list-name-cell">
-                        <div class="dnd-sort-label">
-                            {% include 'common/includes/drag_handle.html' %}
-                            <div>
-                                <strong>
-                                    {% if q.pk %}
-                                        {% if q.type == "DES" %}
-                                            <a href="{% url "control:event.products.descriptions.edit" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
-                                        {% else %}
-                                            <a href="{% url "control:event.products.questions.show" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
-                                        {% endif %}
-                                    {% endif %}
-                                    {{ q.question|rich_text_snippet }}
-                                    {% if q.pk %}
-                                        </a>
-                                    {% endif %}
-                                </strong><br>
-                                <small class="text-muted">{{ q.identifier }}</small>
-                            </div>
-                        </div>
+                        <strong>
+                            {% if q.pk %}
+                                {% if q.type == "DES" %}
+                                    <a href="{% url "control:event.products.descriptions.edit" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
+                                {% else %}
+                                    <a href="{% url "control:event.products.questions.show" organizer=request.event.organizer.slug event=request.event.slug question=q.id %}">
+                                {% endif %}
+                            {% endif %}
+                            {{ q.question|rich_text_snippet }}
+                            {% if q.pk %}
+                                </a>
+                            {% endif %}
+                        </strong><br>
+                        <small class="text-muted">{{ q.identifier }}</small>
                     </td>
                     <td data-label="{% trans 'Type' %}">
                         {% if q.pk %}
