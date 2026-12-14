@@ -249,7 +249,6 @@ select.required-status-dropdown[data-current="after_deadline"] {
 .cfp-organizer-only-label {
     display: inline-block;
     padding: 0.1em 0.35em;
-    background-color: var(--color-grey-pale);
     border-radius: 2px;
 }
 
