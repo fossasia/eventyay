@@ -1432,7 +1432,9 @@ class GiftCardPayment(BasePaymentProvider):
     def execute_refund(self, refund: OrderRefund):
         refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=OF_SELF))
         if refund.state == OrderRefund.REFUND_STATE_DONE:
-            return
+            if refund.has_gift_card_credit():
+                return
+            raise PaymentException(_('The gift card has not been credited for this refund.'))
         if refund.state != OrderRefund.REFUND_STATE_CREATED or refund.amount <= 0:
             raise PaymentException(_('This refund cannot be processed.'))
         card_id = refund.info_data.get('gift_card')
