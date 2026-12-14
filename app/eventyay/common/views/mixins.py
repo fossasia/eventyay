@@ -7,8 +7,10 @@ from csp.decorators import csp_exempt
 from django import forms
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured, PermissionDenied
+from django.db import transaction
 from django.db.models import Case, CharField, F, Q, Value, When
 from django.db.models.functions import Lower
+from django.db.models.signals import post_save
 from django.http import FileResponse, Http404, HttpRequest, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import translation
@@ -595,7 +597,17 @@ class OrderActionMixin:
                     if obj.position != index:
                         obj.position = index
                         changed.append(obj)
-                self.model.objects.bulk_update(changed, ['position'])
+                if changed:
+                    with transaction.atomic():
+                        self.model.objects.bulk_update(changed, ['position'])
+                        # bulk_update() skips save() / post_save, which Track and SubmissionType
+                        # rely on to invalidate their cached API catalogs after commit.
+                        post_save.send(
+                            sender=self.model,
+                            instance=changed[0],
+                            created=False,
+                            update_fields={'position'},
+                        )
                 return self.list(request, *args, **kwargs)
             for index, pk in enumerate(order):
                 obj = get_object_or_404(queryset, pk=pk)

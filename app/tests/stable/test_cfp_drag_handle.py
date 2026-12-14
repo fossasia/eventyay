@@ -1,5 +1,7 @@
 import pytest
 from bs4 import BeautifulSoup
+from django.core.cache import cache
+from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import AnswerOption, SubmissionType, TalkQuestion, Track
@@ -80,6 +82,43 @@ def test_list_order_still_persists(request, orga_client, event, model, fixture_n
     with scope(event=event):
         saved = list(model.objects.filter(event=event).order_by('position').values_list('pk', flat=True))
     assert saved == original[::-1]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'model, fixture_name, url_name, api_url_name',
+    [
+        (Track, 'tracks', 'tracks', 'api-v1:track-list'),
+        (SubmissionType, 'session_types', 'types', 'api-v1:submission_type-list'),
+    ],
+)
+def test_bulk_reorder_invalidates_api_catalog_cache(
+    request, orga_client, event, django_capture_on_commit_callbacks, model, fixture_name, url_name, api_url_name
+):
+    request.getfixturevalue(fixture_name)
+    api_url = reverse(api_url_name, kwargs={'event': event.slug})
+    with scope(event=event):
+        original = list(model.objects.filter(event=event).order_by('position', 'pk').values_list('pk', flat=True))
+    cache.clear()
+    try:
+        # Prime the catalog cache with the initial order.
+        initial = orga_client.get(api_url)
+        assert initial.status_code == 200
+        assert [item['id'] for item in initial.json()] == original
+
+        # Reorder via the CfP list endpoint and run on_commit hooks as in production.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = orga_client.post(
+                getattr(event.cfp.urls, url_name),
+                {'order': ','.join(str(pk) for pk in reversed(original))},
+            )
+        assert response.status_code == 200
+
+        refreshed = orga_client.get(api_url)
+        assert refreshed.status_code == 200
+        assert [item['id'] for item in refreshed.json()] == original[::-1]
+    finally:
+        cache.clear()
 
 
 @pytest.mark.django_db
