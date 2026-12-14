@@ -38,6 +38,7 @@ from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.person.forms import (
     SpeakerProfileForm,
     UserForm,
@@ -647,7 +648,7 @@ class FormFlowStep(TemplateFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         if not form.is_valid():
             # Merge any newly uploaded files into the session and remove session
@@ -661,7 +662,7 @@ class FormFlowStep(TemplateFlowStep):
         self.set_data(form.cleaned_data)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def set_data(self, data):
         self.cfp_session['data'][self.identifier] = json.loads(
@@ -1059,7 +1060,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         form_valid = form.is_valid()
         formset_valid = self.social_media_formset_is_valid(formset)
@@ -1078,7 +1079,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def done(self, request, draft=False):
         form = self.get_form(from_storage=True)
