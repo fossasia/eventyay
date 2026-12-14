@@ -14,19 +14,20 @@ class LocaleSet(View):
         url = request.GET.get('next', request.headers.get('Referer', '/'))
         if url_has_allowed_host_and_scheme(url, allowed_hosts=None):
             parsed = urlparse(url)
-            url = parsed.path
+            url = parsed.path or '/'
             if parsed.query:
                 query = parse_qs(parsed.query)
                 query.pop('lang', None)
                 query = urlencode(query, doseq=True)
                 if query:
                     url = f'{url}?{query}'
-        else:
+        if not url_has_allowed_host_and_scheme(url, allowed_hosts=None):
             url = '/'
 
         resp = HttpResponseRedirect(url)
-        locale = request.GET.get('locale')
-        if locale in (lc for lc, __ in settings.LANGUAGES):
+        requested_locale = request.GET.get('locale')
+        locale = next((code for code, _label in settings.LANGUAGES if code == requested_locale), None)
+        if locale is not None:
             if request.user.is_authenticated:
                 request.user.locale = locale
                 request.user.save()
