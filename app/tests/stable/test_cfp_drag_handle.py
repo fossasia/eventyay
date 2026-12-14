@@ -94,7 +94,9 @@ def test_list_order_still_persists(request, orga_client, event, model, fixture_n
 )
 def test_bulk_reorder_invalidates_api_catalog_cache(
     request,
+    settings,
     orga_client,
+    user,
     event,
     django_capture_on_commit_callbacks,
     model,
@@ -103,16 +105,21 @@ def test_bulk_reorder_invalidates_api_catalog_cache(
     api_url_name,
     catalog_name,
 ):
+    settings.CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+    orga_client.force_login(user)
     request.getfixturevalue(fixture_name)
     api_url = reverse(api_url_name, kwargs={'event': event.slug})
     with scope(event=event):
         original = list(model.objects.filter(event=event).order_by('position', 'pk').values_list('pk', flat=True))
     invalidate_catalog_cache(event.pk, catalog_name)
     try:
-        # Prime the catalog cache with the initial order.
+        # Prime the catalog cache with the initial order and confirm a repeat GET hits it.
         initial = orga_client.get(api_url)
         assert initial.status_code == 200
         assert [item['id'] for item in initial.json()] == original
+        primed = orga_client.get(api_url)
+        assert primed.status_code == 200
+        assert [item['id'] for item in primed.json()] == original
 
         # Reorder via the CfP list endpoint and run on_commit hooks as in production.
         with django_capture_on_commit_callbacks(execute=True):
