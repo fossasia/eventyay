@@ -122,6 +122,7 @@ class BaseSettings(_BaseSettings):
     email_use_tls: bool = True
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
+    csrf_trusted_origins: list[str] = ['https://eventyay.com']
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -1262,8 +1263,7 @@ SERVER_EMAIL = DEFAULT_FROM_EMAIL = conf.default_from_email
 SESSION_COOKIE_NAME = 'eventyay_session'
 LANGUAGE_COOKIE_NAME = 'eventyay_language'
 CSRF_COOKIE_NAME = 'eventyay_csrftoken'
-# TODO: After merging eventyay-xxx componenents, we may not need this.
-CSRF_TRUSTED_ORIGINS = ['https://eventyay.com']
+CSRF_TRUSTED_ORIGINS = list(conf.csrf_trusted_origins)
 SESSION_COOKIE_HTTPONLY = True
 # TODO: Remove. We always use Nginx or we are even behind CloudFlare,
 # so trusting X-Forwarded-For is a must, if we want to get real client IP.
