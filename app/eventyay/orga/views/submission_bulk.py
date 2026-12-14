@@ -12,6 +12,7 @@ from django.views.generic import FormView, View
 from eventyay.base.models import SubmissionStates
 from eventyay.common.views.mixins import EventPermissionRequired
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
+from eventyay.orga.speaker_names import prime_event_speaker_names
 from eventyay.orga.submission_bulk import (
     ACTION_CHANGE,
     ACTION_DELETE,
@@ -197,6 +198,10 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         context = super().get_context_data(**kwargs)
         delete = self.snapshot.action == ACTION_DELETE
         count = len(self.rows)
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for row in self.rows for speaker in row.submission.speakers.all()],
+        )
         context.update(
             {
                 'rows': self.rows,
