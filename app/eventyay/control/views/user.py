@@ -119,7 +119,6 @@ class ReauthView(TemplateView):
             return redirect(reverse('control:index'))
         else:
             log_event('core', 'auth.login', OUTCOME_FAILURE, error_code='2fa_failed', user_id=getattr(request.user, 'pk', None))
-            messages.error(request, _('The password you entered was invalid, please try again.'))
             return self.get(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
@@ -188,14 +187,14 @@ class StartStaffSession(StaffMemberRequiredMixin, RecentAuthenticationRequiredMi
 
 class StopStaffSession(StaffMemberRequiredMixin, View):
     def _end_staff_session(self, request):
-        session = StaffSession.objects.filter(
+        active_sessions = StaffSession.objects.filter(
             date_end__isnull=True,
             session_key=request.session.session_key,
             user=request.user,
-        ).first()
+        )
+        session = active_sessions.first()
         if session:
-            session.date_end = now()
-            session.save()
+            active_sessions.update(date_end=now())
 
         next_url = request.GET.get('next') or request.POST.get('next')
         if next_url and url_has_allowed_host_and_scheme(
