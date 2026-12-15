@@ -789,8 +789,6 @@ export default {
 		width: 100vw
 		height: 100vh
 		z-index: 20000
-	.print-event-title
-		display: none
 	.schedule-content
 		flex: 1
 		min-height: 0
@@ -814,27 +812,5 @@ export default {
 		font-size: 16px
 		color: $clr-secondary-text-light
 
-@media print
-	.c-schedule-view
-		overflow: visible
-		height: auto
-		.print-event-title
-			display: block
-			font-size: 20px
-			font-weight: 700
-			margin: 0 0 8px
-			padding: 0 0 6px
-			border-bottom: 2px solid #333
-		&:fullscreen,
-		&.is-fullscreen,
-		&.is-printing-fullscreen
-			position: static
-			width: 100%
-			height: auto
-			padding: 0
-		.schedule-content
-			overflow: visible
-			height: auto
-			flex: none
-
+@import '../styles/schedulePrint.styl'
 </style>

@@ -1,6 +1,8 @@
 <template lang="pug">
 .pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-fullscreen': isFullscreen, 'is-printing-fullscreen': isPrintingFullscreen }]")
 	.print-event-title(v-if="resolvedEventName") {{ resolvedEventName }}
+	.print-incomplete-notice(role="status")
+		| {{ $t('Some schedule days were still loading or failed to load, so this printout may be incomplete. Use the Print button in the schedule toolbar to load all days before printing.') }}
 	template(v-if="scheduleUnavailable")
 		.schedule-unavailable
 			.info-message {{ noScheduleMessage }}
@@ -58,15 +60,19 @@
 			@resetFilters="onlyFavs = false; resetAllFilters()",
 			@saveTimezone="saveTimezone",
 			:preparePrint="preparePrint",
+			:printReady="printCoverageComplete",
+			:holdIncompletePrint="holdsPrintForCoverage",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
 			@fullscreen-change="onFullscreenChange($event)",
 			@print-fullscreen-change="isPrintingFullscreen = $event",
 			@print-state-change="onPrintStateChange($event)",
+			@print-error="onPrintError",
 			@goToNow="goToNow")
 		bunt-progress-circular(v-if="dayLoading && !isPrinting", size="huge")
 		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode && currentDay",
 			:sessions="gridDisplaySessions",
+			:printSessions="printGridSessions",
 			:rooms="rooms",
 			:days="days",
 			:currentDay="currentDay",
@@ -169,6 +175,7 @@ import { changeScheduleLanguage } from './i18n.js'
 import { getLanguageNativeLabel } from '../../i18n/index.js'
 import { isShiftSchedule, resolveMode } from './teamshifts-adapter'
 import { logOperational } from './operationalLog.js'
+import { isPrintCoverageComplete, scheduleHoldsPrintCoverage, sessionsForPrintGrid } from './schedulePrint'
 
 
 const markdownIt = MarkdownIt({
@@ -597,8 +604,11 @@ export default {
 		},
 		scheduleNeedsEveryDay () {
 			if (!this.schedule?.compact || this.isTalkView || this.isSpeakerView || this.isFeaturedPage) return false
-			return this.isPrinting || !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
+			return !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
 				|| this.hasActiveAttributeFilters || this.recordingFilter !== 'all'
+		},
+		holdsPrintForCoverage () {
+			return scheduleHoldsPrintCoverage(this.schedule, this)
 		},
 		isTodayActive () {
 			if (!this.currentDay || !this.resolvedNow) return false
@@ -628,6 +638,25 @@ export default {
 			const days = this.scheduleNeedsEveryDay ? this.schedule.days : [targetDay]
 			return !!days?.length && days.every(day => this.loadedScheduleDays[day]
 				&& (!this.scheduleNeedsText || this.textReadyDays[day]))
+		},
+		printCoverageComplete () {
+			return isPrintCoverageComplete({
+				holds: this.holdsPrintForCoverage,
+				schedule: this.schedule,
+				currentTimezone: this.currentTimezone,
+				loadedDays: this.loadedScheduleDays,
+				textReadyDays: this.textReadyDays,
+				needsText: this.scheduleNeedsText,
+			})
+		},
+		printGridSessions () {
+			return sessionsForPrintGrid({
+				holds: this.holdsPrintForCoverage,
+				showGrid: this.showGrid,
+				sessionsMode: this.sessionsMode,
+				complete: this.printCoverageComplete,
+				sessions: this.sessions,
+			})
 		},
 		gridDisplaySessions () {
 			if (!this.sessions) return this.sessions
@@ -1194,9 +1223,9 @@ export default {
 				})
 			})
 		},
-		async syncCompactCoverage () {
+		async syncCompactCoverage ({ throwOnError = false, allDays = false } = {}) {
 			if (!this.schedule?.compact || this.isTalkView || this.isSpeakerView || this.isFeaturedPage) return
-			if (this.scheduleNeedsEveryDay) {
+			if (allDays || this.scheduleNeedsEveryDay) {
 				this.dayLoading = true
 				let loadFailed = false
 				try {
@@ -1205,11 +1234,12 @@ export default {
 				} catch (error) {
 					loadFailed = true
 					console.error('Failed to load schedule days', error)
+					if (throwOnError) throw error
 				} finally {
 					this.dayLoading = false
 				}
 				if (loadFailed) return
-				if (this.shouldAutoScrollToNow || (this._pendingGoToNow && this.isTodayActive)) {
+				if (!allDays && (this.shouldAutoScrollToNow || (this._pendingGoToNow && this.isTodayActive))) {
 					this.initialAutoScrollDone = true
 					this.$nextTick(async () => {
 						await new Promise(resolve => requestAnimationFrame(resolve))
@@ -1582,17 +1612,29 @@ export default {
 		},
 		onPrintStateChange (active) {
 			this.isPrinting = Boolean(active)
-			if (this.isPrinting && this.schedule?.compact) {
-				this.syncCompactCoverage()
-			}
+			if (!this.isPrinting || !this.holdsPrintForCoverage || this.printCoverageComplete) return
+			this.ensureAllScheduleDays({ includeText: this.scheduleNeedsText }).then(() => {
+				this.pruneFavsAfterCompactCoverage()
+			}).catch(error => {
+				console.error('Failed to load schedule days for printing', error)
+			})
 		},
+		/**
+		 * @throws {Error} when compact schedule days fail to load or coverage stays incomplete
+		 */
 		async preparePrint () {
-			// Propagates errors to ScheduleToolbar.printSchedule(), which logs and continues best-effort printing.
+			// Propagates errors to ScheduleToolbar.printSchedule(), which aborts printing and surfaces an error.
 			this.isPrinting = true
-			if (this.schedule?.compact) {
-				await this.syncCompactCoverage()
+			if (this.holdsPrintForCoverage) {
+				await this.syncCompactCoverage({ throwOnError: true, allDays: true })
+				if (!this.printCoverageComplete) {
+					throw new Error('Incomplete compact schedule coverage for printing')
+				}
 			}
 			await this.$nextTick()
+		},
+		onPrintError () {
+			this.pushErrorMessage(this.$t('Could not load all schedule days for printing. Please try again.'))
 		},
 		fullscreenScroller () {
 			const root = this.$el
@@ -2143,8 +2185,6 @@ export default {
 		height: 100vh
 		max-width: 100vw
 		z-index: 20000
-	.print-event-title
-		display: none
 	&.grid-schedule
 		overflow-x: clip
 		margin: 0 auto
@@ -2224,77 +2264,5 @@ export default {
 	&:hover .pretalx
 		color: #3aa57c
 
-@media print
-	.pretalx-schedule
-		height: auto !important
-		overflow: visible !important
-		.print-event-title
-			display: block
-			font-size: 20px
-			font-weight: 700
-			margin: 0 0 8px
-			padding: 0 0 6px
-			border-bottom: 2px solid #333
-		&:fullscreen,
-		&.is-fullscreen,
-		&.is-printing-fullscreen
-			position: static
-			padding: 0
-			margin: 0
-			width: 100%
-			height: auto
-			max-width: 100%
-		.days
-			position: static !important
-		.error-messages
-			display: none
-	.pretalx-modal
-		display: none !important
-	.c-linear-schedule-session, .break
-		break-inside: avoid
-		page-break-inside: avoid
-		box-shadow: none !important
-		-webkit-print-color-adjust: exact
-		print-color-adjust: exact
-		color-adjust: exact
-		.time-box
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.info
-			border: 1px solid #ccc !important
-			border-left: none !important
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.session-icons
-			display: none
-	.c-linear-schedule-session
-		.info
-			background: #fff !important
-	.break
-		.info
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-	.c-grid-schedule
-		overflow: visible !important
-		.timeslice
-			position: static !important
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.timeline,
-		.timeline.gap
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.c-linear-schedule-session .time-box,
-		.break .time-box
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-	.powered-by
-		display: none
-
+@import 'styles/schedulePrint.styl'
 </style>

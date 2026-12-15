@@ -345,6 +345,8 @@
 </template>
 
 <script>
+import { applyPrintCoverageClass, applyPrintFullscreenClass, runSchedulePrint, syncAfterPrint, syncBeforePrint } from '../schedulePrint'
+
 const FA_SVG_MAP = {
 	'fa-calendar': '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
 	'fa-code': '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
@@ -400,9 +402,11 @@ export default {
 		isFeaturedPage: { type: Boolean, default: false },
 		isListView: { type: Boolean, default: false },
 		selectedDay: { type: String, default: null },
-		preparePrint: { type: Function, default: null }
+		preparePrint: { type: Function, default: null },
+		printReady: { type: Boolean, default: true },
+		holdIncompletePrint: { type: Boolean, default: false }
 	},
-	emits: ['fullscreen-change', 'print-fullscreen-change', 'print-state-change', 'toggleFavs', 'resetFilters', 'saveTimezone', 'update:currentTimezone', 'update:searchQuery', 'update:recordingFilter', 'update:sortBy', 'update:includeRoomSortKey', 'update:includeDateSortKey', 'update:includePopularitySortKey', 'update:shareStarredSessions', 'filterToggle', 'selectDay', 'goToNow', 'toggleSessionsMode', 'setTimeDensityMinutes'],
+	emits: ['fullscreen-change', 'print-fullscreen-change', 'print-state-change', 'print-error', 'toggleFavs', 'resetFilters', 'saveTimezone', 'update:currentTimezone', 'update:searchQuery', 'update:recordingFilter', 'update:sortBy', 'update:includeRoomSortKey', 'update:includeDateSortKey', 'update:includePopularitySortKey', 'update:shareStarredSessions', 'filterToggle', 'selectDay', 'goToNow', 'toggleSessionsMode', 'setTimeDensityMinutes'],
 	data() {
 		return {
 			exportOpen: false,
@@ -705,6 +709,7 @@ export default {
 		document.removeEventListener('keydown', this.onFullscreenKeydown)
 		window.removeEventListener('beforeprint', this.onBeforePrint)
 		window.removeEventListener('afterprint', this.onAfterPrint)
+		if (this.isFullscreen) this.$emit('fullscreen-change', false)
 		this.setFullscreenDocumentState(false)
 		this.setPrintFullscreenState(false)
 		if (this._stackedToolbarMq && this._onStackedToolbarMqChange) {
@@ -928,34 +933,41 @@ export default {
 			}
 		},
 		setPrintFullscreenState(active) {
-			if (typeof document !== 'undefined' && document.documentElement) {
-				document.documentElement.classList.toggle('schedule-print-fullscreen', Boolean(active))
-			}
+			applyPrintFullscreenClass(active)
 			this.$emit('print-fullscreen-change', Boolean(active))
 		},
+		markPrintCoverage(forceClear = false) {
+			applyPrintCoverageClass(this.fullscreenTarget, {
+				forceClear,
+				holdIncompletePrint: this.holdIncompletePrint,
+				printReady: this.printReady,
+				fallback: this.$el?.parentElement,
+			})
+		},
 		onBeforePrint() {
-			if (this.isFullscreen || Boolean(document.fullscreenElement || document.webkitFullscreenElement)) {
-				this.setPrintFullscreenState(true)
-			}
+			syncBeforePrint({
+				isFullscreen: this.isFullscreen,
+				setPrintFullscreen: active => this.setPrintFullscreenState(active),
+				markCoverage: () => this.markPrintCoverage(),
+			})
 			this.$emit('print-state-change', true)
 		},
 		onAfterPrint() {
-			this.setPrintFullscreenState(false)
+			syncAfterPrint({
+				setPrintFullscreen: active => this.setPrintFullscreenState(active),
+				markCoverage: forceClear => this.markPrintCoverage(forceClear),
+			})
 			this.$emit('print-state-change', false)
 		},
-		async printSchedule() {
-			if (this.isFullscreen || Boolean(document.fullscreenElement || document.webkitFullscreenElement)) {
-				this.setPrintFullscreenState(true)
-			}
-			this.$emit('print-state-change', true)
-			if (this.preparePrint) {
-				try {
-					await this.preparePrint()
-				} catch (error) {
-					console.error('Failed to prepare schedule for printing:', error)
-				}
-			}
-			window.print()
+		printSchedule() {
+			return runSchedulePrint({
+				isFullscreen: this.isFullscreen,
+				setPrintFullscreen: active => this.setPrintFullscreenState(active),
+				preparePrint: this.preparePrint,
+				markCoverage: forceClear => this.markPrintCoverage(forceClear),
+				emitState: active => this.$emit('print-state-change', active),
+				emitError: error => this.$emit('print-error', error),
+			})
 		},
 		faIconSvg(icon) {
 			if (!icon) return ''
@@ -2188,8 +2200,4 @@ export default {
 			order: 60
 		.fullscreen-desktop
 			order: 70
-
-@media print
-	.c-schedule-toolbar
-		display: none
 </style>

@@ -1,6 +1,6 @@
 <template lang="pug">
-.c-grid-schedule(:class="[('density-' + density), { 'is-shift-mode': isShiftMode }]")
-	.sticky-header
+.c-grid-schedule(:class="[('density-' + density), { 'is-shift-mode': isShiftMode, 'print-only': printOnly }]")
+	.sticky-header(v-if="!printOnly")
 		.rooms-bar(ref="roomsBar")
 			.rooms-inner(:style="roomsBarStyle")
 				.room
@@ -12,7 +12,7 @@
 		.custom-scrollbar(ref="customScrollbar", v-show="scrollThumbWidth > 0 && scrollThumbWidth < 100")
 			.scroll-track(ref="scrollTrack", @mousedown="onTrackClick")
 				.scroll-thumb(ref="scrollThumb", :style="{'width': scrollThumbWidth + '%', 'left': scrollThumbLeft + '%'}", @mousedown.stop="onThumbMousedown")
-	.grid-viewport(ref="gridViewport", @scroll="onViewportScroll")
+	.grid-viewport(v-if="!printOnly", ref="gridViewport", @scroll="onViewportScroll")
 		.grid(:style="gridStyle")
 			template(v-for="slice of visibleTimeslices")
 				.timeslice(:ref="slice.name", :class="getSliceClasses(slice)", :data-slice-day="slice.date.clone().tz(timezone).format('YYYY-MM-DD')", :style="getSliceStyle(slice)")
@@ -51,8 +51,8 @@
 					:hasAmPm="hasAmPm",
 					:style="getSessionStyle(session)"
 				)
-	.print-grids
-		template(v-for="(chunk, chunkIdx) of printChunks", :key="chunk.key || chunkIdx")
+	.print-grids(v-if="printOnly || renderPrint")
+		.print-room-page(v-for="(chunk, chunkIdx) of printChunks", :key="chunk.key || chunkIdx")
 			table.print-chunk
 				thead.print-chunk-head
 					tr
@@ -63,10 +63,10 @@
 								.room(v-for="(room, index) of chunk.rooms", :key="room.id || index")
 									span.room-name {{ getLocalizedString(room.name) }}
 				tbody
-					tr
+					tr.print-block(v-for="block of chunk.blocks", :key="block.key")
 						td
-							.print-grid(:style="chunk.gridStyle")
-								template(v-for="slice of chunk.visibleTimeslices")
+							.print-grid(:style="block.gridStyle")
+								template(v-for="slice of block.visibleTimeslices")
 									.timeslice(:class="getSliceClasses(slice)", :style="getSliceStyle(slice)")
 										span.timeslice-label {{ getSliceLabel(slice) }}
 										span.gap-dots(v-if="slice.gap", aria-hidden="true")
@@ -74,7 +74,7 @@
 											span.dot
 											span.dot
 									.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
-								template(v-for="session of chunk.sessions")
+								template(v-for="session of block.sessions")
 									component(
 										:is="SessionComponent",
 										v-if="isProperSession(session)",
@@ -109,11 +109,8 @@ import TalkSession from './Session'
 import ShiftSession from '../teamshifts-adapter/Session.vue'
 import GridBreak from './GridBreak'
 import { getLocalizedString, daysOccupiedBySession, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, bindPassiveScroll, shouldAutoScrollSchedule } from '../utils'
+import { buildPrintChunks, chunkSessionStyle, getSliceName } from '../schedulePrint'
 import { isShiftSchedule, computeShiftOverlapPlacement, computeShiftColumnLayout, buildShiftGridTemplateColumns } from '../teamshifts-adapter'
-
-const getSliceName = function (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
-}
 
 const sliceDayKey = function (date, timezone) {
 	const zoned = timezone ? date.clone().tz(timezone) : date.clone()
@@ -163,7 +160,10 @@ export default {
 		timeDensityMinutes: {
 			type: Number,
 			default: 30
-		}
+		},
+		limitDays: { type: Array, default: null },
+		printOnly: { type: Boolean, default: false },
+		renderPrint: { type: Boolean, default: true }
 	},
 	inject: {
 		scheduleData: { default: null },
@@ -283,88 +283,17 @@ export default {
 			return this.gridSessions.some(s => !s.room)
 		},
 		printChunks () {
-			const chunkSize = 4
-			const roomChunks = []
-			for (let i = 0; i < this.rooms.length; i += chunkSize) {
-				roomChunks.push(this.rooms.slice(i, i + chunkSize))
-			}
-			const effectiveRoomChunks = roomChunks.length ? roomChunks : [this.rooms]
-			const tz = this.timezone
-			const minimumSliceMins = this.timeDensityMinutes || 30
-			const dayKeys = this.sessionDayKeys.length ? this.sessionDayKeys : [null]
-			const chunks = []
-
-			for (const dayKey of dayKeys) {
-				const daySessions = dayKey
-					? this.sessions.filter(s => {
-						if (!s.start) return false
-						const start = s.start.clone ? s.start.clone() : moment(s.start)
-						return (tz ? start.tz(tz) : start).format('YYYY-MM-DD') === dayKey
-					})
-					: this.sessions
-				if (dayKey && !daySessions.length) continue
-
-				const rawDaySlices = dayKey
-					? this.timeslices.filter(slice => {
-						const d = tz ? slice.date.clone().tz(tz) : slice.date.clone()
-						return d.format('YYYY-MM-DD') === dayKey
-					})
-					: this.timeslices
-				const activeDaySlices = rawDaySlices
-					.filter(slice => !slice.datebreak || slice.hasSession || slice.hasStart)
-					.map((slice, idx, arr) => ({
-						...slice,
-						gap: (slice.dayEnd || idx === arr.length - 1) ? false : slice.gap
-					}))
-				const dayMoment = dayKey
-					? (tz ? moment.tz(dayKey, tz) : moment(dayKey))
-					: null
-				const dayLabel = dayMoment
-					? dayMoment.clone().locale(this.locale || 'en').format('dddd, D MMMM')
-					: ''
-
-				for (let rIdx = 0; rIdx < effectiveRoomChunks.length; rIdx++) {
-					const chunkRooms = effectiveRoomChunks[rIdx]
-					const chunkSet = new Set(chunkRooms)
-					const chunkSessions = daySessions.filter(s => {
-						if (!this.isProperSession(s)) {
-							return !s.room || chunkSet.has(s.room)
-						}
-						return chunkSet.has(s.room)
-					})
-					if (!chunkSessions.length) continue
-					let minStartMs = Infinity
-					let maxEndMs = -Infinity
-					for (const s of chunkSessions) {
-						if (s.start) minStartMs = Math.min(minStartMs, s.start.valueOf())
-						if (s.end) maxEndMs = Math.max(maxEndMs, s.end.valueOf())
-					}
-					const chunkSlices = activeDaySlices
-						.filter(slice => {
-							const t = slice.date.valueOf()
-							return t >= minStartMs && t <= maxEndMs
-						})
-						.map((slice, idx, arr) => ({
-							...slice,
-							gap: idx === arr.length - 1 ? false : slice.gap
-						}))
-					const effectiveSlices = chunkSlices.length ? chunkSlices : activeDaySlices
-					const visibleTimeslices = effectiveSlices.filter((slice, idx, arr) =>
-						!(idx === arr.length - 1 && !slice.hasSession && !slice.hasBreak && slice.hasEnd) &&
-						slice.date.minute() % minimumSliceMins === 0
-					)
-					chunks.push({
-						key: `${dayKey || 'all'}-${rIdx}`,
-						dayKey,
-						dayLabel,
-						rooms: chunkRooms,
-						visibleTimeslices,
-						sessions: chunkSessions,
-						gridStyle: this.buildPrintBlockGridStyle(effectiveSlices, chunkSessions, chunkRooms.length)
-					})
-				}
-			}
-			return chunks
+			if (!this.printOnly && !this.renderPrint) return []
+			return buildPrintChunks({
+				sessions: this.sessions,
+				rooms: this.rooms,
+				timeslices: this.timeslices,
+				timezone: this.timezone,
+				locale: this.locale,
+				timeDensityMinutes: this.timeDensityMinutes,
+				limitDays: this.limitDays,
+				isProperSession: session => this.isProperSession(session),
+			})
 		},
 		timeslices () {
 			const minimumSliceMins = this.timeDensityMinutes || 30
@@ -558,9 +487,11 @@ export default {
 	},
 	watch: {
 		timeslices () {
+			if (this.printOnly) return
 			this.$nextTick(() => this.commitScrolledDay())
 		},
 		currentDay (day) {
+			if (this.printOnly) return
 			// Only scroll when triggered by toolbar click, not by scroll-based observer
 			if (this._scrollDayUpdate) {
 				this._scrollDayUpdate = false
@@ -572,16 +503,18 @@ export default {
 			this.scrollToDayStart(day)
 		},
 		forceScrollDay () {
-			if (this.pendingGoToNow || this._initialAutoScrollActive) {
+			if (this.printOnly || this.pendingGoToNow || this._initialAutoScrollActive) {
 				return
 			}
 			this.scrollToDayStart(this.currentDay)
 		},
 		scrollParent () {
+			if (this.printOnly) return
 			this.rebindDayTracking()
 		}
 	},
 	async mounted () {
+		if (this.printOnly) return
 		const fragment = (window.location.hash || '').slice(1)
 		const autoScroll = (shouldAutoScrollSchedule({
 			disableAutoScroll: this.disableAutoScroll,
@@ -603,6 +536,7 @@ export default {
 		this.scrollToNow({ smooth: false })
 	},
 	beforeUnmount () {
+		if (this.printOnly) return
 		if (this._initialAutoScrollTimer) clearTimeout(this._initialAutoScrollTimer)
 		this._initialAutoScrollActive = false
 		this._scrollGeneration = (this._scrollGeneration || 0) + 1
@@ -628,42 +562,7 @@ export default {
 			}
 		},
 		getChunkSessionStyle (session, chunkRooms) {
-			const roomIndex = chunkRooms.indexOf(session.room)
-			const gridRow = `${getSliceName(session.start)} / ${getSliceName(session.end)}`
-			if (roomIndex > -1) {
-				return { 'grid-row': gridRow, 'grid-column': roomIndex + 2 }
-			}
-			return { 'grid-row': gridRow, 'grid-column': `2 / ${chunkRooms.length + 2}` }
-		},
-		buildPrintBlockGridStyle (blockSlices, blockSessions, totalRooms) {
-			const sliceNames = new Set(blockSlices.map(s => s.name))
-			const rowsList = blockSlices.map((slice, index) => {
-				const next = blockSlices[index + 1]
-				let height = 36
-				if (slice.isBlockEnd || (index === blockSlices.length - 1 && !slice.hasSession && !slice.hasBreak && slice.hasEnd)) {
-					height = 0
-				} else if (slice.gap) {
-					height = 32
-				} else if (slice.datebreak) {
-					height = 28
-				} else if (next) {
-					height = Math.min(36, Math.max(12, next.date.diff(slice.date, 'minutes')))
-				}
-				return `[${slice.name}] minmax(${height}px, auto)`
-			})
-			const extraEndSlices = new Set()
-			for (const session of blockSessions || []) {
-				if (!session.end) continue
-				const endName = getSliceName(session.end)
-				if (!sliceNames.has(endName) && !extraEndSlices.has(endName)) {
-					extraEndSlices.add(endName)
-					rowsList.push(`[${endName}] 0px`)
-				}
-			}
-			return {
-				'--total-rooms': totalRooms,
-				'grid-template-rows': rowsList.join(' ')
-			}
+			return chunkSessionStyle(session, chunkRooms)
 		},
 		getSessionStyle (session) {
 			const roomIndex = this.roomIndexLookup.has(session.room) ? this.roomIndexLookup.get(session.room) : -1
@@ -1180,8 +1079,6 @@ export default {
 				fill: $clr-red
 	.bunt-scrollbar-rail-wrapper-x, .bunt-scrollbar-rail-wrapper-y
 		z-index: 30
-	.print-grids
-		display: none
 
 .c-grid-schedule.density-compact
 	.timeslice
@@ -1242,100 +1139,4 @@ export default {
 @media (max-width: 600px)
 	.c-grid-schedule
 		--room-col-min: 240px
-
-@media print
-	.c-grid-schedule
-		.sticky-header,
-		.grid-viewport
-			display: none
-		.print-grids
-			display: block
-			table.print-chunk
-				width: 100%
-				border-collapse: collapse
-				table-layout: fixed
-				&:not(:last-child)
-					break-after: page
-					page-break-after: always
-				thead.print-chunk-head
-					display: table-header-group
-					th
-						padding: 0
-						border: none
-						font-weight: normal
-						text-align: left
-				tr
-					break-inside: auto
-					page-break-inside: auto
-				td
-					padding: 0
-					border: none
-				.print-day-header
-					font-size: 15px
-					font-weight: 700
-					padding: 2px 0 6px
-					border-bottom: 2px solid #999
-					margin-bottom: 2px
-				.print-rooms-bar
-					display: grid
-					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
-					background-color: #fff
-					.room
-						text-align: center
-						font-size: 13px
-						font-weight: 600
-						padding: 6px 4px
-						border-bottom: 2px solid #ccc
-						min-width: 0
-						.room-name
-							display: block
-							white-space: normal
-							overflow-wrap: anywhere
-				.print-grid
-					display: grid
-					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
-					position: relative
-					background: linear-gradient(to right, #f5f5f5 78px, transparent 78px)
-					-webkit-print-color-adjust: exact
-					print-color-adjust: exact
-					color-adjust: exact
-					.timeslice
-						background: transparent
-						border-top: none
-						padding: 4px 6px 0
-						text-align: center
-						font-size: 11px
-						-webkit-print-color-adjust: exact
-						print-color-adjust: exact
-						color-adjust: exact
-					.timeline
-						position: relative
-						align-self: start
-						left: 0
-						height: 1px
-						background-color: #e0e0e0
-						-webkit-print-color-adjust: exact
-						print-color-adjust: exact
-						color-adjust: exact
-						&.gap
-							align-self: stretch
-							height: 100%
-							z-index: 0
-					.c-linear-schedule-session,
-					.c-grid-schedule-break
-						margin: 3px 4px
-						min-width: 0
-						font-size: 12px
-						box-sizing: border-box
-						break-inside: avoid
-						page-break-inside: avoid
-					.c-grid-schedule-break
-						.time-box
-							-webkit-print-color-adjust: exact
-							print-color-adjust: exact
-							color-adjust: exact
-						.info
-							-webkit-print-color-adjust: exact
-							print-color-adjust: exact
-							color-adjust: exact
 </style>

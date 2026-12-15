@@ -735,6 +735,13 @@ export default {
 		width: 0
 		height: 0
 
+html.schedule-is-fullscreen
+	.c-app-bar,
+	.c-rooms-sidebar,
+	.c-organiser-sidebar,
+	.sidebar-backdrop
+		display: none
+
 @media print
 	@page
 		size: A4 landscape
