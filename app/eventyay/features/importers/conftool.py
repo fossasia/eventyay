@@ -8,7 +8,8 @@ import requests
 from django.utils.timezone import make_aware
 from lxml import etree
 
-from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
+# (connect, read) in seconds. A failed import is not retried, so a slow export gets longer than the default timeout.
+CONFTOOL_REQUEST_TIMEOUT = (5, 120)
 
 
 def escape_markdown(text):
@@ -26,7 +27,7 @@ def fetch_schedule_from_conftool(url, password):
         f"&form_export_sessions_options[]=presentations_downloads"
         f"&export_form_export_sessions_options[]=presentations_authors_extended_firstname"
         f"&form_export_sessions_options[]=all",
-        timeout=HTTP_REQUEST_TIMEOUT,
+        timeout=CONFTOOL_REQUEST_TIMEOUT,
     )
     r.encoding = "utf-8"
     root = etree.fromstring(r.text.encode())

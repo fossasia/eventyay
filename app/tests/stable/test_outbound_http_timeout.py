@@ -14,7 +14,10 @@ from django_scopes import scope, scopes_disabled
 from eventyay.api import webhooks
 from eventyay.api.models import WebHookCall
 from eventyay.base.models import Event, LogEntry, Organizer
+from eventyay.base.services import update_check
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.features.analytics.graphs import utils as graph_utils
+from eventyay.features.importers import conftool
 from eventyay.features.integrations.platforms.storage import nanocdn
 
 
@@ -66,6 +69,27 @@ def test_schedule_widget_falls_back_when_server_is_silent(silent_server_url, mon
     start = time.monotonic()
     assert graph_utils.get_schedule(event) == {}
     assert time.monotonic() - start < SILENT_SERVER_HOLD / 2
+
+
+def test_conftool_export_times_out_instead_of_hanging(silent_server_url, monkeypatch):
+    monkeypatch.setattr(conftool, 'CONFTOOL_REQUEST_TIMEOUT', (1, 1))
+    start = time.monotonic()
+    with pytest.raises(requests.Timeout):
+        conftool.fetch_schedule_from_conftool(silent_server_url, 'secret')
+    assert time.monotonic() - start < SILENT_SERVER_HOLD / 2
+
+
+@pytest.mark.django_db
+def test_update_check_records_unavailable_when_server_is_silent(silent_server_url, monkeypatch):
+    monkeypatch.setattr(update_check, 'HTTP_REQUEST_TIMEOUT', (1, 1))
+    real_post = requests.post
+    monkeypatch.setattr(update_check.requests, 'post', lambda url, **kwargs: real_post(silent_server_url, **kwargs))
+    settings = GlobalSettingsObject().settings
+    settings.set('update_check_perform', True)
+    start = time.monotonic()
+    update_check.update_check()
+    assert time.monotonic() - start < SILENT_SERVER_HOLD / 2
+    assert GlobalSettingsObject().settings.update_check_result == {'error': 'unavailable'}
 
 
 @pytest.mark.django_db
