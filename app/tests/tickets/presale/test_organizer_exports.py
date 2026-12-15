@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 from xml.etree import ElementTree
 
 import pytest
@@ -87,3 +88,38 @@ def test_xcal_start_is_utc_when_organizer_has_timezone(organizer, client):
     r = client.get('/mrmcd/events/export/schedule.xcal/')
     assert r.status_code == 200
     assert f'<dtstart>{start:%Y%m%dT%H%M%S}Z</dtstart>' in r.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('hour', 'minute', 'expected_day'),
+    [
+        (2, 59, '2027-05-31'),
+        (3, 0, '2027-05-31'),
+        (3, 59, '2027-05-31'),
+        (4, 0, '2027-06-01'),
+    ],
+)
+def test_schedule_json_uses_consistent_four_am_day_boundary(
+    organizer, client, hour, minute, expected_day
+):
+    timezone = ZoneInfo('Europe/Berlin')
+    local_start = datetime(2027, 6, 1, hour, minute, tzinfo=timezone)
+    event = Event.objects.create(
+        organizer=organizer,
+        name='Boundary test',
+        slug=f'boundary-{hour}-{minute}',
+        date_from=local_start.astimezone(UTC),
+        live=True,
+        is_public=True,
+    )
+    event.settings.timezone = 'Europe/Berlin'
+
+    response = client.get('/mrmcd/events/export/schedule.json/')
+
+    assert response.status_code == 200
+    day = json.loads(response.content)['conference']['days'][0]
+    assert day['date'] == expected_day
+    assert day['day_start'].startswith(f'{expected_day}T04:00:00')
+    exported_event = next(iter(day['rooms'].values()))[0]
+    assert exported_event['date'] == local_start.isoformat()
