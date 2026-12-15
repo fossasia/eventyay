@@ -638,21 +638,6 @@ onBeforeUnmount(() => {
 		padding: 0
 		font-size: 15px
 		user-select: none
-		&::before,
-		&::after
-			position: absolute
-			display: inline-block
-			content: " "
-		&::before
-			top: -16px
-			right: 12px
-			border: 8px solid transparent
-			border-bottom-color: rgb(27 31 35 / 0.15)
-		&::after
-			top: -14px
-			right: 13px
-			border: 7px solid transparent
-			border-bottom-color: white
 	.language-option
 		appearance: none
 		background: none
@@ -919,21 +904,6 @@ onBeforeUnmount(() => {
 			font-size: 15px
 			font-weight: 400
 			user-select: none
-			&::before,
-			&::after
-				position: absolute
-				display: inline-block
-				content: " "
-			&::before
-				top: -16px
-				right: 9px
-				border: 8px solid transparent
-				border-bottom-color: rgb(27 31 35 / 0.15)
-			&::after
-				top: -14px
-				right: 10px
-				border: 7px solid transparent
-				border-bottom-color: white
 			.profile-dropdown-body
 				max-height: 50vh
 				overflow-y: auto
@@ -1009,23 +979,6 @@ onBeforeUnmount(() => {
 				box-shadow: var(--shadow-light, 0 0 6px 1px rgb(0 0 0 / 0.1))
 				padding: 0
 				z-index: 121
-				&::before,
-				&::after
-					position: absolute
-					display: inline-block
-					content: " "
-				&::before
-					top: 10px
-					right: -16px
-					left: auto
-					border: 8px solid transparent
-					border-left-color: rgb(27 31 35 / 0.15)
-				&::after
-					top: 11px
-					right: -14px
-					left: auto
-					border: 7px solid transparent
-					border-left-color: white
 .dropdown-reveal-enter-active,
 .dropdown-reveal-leave-active
 	transition: opacity 120ms ease-out, transform 120ms ease-out
@@ -1083,10 +1036,6 @@ onBeforeUnmount(() => {
 			.profile-dropdown
 				right: 4px
 				max-width: calc(100vw - 12px)
-				&::before
-					right: 9px
-				&::after
-					right: 10px
 				.profile-submenu
 					position: static
 					right: auto
@@ -1095,8 +1044,6 @@ onBeforeUnmount(() => {
 					box-shadow: none
 					border: 1px solid #e9ecef
 					border-left: 3px solid var(--clr-primary, #2185d0)
-					&::before, &::after
-						display: none
 
 @media (max-width: 480px)
 	.c-app-bar
