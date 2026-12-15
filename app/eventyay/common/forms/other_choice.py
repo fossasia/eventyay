@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -197,6 +198,21 @@ def apply_other_choice_to_answer(field, answer, value):
         field = field.choice_field
     answer.other_answer = ''
     return field
+
+
+def apply_bootstrap3_choice_classes(widget, html: str, size_class: str = '') -> str:
+    """Apply Bootstrap 3 radio/checkbox wrapper classes to OtherChoiceWidget option rows."""
+    if not isinstance(widget, OtherChoiceWidget):
+        return html
+    choice_widget = widget.widgets[0]
+    if isinstance(choice_widget, forms.CheckboxSelectMultiple):
+        klass = 'checkbox'
+    elif isinstance(choice_widget, forms.RadioSelect):
+        klass = 'radio'
+    else:
+        return html
+    classes = f'{klass} {size_class}'.strip()
+    return re.sub(r'\s*<div>\s*(?=<label|<div class="other-choice")', f' <div class="{classes}">', html)
 
 
 def loggable_value(value):
