@@ -69,6 +69,8 @@ from .orders import (
     OrderPayment,
     OrderPosition,
     OrderRefund,
+    OrderRefundBatch,
+    OrderRefundBatchItem,
     QuestionAnswer,
     RevokedTicketSecret,
     cachedcombinedticket_name,
