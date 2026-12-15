@@ -7,8 +7,9 @@ from django.utils.functional import cached_property
 from django_scopes import ScopedManager, scopes_disabled
 from rules.contrib.models import RulesModelBase, RulesModelMixin
 
-from eventyay.helpers.json import CustomJSONEncoder
 from eventyay.base.operational_logging import emit_logged_action
+from eventyay.helpers.json import CustomJSONEncoder
+
 
 SENSITIVE_KEYS = ['password', 'secret', 'api_key']
 
@@ -159,6 +160,8 @@ class LogMixin:
 class FileCleanupMixin:
     """Deletes all uploaded files when object is deleted."""
 
+    delete_replaced_files_on_commit = frozenset()
+
     @cached_property
     def _file_fields(self):
         return [field.name for field in self._meta.fields if isinstance(field, models.FileField)]
@@ -174,7 +177,10 @@ class FileCleanupMixin:
             return super().save(*args, **kwargs)
 
         cleanup_jobs = []
+        files_to_delete = []
         for field in self._file_fields:
+            if update_fields is not None and field not in update_fields:
+                continue
             old_value = getattr(pre_save_instance, field)
             if not old_value:
                 continue
@@ -182,6 +188,9 @@ class FileCleanupMixin:
             old_name = getattr(old_value, 'name', None) or ''
             new_name = getattr(new_value, 'name', None) if new_value else ''
             if not old_name or old_name == new_name:
+                continue
+            if field in self.delete_replaced_files_on_commit:
+                files_to_delete.append((field, old_value))
                 continue
             try:
                 old_path = old_value.path
@@ -198,6 +207,14 @@ class FileCleanupMixin:
                 }
             )
         result = super().save(*args, **kwargs)
+        for field, old_value in files_to_delete:
+            if old_value.name == getattr(self, field).name:
+                continue
+
+            def delete_replaced_file(storage=old_value.storage, name=old_value.name):
+                storage.delete(name)
+
+            transaction.on_commit(delete_replaced_file, using=self._state.db, robust=True)
         if cleanup_jobs:
             from eventyay.common.tasks import task_cleanup_file
 

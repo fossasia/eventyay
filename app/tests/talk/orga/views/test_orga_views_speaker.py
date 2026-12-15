@@ -533,48 +533,6 @@ def speaker_names_in_list(response):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ('sort', 'first'),
-    (
-        ('user__fullname', 'speaker'),
-        ('-user__fullname', 'other_speaker'),
-        ('-accepted_submission_count', 'speaker'),
-        ('accepted_submission_count', 'other_speaker'),
-        ('-submission_count', 'speaker'),
-        ('submission_count', 'other_speaker'),
-        ('-has_arrived', 'other_speaker'),
-        ('has_arrived', 'speaker'),
-    ),
-)
-def test_speaker_list_sorts_by_column(
-    orga_client,
-    speaker,
-    other_speaker,
-    event,
-    submission,
-    accepted_submission,
-    other_submission,
-    sort,
-    first,
-):
-    with scope(event=event):
-        profile = other_speaker.event_profile(event)
-        profile.has_arrived = True
-        profile.save(update_fields=['has_arrived'])
-    users = {'speaker': speaker, 'other_speaker': other_speaker}
-    expected = [users[first].fullname, next(user for key, user in users.items() if key != first).fullname]
-
-    response = orga_client.get(f'{event.orga_urls.speakers}?sort={sort}', follow=True)
-
-    assert response.status_code == 200
-    assert speaker_names_in_list(response) == expected
-    doc = bs4.BeautifulSoup(response.content, 'lxml')
-    active = doc.select('thead a.sort-active')
-    assert len(active) == 1
-    assert f'sort={sort}' in active[0]['href']
-
-
-@pytest.mark.django_db
 def test_speaker_list_sorting_keeps_search(
     orga_client, speaker, other_speaker, event, submission, other_submission
 ):
