@@ -182,6 +182,20 @@ def test_ticket_search_separates_holders_with_the_same_buyer_email(event):
 
 
 @pytest.mark.django_db
+def test_email_hash_user_is_found_only_by_the_ticket_the_row_shows(event):
+    buyer = 'buyer@example.invalid'
+    older = make_paid_ticket(event, buyer, 'OLDER')
+    newer = make_paid_ticket(event, buyer, 'NEWER')
+    Order.objects.filter(pk=older.order_id).update(datetime=now() - timedelta(days=2))
+    holder = make_video_user(event, 'Legacy', token_id=encode_email(buyer))
+
+    assert ids(table(event, search=newer.secret)) == [holder.pk]
+    assert table(event, search='NEWER')['results'][0]['order_code'] == 'NEWER'
+    assert table(event, search=older.secret)['total'] == 0
+    assert table(event, search='OLDER')['total'] == 0
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('ineligible', ['order canceled', 'order pending', 'position canceled', 'add-on'])
 def test_search_ignores_tickets_the_table_does_not_show(event, ineligible):
     position = make_paid_ticket(event, 'grace@example.invalid', 'GONE1')

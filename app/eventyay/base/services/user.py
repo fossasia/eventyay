@@ -1362,12 +1362,20 @@ def paid_ticket_search_q(event_id, search_term):
             order__status=Order.STATUS_PAID,
             addon_to__isnull=True,
             canceled=False,
-        ).values_list("pseudonymization_id", "order__email")
+        ).values_list("pseudonymization_id", "secret", "order__email")
+        matches = list(tickets)
+        # A buyer-email token shows only the buyer's latest paid ticket in the
+        # table, so it may only match through that ticket.
+        latest_by_email = latest_paid_ticket_rows_by_email(
+            event_id, list({email for _, _, email in matches if email})
+        )
         tokens = set()
-        for pseudonymization_id, email in tickets:
+        for pseudonymization_id, secret, email in matches:
             if pseudonymization_id:
                 tokens.add(pseudonymization_id)
-            tokens.update(_order_email_hash_keys(email))
+            latest = latest_by_email.get((email or "").strip().lower())
+            if latest and latest["ticket_code"] == secret:
+                tokens.update(_order_email_hash_keys(email))
     return Q(token_id__in=tokens)
 
 
