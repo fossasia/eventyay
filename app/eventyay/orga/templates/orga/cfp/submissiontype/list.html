@@ -38,6 +38,7 @@
         <table class="table table-sm table-flip table-sticky">
             <thead>
                 <tr>
+                    <th class="dragsort-handle-column"></th>
                     <th>
                         {% translate 'Session type' %}
                         {% include 'orga/includes/sort_link.html' with key='name' icon='up' label=_('Sort by session type (a-z)') %}
@@ -56,9 +57,18 @@
                     <th></th>
                 </tr>
             </thead>
-            <tbody {% if can_reorder %}dragsort-url="{{ request.path }}"{% endif %}>
+            <tbody {% if can_reorder and has_update_permission and not request.GET.q %}dragsort-url="{{ request.path }}"{% endif %}>
                 {% for type in submissiontype_list %}
                     <tr dragsort-id="{{ type.id }}">
+                        <td class="dragsort-handle-column">
+                            {% if has_update_permission %}
+                                {% if can_reorder and not request.GET.q %}
+                                    {% include 'common/includes/drag_handle.html' with label=_('Move session type') %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% endif %}
+                            {% endif %}
+                        </td>
                         <td data-label="{% translate 'Session type' %}">
                             {% if type.requires_access_code %}
                                 <i class="fa fa-lock" title="{% translate "Requires access code" %}"></i>
@@ -70,13 +80,6 @@
                         </td>
                         <td class="numeric" data-label="{% translate 'Default duration' %}">{{ type.default_duration }}</td>
                         <td class="text-right" data-label="{% translate 'Settings' %}">
-                            {% if can_reorder %}
-                                <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button"
-                                        title="{% translate "Move item" %}"
-                                        aria-label="{% translate "Move session type" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
-                            {% endif %}
                             {% if request.event.cfp.default_type == type %}
                                 <form method="post" action="{{ type.urls.default }}" class="d-inline">
                                     {% csrf_token %}

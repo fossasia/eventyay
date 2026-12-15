@@ -111,7 +111,7 @@
         width: 100%;
     }
 
-    .cfp-forms-page .cfp-option-table thead th:first-child {
+    .cfp-forms-page .cfp-option-table thead th.dragsort-handle-column + th {
         width: 30%;
     }
 
@@ -259,6 +259,13 @@
         border-bottom: 1px solid var(--color-grey-light);
         white-space: normal;
         text-align: right;
+    }
+
+    .cfp-forms-page .cfp-option-table tbody td.dragsort-handle-column {
+        float: left;
+        width: auto;
+        padding-right: 0;
+        border: none;
     }
 
     .cfp-forms-page .cfp-option-table tbody td:last-child {

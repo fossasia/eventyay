@@ -809,6 +809,7 @@ class CfPQuestionRemind(EventPermissionRequired, FormView):
 
 
 class SubmissionTypeView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = SubmissionType
     form_class = SubmissionTypeForm
     template_namespace = 'orga/cfp'
@@ -830,6 +831,8 @@ class SubmissionTypeView(Sortable, OrderActionMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_detail'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
@@ -880,6 +883,7 @@ class SubmissionTypeDefault(PermissionRequired, View):
 
 
 class TrackView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = Track
     form_class = TrackForm
     template_namespace = 'orga/cfp'
@@ -901,6 +905,8 @@ class TrackView(Sortable, OrderActionMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_view'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
