@@ -411,6 +411,8 @@ export default {
 	}
 }
 </script>
+
+
 <style lang="stylus">
 .c-organiser-sidebar
 	background-color: #f8f8f8
@@ -503,11 +505,21 @@ export default {
 			box-sizing: border-box
 			white-space: nowrap
 			overflow: hidden
+			transition: background-color 0.15s ease, color 0.15s ease
 
 			&:hover, &:focus
 				background-color: var(--color-grey-pale, #eeeeee)
 				color: var(--color-primary-text-dark, #145a8c)
 				text-decoration: none
+
+				.context-icon-badge
+					background-color: var(--color-primary-text-dark, #145a8c)
+
+				.context-name
+					color: var(--color-primary-text-dark, #145a8c)
+
+				.context-meta
+					color: var(--color-text-dark, #334155)
 
 		.context-icon-badge
 			width: 32px
@@ -521,6 +533,7 @@ export default {
 			flex-shrink: 0
 			margin-right: 0
 			font-size: 18px
+			transition: background-color 0.15s ease
 
 		.context-indicator
 			display: flex
@@ -541,11 +554,13 @@ export default {
 			overflow: hidden
 			text-overflow: ellipsis
 			white-space: nowrap
+			transition: color 0.15s ease
 
 		.context-meta
 			font-size: 11px
 			color: var(--color-text-lighter, #777777)
 			line-height: 14px
+			transition: color 0.15s ease
 
 		.btn-close-mobile
 			position: absolute
@@ -753,5 +768,4 @@ export default {
 
 				&.nav-link-add
 					font-style: italic
-
 </style>
