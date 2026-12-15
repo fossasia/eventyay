@@ -976,12 +976,19 @@ class AdminMessageSentView(AdministratorPermissionRequiredMixin, PaginationMixin
 
 
 PLACEHOLDER_PATTERN = re.compile(r'\{(\w+)\}')
-HTML_TAG_PATTERN = re.compile(r'(<[^>]*>)')
 
 
 def fill_preview_placeholders(html: str, samples: dict, *, in_tags: bool) -> str:
     title = escape(_('This value will be replaced based on dynamic parameters.'))
-    parts = HTML_TAG_PATTERN.split(html)
+    parts = []
+    start = 0
+    while (tag_start := html.find('<', start)) != -1:
+        tag_end = html.find('>', tag_start + 1)
+        if tag_end == -1:
+            break
+        parts.extend((html[start:tag_start], html[tag_start:tag_end + 1]))
+        start = tag_end + 1
+    parts.append(html[start:])
     for index, part in enumerate(parts):
         is_tag = index % 2 == 1
         if is_tag != in_tags:
@@ -1008,24 +1015,43 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'detail': 'A new order has been placed.',
     'disable_url': 'https://eventyay.com/common/account/notifications/off/',
     'event': 'FOSSASIA Summit 2026',
+    'event_dashboard': 'https://eventyay.com/orga/event/fossasia/summit-2026/',
     'event_name': 'FOSSASIA Summit 2026',
+    'event_review': 'https://eventyay.com/orga/event/fossasia/summit-2026/reviews/',
+    'event_schedule': 'https://eventyay.com/orga/event/fossasia/summit-2026/schedule/',
+    'event_submissions': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/',
+    'event_team': 'https://eventyay.com/orga/event/fossasia/summit-2026/settings/team/',
     'event_url': 'https://eventyay.com/fossasia/summit-2026/',
     'expire_date': 'October 15, 2026',
     'instance': 'eventyay',
     'invitation_link': 'https://eventyay.com/invite/demo-token/',
+    'mail_count': '120',
     'month': 'September',
     'name': 'Jane Doe',
     'organizer': 'FOSSASIA',
+    'other_speakers_line': 'Remaining speakers: Fred Jones',
     'payment_info': 'Please transfer the full amount to the bank account shown on your order page.',
     'prefix': 'SUMMIT',
     'proposal_title': 'Building Open Source Communities',
     'proposal_url': 'https://eventyay.com/fossasia/summit-2026/me/submissions/ABC12/',
     'questions': '- What is your T-shirt size?',
+    'review_count': '85',
+    'schedule_count': '3',
+    'schedule_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/schedule/',
+    'schedule_paragraph': (
+        'If this session was in the public schedule, please release a new schedule version '
+        'so the public schedule is up to date: https://eventyay.com/orga/event/fossasia/summit-2026/schedule/'
+    ),
+    'session_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/edit',
     'settings_url': 'https://eventyay.com/common/account/notifications/',
+    'speaker': 'Jane Doe',
     'speaker_schedule_new': 'Building Open Source Communities: Saturday, 10:00, Main Hall',
     'speakers': 'Jane Doe',
+    'state': 'confirmed',
+    'submission_count': '42',
     'submission_title': 'Building Open Source Communities',
     'submission_url': 'https://eventyay.com/fossasia/summit-2026/me/submissions/ABC12/',
+    'talk_count': '20',
     'team': 'Organisers',
     'title': 'New order placed',
     'total_with_currency': 'EUR 49.00',

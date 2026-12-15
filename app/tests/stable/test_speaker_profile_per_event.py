@@ -268,7 +268,7 @@ def test_photo_copy_uses_the_account_photo_from_creation_time(
         new_photo = io.BytesIO()
         Image.new('RGB', (8, 8), color='blue').save(new_photo, format='PNG')
         speaker.avatar.save('replacement.png', ContentFile(new_photo.getvalue()), save=True)
-    copies = [cb for cb in callbacks if getattr(cb, 'func', None) == profile.copy_photo_from_user]
+    copies = [cb for cb in callbacks if getattr(cb, '__name__', None) == 'copy_initial_photo']
     assert len(copies) == 1
     copies[0]()
 
