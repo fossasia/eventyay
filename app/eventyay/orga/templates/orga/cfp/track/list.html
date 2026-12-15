@@ -44,6 +44,7 @@
         <table class="table table-sm table-flip table-sticky">
             <thead>
                 <tr>
+                    <th class="dragsort-handle-column"></th>
                     <th>
                         {% translate 'Track' %}
                         {% sort_links 'name' _('track') 'text' %}
@@ -59,9 +60,18 @@
                     <th></th>
                 </tr>
             </thead>
-            <tbody {% if can_reorder %}dragsort-url="{{ request.cfp.urls.tracks }}"{% endif %}>
+            <tbody {% if can_reorder and has_update_permission and not request.GET.q %}dragsort-url="{{ request.path }}"{% endif %}>
                 {% for track in track_list %}
                     <tr dragsort-id="{{ track.id }}">
+                        <td class="dragsort-handle-column">
+                            {% if has_update_permission %}
+                                {% if can_reorder and not request.GET.q %}
+                                    {% include 'common/includes/drag_handle.html' %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% endif %}
+                            {% endif %}
+                        </td>
                         <td data-label="{% translate 'Track' %}">
                             <a href="{{ track.urls.edit }}">{{ track.name }}</a>
                             {% if track.requires_access_code %}
@@ -75,11 +85,6 @@
                             <a href="{{ request.event.orga_urls.submissions }}?track={{ track.id }}">{% if track.proposals is not None %}{{ track.proposals }}{% else %}{{ track.submissions.all.count }}{% endif %}</a>
                         </td>
                         <td class="text-right" data-label="{% translate 'Settings' %}">
-                            {% if can_reorder %}
-                                <button draggable="true" class="btn btn-sm btn-primary mr-1 dragsort-button" title="{% translate "Move item" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
-                            {% endif %}
                             <a href="{{ track.urls.prefilled_cfp.full }}"
                                title="{% translate "Go to pre-filled CfP form" %}"
                                class="btn btn-sm btn-info">
