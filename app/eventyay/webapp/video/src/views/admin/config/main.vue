@@ -4,7 +4,6 @@
 		h1 {{ $t('Settings') }}
 		organiser-module-nav
 	scrollbars(y)
-		bunt-progress-circular(size="huge", v-if="!loaded && !error")
 		.config-error(v-if="error && !loaded")
 			.error-message {{ $t('We could not fetch the current configuration.') }}
 			bunt-button.btn-retry(@click="retryFetch") {{ $t('Retry') }}
@@ -99,7 +98,6 @@ import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 const store = useStore()
 const loaded = ref(false)
-
 const videoProviders = computed(() => store.state.world?.video_providers || window.eventyay?.video_providers || {})
 
 const isProviderEnabledForOrganizer = (provId) => {
