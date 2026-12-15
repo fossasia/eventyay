@@ -118,6 +118,9 @@ services:
       WATCHTOWER_NOTIFICATIONS_HOSTNAME: ${WATCHTOWER_NOTIFICATIONS_HOSTNAME}
       WATCHTOWER_POLL_INTERVAL: 600
       WATCHTOWER_NOTIFICATION_URL: ${WATCHTOWER_NOTIFICATION_URL}
+      # Stop and restart one container at a time, instead of stopping all of them
+      # first: web is then down only for its own restart (~30s less outage).
+      WATCHTOWER_ROLLING_RESTART: 'true'
     command: watchtower eventyay-next-watchtower eventyay-next-web eventyay-next-websocket eventyay-next-worker eventyay-next-worker-heavy eventyay-next-beat --cleanup
 
 volumes:

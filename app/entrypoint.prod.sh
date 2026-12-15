@@ -22,7 +22,8 @@ rsync -rltO --delete /home/app/web/eventyay/static.dist.backup/ /home/app/web/ev
 #python manage.py collectstatic --noinput
 # compress now runs at image build time (Dockerfile.prod)
 echo "============== running migrate ======================"
-python manage.py migrate
+# system checks already ran at image build time (Dockerfile.prod)
+python manage.py migrate --skip-checks
 # updatestyles only queues CSS jobs and refreshes widget JS, so it need not block startup.
 echo "============== updating widget scripts (background) ="
 python manage.py updatestyles &
