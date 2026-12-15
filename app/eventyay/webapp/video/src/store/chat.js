@@ -187,12 +187,14 @@ export default {
 				state.usersLookup[user.id] = user
 			}
 		},
-		sendMessage({state}, {content}) {
-			api.call('chat.send', {
-				channel: state.channel,
+		sendMessage({ state, dispatch }, { content }) {
+			const channel = state.channel
+			const run = () => api.call('chat.send', {
+				channel,
 				event_type: 'channel.message',
 				content
 			})
+			return dispatch('offlineInput/attempt', run, { root: true })
 		},
 		deleteMessage({state}, message) {
 			api.call('chat.send', {
@@ -204,13 +206,15 @@ export default {
 				}
 			})
 		},
-		editMessage({state}, {message, content}) {
-			api.call('chat.send', {
-				channel: state.channel,
+		editMessage({ state, dispatch }, { message, content }) {
+			const channel = state.channel
+			const run = () => api.call('chat.send', {
+				channel,
 				event_type: 'channel.message',
 				replaces: message.event_id,
 				content
 			})
+			return dispatch('offlineInput/attempt', run, { root: true })
 		},
 		updateUser({state}, {id, update}) {
 			if (!state.usersLookup[id]) return
