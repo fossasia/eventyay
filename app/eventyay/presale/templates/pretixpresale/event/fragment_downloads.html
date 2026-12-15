@@ -48,7 +48,6 @@
                     {% endblocktrans %}
                 </p>
                 <div class="info-download-actions">
-                    <span class="info-download-label">{% trans 'Download all tickets at once:' %}</span>
                     {% for b in download_buttons %}
                         {% if b.multi %}
                             <form action="{% eventurl event 'presale:event.order.download.combined' secret=order.secret order=order.code output=b.identifier %}"

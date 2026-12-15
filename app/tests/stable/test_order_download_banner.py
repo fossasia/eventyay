@@ -35,19 +35,19 @@ TEST_SETTINGS = {
 
 
 @pytest.fixture(autouse=True)
-def _banner_test_settings():
+def banner_test_settings():
     with override_settings(**TEST_SETTINGS):
         yield
 
 
-def _setup_ticket_event(event):
+def setup_ticket_event(event):
     event.tickets_published = True
     event.save(update_fields=['tickets_published'])
     event.settings.ticket_download = True
     event.settings.ticketoutput_pdf__enabled = True
 
 
-def _create_paid_order(event, email, code, count):
+def create_paid_order(event, email, code, count):
     now = timezone.now()
     with scope(organizer=event.organizer, event=event):
         product = Product.objects.create(
@@ -81,7 +81,7 @@ def _create_paid_order(event, email, code, count):
     return order, positions
 
 
-def _extract_css_block(css_text: str, selector: str) -> str:
+def extract_css_block(css_text: str, selector: str) -> str:
     match = re.search(rf'(?:^|[}}\s]){re.escape(selector)}\s*\{{([^}}]*)\}}', css_text, re.MULTILINE)
     assert match is not None, f'Expected CSS rule block for selector {selector!r}'
     return match.group(1)
@@ -94,8 +94,8 @@ class TestOrderDownloadBannerMarkup:
     def test_multi_ticket_order_banner_separates_text_and_actions_with_valid_html(
         self, authenticated_client, user, event
     ):
-        _setup_ticket_event(event)
-        order, _positions = _create_paid_order(event, user.email, code='MULTI8300', count=2)
+        setup_ticket_event(event)
+        order, _positions = create_paid_order(event, user.email, code='MULTI8300', count=2)
 
         url = f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/'
         response = authenticated_client.get(url)
@@ -118,13 +118,11 @@ class TestOrderDownloadBannerMarkup:
         intro_text = ' '.join(intro.get_text().split())
         assert 'Please have your ticket ready when entering the event.' in intro_text
         assert 'Download your tickets here:' in intro_text
-        assert 'Download all tickets at once:' not in intro_text
+        assert 'Download all tickets at once:' not in banner.get_text()
 
         actions = content.select_one('div.info-download-actions')
         assert actions is not None
-        label = actions.select_one('.info-download-label')
-        assert label is not None
-        assert 'Download all tickets at once:' in label.get_text()
+        assert actions.select_one('.info-download-label') is None
 
         forms = actions.select('form.download-btn-form')
         assert len(forms) == 1
@@ -132,8 +130,8 @@ class TestOrderDownloadBannerMarkup:
         assert 'Download tickets (PDF)' in forms[0].get_text()
 
     def test_single_ticket_order_and_position_page_banners_use_valid_html(self, authenticated_client, user, event):
-        _setup_ticket_event(event)
-        order, positions = _create_paid_order(event, user.email, code='SINGLE8300', count=1)
+        setup_ticket_event(event)
+        order, positions = create_paid_order(event, user.email, code='SINGLE8300', count=1)
         pos = positions[0]
 
         for page_url, expected_suffix in (
@@ -172,11 +170,11 @@ class TestOrderDownloadBannerMarkup:
             assert 'Download ticket (PDF)' in forms[0].get_text()
 
     def test_future_download_date_banner_renders_clean_text_paragraph(self, authenticated_client, user, event):
-        _setup_ticket_event(event)
+        setup_ticket_event(event)
         future_date = timezone.now() + timedelta(days=5)
         event.settings.ticket_download_date = future_date
         event.settings.ticketoutput_pdf__enabled = False
-        order, _positions = _create_paid_order(event, user.email, code='WAIT8300', count=1)
+        order, _positions = create_paid_order(event, user.email, code='WAIT8300', count=1)
 
         url = f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/'
         response = authenticated_client.get(url)
@@ -204,16 +202,20 @@ class TestOrderDownloadBannerStyles:
         # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
         assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', compiled, re.MULTILINE) is None
 
-        before_block = _extract_css_block(compiled, '.alert.info-download::before')
+        before_block = extract_css_block(compiled, '.alert.info-download::before')
         assert 'margin: 0' in before_block
+        assert 'display: flex' in before_block
+        assert 'align-items: center' in before_block
+        assert 'justify-content: center' in before_block
+        assert 'padding: 0' in before_block
 
-        content_block = _extract_css_block(compiled, '.alert.info-download .info-download-content')
+        content_block = extract_css_block(compiled, '.alert.info-download .info-download-content')
         assert 'display: flex' in content_block
-        assert 'flex-direction: column' in content_block
-        assert 'align-items: flex-start' in content_block
-        assert 'gap: 10px' in content_block
+        assert 'flex-wrap: wrap' in content_block
+        assert 'align-items: center' in content_block
+        assert 'gap: 8px 12px' in content_block
 
-        actions_block = _extract_css_block(compiled, '.alert.info-download .info-download-actions')
+        actions_block = extract_css_block(compiled, '.alert.info-download .info-download-actions')
         assert 'display: flex' in actions_block
         assert 'flex-wrap: wrap' in actions_block
         assert 'align-items: center' in actions_block
@@ -226,13 +228,20 @@ class TestOrderDownloadBannerStyles:
         # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
         assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', css_text, re.MULTILINE) is None
 
-        content_block = _extract_css_block(css_text, '.alert.info-download .info-download-content')
-        assert 'display: flex;' in content_block
-        assert 'flex-direction: column;' in content_block
-        assert 'align-items: flex-start;' in content_block
-        assert 'gap: 10px;' in content_block
+        before_block = extract_css_block(css_text, '.alert.info-download::before')
+        assert 'margin: 0;' in before_block
+        assert 'display: flex;' in before_block
+        assert 'align-items: center;' in before_block
+        assert 'justify-content: center;' in before_block
+        assert 'padding: 0;' in before_block
 
-        actions_block = _extract_css_block(css_text, '.alert.info-download .info-download-actions')
+        content_block = extract_css_block(css_text, '.alert.info-download .info-download-content')
+        assert 'display: flex;' in content_block
+        assert 'flex-wrap: wrap;' in content_block
+        assert 'align-items: center;' in content_block
+        assert 'gap: 8px 12px;' in content_block
+
+        actions_block = extract_css_block(css_text, '.alert.info-download .info-download-actions')
         assert 'display: flex;' in actions_block
         assert 'flex-wrap: wrap;' in actions_block
         assert 'align-items: center;' in actions_block

@@ -614,20 +614,19 @@ h2.subevent-head {
         display: flex;
         align-items: center;
         justify-content: center;
-        padding-top: 0;
+        padding: 0;
     }
 
     .info-download-content {
         display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
         flex: 1 1 auto;
         min-width: 0;
     }
 
-    .info-download-text,
-    .info-download-label {
+    .info-download-text {
         margin: 0;
     }
 
