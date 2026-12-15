@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-12-14 14:12+0000\n"
+"PO-Revision-Date: 2026-12-14 14:56+0000\n"
 "Last-Translator: Milo Ivir <milotype@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Croatian <https://hosted.weblate.org/projects/eventyay/"
 "eventyay/hr/>\n"
@@ -20613,7 +20613,7 @@ msgstr ""
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/dashboard.html:345
 #: eventyay/orga/templates/orga/event/component_link.html:9
 msgid "Registrations"
-msgstr ""
+msgstr "Registracije"
 
 #: eventyay/control/templates/pretixcontrol/event/component_link.html:12
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:14
@@ -20630,7 +20630,7 @@ msgstr "Predavanja"
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:20
 #: eventyay/orga/templates/orga/event/component_link.html:20
 msgid "Access videos related to this event"
-msgstr ""
+msgstr "Pristupi videima koji su povezani s ovim događanjem"
 
 #: eventyay/control/templates/pretixcontrol/event/component_link.html:19
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:21
@@ -27789,13 +27789,13 @@ msgid ""
 "and the Video component supports engaging and interactive virtual events "
 "with integrated live interpretation."
 msgstr ""
-"Nadzorna ploča događanja pruža pregled triju osnovnih komponenti: „Ulaznice"
-"”, „Predavanja i govornici” te „Video”, omogućujući cjelovito upravljanje "
-"događajem od početka do kraja. Prodaja ulaznica i registracija sudionika "
-"odvijaju se putem modula „Ulaznice”, sadržaj sesija i rasporedi organiziraju "
-"se putem modula „Predavanja i govornici”, dok komponenta „Video”, omogućuje "
-"zanimljive i interaktivna virtualna događanja s integriranim prevođenjem "
-"uživo."
+"Nadzorna ploča događanja pruža pregled triju osnovnih komponenti: "
+"„Ulaznice”, „Predavanja i govornici” te „Video”, omogućujući cjelovito "
+"upravljanje događajem od početka do kraja. Prodaja ulaznica i registracija "
+"sudionika odvijaju se putem modula „Ulaznice”, sadržaj sesija i rasporedi "
+"organiziraju se putem modula „Predavanja i govornici”, dok komponenta "
+"„Video”, omogućuje zanimljive i interaktivna virtualna događanja s "
+"integriranim prevođenjem uživo."
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:41
 msgid ""
@@ -37675,7 +37675,7 @@ msgstr "Dodaj me na popis"
 #: eventyay/presale/templates/pretixpresale/events/followed.html:4
 #: eventyay/presale/templates/pretixpresale/events/followed.html:16
 msgid "Events from Followed Organizers"
-msgstr "Događanja od praćenih organizatora"
+msgstr "Događanja organizatora koje pratiš"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:15
 msgid "Events from followed organizers"
@@ -37696,7 +37696,7 @@ msgstr "Prošla događanja"
 
 #: eventyay/presale/templates/pretixpresale/events/past.html:20
 msgid "No past events."
-msgstr ""
+msgstr "Nema prošlih događanja."
 
 #: eventyay/presale/templates/pretixpresale/events/upcoming.html:20
 #: eventyay/presale/templates/pretixpresale/startpage.html:58
