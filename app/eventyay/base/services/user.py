@@ -905,7 +905,10 @@ def _promote_public_identity(platform_user, siblings):
     named = []
     custom = []
     for user in siblings:
-        name = video_display_name_from_profile(user.profile if isinstance(user.profile, dict) else {})
+        profile = user.profile if isinstance(user.profile, dict) else {}
+        if profile.get("video_display_name_override"):
+            continue
+        name = video_display_name_from_profile(profile)
         if not name:
             continue
         named.append(user)
@@ -961,7 +964,9 @@ def _apply_public_identity(user, identity):
     name = identity["display_name"]
     avatar = identity.get("avatar")
     show = identity.get("show_publicly")
-    changed = video_display_name_from_profile(profile) != name
+    # An organizer rename belongs to this event until the person saves their own profile.
+    keep_name = bool(profile.get("video_display_name_override"))
+    changed = False if keep_name else video_display_name_from_profile(profile) != name
     if changed:
         profile["display_name"] = name
     if avatar is not None and profile.get("avatar") != avatar:
@@ -1461,6 +1466,13 @@ def update_user(
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
             stored = user.profile if isinstance(user.profile, dict) else {}
             profile.update({k: v for k, v in stored.items() if k in PRIVATE_PROFILE_KEYS})
+            old_name = video_display_name_from_profile(stored)
+            new_name = video_display_name_from_profile(profile)
+            if is_admin:
+                if new_name != old_name:
+                    profile["video_display_name_override"] = True
+            else:
+                profile.pop("video_display_name_override", None)
             data = {**data, "profile": profile}
         if "profile" in data and data["profile"] != user.profile:
             AuditLog.objects.create(

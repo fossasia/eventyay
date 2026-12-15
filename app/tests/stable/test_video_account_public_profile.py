@@ -377,8 +377,32 @@ def test_moderator_profile_edit_stays_on_this_event(event, organizer):
         there.refresh_from_db()
         account.refresh_from_db()
         assert here.profile['display_name'] == 'Moderator Edit'
+        assert here.profile['video_display_name_override'] is True
+        assert 'video_display_name_override' not in public_profile(here.profile)
         assert there.profile['display_name'] == 'Public Nick'
         assert account.profile.get('display_name') == 'Public Nick'
+
+        sync_video_user_with_account_profile(here, account)
+        here.refresh_from_db()
+        there.refresh_from_db()
+        account.refresh_from_db()
+        assert here.profile['display_name'] == 'Moderator Edit'
+        assert there.profile['display_name'] == 'Public Nick'
+        assert account.profile.get('display_name') == 'Public Nick'
+
+        update_user(
+            event.id,
+            here.id,
+            data={'profile': {'display_name': 'Own Name'}},
+            serialize=False,
+        )
+        here.refresh_from_db()
+        there.refresh_from_db()
+        account.refresh_from_db()
+        assert here.profile['display_name'] == 'Own Name'
+        assert 'video_display_name_override' not in here.profile
+        assert there.profile['display_name'] == 'Own Name'
+        assert account.profile.get('display_name') == 'Own Name'
 
 
 @pytest.mark.django_db
