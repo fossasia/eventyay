@@ -234,7 +234,10 @@ def is_speaker(user, obj):
 def can_be_withdrawn(user, obj):
     from eventyay.base.models import SubmissionStates
 
-    return obj and SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(obj.state, [])
+    return obj and (
+        obj.state == SubmissionStates.CONFIRMED
+        or SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(obj.state, [])
+    )
 
 
 @rules.predicate
@@ -579,7 +582,7 @@ def get_reviewable_submissions(event, user, queryset=None):
     if queryset is None:
         queryset = event.submissions.filter(state=SubmissionStates.SUBMITTED)
     queryset = limit_for_reviewers(queryset, event, user, add_assignments=True)
-    queryset = queryset.annotate(review_count=Count('reviews'))
+    queryset = queryset.annotate(review_count=Count('reviews', distinct=True))
     # This is not randomised, because order_by("review_count", "?") sets all annotated
     # review_count values to 1.
     return queryset.order_by('-is_assigned', 'review_count')

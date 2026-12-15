@@ -15,6 +15,8 @@ from eventyay.base.models import SubmissionStates
 from eventyay.cfp.views.event import EventPageMixin
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.text.phrases import phrases
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
+
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +73,26 @@ class SubmitStartView(EventPageMixin, View):
 
 
 class SubmitWizard(EventPageMixin, View):
-    @transaction.atomic
     def dispatch(self, request, *args, **kwargs):
+        # Profile forms that copied a default photo; undone if the transaction rolls back.
+        request.default_photo_rollback_forms = []
+        committed = False
+        try:
+            response = self.dispatch_atomic(request, *args, **kwargs)
+            committed = True
+        except RequiredSpeakerPhotoCopyError as exc:
+            messages.error(request, exc.messages[0])
+            profile_step = request.event.cfp_flow.steps_dict['profile']
+            query = {'draft': 1} if request.POST.get('action') == 'draft' else None
+            response = redirect(profile_step.get_step_url(request, query=query))
+        finally:
+            if not committed:
+                for form in request.default_photo_rollback_forms:
+                    form.rollback_default_photo()
+        return response
+
+    @transaction.atomic
+    def dispatch_atomic(self, request, *args, **kwargs):
         self.event = self.request.event
         request.access_code = None
         if access_code := request.GET.get('access_code'):

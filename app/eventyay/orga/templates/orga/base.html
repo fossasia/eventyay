@@ -105,6 +105,7 @@
                     <img loading="lazy" src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ site_name }}" />
                     {{ site_name }}
                 </a>
+                {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
                 {% if request.event %}
                     {% if request.event.custom_domain and not request.event.is_public %}
                         <form action="{{ request.event.urls.auth.full }}" method="post"
@@ -124,6 +125,7 @@
                 {% endif %}
             </div>
             <ul class="nav navbar-nav navbar-top-links navbar-left flip hidden-xs">
+                {% include 'common/fragment_navbar_dashboard_link.html' %}
                 {% if request.event %}
                     <li>
                         {% if request.event.custom_domain and not request.event.is_public %}
@@ -158,22 +160,7 @@
                         </li>
                     {% endfor %}
                 {% endif %}
-                {% if request.user.is_staff and not request.user|has_active_staff_session:request.session.session_key %}
-                    <li>
-                        <form action="{% url 'control:user.sudo' %}?next={{ request.path|add:"?"|add:request.GET.urlencode|urlencode }}" method="post">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-link" id="button-sudo" aria-label="{% translate 'Admin mode' %}">
-                                <i class="fa fa-id-card" aria-hidden="true"></i> <span class="hidden-xs">{% translate "Admin mode" %}</span>
-                            </button>
-                        </form>
-                    </li>
-                {% elif request.user.is_staff and request.user|has_active_staff_session:request.session.session_key %}
-                    <li>
-                        <a href="{% url 'control:user.sudo.stop' %}" class="danger" aria-label="{% translate 'End admin session' %}">
-                            <i class="fa fa-id-card" aria-hidden="true"></i> <span class="hidden-xs">{% translate "End admin session" %}</span>
-                        </a>
-                    </li>
-                {% endif %}
+                {% include 'common/fragment_navbar_admin_session.html' %}
                 {% include "common/fragment_language_switch.html" %}
                 {{ staff_session|json_script:"is_admin_mode" }}
                 {% if warning_update_available %}

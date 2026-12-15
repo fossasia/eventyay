@@ -90,11 +90,6 @@
     {% block content %}
     {% endblock %}
     <footer>
-        {% with "href='https://eventyay.com'" as a_attr %}
-            {% blocktrans trimmed %}
-                powered by <a {{ a_attr }}>eventyay</a>
-            {% endblocktrans %}
-        {% endwith %}
         <ul class="list-inline text-center" style="margin-top: 20px">
             {% if show_link_in_footer_for_all_pages %}
                 {% for page in show_link_in_footer_for_all_pages %}
@@ -107,6 +102,13 @@
             {% endif %}
         </ul>
         {% include "common/includes/core_footer.html" %}
+        <div class="footer-attribution">
+            {% with "href='https://eventyay.com'" as a_attr %}
+                {% blocktrans trimmed %}
+                    powered by <a {{ a_attr }}>eventyay</a>
+                {% endblocktrans %}
+            {% endwith %}
+        </div>
     </footer>
 </div>
 </body>
