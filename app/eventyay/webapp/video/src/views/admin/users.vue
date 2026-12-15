@@ -227,7 +227,7 @@ export default {
 		},
 		watchConnectedForLoad() {
 			if (this._unwatchConnected || this._isUnmounted) return
-			this._unwatchConnected = this..watch(
+			this._unwatchConnected = this.$store.watch(
 				state => state.connected,
 				(connected) => {
 					if (connected && !this.users) {
