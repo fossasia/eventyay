@@ -20,7 +20,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
 from django.utils.functional import Promise, cached_property
-from django.utils.translation import gettext, override
+from django.utils.translation import get_language, gettext, override
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.base import TemplateResponseMixin
 from i18nfield.strings import LazyI18nString
@@ -38,6 +38,8 @@ from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
+from eventyay.common.utils.language import get_current_event_language
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.person.forms import (
     SpeakerProfileForm,
     UserForm,
@@ -183,8 +185,26 @@ FIELD_DEFAULTS = {
 }
 
 
-def get_field_default(field_key: str, attr: str, locale: str) -> str:
-    defaults = FIELD_DEFAULTS.get(field_key, {})
+STEP_INTRO_DEFAULTS = {
+    'info': {
+        'title': _('Hey, nice to meet you!'),
+        'text': _(
+            'We’re glad that you want to contribute to our event with your proposal. '
+            'Let’s get started, this won’t take long.'
+        ),
+    },
+    'profile': {
+        'title': _('Tell us something about yourself!'),
+        'text': _(
+            'This information will be publicly displayed next to your session - '
+            'you can always edit for as long as proposals are still open.'
+        ),
+    },
+}
+
+
+def _get_localized_default(defaults_map: dict, key: str, attr: str, locale: str) -> str:
+    defaults = defaults_map.get(key, {})
     val = defaults.get(attr, '')
     if not val:
         return ''
@@ -192,7 +212,15 @@ def get_field_default(field_key: str, attr: str, locale: str) -> str:
         return str(val)
 
 
-def get_flow_config(event) -> dict:
+def get_field_default(field_key: str, attr: str, locale: str) -> str:
+    return _get_localized_default(FIELD_DEFAULTS, field_key, attr, locale)
+
+
+def get_step_default(step_id: str, attr: str, locale: str) -> str:
+    return _get_localized_default(STEP_INTRO_DEFAULTS, step_id, attr, locale)
+
+
+def _load_flow_config(event) -> dict:
     config = copy.deepcopy(event.cfp.settings.get('flow') or {})
     if isinstance(config, str):
         try:
@@ -201,10 +229,63 @@ def get_flow_config(event) -> dict:
             config = {}
     if not isinstance(config, dict):
         config = {}
-
-    if not isinstance(config.get('steps'), dict):
-        config['steps'] = {}
     return config
+
+
+def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
+    """Retrieve the flow config and the mutable step_data dict for step_id."""
+    config = _load_flow_config(event)
+    steps = config.get('steps')
+    if not isinstance(steps, dict):
+        steps = {}
+        config['steps'] = steps
+    step_data = steps.get(step_id)
+    if not isinstance(step_data, dict):
+        step_data = {}
+        steps[step_id] = step_data
+    return config, step_data
+
+
+def _localize_step_value(value, locale: str, *, preserve_empty: bool = False) -> str | None:
+    if preserve_empty and (isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict)):
+        if locale in value.data:
+            if value.data[locale] == '':
+                return ''
+        elif '-' in locale:
+            base_locale = locale.split('-')[0]
+            if base_locale in value.data and value.data[base_locale] == '':
+                return ''
+    if hasattr(value, 'localize'):
+        return value.localize(locale)
+    if isinstance(value, dict):
+        return value.get(locale)
+    return str(value) if value is not None else None
+
+
+def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
+    """Resolve customized heading and introductory text for a step with default fallback."""
+    _, step_data = get_flow_step_entry(event, step_id)
+    locales = getattr(event, 'locales', None) or [event.locale]
+
+    raw_title = step_data.get('title')
+    if raw_title:
+        normalized_title = i18n_string(raw_title, locales)
+        title = _localize_step_value(normalized_title, locale, preserve_empty=False)
+    else:
+        title = None
+    if not title:
+        title = get_step_default(step_id, 'title', locale)
+
+    raw_text = step_data.get('text') if 'text' in step_data else None
+    if raw_text is not None:
+        normalized_text = i18n_string(raw_text, locales)
+        text_val = _localize_step_value(normalized_text, locale, preserve_empty=True)
+    else:
+        text_val = None
+    if text_val is None:
+        text_val = get_step_default(step_id, 'text', locale)
+    text = sanitize_rich_text(str(text_val)) if text_val else ''
+    return title, text
 
 
 def get_flow_field_entry(event, field_key: str, create: bool = False):
@@ -215,9 +296,7 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
     Returns (config, field_entry).
     """
     step_id = FIELD_STEP_MAP.get(field_key, 'info')
-    config = get_flow_config(event)
-    steps = config['steps']
-    step_data = steps.setdefault(step_id, {})
+    config, step_data = get_flow_step_entry(event, step_id)
     fields_list = step_data.setdefault('fields', [])
     if isinstance(fields_list, dict):
         converted = []
@@ -267,7 +346,10 @@ def get_overview_field_texts(event, locale: str) -> tuple[dict[str, str], dict[s
     """Collect built-in defaults and Editor overrides for the Forms overview in one pass."""
     labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
     help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
-    for step_id, step in get_flow_config(event)['steps'].items():
+    steps = _load_flow_config(event).get('steps')
+    if not isinstance(steps, dict):
+        return labels, help_texts
+    for step_id, step in steps.items():
         if not isinstance(step, dict):
             continue
         fields = step.get('fields', [])
@@ -333,12 +415,17 @@ def i18n_string(data, locales):
 
     for locale in locales:
         if locale != 'en':
+            if locale not in data and '-' in locale and data.get(locale.split('-')[0]) == '':
+                continue
+            if locale in data and data[locale] == '':
+                continue
             stored = data.get(locale, '')
             # Re-evaluate if missing OR if the stored value is identical to English,
             # which indicates a failed gettext lookup that was cached as a fallback.
             if not stored or stored == english:
-                with language(locale):
-                    data[locale] = gettext(english)
+                if english:
+                    with language(locale):
+                        data[locale] = gettext(english)
     return LazyI18nString(data)
 
 
@@ -679,7 +766,7 @@ class FormFlowStep(TemplateFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         if not form.is_valid():
             # Merge any newly uploaded files into the session and remove session
@@ -693,7 +780,7 @@ class FormFlowStep(TemplateFlowStep):
         self.set_data(form.cleaned_data)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def set_data(self, data):
         self.cfp_session['data'][self.identifier] = json.loads(
@@ -826,7 +913,31 @@ class GenericFlowStep:
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        result['text'] = self.text
+        text = self.text
+        if isinstance(getattr(text, 'data', None), dict):
+            for lang in (
+                get_current_event_language(),
+                get_language(),
+                settings.LANGUAGE_CODE,
+            ):
+                if not lang:
+                    continue
+                matched = (
+                    lang
+                    if lang in text.data
+                    else (
+                        lang.split('-')[0]
+                        if '-' in lang and lang.split('-')[0] in text.data
+                        else None
+                    )
+                )
+                if matched:
+                    if text.data[matched] == '':
+                        text = ''
+                    break
+                if text.localize(lang):
+                    break
+        result['text'] = text
         result['title'] = self.title
         return result
 
@@ -924,14 +1035,11 @@ class InfoStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Hey, nice to meet you!')
+        return STEP_INTRO_DEFAULTS['info']['title']
 
     @property
     def _text(self):
-        return _(
-            'We’re glad that you want to contribute to our event with your proposal. '
-            'Let’s get started, this won’t take long.'
-        )
+        return STEP_INTRO_DEFAULTS['info']['text']
 
 
 class UserStep(GenericFlowStep, FormFlowStep):
@@ -1015,6 +1123,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
+        result['allow_save_as_default'] = True
         return result
 
     def get_extra_form_kwargs(self):
@@ -1090,7 +1199,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         form_valid = form.is_valid()
         formset_valid = self.social_media_formset_is_valid(formset)
@@ -1102,20 +1211,26 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             warning_messages = getattr(form, 'warning_messages', None) or []
             for warning in filter(None, warning_messages):
                 messages.warning(self.request, warning)
-            form.hide_top_errors = True
+            form.hide_top_errors = not form.non_field_errors()
             return self.render(form=form, social_media_formset=formset)
         self.set_data(form.cleaned_data)
         if formset is not None:
             self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def done(self, request, draft=False):
         form = self.get_form(from_storage=True)
         form.is_valid()
         form.user = request.user
+        # SubmitWizard undoes a default photo copy if its transaction rolls back later.
+        rollback_forms = getattr(request, 'default_photo_rollback_forms', None)
+        if rollback_forms is not None:
+            rollback_forms.append(form)
         form.save()
+        for warning in getattr(form, 'warning_messages', ()):
+            messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()
         submission = getattr(request, 'submission', None)
@@ -1152,14 +1267,11 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Tell us something about yourself!')
+        return STEP_INTRO_DEFAULTS['profile']['title']
 
     @property
     def _text(self):
-        return _(
-            'This information will be publicly displayed next to your session - '
-            'you can always edit for as long as proposals are still open.'
-        )
+        return STEP_INTRO_DEFAULTS['profile']['text']
 
 
 DEFAULT_STEPS = (

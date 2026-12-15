@@ -1,3 +1,8 @@
+/* Reserve the scrollbar's space so the page width stays the same on short and long pages. */
+html {
+  scrollbar-gutter: stable;
+}
+
 .presale-sticky-tabs-wrap {
   position: sticky;
   top: 0;

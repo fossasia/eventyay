@@ -235,16 +235,9 @@
                 </main>
             </div>
             <footer>
-                {% include "common/powered_by.html" %}
-                {% if footer_text %}
-                    · {{ footer_text|safe }}
-                {% endif %}
-                {% for footer in footer_links %}
-                    · <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
-                {% endfor %}
                 {% include "common/includes/core_footer.html" %}
-                <ul class="list-inline text-center startpage-footer-links">
-                    {% if show_link_in_footer_for_start_page %}
+                {% if show_link_in_footer_for_start_page %}
+                    <ul class="list-inline text-center startpage-footer-links">
                         {% for page in show_link_in_footer_for_start_page %}
                             <li>
                                 <a href='{% url "page" slug=page.slug %}' title='{{ page.title|safe }}'>
@@ -252,8 +245,17 @@
                                 </a>
                             </li>
                         {% endfor %}
+                    </ul>
+                {% endif %}
+                <div class="footer-attribution">
+                    {% include "common/powered_by.html" %}
+                    {% if footer_text %}
+                        · {{ footer_text|safe }}
                     {% endif %}
-                </ul>
+                    {% for footer in footer_links %}
+                        · <a href="{% safelink footer.url %}" target="_blank" rel="noopener">{{ footer.label }}</a>
+                    {% endfor %}
+                </div>
             </footer>
         </div>
         {% include "pretixpresale/includes/share_dialog.html" %}

@@ -125,6 +125,7 @@
                     <table class="table table-sm table-flip table-sticky cfp-option-table">
                     <thead>
                         <tr>
+                            <th class="dragsort-handle-column"></th>
                             <th></th>
                             <th class="text-center">{% translate "Active" %}</th>
                             <th class="text-center">{% translate "Required" %}</th>
@@ -136,7 +137,12 @@
                         </tr>
                     </thead>
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
+                        {# Introductory text #}
+                        {% translate 'Settings for Proposal information introductory text' as info_intro_aria_label %}
+                        {% include 'orga/cfp/intro_text_row.html' with intro=step_intros.info step_id='info' aria_label=info_intro_aria_label %}
+
                         <tr dragsort-id="title">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.title|default:_("Title") }}</div>
                                 {% if field_help_texts.title %}
@@ -171,14 +177,12 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='title' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Title' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
 
                         {# Session Type #}
                         <tr dragsort-id="submission_type">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.submission_type|default:_("Session type") }}</div>
                                 {% if field_help_texts.submission_type %}
@@ -213,15 +217,13 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='submission_type' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session type' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
 
                         {# Abstract #}
                         {% with field=sform.cfp_ask_abstract %}
                         <tr dragsort-id="abstract">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.abstract|default:_("Abstract") }}</div>
                                 {% if field_help_texts.abstract %}
@@ -262,9 +264,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='abstract' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Abstract' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -272,6 +271,7 @@
                         {# Description #}
                         {% with field=sform.cfp_ask_description %}
                         <tr dragsort-id="description">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.description|default:_("Description") }}</div>
                                 {% if field_help_texts.description %}
@@ -312,9 +312,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='description' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Description' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -322,6 +319,7 @@
                         {# Notes #}
                         {% with field=sform.cfp_ask_notes %}
                         <tr dragsort-id="notes">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.notes|default:_("Notes") }}</div>
                                 {% if field_help_texts.notes %}
@@ -356,9 +354,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='notes' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Notes' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -366,6 +361,7 @@
                         {# Track #}
                         {% with field=sform.cfp_ask_track %}
                         <tr dragsort-id="track">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.track|default:_("Track") }}</div>
                                 {% if field_help_texts.track %}
@@ -405,9 +401,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='track' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Track' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -415,6 +408,7 @@
                         {# Duration #}
                         {% with field=sform.cfp_ask_duration %}
                         <tr dragsort-id="duration">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.duration|default:_("Duration") }}</div>
                                 {% if field_help_texts.duration %}
@@ -454,9 +448,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='duration' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Duration' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -464,6 +455,7 @@
                         {# Slot Count #}
                         {% with field=sform.cfp_ask_slot_count %}
                         <tr dragsort-id="slot_count">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.slot_count|default:_("Slot Count") }}</div>
                                 {% if field_help_texts.slot_count %}
@@ -498,9 +490,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='slot_count' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Slot Count' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -509,6 +498,7 @@
                         {% with field=sform.cfp_ask_content_locale %}
                         {% if field %}
                         <tr dragsort-id="content_locale">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <span class="content-locale-label font-weight-bold">
                                     {{ field_labels.content_locale|default:_("Language") }}
@@ -565,9 +555,6 @@
                                 <button type="button" class="btn btn-sm btn-default content-locale-settings-btn {% if field.value == 'do_not_ask' %}hidden{% endif %}" title="{% translate 'Languages' %}" aria-label="{% translate 'Content Locale languages' %}">
                                     <i class="fa fa-globe"></i>
                                 </button>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endif %}
@@ -576,6 +563,7 @@
                         {# Image #}
                         {% with field=sform.cfp_ask_image %}
                         <tr dragsort-id="image">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.image|default:_("Session image") }}</div>
                                 {% if field_help_texts.image %}
@@ -616,9 +604,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='image' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session image' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -626,6 +611,7 @@
                         {# Slides #}
                         {% with field=sform.cfp_ask_slides %}
                         <tr dragsort-id="slides">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.slides|default:_("Slides") }}</div>
                                 {% if field_help_texts.slides %}
@@ -666,9 +652,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='slides' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Slides' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -676,6 +659,7 @@
                         {# Session videos — organiser-only; not asked on the speaker CfP #}
                         {% with field=sform.cfp_ask_session_videos %}
                         <tr dragsort-id="session_videos">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <span class="cfp-session-videos-heading-content">
                                     <span class="cfp-organizer-only-label font-weight-bold">{{ field_labels.session_videos|default:_("Session videos") }}</span>
@@ -716,9 +700,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='session_videos' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Session videos' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -726,6 +707,7 @@
                         {# Do not record #}
                         {% with field=sform.cfp_ask_do_not_record %}
                         <tr dragsort-id="do_not_record">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.do_not_record|default:_("Don’t record this session.") }}</div>
                                 {% if field_help_texts.do_not_record %}
@@ -760,15 +742,13 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='do_not_record' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Don’t record this session.' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
 
                         {% for item in custom_session_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
+                                <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                                 <th>
                                     <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
@@ -815,9 +795,6 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>
@@ -856,6 +833,7 @@
                     <table class="table table-sm table-flip table-sticky cfp-option-table">
                     <thead>
                         <tr>
+                            <th class="dragsort-handle-column"></th>
                             <th></th>
                             <th class="text-center">{% translate "Active" %}</th>
                             <th class="text-center">{% translate "Required" %}</th>
@@ -867,9 +845,14 @@
                         </tr>
                     </thead>
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
+                        {# Introductory text #}
+                        {% translate 'Settings for Speaker information introductory text' as profile_intro_aria_label %}
+                        {% include 'orga/cfp/intro_text_row.html' with intro=step_intros.profile step_id='profile' aria_label=profile_intro_aria_label %}
+
                         {# Full name #}
                         {% with field=sform.cfp_ask_fullname %}
                         <tr dragsort-id="fullname">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.fullname|default:_("Full name") }}</div>
                                 {% if field_help_texts.fullname %}
@@ -907,9 +890,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='fullname' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Full name' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -917,6 +897,7 @@
                         {# Biography #}
                         {% with field=sform.cfp_ask_biography %}
                         <tr dragsort-id="biography">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.biography|default:_("Biography") }}</div>
                                 {% if field_help_texts.biography %}
@@ -958,9 +939,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='biography' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Biography' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -968,6 +946,7 @@
                         {# Job title/role #}
                         {% with field=sform.cfp_ask_job_title %}
                         <tr dragsort-id="job_title">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.job_title|default:_("Job title/role") }}</div>
                                 {% if field_help_texts.job_title %}
@@ -1008,9 +987,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='job_title' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Job title/role' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1018,6 +994,7 @@
                         {# Organization #}
                         {% with field=sform.cfp_ask_organization %}
                         <tr dragsort-id="organization">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.organization|default:_("Organization") }}</div>
                                 {% if field_help_texts.organization %}
@@ -1058,9 +1035,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='organization' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Organization' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1068,6 +1042,7 @@
                         {# Avatar #}
                         {% with field=sform.cfp_ask_avatar %}
                         <tr dragsort-id="avatar">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.avatar|default:_("Speaker photo") }}</div>
                                 {% if field_help_texts.avatar %}
@@ -1109,9 +1084,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1119,6 +1091,7 @@
                         {# Avatar Source #}
                         {% with field=sform.cfp_ask_avatar_source %}
                         <tr dragsort-id="avatar_source">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.avatar_source|default:_("Speaker photo source") }}</div>
                                 {% if field_help_texts.avatar_source %}
@@ -1153,9 +1126,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_source' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo source' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1163,6 +1133,7 @@
                         {# Avatar License #}
                         {% with field=sform.cfp_ask_avatar_license %}
                         <tr dragsort-id="avatar_license">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.avatar_license|default:_("Speaker photo license") }}</div>
                                 {% if field_help_texts.avatar_license %}
@@ -1197,9 +1168,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='avatar_license' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Speaker photo license' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1207,6 +1175,7 @@
                         {# Availability #}
                         {% with field=sform.cfp_ask_availabilities %}
                         <tr dragsort-id="availabilities">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.availabilities|default:_("Availability") }}</div>
                                 {% if field_help_texts.availabilities %}
@@ -1241,9 +1210,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='availabilities' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Availability' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1251,6 +1217,7 @@
                         {# Additional Speaker #}
                         {% with field=sform.cfp_ask_additional_speaker %}
                         <tr dragsort-id="additional_speaker">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.additional_speaker|default:_("Additional Speaker") }}</div>
                                 {% if field_help_texts.additional_speaker %}
@@ -1285,9 +1252,6 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='additional_speaker' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Additional speakers' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
@@ -1295,6 +1259,7 @@
                         {# Social Media #}
                         {% with field=sform.cfp_ask_social_links %}
                         <tr dragsort-id="social_links">
+                            <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                             <th>
                                 <div class="font-weight-bold">{{ field_labels.social_links|default:_("Social Media") }}</div>
                                 {% if field_help_texts.social_links %}
@@ -1335,15 +1300,13 @@
                                 <a href="{% url 'orga:cfp.field.settings' organizer=request.event.organizer.slug event=request.event.slug field='social_links' %}" class="btn btn-sm btn-default" title="{% translate 'Settings' %}" aria-label="{% translate 'Settings for Social Media' %}">
                                     <i class="fa fa-cog"></i>
                                 </a>
-                                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
                             </td>
                         </tr>
                         {% endwith %}
 
                         {% for item in custom_speaker_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
+                                <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                                 <th>
                                     <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
@@ -1390,9 +1353,6 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>
@@ -1422,6 +1382,7 @@
                     <table class="table table-sm table-flip table-sticky cfp-option-table">
                     <thead>
                         <tr>
+                            <th class="dragsort-handle-column"></th>
                             <th></th>
                             <th class="text-center">{% translate "Active" %}</th>
                             <th class="text-center">{% translate "Required" %}</th>
@@ -1435,6 +1396,7 @@
                     <tbody dragsort-url="{% url 'orga:cfp.questions.list' organizer=request.event.organizer.slug event=request.event.slug %}">
                         {% for item in custom_reviewer_fields %}
                             <tr dragsort-id="{{ item.question.id }}">
+                                <td class="dragsort-handle-column">{% include 'common/includes/drag_handle.html' %}</td>
                                 <th>
                                     <a href="{{ item.question.urls.edit }}" class="font-weight-bold">{{ item.label }}</a>
                                     <span class="badge badge-info text-dark">{% translate "Custom" %}</span>
@@ -1481,9 +1443,6 @@
                                     {{ item.question.answer_count }}
                                 </td>
                                 <td class="text-right">
-                                    <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate 'Move item' %}">
-                                        <i class="fa fa-arrows"></i>
-                                    </button>
                                     <a href="{{ item.question.urls.edit }}" class="btn btn-sm btn-info" title="{% translate 'Edit' %}">
                                         <i class="fa fa-edit"></i>
                                     </a>

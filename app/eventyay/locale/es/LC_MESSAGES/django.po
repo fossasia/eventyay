@@ -8,8 +8,8 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-08-27 12:04+0000\n"
-"Last-Translator: Elena Lappen <elappen@wikimedia.org>\n"
+"PO-Revision-Date: 2026-12-15 07:26+0000\n"
+"Last-Translator: Omar Vega Ramos <ovruni@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Spanish <https://hosted.weblate.org/projects/eventyay/"
 "eventyay/es/>\n"
 "Language: es\n"
@@ -17,7 +17,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 2026.9.dev0\n"
+"X-Generator: Weblate 2027.1.0.dev0\n"
 
 #: data/templates/exhibitors/exhibitor_info.html:3
 #: data/templates/exhibitors/exhibitor_info.html:5
@@ -35,7 +35,7 @@ msgstr "Aún no tienes tokens de API."
 #: data/templates/exhibitors/exhibitor_info.html:16
 #: data/templates/exhibitors/exhibitor_info.html:23
 msgid "Add an Exhibitor/Sponsor"
-msgstr ""
+msgstr "Añadir un expositor/patrocinador"
 
 #: data/templates/exhibitors/exhibitor_info.html:31
 #: eventyay/base/configurations/default_setting.py:2492
@@ -96,21 +96,19 @@ msgstr "Nombre"
 
 #: data/templates/exhibitors/exhibitor_info.html:32
 msgid "Group"
-msgstr ""
+msgstr "Grupo"
 
 #: data/templates/exhibitors/exhibitor_info.html:33
 msgid "Booth"
 msgstr ""
 
 #: data/templates/exhibitors/exhibitor_info.html:62
-#, fuzzy
-#| msgid "Title"
 msgid "Untitled"
-msgstr "Título"
+msgstr "Sin título"
 
 #: data/templates/exhibitors/exhibitor_info.html:71
 msgid "Copy exhibitor key"
-msgstr ""
+msgstr "Copiar clave de expositor"
 
 #: eventyay/agenda/phrases.py:8
 msgid "Thank you for your feedback!"
@@ -165,6 +163,8 @@ msgid ""
 "public view. You will only be able to see the schedule if it is public and "
 "released."
 msgstr ""
+"Vas a salir del modo de vista previa del calendario. Esto te llevará a la "
+"vista pública. Solo podrás ver el calendario si es público y se ha publicado."
 
 #: eventyay/agenda/templates/agenda/base.html:67
 #, fuzzy
@@ -219,16 +219,18 @@ msgstr "Hemos tenido que reagendar una sesion acerca de : "
 
 #: eventyay/agenda/templates/agenda/etherpad_session_block.html:3
 msgid "Collaborative notes"
-msgstr ""
+msgstr "Notas colaborativas"
 
 #: eventyay/agenda/templates/agenda/etherpad_session_block.html:6
 msgid "Open collaborative notes"
-msgstr ""
+msgstr "Notas colaborativas abiertas"
 
 #: eventyay/agenda/templates/agenda/etherpad_session_block.html:9
 msgid ""
 "Notes are hosted on an external Etherpad instance and open in a new tab."
 msgstr ""
+"Las notas se alojan en una instancia externa de Etherpad y se abren en una "
+"nueva pestaña."
 
 #: eventyay/agenda/templates/agenda/featured.html:7
 #: eventyay/agenda/templates/agenda/featured.html:8
@@ -265,6 +267,9 @@ msgid ""
 "No featured sessions have been selected yet. Once our organisers highlight "
 "sessions, they will appear here. Please check back later!"
 msgstr ""
+"Aún no se han seleccionado sesiones destacadas. Una vez que nuestros "
+"organizadores marquen algunas sesiones, estas aparecerá aquí. ¡Vuelve a "
+"consultar más tarde!"
 
 #: eventyay/agenda/templates/agenda/feed/description.html:6
 #, python-format
@@ -319,7 +324,7 @@ msgstr "Puedes hacer retroalimentaciónes para esta sesión a esta hora."
 
 #: eventyay/agenda/templates/agenda/feedback_form.html:44
 msgid "stars"
-msgstr ""
+msgstr "estrellas"
 
 #: eventyay/agenda/templates/agenda/includes/feedback_reply.html:13
 #: eventyay/agenda/templates/agenda/talk.html:119
@@ -439,7 +444,7 @@ msgstr "Ocultar"
 #: eventyay/orga/templates/orga/submission/feedbacks_list.html:143
 #: eventyay/orga/templates/orga/submission/feedbacks_list.html:144
 msgid "Unban User"
-msgstr ""
+msgstr "Desbloquear usuario"
 
 #: eventyay/agenda/templates/agenda/includes/feedback_reply.html:59
 #: eventyay/agenda/templates/agenda/talk.html:165
@@ -467,11 +472,13 @@ msgstr "Responder a"
 #: eventyay/agenda/templates/agenda/includes/feedback_reply.html:74
 #: eventyay/agenda/templates/agenda/talk.html:205
 msgid "replies"
-msgstr ""
+msgstr "respuestas"
 
 #: eventyay/agenda/templates/agenda/public_starred.html:39
 msgid "This page requires JavaScript to show the starred sessions."
 msgstr ""
+"Esta página requiere JavaScript para mostrar las sesiones marcadas con una "
+"estrella."
 
 #: eventyay/agenda/templates/agenda/schedule_nojs.html:21
 #, python-format
@@ -535,11 +542,11 @@ msgstr "Actualmente hay un pago pendiente para esta orden."
 
 #: eventyay/agenda/templates/agenda/talk.html:102
 msgid "Only attendees can leave comments on this session."
-msgstr ""
+msgstr "Solo los asistentes pueden dejar comentarios sobre esta sesión."
 
 #: eventyay/agenda/templates/agenda/talk.html:191
 msgid "Add a reply..."
-msgstr ""
+msgstr "Añadir una respuesta..."
 
 #: eventyay/agenda/templates/agenda/talk_review.html:17
 #: eventyay/base/models/submission.py:192
@@ -645,7 +652,7 @@ msgstr "Información adicional"
 
 #: eventyay/agenda/views/public.py:59
 msgid "Anonymous (name not shared)"
-msgstr ""
+msgstr "Anónimo (nombre no compartido)"
 
 #: eventyay/agenda/views/public.py:60
 #, python-format
@@ -671,16 +678,23 @@ msgid ""
 "may be lost if you clear your browser data; we are not responsible for data "
 "loss in this case."
 msgstr ""
+"Tus favoritos solo se pueden guardar localmente en este navegador. Inicia "
+"sesión o regístrate para sincronizar las sesiones marcadas con una estrella "
+"y acceder a más funciones. Las estrellas guardadas localmente pueden "
+"perderse si borras los datos del navegador; no nos hacemos responsables de "
+"la pérdida de datos en este caso."
 
 #: eventyay/agenda/views/schedule.py:396 eventyay/multidomain/views.py:160
 msgid ""
 "Could not save favourites in this browser. Please check your browser storage "
 "settings."
 msgstr ""
+"No se han podido guardar los favoritos en este navegador. Comprueba la "
+"configuración de almacenamiento de tu navegador."
 
 #: eventyay/agenda/views/schedule.py:398 eventyay/multidomain/views.py:162
 msgid "Sorry, no matching options."
-msgstr ""
+msgstr "Lo sentimos, no hay opciones que coincidan."
 
 #: eventyay/agenda/views/schedule.py:399 eventyay/multidomain/views.py:163
 msgid "View Changelog"
@@ -703,16 +717,17 @@ msgid "By room"
 msgstr "Por habitación"
 
 #: eventyay/agenda/views/schedule.py:404 eventyay/multidomain/views.py:168
+#, fuzzy
 msgid "A–Z"
-msgstr ""
+msgstr "A–Z"
 
 #: eventyay/agenda/views/schedule.py:405 eventyay/multidomain/views.py:169
 msgid "Most popular"
-msgstr ""
+msgstr "Más popular"
 
 #: eventyay/agenda/views/schedule.py:406 eventyay/multidomain/views.py:170
 msgid "Fullscreen"
-msgstr ""
+msgstr "Pantalla completa"
 
 #: eventyay/agenda/views/schedule.py:407 eventyay/multidomain/views.py:171
 msgid "Exit Fullscreen"
@@ -749,7 +764,7 @@ msgstr "Estas actualmente viendo una versión antigua de la agenda."
 
 #: eventyay/agenda/views/schedule.py:417 eventyay/multidomain/views.py:178
 msgid "Join room"
-msgstr ""
+msgstr "Unirse a la sala"
 
 #: eventyay/agenda/views/schedule.py:418 eventyay/multidomain/views.py:179
 msgid "View Video"
@@ -783,6 +798,8 @@ msgstr "Añadir al Calendario"
 msgid ""
 "Only available on the public schedule once a schedule is released and public."
 msgstr ""
+"Solo estará disponible en el calendario público una vez que este se haya "
+"publicado y sea de acceso público."
 
 #: eventyay/agenda/views/schedule.py:426 eventyay/multidomain/views.py:184
 msgid "iCal"
@@ -790,15 +807,15 @@ msgstr "iCal"
 
 #: eventyay/agenda/views/schedule.py:427 eventyay/multidomain/views.py:185
 msgid "JSON"
-msgstr ""
+msgstr "JSON"
 
 #: eventyay/agenda/views/schedule.py:428 eventyay/multidomain/views.py:186
 msgid "XML"
-msgstr ""
+msgstr "XML"
 
 #: eventyay/agenda/views/schedule.py:429 eventyay/multidomain/views.py:187
 msgid "XCal"
-msgstr ""
+msgstr "XCal"
 
 #: eventyay/agenda/views/schedule.py:430 eventyay/multidomain/views.py:188
 msgid "Google Calendar"
@@ -806,7 +823,7 @@ msgstr "Google Calendar"
 
 #: eventyay/agenda/views/schedule.py:431 eventyay/multidomain/views.py:189
 msgid "Webcal"
-msgstr ""
+msgstr "Webcal"
 
 #: eventyay/agenda/views/schedule.py:432
 #: eventyay/base/exporters/invoices.py:297
@@ -916,6 +933,9 @@ msgid ""
 "Make your starred sessions visible to others. You can open someone else's "
 "starred list only if they have enabled sharing."
 msgstr ""
+"Haz que tus sesiones marcadas con estrella sean visibles para los demás. "
+"Solo podrás abrir la lista de sesiones marcadas con estrella de otra persona "
+"si esta ha habilitado la opción de compartir."
 
 #: eventyay/agenda/views/schedule.py:445 eventyay/control/navigation.py:296
 #: eventyay/eventyay_common/navigation.py:268 eventyay/multidomain/views.py:203
@@ -961,7 +981,7 @@ msgstr "Vista de lista"
 
 #: eventyay/agenda/views/schedule.py:453 eventyay/multidomain/views.py:211
 msgid "Calendar View"
-msgstr ""
+msgstr "Vista de calendario"
 
 #: eventyay/agenda/views/schedule.py:454 eventyay/common/forms/forms.py:12
 #: eventyay/common/forms/widgets.py:349
@@ -1012,7 +1032,7 @@ msgstr "No hay sesiones destacadas."
 
 #: eventyay/agenda/views/schedule.py:459
 msgid "This room has live interpretation."
-msgstr ""
+msgstr "En esta sala hay interpretación simultánea."
 
 #. Translators: This is a label on navigation elements leading to the previous page.
 #: eventyay/agenda/views/schedule.py:460 eventyay/common/text/phrases.py:57
@@ -1030,7 +1050,7 @@ msgstr "Atrás"
 
 #: eventyay/agenda/views/schedule.py:461
 msgid "Coming soon"
-msgstr ""
+msgstr "Próximamente"
 
 #: eventyay/agenda/views/schedule.py:462
 #: eventyay/presale/templates/pretixpresale/event/meetup_index.html:74
@@ -1074,7 +1094,7 @@ msgstr "Enlace no válido"
 
 #: eventyay/agenda/views/schedule.py:491
 msgid "Expected boolean show_publicly."
-msgstr ""
+msgstr "Se espera un valor booleano show_publicly."
 
 #: eventyay/agenda/views/speaker.py:102 eventyay/agenda/views/speaker.py:203
 msgid "No published speakers."
@@ -1148,7 +1168,7 @@ msgstr "Este usuario ha sido anonimizado."
 
 #: eventyay/agenda/views/talk.py:884
 msgid "Cannot unban an anonymous user."
-msgstr ""
+msgstr "No se puede levantar la suspensión de un usuario anónimo."
 
 #: eventyay/agenda/views/talk.py:886
 #, fuzzy
@@ -1166,6 +1186,9 @@ msgid ""
 "Lead scanning, legacy integrations, and any API feature not covered by the "
 "restricted profiles below."
 msgstr ""
+"Escaneo de clientes potenciales, integraciones heredadas y cualquier función "
+"de la API que no esté incluida en los perfiles restringidos que se indican a "
+"continuación."
 
 #: eventyay/api/auth/devicesecurity.py:126
 #, fuzzy
@@ -1296,6 +1319,7 @@ msgstr "Plugin desconocido: '{name}'."
 msgid ""
 "External image URLs are no longer accepted. Please upload a file instead."
 msgstr ""
+"Ya no se aceptan URL de imágenes externas. En su lugar, sube un archivo."
 
 #: eventyay/api/serializers/order.py:1393
 #: eventyay/api/serializers/order.py:1403
@@ -2931,6 +2955,10 @@ msgid ""
 "contact form. Messages will be sent to this address. Your email address "
 "remains hidden from attendees."
 msgstr ""
+"Debes proporcionar una dirección de correo electrónico para que los "
+"asistentes puedan ponerse en contacto contigo a través de un formulario. Los "
+"mensajes se enviarán a esta dirección. Tu dirección de correo electrónico "
+"permanecerá oculta para los asistentes."
 
 #: eventyay/base/configurations/default_setting.py:1597
 msgid "Imprint URL"
@@ -3666,7 +3694,7 @@ msgstr "Color de fondo de la página"
 
 #: eventyay/base/configurations/default_setting.py:2110
 msgid "Video sidebar text color"
-msgstr ""
+msgstr "Color del texto de la barra lateral del vídeo"
 
 #: eventyay/base/configurations/default_setting.py:2114
 #, fuzzy
@@ -3735,6 +3763,12 @@ msgid ""
 "save (max 1000 px wide), except for SVG and animated images which remain "
 "unmodified."
 msgstr ""
+"Sube el logotipo de tu evento. El logotipo se muestra con una altura máxima "
+"de 160 píxeles (altura máxima), y el ancho es proporcional. Recomendamos una "
+"altura mínima de 320 píxeles para que se vea nítido en pantallas Retina. El "
+"logotipo se optimizará automáticamente al guardarlo (ancho máximo de 1000 "
+"píxeles), excepto en el caso de las imágenes SVG y animadas, que se "
+"mantendrán sin modificar."
 
 #: eventyay/base/configurations/default_setting.py:2212
 #: eventyay/base/configurations/default_setting.py:2273
@@ -3763,6 +3797,12 @@ msgid ""
 "save (max 1000 px wide), except for SVG and animated images which remain "
 "unmodified."
 msgstr ""
+"Sube el logotipo de tu organizador. El logotipo se muestra con una altura "
+"máxima de 160 píxeles (altura máxima), y el ancho es proporcional. "
+"Recomendamos una altura mínima de 320 píxeles para que se vea nítido en "
+"pantallas Retina. El logotipo se optimizará automáticamente al guardarlo "
+"(ancho máximo de 1000 píxeles), excepto en el caso de las imágenes SVG y "
+"animadas, que se mantendrán sin modificar."
 
 #: eventyay/base/configurations/default_setting.py:2256
 #: eventyay/control/forms/organizer_forms/organizer_settings_form.py:71
@@ -3972,6 +4012,9 @@ msgid ""
 "When enabled, logged-in users can follow your organizer profile and receive "
 "notifications when you publish new public events."
 msgstr ""
+"Cuando esta opción está activada, los usuarios que hayan iniciado sesión "
+"pueden seguir tu perfil de organizador y recibir notificaciones cada vez que "
+"publiques nuevos eventos públicos."
 
 #: eventyay/base/configurations/default_setting.py:2547
 #, fuzzy
@@ -4080,6 +4123,9 @@ msgid ""
 "Custom label for the \"Tickets\" menu item. Leave empty to use the default "
 "label or locale-specific translation."
 msgstr ""
+"Etiqueta personalizada para la opción de menú \"Entradas\". Déjalo en blanco "
+"para utilizar la etiqueta predeterminada o la traducción específica de la "
+"configuración regional."
 
 #: eventyay/base/configurations/default_setting.py:2653
 #: eventyay/eventyay_common/templates/eventyay_common/auth/_login_form.html:42
@@ -4100,6 +4146,9 @@ msgid ""
 "Custom label for the \"Join online video\" menu item. Leave empty to use the "
 "default label or locale-specific translation."
 msgstr ""
+"Etiqueta personalizada para la opción de menú \"Unirse a un vídeo en "
+"línea\". Déjalo en blanco para utilizar la etiqueta predeterminada o la "
+"traducción específica de la configuración regional."
 
 #: eventyay/base/configurations/default_setting.py:2669
 #, fuzzy
@@ -4266,6 +4315,9 @@ msgid ""
 "This is a test email sent from Eventyay. If you received this email, your "
 "email settings are correct."
 msgstr ""
+"Este es un correo electrónico de prueba enviado desde Eventyay. Si has "
+"recibido este correo, significa que tu configuración de correo electrónico "
+"es correcta."
 
 #: eventyay/base/email.py:351 eventyay/eventyay_common/views/event.py:563
 #: eventyay/eventyay_common/views/event.py:1588
@@ -5705,7 +5757,7 @@ msgstr "Número de teléfono (sin código de país)"
 #: eventyay/base/forms/questions.py:277
 msgctxt "phonenumber"
 msgid "Phone"
-msgstr ""
+msgstr "Teléfono"
 
 #: eventyay/base/forms/questions.py:476 eventyay/base/models/checkin.py:187
 #: eventyay/base/services/talkimport.py:143 eventyay/control/forms/event.py:875
@@ -5872,13 +5924,16 @@ msgstr "No se pudo enviar correo al siguiente usuario: {}"
 #: eventyay/control/forms/global_settings.py:113
 #: eventyay/orga/forms/email.py:21
 msgid "Gmail / Google Workspace API"
-msgstr ""
+msgstr "API de Gmail / Google Workspace"
 
 #: eventyay/base/gmail/deps.py:20
 msgid ""
 "Gmail support requires the Google API client libraries. Rebuild the "
 "application image or run `uv sync --all-extras --all-groups`."
 msgstr ""
+"La compatibilidad con Gmail requiere las bibliotecas de cliente de la API de "
+"Google. Reconstruye la imagen de la aplicación o ejecuta `uv sync --all-"
+"extras --all-groups`."
 
 #: eventyay/base/gmail/models.py:30 eventyay/base/models/event.py:840
 #: eventyay/base/models/orders.py:176 eventyay/base/models/orders.py:2692
@@ -5929,7 +5984,7 @@ msgstr "Enviar correo"
 
 #: eventyay/base/gmail/models.py:50
 msgid "Gmail OAuth credential"
-msgstr ""
+msgstr "Credencial OAuth de Gmail"
 
 #: eventyay/base/gmail/models.py:51
 #, fuzzy
@@ -5973,7 +6028,7 @@ msgstr "Página %(page)s de %(of)s"
 #: eventyay/base/invoice.py:272
 msgctxt "invoice"
 msgid "Classic"
-msgstr ""
+msgstr "Clásico"
 
 #: eventyay/base/invoice.py:326
 msgctxt "invoice"
@@ -6178,15 +6233,16 @@ msgstr ""
 
 #: eventyay/base/invoice.py:839
 msgid "Modern"
-msgstr ""
+msgstr "Moderno"
 
 #: eventyay/base/meetup.py:26
 msgid "No video stream"
-msgstr ""
+msgstr "No hay transmisión de vídeo"
 
 #: eventyay/base/meetup.py:27 eventyay/common/social_links.py:157
+#, fuzzy
 msgid "YouTube"
-msgstr ""
+msgstr "YouTube"
 
 #: eventyay/base/meetup.py:28
 #, fuzzy
@@ -6208,19 +6264,19 @@ msgstr "Crear plataforma de video para este evento."
 
 #: eventyay/base/meetup.py:134
 msgid "Video URL / stream identifier"
-msgstr ""
+msgstr "URL del vídeo / identificador de la transmisión"
 
 #: eventyay/base/meetup.py:135
 msgid "YouTube video URL or HLS stream URL."
-msgstr ""
+msgstr "URL del vídeo de YouTube o URL de la transmisión HLS."
 
 #: eventyay/base/meetup.py:143
 msgid "A URL is required when a video type is selected."
-msgstr ""
+msgstr "Es necesario introducir una URL cuando se selecciona un tipo de vídeo."
 
 #: eventyay/base/meetup.py:145
 msgid "A video type is required when a URL is provided."
-msgstr ""
+msgstr "Es necesario indicar un tipo de vídeo cuando se proporciona una URL."
 
 #: eventyay/base/meetup.py:150
 #, fuzzy
@@ -6297,6 +6353,8 @@ msgstr "Pedidos marcados como pagados"
 #: eventyay/base/models/auth.py:196
 msgid "Spam accounts are blocked from logging in but remain in the database."
 msgstr ""
+"Las cuentas de spam tienen bloqueado el acceso, pero permanecen en la base "
+"de datos."
 
 #: eventyay/base/models/auth.py:198
 msgid "Date joined"
@@ -6535,6 +6593,9 @@ msgid ""
 "The default session type for new submissions. Leave empty to show no pre-"
 "selected type in the CFP form."
 msgstr ""
+"El tipo de sesión predeterminado para las nuevas propuestas. Déjalo vacío "
+"para que no aparezca ningún tipo preseleccionado en el formulario de la "
+"convocatoria."
 
 #: eventyay/base/models/cfp.py:204 eventyay/base/models/question.py:147
 #: eventyay/base/models/type.py:42 eventyay/orga/views/submission.py:953
@@ -6581,6 +6642,9 @@ msgid ""
 "Assign gates to devices for automatic configuration. When per-gate check-in "
 "limits are enabled, the device gate is used to enforce them."
 msgstr ""
+"Asigna puertas a los dispositivos para la configuración automática. Cuando "
+"están activados los límites de registro por puerta, se utiliza la puerta del "
+"dispositivo para hacerlos cumplir."
 
 #: eventyay/base/models/checkin.py:41
 msgid "Allow re-entering after an exit scan"
@@ -6599,23 +6663,29 @@ msgstr ""
 
 #: eventyay/base/models/checkin.py:48
 msgid "Limit to one check-in per day"
-msgstr ""
+msgstr "Límite de un registro al día"
 
 #: eventyay/base/models/checkin.py:50
 msgid ""
 "Each ticket can only be checked in once per calendar day on this list, even "
 "after an exit scan. Disable this to allow same-day re-entry after checkout."
 msgstr ""
+"Cada entrada solo se puede registrar una vez por día natural en esta lista, "
+"incluso después de haber pasado por el escáner de salida. Desactiva esta "
+"opción para permitir el reingreso el mismo día tras haber salido."
 
 #: eventyay/base/models/checkin.py:56
 msgid "Limit to one check-in per gate"
-msgstr ""
+msgstr "Límite de un registro por puerta"
 
 #: eventyay/base/models/checkin.py:58
 msgid ""
 "Each ticket can only be checked in once per gate on this list. When combined "
 "with the per-day limit, the restriction is one entry per gate per day."
 msgstr ""
+"Cada entrada solo se puede registrar una vez por cada puerta de esta lista. "
+"Si se suma al límite diario, la restricción es de una entrada por puerta al "
+"día."
 
 #: eventyay/base/models/checkin.py:67
 #, fuzzy
@@ -6628,6 +6698,8 @@ msgid ""
 "Additional attendee registration fields to display on the check-in success "
 "pop-up screen."
 msgstr ""
+"Campos adicionales de inscripción de asistentes que se mostrarán en la "
+"ventana emergente de confirmación de registro."
 
 #: eventyay/base/models/checkin.py:72
 msgid "Automatically check out everyone at"
@@ -6652,7 +6724,7 @@ msgstr ""
 
 #: eventyay/base/models/checkin.py:232
 msgid "Display fields must be a list."
-msgstr ""
+msgstr "Los campos de visualización deben ser una lista."
 
 #: eventyay/base/models/checkin.py:239
 #, fuzzy, python-brace-format
@@ -6669,7 +6741,7 @@ msgstr "Permisos no válidos seleccionados: {perms}"
 #: eventyay/base/models/checkin.py:249
 #, python-brace-format
 msgid "Unknown or inactive question field: {key}"
-msgstr ""
+msgstr "Campo de pregunta desconocido o inactivo: {key}"
 
 #: eventyay/base/models/checkin.py:333
 msgid "Entry"
@@ -6903,6 +6975,8 @@ msgstr "Usos planificados"
 msgid ""
 "Users who are banned from submitting feedback or interacting with this event."
 msgstr ""
+"Usuarios a los que se les ha prohibido enviar comentarios o interactuar con "
+"este evento."
 
 #: eventyay/base/models/event.py:626
 msgid ""
@@ -6918,6 +6992,13 @@ msgid ""
 "used. If left empty, no Reply-To will be added automatically and replies "
 "will go to the sender address (platform default if not customized)."
 msgstr ""
+"Introduce una dirección de correo electrónico del organizador para los "
+"mensajes relacionados con el evento. Si se configura, esta dirección se "
+"utilizará como \"Responder a\" cuando se utilice la dirección de remitente "
+"de la plataforma. Si se deja en blanco, no se añadirá automáticamente "
+"ninguna dirección de \"Responder a\" y las respuestas se enviarán a la "
+"dirección del remitente (la predeterminada de la plataforma si no se ha "
+"personalizado)."
 
 #: eventyay/base/models/event.py:637
 #: eventyay/eventyay_common/forms/event.py:266
@@ -7206,7 +7287,7 @@ msgstr "No puede establecer un valor predeterminado que no sea válido."
 
 #: eventyay/base/models/feedback.py:44
 msgid "Author"
-msgstr ""
+msgstr "Autor"
 
 #: eventyay/base/models/feedback.py:48
 #, fuzzy
@@ -7218,6 +7299,8 @@ msgstr "No público"
 msgid ""
 "If disabled, the feedback is anonymous to the speaker and not shown publicly."
 msgstr ""
+"Si se desactiva, los comentarios son anónimos para el ponente y no se "
+"muestran públicamente."
 
 #: eventyay/base/models/feedback.py:53
 msgid "Is reported"
@@ -7225,7 +7308,7 @@ msgstr ""
 
 #: eventyay/base/models/feedback.py:54
 msgid "Indicates whether this feedback has been reported by a user."
-msgstr ""
+msgstr "Indica si este comentario ha sido reportado por un usuario."
 
 #: eventyay/base/models/feedback.py:58
 #, fuzzy
@@ -7299,7 +7382,7 @@ msgstr "Complementos"
 
 #: eventyay/base/models/global_plugin_config.py:24
 msgid "The Python module path of the plugin."
-msgstr ""
+msgstr "La ruta del módulo de Python del complemento."
 
 #: eventyay/base/models/global_plugin_config.py:29
 #, fuzzy
@@ -7326,7 +7409,7 @@ msgstr "Las facturas nunca se generarán automáticamente para pedidos gratuitos
 
 #: eventyay/base/models/global_plugin_config.py:38
 msgid "Show in organizer plugin list"
-msgstr ""
+msgstr "Mostrar en la lista de complementos del organizador"
 
 #: eventyay/base/models/global_plugin_config.py:39
 msgid ""
@@ -7561,6 +7644,10 @@ msgid ""
 "is used. With a custom sender, replies go to the sender address unless "
 "overridden here."
 msgstr ""
+"Por defecto, el correo electrónico del organizador se utiliza como "
+"\"Responder a\" cuando se emplea el remitente de la plataforma. Si se "
+"utiliza un remitente personalizado, las respuestas se envían a la dirección "
+"del remitente, a menos que se especifique lo contrario aquí."
 
 #: eventyay/base/models/mail.py:372
 msgid "CC"
@@ -7844,7 +7931,7 @@ msgstr "Valor"
 
 #: eventyay/base/models/orders.py:2395
 msgid "Issued admission valid from"
-msgstr ""
+msgstr "Admisión concedida, válida a partir del"
 
 #: eventyay/base/models/orders.py:2397
 msgid ""
@@ -7852,6 +7939,10 @@ msgid ""
 "product when the order was placed). If both issued fields are empty, current "
 "product admission settings are used."
 msgstr ""
+"Se permite el registro a partir de esta hora para esta entrada (datos "
+"capturados del producto en el momento de realizar el pedido). Si ambos "
+"campos de emisión están vacíos, se utilizarán los ajustes de acceso actuales "
+"del producto."
 
 #: eventyay/base/models/orders.py:2405
 #, fuzzy
@@ -7865,6 +7956,9 @@ msgid ""
 "product when the order was placed). If both issued fields are empty, current "
 "product admission settings are used."
 msgstr ""
+"Se permite realizar el registro hasta esta hora para esta entrada (datos "
+"capturados del producto en el momento de realizar el pedido). Si ambos "
+"campos son vacíos, se utilizan los ajustes de acceso actuales del producto."
 
 #: eventyay/base/models/orders.py:2419
 msgid "Order position"
@@ -8036,6 +8130,8 @@ msgid ""
 "Edit in-video Event Config such as theme, connection limits, and BBB "
 "defaults."
 msgstr ""
+"Edita la configuración de eventos dentro del vídeo, como el tema, los "
+"límites de conexión y los valores predeterminados de BBB."
 
 #: eventyay/base/models/organizer.py:398
 msgid "Can change product settings"
@@ -8223,6 +8319,10 @@ msgid ""
 "applications. This provides full proposal-management permissions beyond "
 "standard reviewing, without granting access to the rest of the event setup."
 msgstr ""
+"Puede revisar propuestas y aprobar o rechazar las solicitudes de los "
+"expositores y patrocinadores. Esto le otorga permisos completos para la "
+"gestión de propuestas, más allá de la revisión estándar, sin concederle "
+"acceso al resto de la configuración del evento."
 
 #: eventyay/base/models/organizer.py:575
 #, fuzzy
@@ -8244,7 +8344,7 @@ msgstr ""
 
 #: eventyay/base/models/organizer.py:583
 msgid "Hide emails of applicants"
-msgstr ""
+msgstr "Ocultar los correos electrónicos de los solicitantes"
 
 #: eventyay/base/models/organizer.py:585
 msgid ""
@@ -8252,6 +8352,9 @@ msgid ""
 "addresses of proposal applicants, but can still review the rest of the "
 "proposal."
 msgstr ""
+"Cuando esta opción está activada, los revisores de expositores de este "
+"equipo no pueden ver las direcciones de correo electrónico de los "
+"solicitantes de propuestas, pero sí pueden revisar el resto de la propuesta."
 
 #: eventyay/base/models/organizer.py:591
 #, fuzzy
@@ -8264,6 +8367,9 @@ msgid ""
 "Allows members of this team to connect social media accounts, manage draft "
 "posts, and automate social media publications."
 msgstr ""
+"Permite a los miembros de este equipo vincular sus cuentas de redes "
+"sociales, gestionar borradores de publicaciones y automatizar las "
+"publicaciones en redes sociales."
 
 #: eventyay/base/models/organizer.py:601
 #, fuzzy
@@ -8274,6 +8380,8 @@ msgstr "Video: Puede crear anuncios"
 #: eventyay/base/models/organizer.py:603
 msgid "Create and edit stages and chat/video channels; edit and delete rooms."
 msgstr ""
+"Crear y editar escenarios y canales de chat o de vídeo; editar y eliminar "
+"salas."
 
 #: eventyay/base/models/organizer.py:608
 #, fuzzy
@@ -8286,6 +8394,10 @@ msgid ""
 "Announce globally and in rooms; list and moderate users; moderate chat; see "
 "room viewers; manage polls and Q&A; access BBB recordings."
 msgstr ""
+"Anunciar a nivel global y en las salas; gestionar la lista de usuarios y "
+"moderarlos; moderar el chat; ver quiénes están en la sala; gestionar "
+"encuestas y sesiones de preguntas y respuestas; acceder a las grabaciones de "
+"BBB."
 
 #: eventyay/base/models/organizer.py:616
 #, fuzzy
@@ -8308,6 +8420,7 @@ msgstr "Video: Puede ver usuarios"
 #: eventyay/base/models/organizer.py:622
 msgid "Allows viewing Eventyay Video statistics and analytics dashboards."
 msgstr ""
+"Permite consultar los paneles de estadísticas y análisis de Eventyay Video."
 
 #: eventyay/base/models/organizer.py:669
 #, python-brace-format
@@ -8604,6 +8717,8 @@ msgid ""
 "The minimum price a user has to enter. If left empty, the default price will "
 "be used as the minimum."
 msgstr ""
+"El precio mínimo que debe introducir el usuario. Si se deja vacío, se "
+"utilizará el precio por defecto como mínimo."
 
 #: eventyay/base/models/product.py:379
 #, fuzzy
@@ -8615,6 +8730,8 @@ msgstr "Precio mínimo"
 msgid ""
 "The maximum price a user can enter. If left empty, there is no upper limit."
 msgstr ""
+"El precio máximo que puede introducir un usuario. Si se deja vacío, no hay "
+"límite máximo."
 
 #: eventyay/base/models/product.py:390
 msgid "Sales tax"
@@ -8632,7 +8749,7 @@ msgstr ""
 
 #: eventyay/base/models/product.py:405 eventyay/base/models/product.py:898
 msgid "No check-in time restriction"
-msgstr ""
+msgstr "Sin restricción de horario para el registro de entrada"
 
 #: eventyay/base/models/product.py:406 eventyay/base/models/product.py:899
 #, fuzzy
@@ -8642,11 +8759,11 @@ msgstr "{axis} entre {start} y {end}"
 
 #: eventyay/base/models/product.py:407 eventyay/base/models/product.py:900
 msgid "Valid during assigned event date"
-msgstr ""
+msgstr "Válido durante la fecha asignada para el evento"
 
 #: eventyay/base/models/product.py:408 eventyay/base/models/product.py:901
 msgid "Valid during entire event"
-msgstr ""
+msgstr "Válido durante todo el evento"
 
 #: eventyay/base/models/product.py:411 eventyay/base/models/product.py:904
 #, fuzzy
@@ -9568,6 +9685,8 @@ msgid ""
 "Imported fields are managed automatically and hidden from normal form "
 "configuration."
 msgstr ""
+"Los campos importados se gestionan automáticamente y quedan ocultos en la "
+"configuración habitual del formulario."
 
 #: eventyay/base/models/question.py:257
 #, fuzzy
@@ -9623,7 +9742,7 @@ msgstr "Agregar otro recurso"
 #: eventyay/orga/templates/orga/cfp/forms.html:587
 #: eventyay/orga/views/cfp.py:289 eventyay/submission/forms/submission.py:54
 msgid "Slides"
-msgstr ""
+msgstr "Diapositivas"
 
 #: eventyay/base/models/review.py:33
 msgid "Leave empty to use this category for all tracks."
@@ -10010,7 +10129,7 @@ msgstr "URL del stream"
 
 #: eventyay/base/models/stream_schedule.py:27
 msgid "URL of the stream (YouTube, Vimeo, HLS, or other live link)"
-msgstr ""
+msgstr "URL de la retransmisión (YouTube, Vimeo, HLS u otro enlace en directo)"
 
 #: eventyay/base/models/stream_schedule.py:30
 msgid "Start Time"
@@ -10018,7 +10137,7 @@ msgstr "Hora de inicio"
 
 #: eventyay/base/models/stream_schedule.py:31
 msgid "When this stream becomes active"
-msgstr ""
+msgstr "Cuando esta transmisión se active"
 
 #: eventyay/base/models/stream_schedule.py:34
 msgid "End Time"
@@ -10026,7 +10145,7 @@ msgstr "Hora de finalización"
 
 #: eventyay/base/models/stream_schedule.py:35
 msgid "When this stream stops being active"
-msgstr ""
+msgstr "Cuando esta transmisión deje de estar activa"
 
 #: eventyay/base/models/stream_schedule.py:45
 msgid "Stream Type"
@@ -10041,6 +10160,8 @@ msgid ""
 "Extra configuration for the stream (e.g., YouTube video ID, language "
 "settings)"
 msgstr ""
+"Configuración adicional para la retransmisión (por ejemplo, ID del vídeo de "
+"YouTube, ajustes de idioma)"
 
 #: eventyay/base/models/stream_schedule.py:60
 msgid "Stream Schedule"
@@ -10055,6 +10176,8 @@ msgid ""
 "This stream schedule overlaps with an existing schedule for this room. "
 "Please ensure stream schedules do not overlap."
 msgstr ""
+"Este horario de transmisión se solapa con un horario ya existente para esta "
+"sala. Por favor, asegúrate de que los horarios de transmisión no se solapen."
 
 #: eventyay/base/models/submission.py:80 eventyay/submission/phrases.py:13
 msgctxt "proposal status"
@@ -10184,6 +10307,8 @@ msgid ""
 "Collaborative notes pad for this session. Notes are hosted on the configured "
 "Etherpad instance."
 msgstr ""
+"Bloc de notas colaborativo para esta sesión. Las notas se alojan en la "
+"instancia de Etherpad configurada."
 
 #: eventyay/base/models/submission.py:278
 #: eventyay/orga/templates/orga/cfp/forms.html:541
@@ -10305,7 +10430,7 @@ msgstr ""
 
 #: eventyay/base/models/tax.py:195
 msgid "Tax rate must be between 0 and 100."
-msgstr ""
+msgstr "La tasa impositiva debe estar entre 0 y 100."
 
 #: eventyay/base/models/tax.py:199
 #, python-brace-format
@@ -10386,6 +10511,8 @@ msgid ""
 "The position field is used to determine the order that session types are "
 "displayed in (lowest first)."
 msgstr ""
+"El campo de posición se utiliza para determinar el orden en que se muestran "
+"los tipos de sesión (el valor más bajo aparece primero)."
 
 #: eventyay/base/models/type.py:83
 #, python-brace-format
@@ -10531,7 +10658,7 @@ msgstr "Vales"
 
 #: eventyay/base/models/vouchers.py:244
 msgid "Percentage values must be between 0 and 100."
-msgstr ""
+msgstr "Los valores porcentuales deben estar entre 0 y 100."
 
 #: eventyay/base/models/vouchers.py:250
 msgid "You cannot select a quota that belongs to a different event."
@@ -11787,6 +11914,8 @@ msgid ""
 "Order ticketing data cannot be anonymized before the associated event has "
 "ended."
 msgstr ""
+"Los datos de las entradas de un pedido no pueden anonimizarse antes de que "
+"haya finalizado el evento correspondiente."
 
 #: eventyay/base/services/cancelevent.py:271
 #: eventyay/base/services/cancelevent.py:340
@@ -12091,6 +12220,8 @@ msgstr "Borrar lista de registro"
 #, python-brace-format
 msgid "You are already checked in at {gate}. Please check out to proceed."
 msgstr ""
+"Ya has realizado el registro de entrada en {gate}. Por favor, realiza el "
+"registro de salida para continuar."
 
 #: eventyay/base/services/checkin.py:452
 msgid "This ticket has already been redeemed."
@@ -12116,7 +12247,7 @@ msgstr "El dispositivo ha sido verificado y ahora puede ser utilizado."
 
 #: eventyay/base/services/checkin.py:531
 msgid "This order was canceled. Check-in is not allowed."
-msgstr ""
+msgstr "Este pedido ha sido cancelado. No se permite el registro."
 
 #: eventyay/base/services/checkin.py:533
 #, fuzzy
@@ -12158,16 +12289,16 @@ msgstr "Esta entrada no está permitida debido a reglas personalizadas."
 #: eventyay/base/services/etherpad.py:116
 #, python-brace-format
 msgid "Could not reach the Etherpad instance: {error}"
-msgstr ""
+msgstr "No se ha podido acceder a la instancia de Etherpad: {error}"
 
 #: eventyay/base/services/etherpad.py:120
 msgid "The Etherpad instance returned an unexpected response."
-msgstr ""
+msgstr "La instancia de Etherpad ha devuelto una respuesta inesperada."
 
 #: eventyay/base/services/etherpad.py:131
 #, python-brace-format
 msgid "Etherpad rejected the pad creation: {message}"
-msgstr ""
+msgstr "Etherpad ha rechazado la creación del bloc: {message}"
 
 #: eventyay/base/services/etherpad.py:131
 #, fuzzy
@@ -12180,6 +12311,8 @@ msgid ""
 "This session already has an Etherpad link. Confirm replacement before "
 "regenerating."
 msgstr ""
+"Esta sesión ya cuenta con un enlace a Etherpad. Confirma la sustitución "
+"antes de volver a generarla."
 
 #: eventyay/base/services/etherpad.py:153
 #, fuzzy
@@ -12189,11 +12322,11 @@ msgstr "La lista de espera está desactivada para este producto."
 
 #: eventyay/base/services/etherpad.py:157
 msgid "No Etherpad instance URL is configured."
-msgstr ""
+msgstr "No se ha configurado ninguna URL de instancia de Etherpad."
 
 #: eventyay/base/services/etherpad.py:161
 msgid "The configured Etherpad instance URL is invalid."
-msgstr ""
+msgstr "La URL de la instancia de Etherpad configurada no es válida."
 
 #: eventyay/base/services/export.py:57 eventyay/base/services/export.py:131
 msgid ""
@@ -12321,7 +12454,7 @@ msgstr "Error durante el tratamiento"
 #: eventyay/base/services/orderimport.py:140
 #, python-brace-format
 msgid "Error while creating product variations: {message}"
-msgstr ""
+msgstr "Error al crear variaciones de producto: {message}"
 
 #: eventyay/base/services/orderimport.py:177
 #, python-brace-format
@@ -12674,6 +12807,8 @@ msgstr "La plantilla del ticket ha sido eliminada."
 msgid ""
 "To cancel all remaining tickets, please use the full order cancellation."
 msgstr ""
+"Para cancelar todas las entradas restantes, utiliza la opción de cancelación "
+"total del pedido."
 
 #: eventyay/base/services/seating.py:36 eventyay/base/services/seating.py:105
 #, python-format
@@ -12722,48 +12857,40 @@ msgstr "Sin categorías"
 
 #: eventyay/base/services/talkimport.py:135 eventyay/common/social_links.py:38
 msgid "Website"
-msgstr ""
+msgstr "Sitio web"
 
 #: eventyay/base/services/talkimport.py:136 eventyay/common/social_links.py:59
-#, fuzzy
 msgid "GitHub"
-msgstr "Editar lista"
+msgstr "GitHub"
 
 #: eventyay/base/services/talkimport.py:137 eventyay/common/social_links.py:94
-#, fuzzy
-#| msgid "Links"
 msgid "LinkedIn"
-msgstr "Enlaces"
+msgstr "LinkedIn"
 
 #: eventyay/base/services/talkimport.py:138
-#, fuzzy
-#| msgid "Submitter"
-#| msgid_plural "Submitters"
 msgid "Twitter"
-msgstr "remitente"
+msgstr "Twitter"
 
 #: eventyay/base/services/talkimport.py:139 eventyay/common/social_links.py:45
 msgid "Facebook"
-msgstr ""
+msgstr "Facebook"
 
 #: eventyay/base/services/talkimport.py:140 eventyay/common/social_links.py:87
 msgid "Instagram"
-msgstr ""
+msgstr "Instagram"
 
 #: eventyay/base/services/talkimport.py:141
 msgid "Blog"
-msgstr ""
+msgstr "Blog"
 
 #: eventyay/base/services/talkimport.py:144
 #: eventyay/plugins/checkinlists/exporters.py:398
 msgid "Phone"
-msgstr ""
+msgstr "Teléfono"
 
 #: eventyay/base/services/talkimport.py:150
-#, fuzzy
-#| msgid "Job title"
 msgid "Subtitle"
-msgstr "Cargo"
+msgstr "Subtítulo"
 
 #: eventyay/base/services/talkimport.py:151
 #: eventyay/control/templates/control/systemlog_detail.html:25
@@ -12794,7 +12921,7 @@ msgstr "Espacios"
 #: eventyay/base/services/talkimport.py:1097
 #, python-brace-format
 msgid "Row {row}: {error}"
-msgstr ""
+msgstr "Fila {row}: {error}"
 
 #: eventyay/base/services/talkimport.py:402
 #: eventyay/base/services/talkimport.py:654
@@ -12809,6 +12936,8 @@ msgstr ""
 #, python-brace-format
 msgid "Row {row}: A database error occurred while importing this session."
 msgstr ""
+"Fila {row}: Se ha producido un error de base de datos al importar esta "
+"sesión."
 
 #: eventyay/base/services/talkimport.py:620
 msgid ""

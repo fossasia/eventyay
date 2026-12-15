@@ -1,0 +1,19 @@
+{% load i18n %}
+
+{% if items %}
+  <details id="event-hub" class="dropdown d-print-none">
+    <summary aria-label="{% translate 'My event hub' %}">
+      <i class="fa fa-user-circle-o" aria-hidden="true"></i>
+      <span class="hidden-xs" aria-hidden="true">{% translate 'My event hub' %}</span>
+      <i class="fa fa-caret-down ml-1 hidden-xs" aria-hidden="true"></i>
+    </summary>
+    <div id="event-hub-menu" class="dropdown-content dropdown-content-s{% if rtl %}e{% else %}w{% endif %}">
+      {% for url, label, icon, active in items %}
+        <a href="{{ url }}" class="dropdown-item{% if active %} active{% endif %}"{% if active %} aria-current="page"{% endif %}>
+          <i class="fa fa-{{ icon }} fa-fw" aria-hidden="true"></i>
+          {{ label }}
+        </a>
+      {% endfor %}
+    </div>
+  </details>
+{% endif %}
