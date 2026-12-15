@@ -80,8 +80,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
 def main():
     server = HTTPServer(("0.0.0.0", PORT), WebhookHandler)
     print(f"Webhook test receiver running on http://0.0.0.0:{PORT}")
-    print(f"HMAC secret: {HMAC_SECRET}")
-    print(f"Waiting for webhook deliveries...")
+    print("Waiting for webhook deliveries...")
     print(f"(Press Ctrl+C to stop)")
     try:
         server.serve_forever()
