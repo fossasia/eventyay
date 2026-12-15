@@ -22,7 +22,7 @@ from eventyay.base.models import AuditLog
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
-from eventyay.base.models.room import AnonymousInvite
+from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
@@ -881,12 +881,24 @@ def _canonical_public_identity(platform_user):
     }
 
 
+def _shared_show_publicly(siblings):
+    """Stay public only when every linked persona is already public.
+
+    One private persona keeps the shared profile private. No personas means
+    private. An explicit account flag is applied by the caller instead.
+    """
+    flags = [bool(user.show_publicly) for user in siblings]
+    if not flags:
+        return False
+    return all(flags)
+
+
 def _promote_public_identity(platform_user, siblings):
     """Pick one public name from existing video personas.
 
     A custom name (anything other than the account name) wins over a copy of
     the account name. The most recently used custom name is the one that is kept.
-    Visibility stays public if any persona had opted in.
+    Visibility stays public only when every persona is public.
     """
     fullname = (platform_user.fullname or "").strip()
     fallback = fullname or ((platform_user.email or "").split("@")[0] if platform_user.email else "")
@@ -921,7 +933,7 @@ def _promote_public_identity(platform_user, siblings):
     if "video_show_publicly" in stored_profile and stored_profile["video_show_publicly"] is not None:
         show_publicly = bool(stored_profile["video_show_publicly"])
     else:
-        show_publicly = any(bool(user.show_publicly) for user in siblings)
+        show_publicly = _shared_show_publicly(siblings)
     return {
         "display_name": display_name,
         "avatar": avatar,
@@ -1097,7 +1109,7 @@ def sync_video_user_with_account_profile(video_user, platform_user=None):
                 if not identity["display_name"]:
                     return video_user
             else:
-                identity["show_publicly"] = any(bool(user.show_publicly) for user in personas)
+                identity["show_publicly"] = _shared_show_publicly(personas)
             _store_canonical_public_identity(platform_user, identity)
         ordered = _fanout_public_identity(
             platform_user,
@@ -1147,12 +1159,35 @@ def publish_video_visibility(video_user):
         account_name = (platform_user.fullname or "").strip()
         video_user._account_fullname = account_name
         revision = int(stored.get("video_profile_revision") or 0)
+        changed_personas = []
         for user in _account_personas(platform_user, video_user):
             if user.id != video_user.id and bool(user.show_publicly) != show:
                 user.show_publicly = show
                 user.save(update_fields=["show_publicly"])
+                changed_personas.append(user)
             _schedule_persona_refresh(user, account_name, revision=revision)
+        video_user._visibility_changed_personas = changed_personas
     return video_user
+
+
+def video_visibility_room_targets(video_user, previous_show):
+    """Open rooms for this user and every linked persona whose visibility changed."""
+    personas = []
+    if bool(previous_show) != bool(getattr(video_user, "show_publicly", False)):
+        personas.append(video_user)
+    for persona in getattr(video_user, "_visibility_changed_personas", None) or []:
+        if persona.pk != video_user.pk:
+            personas.append(persona)
+    notes = []
+    for persona in personas:
+        room_ids = list(
+            RoomView.objects.filter(user=persona, end__isnull=True)
+            .values_list("room_id", flat=True)
+            .distinct()
+        )
+        if room_ids:
+            notes.append((persona, room_ids))
+    return notes
 
 
 def publish_video_public_profile(video_user, include_visibility=False):

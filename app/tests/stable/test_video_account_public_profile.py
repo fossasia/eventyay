@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Event
+from eventyay.base.models import Event, Room, RoomView
 from eventyay.base.models.auth import User, public_profile
 from eventyay.base.models.orders import Order
 from eventyay.base.services.user import (
@@ -17,6 +17,7 @@ from eventyay.base.services.user import (
     publish_video_public_profile,
     publish_video_visibility,
     sync_video_user_with_account_profile,
+    video_visibility_room_targets,
     update_user,
 )
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
@@ -72,10 +73,10 @@ def test_organizer_and_public_video_share_one_profile(event):
         assert public.profile['display_name'] == 'Public Nick'
         assert orga.profile['display_name'] == 'Public Nick'
         assert orga.profile['avatar'] == {'identicon': 'p'}
-        assert public.show_publicly is True
-        assert orga.show_publicly is True
+        assert public.show_publicly is False
+        assert orga.show_publicly is False
         assert account.profile['display_name'] == 'Public Nick'
-        assert account.profile['video_show_publicly'] is True
+        assert account.profile['video_show_publicly'] is False
         assert 'video_show_publicly' not in public_profile(account.profile)
         assert short_user_label(account) == 'Hong'
 
@@ -94,7 +95,7 @@ def test_organizer_and_public_video_share_one_profile(event):
         assert public.profile['display_name'] == 'Stage Name'
         assert public.profile['avatar'] == {'identicon': 's'}
         assert account.profile['display_name'] == 'Stage Name'
-        assert public.show_publicly is True
+        assert public.show_publicly is False
 
         orga.refresh_from_db()
         orga.show_publicly = False
@@ -136,8 +137,86 @@ def test_public_profile_is_shared_across_events(event, organizer):
         sync_video_user_with_account_profile(here, account)
 
         there.refresh_from_db()
+        here.refresh_from_db()
+        account.refresh_from_db()
         assert there.profile['display_name'] == 'Shared Nick'
+        assert there.show_publicly is False
+        assert here.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
+
+
+@pytest.mark.django_db
+def test_explicit_account_visibility_wins_over_a_private_persona(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='explicit@example.com',
+            password='x',
+            fullname='Explicit Person',
+            profile={'display_name': 'Explicit Nick', 'video_show_publicly': True},
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Explicit Other',
+            slug='explicit-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='explicit-other@example.com',
+        )
+        here = _video_user(event, token, 'Explicit Nick', account.email, show_publicly=True)
+        there = _video_user(other, token, 'Explicit Nick', account.email, show_publicly=False)
+
+        sync_video_user_with_account_profile(here, account)
+
+        here.refresh_from_db()
+        there.refresh_from_db()
+        account.refresh_from_db()
+        assert here.show_publicly is True
         assert there.show_publicly is True
+        assert account.profile['video_show_publicly'] is True
+
+
+@pytest.mark.django_db
+def test_visibility_change_notifies_rooms_for_every_changed_profile(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='rooms@example.com',
+            password='x',
+            fullname='Room Person',
+        )
+        token = encode_email(account.email)
+        now = timezone.now()
+        other = Event.objects.create(
+            organizer=organizer,
+            name='Room Other',
+            slug='room-other',
+            date_from=now + timedelta(days=10),
+            date_to=now + timedelta(days=12),
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email='room-other@example.com',
+        )
+        here = _video_user(event, token, 'Room Nick', account.email, show_publicly=True)
+        there = _video_user(other, token, 'Room Nick', account.email, show_publicly=True)
+        here_room = Room.objects.create(event=event, name='Here Hall')
+        there_room = Room.objects.create(event=other, name='There Hall')
+        RoomView.objects.create(room=here_room, user=here)
+        RoomView.objects.create(room=there_room, user=there)
+
+        here.show_publicly = False
+        publish_video_visibility(here)
+        notes = video_visibility_room_targets(here, previous_show=True)
+
+        rooms_by_user = {persona.id: set(room_ids) for persona, room_ids in notes}
+        assert rooms_by_user[here.id] == {here_room.id}
+        assert rooms_by_user[there.id] == {there_room.id}
 
 
 @pytest.mark.django_db
