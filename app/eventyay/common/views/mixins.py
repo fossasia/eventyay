@@ -7,8 +7,10 @@ from csp.decorators import csp_exempt
 from django import forms
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured, PermissionDenied
+from django.db import transaction
 from django.db.models import Case, CharField, F, Q, Value, When
 from django.db.models.functions import Lower
+from django.db.models.signals import post_save
 from django.http import FileResponse, Http404, HttpRequest, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import translation
@@ -77,12 +79,12 @@ class Sortable:
     Lower() if so.
 
     In the main class, you'll have to call sort_queryset() in get_queryset.
-    In the template, do this:
+    In the template, load `orga_sort` and use `sort_links`:
 
+    {% load i18n orga_sort %}
     <th>
-        {% trans "Title" %}
-        <a href="{% querystring sort='-title' %}"><i class="fa fa-caret-down"></i></a>
-        <a href="{% querystring sort='title' %}"><i class="fa fa-caret-up"></i></a>
+        {% translate "Title" %}
+        {% sort_links 'title' _('title') 'text' %}
     </th>
     """
 
@@ -101,7 +103,13 @@ class Sortable:
 
     @context
     def current_sort(self) -> str:
-        return self._normalize_sort_key(self.request.GET.get('sort') or '')
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if not sort_key or sort_key == 'default':
+            return ''
+        plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
+        if plain_key not in self.sortable_fields:
+            return ''
+        return sort_key
 
     def _get_secondary_sort(self, key):
         secondary_sort_config = getattr(self, 'secondary_sort', None) or {}
@@ -159,7 +167,13 @@ class Sortable:
             sort_key = getattr(self, 'default_sort_field', None) or ''
         plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
         if plain_key not in self.sortable_fields:
-            return self._sort_queryset(qs, self._get_secondary_sort(''))
+            default_sort = getattr(self, 'default_sort_field', None) or ''
+            default_plain = default_sort[1:] if default_sort.startswith('-') else default_sort
+            if default_plain and default_plain in self.sortable_fields:
+                sort_key = default_sort
+                plain_key = default_plain
+            else:
+                return self._sort_queryset(qs, self._get_secondary_sort(''))
 
         target_field = self._get_sort_target_field(qs, plain_key)
         is_i18n = isinstance(target_field, I18nFieldMixin) if target_field is not None else False
@@ -560,6 +574,8 @@ class ActionConfirmMixin:
 class OrderActionMixin:
     """Change an ordered model with a POST endpoint to a CRUDView list view."""
 
+    reorder_visible_page = False
+
     extra_actions = {
         'list': {'post': 'order_handler'},
     }
@@ -580,6 +596,31 @@ class OrderActionMixin:
         if order:
             order = order.split(',')
             queryset = self.get_queryset()
+            if self.reorder_visible_page:
+                # Substitute only the visible rows, preserving the order of other pages.
+                current = {str(obj.pk): obj for obj in queryset}
+                submitted = set(order)
+                if len(submitted) != len(order) or not submitted.issubset(current):
+                    raise Http404
+                replacements = iter(order)
+                changed = []
+                for index, pk in enumerate(current):
+                    obj = current[next(replacements)] if pk in submitted else current[pk]
+                    if obj.position != index:
+                        obj.position = index
+                        changed.append(obj)
+                if changed:
+                    with transaction.atomic():
+                        self.model.objects.bulk_update(changed, ['position'])
+                        # bulk_update() skips save() / post_save, which Track and SubmissionType
+                        # rely on to invalidate their cached API catalogs after commit.
+                        post_save.send(
+                            sender=self.model,
+                            instance=changed[0],
+                            created=False,
+                            update_fields={'position'},
+                        )
+                return self.list(request, *args, **kwargs)
             for index, pk in enumerate(order):
                 obj = get_object_or_404(queryset, pk=pk)
                 obj.position = index

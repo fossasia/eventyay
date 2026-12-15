@@ -13,7 +13,7 @@ import os
 import platform
 import sys
 from datetime import timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
@@ -408,9 +408,11 @@ def send_telemetry(self):
         # so for its HTTPS endpoints we also include the API key as a URL
         # parameter as a compatibility fallback.
         request_url = endpoint
-        if api_key and endpoint.startswith('https://script.google.com'):
-            separator = '&' if '?' in endpoint else '?'
-            request_url = f"{endpoint}{separator}api_key={quote(api_key, safe='')}"
+        parsed_endpoint = urlsplit(endpoint)
+        if api_key and parsed_endpoint.scheme == 'https' and parsed_endpoint.hostname == 'script.google.com':
+            delimiter = '&' if parsed_endpoint.query else ''
+            query = f"{parsed_endpoint.query}{delimiter}api_key={quote(api_key, safe='')}"
+            request_url = parsed_endpoint._replace(query=query).geturl()
         
         # Send telemetry
         response = requests.post(
@@ -446,11 +448,11 @@ def send_telemetry(self):
     except requests.RequestException as e:
         # Network errors, timeouts, etc. - don't update timestamp, allow retry
         log_event('core', 'connection.telemetry', OUTCOME_FAILURE, error_code='request_error', backend='telemetry')
-        logger.warning("Telemetry request failed: %s", e)
+        logger.warning("Telemetry request failed (%s)", type(e).__name__)
         return {'status': 'error', 'error_type': type(e).__name__}
     except (TypeError, ValueError) as e:
         # JSON serialization errors - log and mark as sent to avoid repeated failures
-        logger.warning("Telemetry payload error: %s", e)
+        logger.warning("Telemetry payload error (%s)", type(e).__name__)
         gs.settings.set('telemetry_last_sent', now())
         return {'status': 'error', 'error_type': type(e).__name__}
 

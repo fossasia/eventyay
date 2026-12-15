@@ -8,7 +8,7 @@
 		//- bunt-icon-button(v-if="$features.enabled('schedule-control')", @click="showEditSchedule = true") calendar_edit
 		.actions
 			bunt-icon-button(v-if="modules['call.bigbluebutton'] && hasPermission('room:bbb.recordings')", :aria-label="$t('Recordings')", @click="showRecordingsPrompt = true") file-video-outline
-	router-view(:room="room", :modules="modules")
+	router-view(v-if="!roomId || room", :room="room", :modules="modules")
 	transition(name="prompt")
 		recordings-prompt(v-if="showRecordingsPrompt && room", :room="room", @close="showRecordingsPrompt = false")
 </template>
@@ -20,7 +20,6 @@ import { inferRoomType, inferType } from 'lib/room-types'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import RecordingsPrompt from 'components/RecordingsPrompt'
-
 const PERMISSIONS_TO_MANAGE = [
 	'room:chat.moderate',
 	'room:question.moderate',
@@ -109,10 +108,17 @@ export default {
 	watch: {
 		room: {
 			handler: 'scheduleRedirectIfUninitiated',
-			deep: true
+			deep: true,
+			immediate: true
 		},
-		rooms: 'scheduleRedirectIfUninitiated',
-		roomId: 'scheduleRedirectIfUninitiated'
+		rooms: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		},
+		roomId: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		}
 	},
 	methods: {
 		scheduleRedirectIfUninitiated() {

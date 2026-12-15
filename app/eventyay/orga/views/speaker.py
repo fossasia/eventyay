@@ -30,7 +30,7 @@ from eventyay.base.models.speaker_voucher import (
     SpeakerVoucherSettings,
     SpeakerVoucherStatus,
 )
-from eventyay.base.models.submission import SubmissionStates
+from eventyay.base.models.submission import SubmissionStates, load_speaker_event_names
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.speaker_vouchers import (
     assignment_needs_replacement,
@@ -134,7 +134,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
-        if self.speaker_vouchers_enabled:
+        if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
@@ -794,7 +794,8 @@ class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):
 
     def action_object_name(self):
         user = self.get_object()
-        return f'{user.get_display_name()} ({user.email})'
+        name = load_speaker_event_names(self.request.event, [user.pk]).get(user.pk)
+        return f'{str(name) if name else user.get_display_name()} ({user.email})'
 
     def action_back_url(self):
         return self.get_object().event_profile(self.request.event).orga_urls.base
