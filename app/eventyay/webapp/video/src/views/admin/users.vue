@@ -153,6 +153,8 @@ export default {
 			totalPages: 1,
 			loading: false,
 			error: false,
+			_unwatchConnected: null,
+			_isUnmounted: false,
 			debouncedSearch: null,
 			currentSearchRequestId: 0,
 			selectedUser: null,
@@ -162,7 +164,8 @@ export default {
 	computed: {
 		...mapState({
 			ownUser: 'user',
-			world: 'world'
+			world: 'world',
+			connected: 'connected',
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
 		columns() {
@@ -203,8 +206,13 @@ export default {
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
 		await this.loadUsers()
+		if (!this.users) {
+			this.watchConnectedForLoad()
+		}
 	},
 	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
 		this.debouncedSearch.cancel()
 		this.currentSearchRequestId++
 		for (const key of Object.keys(savedView)) {
@@ -212,6 +220,22 @@ export default {
 		}
 	},
 	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
+			this._unwatchConnected = this..watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.users) {
+						this.loadUsers()
+					}
+				}
+			)
+		},
 		async loadFirstPage() {
 			this.debouncedSearch.cancel()
 			this.page = 1
