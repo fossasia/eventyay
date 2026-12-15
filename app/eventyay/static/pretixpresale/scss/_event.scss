@@ -607,10 +607,24 @@ h2.subevent-head {
     margin-top: 15px;
 }
 .alert.info-download {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
+    &::before {
+        margin: 0;
+        min-width: 50px;
+        width: 50px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-top: 0;
+    }
+
+    .info-download-content {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
 
     .info-download-text,
     .info-download-label {

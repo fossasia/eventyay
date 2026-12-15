@@ -6,6 +6,7 @@ actions on multi-ticket orders, keeps single-ticket and ticket-page banners
 clean, and compiles cleanly in both SCSS and custom.css.
 """
 
+import re
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,7 @@ from bs4 import BeautifulSoup
 from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
+from django.utils.formats import date_format
 from django_scopes import scope
 
 from eventyay.base.models import Order, OrderPosition, Product
@@ -47,7 +49,7 @@ def _setup_ticket_event(event):
 
 def _create_paid_order(event, email, code, count):
     now = timezone.now()
-    with scope(organizer=event.organizer):
+    with scope(organizer=event.organizer, event=event):
         product = Product.objects.create(
             event=event,
             name='General Admission',
@@ -79,6 +81,12 @@ def _create_paid_order(event, email, code, count):
     return order, positions
 
 
+def _extract_css_block(css_text: str, selector: str) -> str:
+    match = re.search(rf'(?:^|[}}\s]){re.escape(selector)}\s*\{{([^}}]*)\}}', css_text, re.MULTILINE)
+    assert match is not None, f'Expected CSS rule block for selector {selector!r}'
+    return match.group(1)
+
+
 @pytest.mark.django_db
 class TestOrderDownloadBannerMarkup:
     """Verify valid HTML and clean structure in fragment_downloads.html."""
@@ -102,14 +110,17 @@ class TestOrderDownloadBannerMarkup:
         # No inner <p class="info-download"> duplicating the outer banner class.
         assert banner.select('p.info-download') == []
 
-        intro = banner.select_one('p.info-download-text')
+        content = banner.select_one('div.info-download-content')
+        assert content is not None
+
+        intro = content.select_one('p.info-download-text')
         assert intro is not None
         intro_text = ' '.join(intro.get_text().split())
         assert 'Please have your ticket ready when entering the event.' in intro_text
         assert 'Download your tickets here:' in intro_text
         assert 'Download all tickets at once:' not in intro_text
 
-        actions = banner.select_one('div.info-download-actions')
+        actions = content.select_one('div.info-download-actions')
         assert actions is not None
         label = actions.select_one('.info-download-label')
         assert label is not None
@@ -144,11 +155,14 @@ class TestOrderDownloadBannerMarkup:
             assert banner.select('p form') == []
             assert banner.select('p.info-download') == []
 
-            intro = banner.select_one('p.info-download-text')
+            content = banner.select_one('div.info-download-content')
+            assert content is not None
+
+            intro = content.select_one('p.info-download-text')
             assert intro is not None
             assert 'Download your ticket here:' in intro.get_text()
 
-            actions = banner.select_one('div.info-download-actions')
+            actions = content.select_one('div.info-download-actions')
             assert actions is not None
             assert actions.select_one('.info-download-label') is None
 
@@ -159,7 +173,8 @@ class TestOrderDownloadBannerMarkup:
 
     def test_future_download_date_banner_renders_clean_text_paragraph(self, authenticated_client, user, event):
         _setup_ticket_event(event)
-        event.settings.ticket_download_date = timezone.now() + timedelta(days=5)
+        future_date = timezone.now() + timedelta(days=5)
+        event.settings.ticket_download_date = future_date
         event.settings.ticketoutput_pdf__enabled = False
         order, _positions = _create_paid_order(event, user.email, code='WAIT8300', count=1)
 
@@ -170,9 +185,13 @@ class TestOrderDownloadBannerMarkup:
         soup = BeautifulSoup(response.content, 'html.parser')
         banner = soup.select_one('.alert.alert-info.info-download')
         assert banner is not None
-        intro = banner.select_one('p.info-download-text')
+        content = banner.select_one('div.info-download-content')
+        assert content is not None
+        intro = content.select_one('p.info-download-text')
         assert intro is not None
-        assert 'You will be able to download your tickets here starting on' in intro.get_text()
+        expected_date = date_format(timezone.localtime(order.ticket_download_date, event.tz), 'SHORT_DATE_FORMAT')
+        intro_text = ' '.join(intro.get_text().split())
+        assert f'You will be able to download your tickets here starting on {expected_date}.' in intro_text
 
 
 class TestOrderDownloadBannerStyles:
@@ -182,19 +201,39 @@ class TestOrderDownloadBannerStyles:
         scss_path = Path(settings.BASE_DIR) / 'static' / 'pretixpresale' / 'scss' / 'main.scss'
         compiled = sass.compile(filename=str(scss_path))
 
-        assert '.alert.info-download' in compiled
-        assert 'flex-direction: column' in compiled
-        assert '.alert.info-download .info-download-actions' in compiled
-        assert 'flex-wrap: wrap' in compiled
-        assert 'gap: 8px 12px' in compiled
+        # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
+        assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', compiled, re.MULTILINE) is None
+
+        before_block = _extract_css_block(compiled, '.alert.info-download::before')
+        assert 'margin: 0' in before_block
+
+        content_block = _extract_css_block(compiled, '.alert.info-download .info-download-content')
+        assert 'display: flex' in content_block
+        assert 'flex-direction: column' in content_block
+        assert 'align-items: flex-start' in content_block
+        assert 'gap: 10px' in content_block
+
+        actions_block = _extract_css_block(compiled, '.alert.info-download .info-download-actions')
+        assert 'display: flex' in actions_block
+        assert 'flex-wrap: wrap' in actions_block
+        assert 'align-items: center' in actions_block
+        assert 'gap: 8px 12px' in actions_block
 
     def test_presale_custom_css_has_matching_download_banner_layout_rules(self):
         css_path = Path(settings.BASE_DIR) / 'static' / 'pretixpresale' / 'scss' / 'custom.css'
         css_text = css_path.read_text(encoding='utf-8')
 
-        assert '.alert.info-download {' in css_text
-        assert 'flex-direction: column;' in css_text
-        assert '.alert.info-download .info-download-actions {' in css_text
-        assert 'flex-wrap: wrap;' in css_text
-        assert 'align-items: center;' in css_text
-        assert 'gap: 8px 12px;' in css_text
+        # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
+        assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', css_text, re.MULTILINE) is None
+
+        content_block = _extract_css_block(css_text, '.alert.info-download .info-download-content')
+        assert 'display: flex;' in content_block
+        assert 'flex-direction: column;' in content_block
+        assert 'align-items: flex-start;' in content_block
+        assert 'gap: 10px;' in content_block
+
+        actions_block = _extract_css_block(css_text, '.alert.info-download .info-download-actions')
+        assert 'display: flex;' in actions_block
+        assert 'flex-wrap: wrap;' in actions_block
+        assert 'align-items: center;' in actions_block
+        assert 'gap: 8px 12px;' in actions_block

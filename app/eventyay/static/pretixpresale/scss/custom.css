@@ -619,11 +619,13 @@ article:last-child > .item-with-variations {
     opacity: 0.55;
 }
 
-.alert.info-download {
+.alert.info-download .info-download-content {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .alert.info-download .info-download-text,
