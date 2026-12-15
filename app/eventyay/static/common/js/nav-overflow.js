@@ -9,7 +9,6 @@
 const OVERFLOW_INIT_FLAG = 'eventyayNavOverflowInit';
 const MEASURING_CLASS = 'nav-overflow-measuring';
 const READY_CLASS = 'nav-overflow-ready';
-const WIDTH_TOLERANCE = 1;
 
 const initNavOverflow = () => {
   if (document.documentElement.dataset[OVERFLOW_INIT_FLAG] === '1') {
@@ -120,18 +119,23 @@ const initNavOverflow = () => {
     void scrollContainer.offsetWidth;
 
     overflowMenu.hidden = false;
-    const moreWidth = overflowMenu.offsetWidth + horizontalMargin(overflowMenu);
+    // More can become bolder when it contains the active tab.
+    overflowTrigger.classList.add('active');
+    const moreWidth = overflowMenu.getBoundingClientRect().width + horizontalMargin(overflowMenu);
     overflowMenu.hidden = true;
 
     const tabWidths = allTabs.map(
-      (tab) => tab.offsetWidth + horizontalMargin(tab)
+      (tab) => tab.getBoundingClientRect().width + horizontalMargin(tab)
     );
+    const gap = parseFloat(getComputedStyle(scrollContainer).columnGap) || 0;
+    const tabsWidth = tabWidths.reduce((sum, width) => sum + width, 0);
 
     return {
-      containerWidth: scrollContainer.clientWidth,
+      containerWidth: scrollContainer.getBoundingClientRect().width,
       moreWidth,
       tabWidths,
-      totalTabsWidth: tabWidths.reduce((sum, width) => sum + width, 0),
+      gap,
+      totalTabsWidth: tabsWidth + (tabWidths.length - 1) * gap,
     };
   };
 
@@ -154,6 +158,7 @@ const initNavOverflow = () => {
 
   const reflow = () => {
     rafId = null;
+    const width = scrollContainer.getBoundingClientRect().width;
 
     // Remember focus inside More (trigger or link) before the tabs move.
     const focusedInMore = overflowMenu.contains(document.activeElement)
@@ -161,7 +166,7 @@ const initNavOverflow = () => {
       : null;
     const firstTabInMore = overflowItems.querySelector(':scope > .header-tab');
     if (overflowMenu.open) {
-      if (scrollContainer.clientWidth === lastWidth) {
+      if (width === lastWidth) {
         needsReflowAfterClose = true;
         return;
       }
@@ -170,7 +175,6 @@ const initNavOverflow = () => {
       overflowMenu.open = false;
     }
 
-    const width = scrollContainer.clientWidth;
     if (
       lastWidth !== null &&
       width === lastWidth &&
@@ -185,19 +189,19 @@ const initNavOverflow = () => {
     lastWidth = measured.containerWidth;
 
     let cutoffIndex = -1;
-    if (measured.totalTabsWidth > measured.containerWidth + WIDTH_TOLERANCE) {
+    if (measured.totalTabsWidth > measured.containerWidth) {
       const availableForTabs = Math.max(
         0,
-        measured.containerWidth - measured.moreWidth + WIDTH_TOLERANCE
+        measured.containerWidth - measured.moreWidth
       );
       let cumulativeWidth = 0;
       cutoffIndex = allTabs.length;
       for (let i = 0; i < allTabs.length; i += 1) {
-        if (cumulativeWidth + measured.tabWidths[i] > availableForTabs) {
+        cumulativeWidth += measured.tabWidths[i] + measured.gap;
+        if (cumulativeWidth > availableForTabs) {
           cutoffIndex = i;
           break;
         }
-        cumulativeWidth += measured.tabWidths[i];
       }
     }
 

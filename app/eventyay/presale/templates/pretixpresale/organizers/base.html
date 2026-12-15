@@ -136,14 +136,15 @@
     {% if "old" in request.GET %}
         <a href="?{% url_replace request "old" "" "year" "" "month" "" "week" "" "page" "" %}" class="header-tab organizer-toggle-past">
             <span class="fa fa-clock-o" aria-hidden="true"></span>
-            <span class="hidden-xs">{% trans "Show upcoming" %}</span>
+            {% trans 'Show upcoming' %}
         </a>
     {% else %}
         <a href="?{% url_replace request "old" "1" "year" "" "month" "" "week" "" "page" "" %}" class="header-tab organizer-toggle-past">
             <span class="fa fa-clock-o" aria-hidden="true"></span>
-            <span class="hidden-xs">{% trans "Show past events" %}</span>
+            {% trans 'Show past events' %}
         </a>
     {% endif %}
+    {% include 'common/fragment_nav_overflow.html' %}
 {% endblock %}
 
 {% block header_right %}
