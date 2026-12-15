@@ -2,6 +2,7 @@ import copy
 import json
 import logging
 from collections import OrderedDict
+from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -220,7 +221,7 @@ def get_step_default(step_id: str, attr: str, locale: str) -> str:
     return _get_localized_default(STEP_INTRO_DEFAULTS, step_id, attr, locale)
 
 
-def _load_flow_config(event) -> dict:
+def get_flow_config(event) -> dict:
     config = copy.deepcopy(event.cfp.settings.get('flow') or {})
     if isinstance(config, str):
         try:
@@ -234,7 +235,7 @@ def _load_flow_config(event) -> dict:
 
 def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
     """Retrieve the flow config and the mutable step_data dict for step_id."""
-    config = _load_flow_config(event)
+    config = get_flow_config(event)
     steps = config.get('steps')
     if not isinstance(steps, dict):
         steps = {}
@@ -342,31 +343,38 @@ def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str
     return text if (allow_empty or text) else None
 
 
+def iter_flow_fields(config: dict) -> Iterator[tuple[str, str, dict]]:
+    """Yield mutable field entries from both list and legacy dictionary configurations."""
+    steps = config.get('steps')
+    if not isinstance(steps, dict):
+        return
+    for step_id, step in steps.items():
+        if not isinstance(step, dict):
+            continue
+        fields = step.get('fields')
+        if isinstance(fields, dict):
+            for key, field in fields.items():
+                if isinstance(key, str) and isinstance(field, dict):
+                    yield step_id, key, field
+        elif isinstance(fields, list):
+            for field in fields:
+                if isinstance(field, dict) and isinstance(field.get('key'), str):
+                    yield step_id, field['key'], field
+
+
 def get_overview_field_texts(event, locale: str) -> tuple[dict[str, str], dict[str, str]]:
     """Collect built-in defaults and Editor overrides for the Forms overview in one pass."""
     labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
     help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
-    steps = _load_flow_config(event).get('steps')
-    if not isinstance(steps, dict):
-        return labels, help_texts
-    for step_id, step in steps.items():
-        if not isinstance(step, dict):
+    for step_id, key, field in iter_flow_fields(get_flow_config(event)):
+        if FIELD_STEP_MAP.get(key) != step_id and not key.startswith('question_'):
             continue
-        fields = step.get('fields', [])
-        if isinstance(fields, dict):
-            fields = [{'key': key, **value} for key, value in fields.items() if isinstance(value, dict)]
-        if not isinstance(fields, list):
-            continue
-        for field in fields:
-            key = field.get('key') if isinstance(field, dict) else None
-            if not isinstance(key, str) or (FIELD_STEP_MAP.get(key) != step_id and not key.startswith('question_')):
-                continue
-            label = _localize_flow_value(field.get('label'), locale, allow_empty=False)
-            if label:
-                labels[key] = label
-            help_text = _localize_flow_value(field.get('help_text'), locale)
-            if help_text is not None:
-                help_texts[key] = help_text
+        label = _localize_flow_value(field.get('label'), locale, allow_empty=False)
+        if label:
+            labels[key] = label
+        help_text = _localize_flow_value(field.get('help_text'), locale)
+        if help_text is not None:
+            help_texts[key] = help_text
     return labels, help_texts
 
 

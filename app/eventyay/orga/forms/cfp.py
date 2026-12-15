@@ -7,15 +7,18 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
+from django_scopes import scope
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nFormField, I18nFormMixin, I18nModelForm, I18nTextInput, I18nTextarea
 from i18nfield.strings import LazyI18nString
 from eventyay.cfp.flow import (
     get_field_default,
+    get_flow_config,
     get_flow_field_entry,
     get_flow_step_entry,
     get_flow_step_texts,
     get_step_default,
+    iter_flow_fields,
 )
 from eventyay.common.forms.fields import I18nRichTextFormField
 from eventyay.common.sanitizers import sanitize_rich_text
@@ -650,9 +653,51 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
             data = {self.event.locale: data}
         return AnswerOption._meta.get_field('answer').get_prep_value(data)
 
-    def save(self, *args, **kwargs):
+    def sync_editor_texts(self) -> None:
+        """Keep existing Editor overrides in sync only for translations edited in Settings."""
+        changes = {}
+        for name, key in (('question', 'label'), ('help_text', 'help_text')):
+            if name not in self.changed_data:
+                continue
+            widget = self.fields[name].widget
+            initial = widget.decompress(self.initial[name])
+            for locale, before in zip(widget.locales, initial, strict=True):
+                value = self.cleaned_data[name].data[locale]
+                if locale in widget.enabled_locales and (before or '') != (value or ''):
+                    changes.setdefault(key, {})[locale] = value or ''
+        if not changes:
+            return
+
+        with scope(event=self.event):
+            cfp = CfP.objects.select_for_update().get(pk=self.event.cfp.pk)
+        self.event.cfp.settings = cfp.settings
+        config = get_flow_config(self.event)
+        updated = False
+        for _step, key, field in iter_flow_fields(config):
+            if key != f'question_{self.instance.pk}':
+                continue
+            for attr, translations in changes.items():
+                if attr not in field:
+                    continue
+                existing = field[attr]
+                if not isinstance(existing, dict):
+                    existing = {self.event.locale: existing}
+                field[attr] = {**existing, **translations}
+                updated = True
+        if updated:
+            self.event.cfp.settings['flow'] = config
+            self.event.cfp.save(update_fields=['settings'])
+            self.event.__dict__.pop('cfp_flow', None)
+
+    @transaction.atomic
+    def save(self, commit=True):
         """Save the question and merge or replace uploaded response options."""
-        instance = super().save(*args, **kwargs)
+        editing = bool(self.instance.pk)
+        instance = super().save(commit=commit)
+        if not commit:
+            return instance
+        if editing:
+            self.sync_editor_texts()
         options = self.cleaned_data.get('options')
         options_replace = self.cleaned_data.get('options_replace')
         if not options:
