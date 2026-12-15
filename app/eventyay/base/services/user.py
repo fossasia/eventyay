@@ -1195,6 +1195,26 @@ def video_visibility_room_targets(video_user, previous_show):
     return notes
 
 
+def video_visibility_room_messages(video_user, previous_show):
+    """Viewer packets with the event loaded while synchronous ORM is allowed."""
+    messages = []
+    for persona, room_ids in video_visibility_room_targets(video_user, previous_show):
+        config = {}
+        if persona.event_id:
+            event = persona.event
+            if event is not None:
+                config = event.config or {}
+        trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
+        messages.append(
+            {
+                "user_id": str(persona.id),
+                "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+                "room_ids": [str(room_id) for room_id in room_ids],
+            }
+        )
+    return messages
+
+
 def publish_video_public_profile(video_user, include_visibility=False):
     """Store this persona's public name and avatar on the account.
 

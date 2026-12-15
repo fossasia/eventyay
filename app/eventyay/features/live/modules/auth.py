@@ -37,13 +37,13 @@ from eventyay.base.services.user import (
     list_users,
     login,
     publish_video_visibility,
-    video_visibility_room_targets,
     set_user_banned,
     set_user_free,
     set_user_silenced,
     unblock_user,
     update_user,
     user_broadcast,
+    video_visibility_room_messages,
 )
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
@@ -395,7 +395,7 @@ class AuthModule(BaseModule):
         def _save_and_collect_room_targets(user, value, previous):
             user.show_publicly = value
             publish_video_visibility(user)
-            return video_visibility_room_targets(user, previous)
+            return video_visibility_room_messages(user, previous)
 
         room_targets = await database_sync_to_async(_save_and_collect_room_targets)(
             self.consumer.user, show_publicly, old_show_publicly
@@ -404,23 +404,16 @@ class AuthModule(BaseModule):
         if room_targets:
             from eventyay.features.live.channels import GROUP_ROOM_VIEWERS
 
-            for persona, room_ids in room_targets:
-                event_config = {}
-                if persona.event_id and getattr(persona, "event", None) is not None:
-                    event_config = persona.event.config or {}
-                for room_id in room_ids:
+            for notice in room_targets:
+                for room_id in notice["room_ids"]:
                     if show_publicly:
                         await self.consumer.channel_layer.group_send(
                             GROUP_ROOM_VIEWERS.format(id=room_id),
                             {
                                 "type": "room.viewer.added",
-                                "user": persona.serialize_public(
-                                    trait_badges_map=event_config.get(
-                                        "trait_badges_map"
-                                    )
-                                ),
+                                "user": notice["user"],
                                 "_show_publicly": True,
-                                "_room": str(room_id),
+                                "_room": room_id,
                             },
                         )
                     else:
@@ -428,10 +421,10 @@ class AuthModule(BaseModule):
                             GROUP_ROOM_VIEWERS.format(id=room_id),
                             {
                                 "type": "room.viewer.removed",
-                                "user_id": str(persona.id),
+                                "user_id": notice["user_id"],
                                 "_show_publicly": False,
                                 "_visibility_changed": True,
-                                "_room": str(room_id),
+                                "_room": room_id,
                             },
                         )
 

@@ -17,6 +17,7 @@ from eventyay.base.services.user import (
     publish_video_public_profile,
     publish_video_visibility,
     sync_video_user_with_account_profile,
+    video_visibility_room_messages,
     video_visibility_room_targets,
     update_user,
 )
@@ -217,6 +218,12 @@ def test_visibility_change_notifies_rooms_for_every_changed_profile(event, organ
         rooms_by_user = {persona.id: set(room_ids) for persona, room_ids in notes}
         assert rooms_by_user[here.id] == {here_room.id}
         assert rooms_by_user[there.id] == {there_room.id}
+
+        messages = video_visibility_room_messages(here, previous_show=True)
+        messages_by_user = {notice['user_id']: notice for notice in messages}
+        assert set(messages_by_user[str(here.id)]['room_ids']) == {str(here_room.id)}
+        assert messages_by_user[str(here.id)]['user']['profile']['display_name'] == 'Room Nick'
+        assert set(messages_by_user[str(there.id)]['room_ids']) == {str(there_room.id)}
 
 
 @pytest.mark.django_db
