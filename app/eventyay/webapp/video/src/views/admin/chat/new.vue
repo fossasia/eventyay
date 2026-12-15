@@ -6,7 +6,6 @@
 	.error(v-if="connected && !canCreate")
 		span {{ $t('You do not have permission to create chat channels.') }}
 	edit-form(v-else-if="config", :config="config", :creating="true")
-	bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import { mapGetters, mapState } from 'vuex'
