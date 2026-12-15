@@ -43,7 +43,9 @@ _ACCOUNT_HASH_MISS_TTL = 60
 def display_wikimedia_username_from_profile(profile, stored_username):
     if stored_username:
         return stored_username
-    fields = (profile or {}).get("fields") or {}
+    fields = (profile or {}).get("fields")
+    if not isinstance(fields, dict):
+        return ""
     for key in _WIKI_PROFILE_FIELD_KEYS:
         val = fields.get(key)
         if isinstance(val, str) and val.strip():
@@ -376,14 +378,15 @@ def latest_paid_ticket_rows_by_email(event_id, emails):
     """Map each lowercased order email to its latest paid ticket row on this event."""
     if not emails:
         return {}
-    email_conditions = reduce(
-        operator.or_, (Q(order__email__iexact=e) for e in emails), Q()
-    )
+    wanted = {e.strip().lower() for e in emails if e and e.strip()}
+    if not wanted:
+        return {}
     result = {}
     with scopes_disabled():
         rows = (
-            OrderPosition.objects.filter(
-                email_conditions,
+            OrderPosition.objects.annotate(buyer_email=Lower("order__email"))
+            .filter(
+                buyer_email__in=wanted,
                 order__event_id=event_id,
                 order__status=Order.STATUS_PAID,
                 addon_to__isnull=True,
@@ -903,6 +906,8 @@ def update_user(
         save_fields = []
         if "profile" in data and not isinstance(data["profile"], dict):
             raise ConsumerException("user.profile.invalid", "Profile must be an object.")
+        if "profile" in data and not isinstance(data["profile"].get("fields", {}), dict):
+            raise ConsumerException("user.profile.invalid", "Profile fields must be an object.")
         if "profile" in data:
             # Server-only keys are set from the ticket, never by the client.
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
@@ -1376,6 +1381,19 @@ def paid_ticket_search_q(event_id, search_term):
             latest = latest_by_email.get((email or "").strip().lower())
             if latest and latest["ticket_code"] == secret:
                 tokens.update(_order_email_hash_keys(email))
+        # Older users have only the hash of their buyer email as token; the table
+        # shows that email, so searching for it has to find them too.
+        buyer_emails = (
+            Order.objects.filter(
+                event_id=event_id,
+                status=Order.STATUS_PAID,
+                email__icontains=search_term,
+            )
+            .values_list("email", flat=True)
+            .distinct()
+        )
+        for email in buyer_emails:
+            tokens.update(_order_email_hash_keys(email))
     return Q(token_id__in=tokens)
 
 

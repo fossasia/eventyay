@@ -172,6 +172,40 @@ def test_search_finds_ticket_of_user_without_stored_email(event):
 
 
 @pytest.mark.django_db
+def test_search_finds_legacy_user_by_the_email_the_row_shows(event):
+    target = make_video_user(event, 'Grace', token_id=encode_email('grace@example.invalid'))
+    make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+    make_video_user(event, 'Other')
+
+    result = table(event, search='GRACE@example')
+    assert ids(result) == [target.pk]
+    assert result['results'][0]['email'] == 'grace@example.invalid'
+
+
+@pytest.mark.django_db
+def test_email_lookup_is_case_insensitive_and_keeps_every_buyer(event):
+    from eventyay.base.services.user import latest_paid_ticket_rows_by_email
+
+    make_paid_ticket(event, 'Ann@Example.invalid', 'ANN1')
+    make_paid_ticket(event, 'bob@example.invalid', 'BOB1')
+
+    rows = latest_paid_ticket_rows_by_email(event.id, ['ann@example.invalid', 'BOB@example.invalid', ' '])
+    assert {key: row['order_code'] for key, row in rows.items()} == {
+        'ann@example.invalid': 'ANN1',
+        'bob@example.invalid': 'BOB1',
+    }
+
+
+@pytest.mark.django_db
+def test_row_with_malformed_profile_fields_does_not_break_the_table(event):
+    broken = User.objects.create(event=event, profile={'display_name': 'Broken', 'fields': 1})
+    fine = make_video_user(event, 'Fine', company='Acme')
+
+    result = table(event)
+    assert sorted(ids(result)) == sorted([broken.pk, fine.pk])
+
+
+@pytest.mark.django_db
 def test_ticket_search_separates_holders_with_the_same_buyer_email(event):
     buyer = 'buyer@example.invalid'
     first, second = (make_paid_ticket(event, buyer, code) for code in ('FIRST', 'SECOND'))
