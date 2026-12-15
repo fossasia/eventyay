@@ -79,12 +79,12 @@ class Sortable:
     Lower() if so.
 
     In the main class, you'll have to call sort_queryset() in get_queryset.
-    In the template, do this:
+    In the template, load `orga_sort` and use `sort_links`:
 
+    {% load i18n orga_sort %}
     <th>
-        {% trans "Title" %}
-        <a href="{% querystring sort='-title' %}"><i class="fa fa-caret-down"></i></a>
-        <a href="{% querystring sort='title' %}"><i class="fa fa-caret-up"></i></a>
+        {% translate "Title" %}
+        {% sort_links 'title' _('title') 'text' %}
     </th>
     """
 
@@ -103,7 +103,13 @@ class Sortable:
 
     @context
     def current_sort(self) -> str:
-        return self._normalize_sort_key(self.request.GET.get('sort') or '')
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if not sort_key or sort_key == 'default':
+            return ''
+        plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
+        if plain_key not in self.sortable_fields:
+            return ''
+        return sort_key
 
     def _get_secondary_sort(self, key):
         secondary_sort_config = getattr(self, 'secondary_sort', None) or {}
@@ -161,7 +167,13 @@ class Sortable:
             sort_key = getattr(self, 'default_sort_field', None) or ''
         plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
         if plain_key not in self.sortable_fields:
-            return self._sort_queryset(qs, self._get_secondary_sort(''))
+            default_sort = getattr(self, 'default_sort_field', None) or ''
+            default_plain = default_sort[1:] if default_sort.startswith('-') else default_sort
+            if default_plain and default_plain in self.sortable_fields:
+                sort_key = default_sort
+                plain_key = default_plain
+            else:
+                return self._sort_queryset(qs, self._get_secondary_sort(''))
 
         target_field = self._get_sort_target_field(qs, plain_key)
         is_i18n = isinstance(target_field, I18nFieldMixin) if target_field is not None else False

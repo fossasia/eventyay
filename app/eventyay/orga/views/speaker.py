@@ -134,7 +134,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def sort_queryset(self, qs):
         # Only allow voucher sorting when the feature is enabled and annotated.
-        if self.speaker_vouchers_enabled:
+        if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
