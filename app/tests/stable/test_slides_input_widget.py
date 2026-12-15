@@ -11,7 +11,7 @@ def render_slides_widget():
     return BeautifulSoup(html, 'html.parser')
 
 
-def test_slides_widget_has_a_single_file_picker():
+def test_slides_widget_renders_one_picker_label():
     soup = render_slides_widget()
 
     labels = soup.find_all('label', attrs={'for': 'id_slides_files'})
