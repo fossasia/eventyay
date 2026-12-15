@@ -165,7 +165,7 @@
                 {{ staff_session|json_script:"is_admin_mode" }}
                 {% if warning_update_available %}
                     <li>
-                        <a href="{% url "control:admin.update" %}" class="danger">
+                        <a href="{% url 'eventyay_admin:admin.global.update' %}" class="danger">
                             <i class="fa fa-bell"></i>
                         </a>
                     </li>
