@@ -9,7 +9,7 @@ function setImage(url) {
 }
 
 const uncheckAvatarCheckbox = (element) => {
-    const checkbox = element.closest('.avatar-form').querySelector('input[type=checkbox]');
+    const checkbox = element.closest('.avatar-form').querySelector('.eventyay-image-clear');
     if (checkbox) checkbox.checked = false;
 }
 
