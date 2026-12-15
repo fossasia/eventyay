@@ -375,7 +375,7 @@ def cart_session(request):
 @method_decorator(allow_frame_if_namespaced, 'dispatch')
 class CartApplyVoucher(EventViewMixin, CartActionMixin, AsyncAction, View):
     task = apply_voucher
-    known_errortypes = ['CartError', 'VoucherNotFound']
+    known_errortypes = ['CartError', 'VoucherRejected']
 
     def get_success_message(self, value):
         return _('We applied the voucher to as many products in your cart as we could.')
@@ -453,7 +453,7 @@ class CartClear(EventViewMixin, CartActionMixin, AsyncAction, View):
 @method_decorator(iframe_entry_view_wrapper, 'dispatch')
 class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
     task = add_products_to_cart
-    known_errortypes = ['CartError', 'VoucherNotFound']
+    known_errortypes = ['CartError', 'VoucherRejected']
 
     def get_success_url(self, value=None):
         kwargs = {}
@@ -663,6 +663,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         from eventyay.base.services.cart import error_messages
 
         err = None
+        count_failure = True
         v = request.GET.get('voucher')
 
         if v and voucher_attempts_blocked(request):
@@ -671,7 +672,6 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         if v and voucher_code_too_long(v.strip()):
             # Oversized input can never match a voucher or gift card; skip the database lookups.
             err = error_messages['voucher_invalid']
-            record_voucher_failure(voucher_failure_key(request))
         elif v:
             v = v.strip()
             try:
@@ -691,6 +691,9 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
                 v_avail = self.voucher.max_usages - self.voucher.redeemed - redeemed_in_carts.count()
                 if v_avail < 1 and not err:
                     err = error_messages['voucher_redeemed_cart'] % (GlobalSettingsObject().settings.get('reservation_time', default=30) or 30)
+                    # A successful add-to-cart redirects back here, so a voucher in the user's own cart is
+                    # not a failed attempt.
+                    count_failure = not redeemed_in_carts.filter(cart_id=get_or_create_cart_id(request)).exists()
             except Voucher.DoesNotExist:
                 if self.request.event.organizer.accepted_gift_cards.filter(
                     secret__iexact=v
@@ -698,9 +701,12 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
                     err = error_messages['gift_card']
                 else:
                     err = error_messages['voucher_invalid']
-                record_voucher_failure(voucher_failure_key(request))
         else:
             return redirect(self.get_index_url())
+
+        # Checked before the presale dates below, which are not the fault of the voucher.
+        if err and count_failure:
+            record_voucher_failure(voucher_failure_key(request))
 
         if request.event.presale_start and now() < request.event.presale_start:
             err = error_messages['not_started']

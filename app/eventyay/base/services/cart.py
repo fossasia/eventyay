@@ -41,7 +41,11 @@ from eventyay.base.services.pricing import get_price
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.base.services.system_questions import get_system_question_asked_required
 from eventyay.base.services.tasks import ProfiledEventTask
-from eventyay.base.services.voucher_ratelimit import record_voucher_failure
+from eventyay.base.services.voucher_ratelimit import (
+    VOUCHER_RATE_LIMIT_MESSAGE,
+    record_voucher_failure,
+    voucher_failure_limit_reached,
+)
 from eventyay.base.settings import PERSON_NAME_SCHEMES, GlobalSettingsObject
 from eventyay.base.signals import validate_cart_addons
 from eventyay.base.templatetags.rich_text import rich_text
@@ -66,11 +70,11 @@ class CartError(Exception):
         log_event('tickets', 'cart.error', OUTCOME_FAILURE, error_code='cart_error')
 
 
-
-class VoucherNotFound(CartError):
+class VoucherRejected(CartError):
     """
-    Raised when a submitted voucher code matches no voucher. Views count it as a failed attempt for
-    the voucher rate limit.
+    Raised when a submitted voucher code is unknown, or exists but cannot be used (for example expired,
+    fully redeemed or not applicable). The cart tasks count it as a failed attempt for the voucher rate
+    limit.
     """
 
 
@@ -111,6 +115,7 @@ error_messages = {
         'The entered price exceeds the permitted maximum. The price range is %(min)s to %(max)s %(currency)s.'
     ),
     'voucher_invalid': _('This voucher code is not known in our database.'),
+    'voucher_rate_limited': VOUCHER_RATE_LIMIT_MESSAGE,
     'voucher_redeemed': _('This voucher code has already been used the maximum number of times allowed.'),
     'voucher_redeemed_cart': _(
         'This voucher code is currently locked since it is already contained in a cart. This '
@@ -404,14 +409,17 @@ class CartManager:
             if op.variation and op.variation.product_id != op.product.pk:
                 raise CartError(error_messages['not_for_sale'])
 
+            # Renewing a position that is already in the cart is not a voucher attempt by the user.
+            voucher_error = VoucherRejected if isinstance(op, self.AddOperation) else CartError
+
             if op.voucher and not op.voucher.applies_to(op.product, op.variation):
-                raise CartError(error_messages['voucher_invalid_product'])
+                raise voucher_error(error_messages['voucher_invalid_product'])
 
             if op.voucher and op.voucher.seat and op.voucher.seat != op.seat:
-                raise CartError(error_messages['voucher_invalid_seat'])
+                raise voucher_error(error_messages['voucher_invalid_seat'])
 
             if op.voucher and op.voucher.subevent_id and op.voucher.subevent_id != op.subevent.pk:
-                raise CartError(error_messages['voucher_invalid_subevent'])
+                raise voucher_error(error_messages['voucher_invalid_subevent'])
 
             if op.subevent and not op.subevent.active:
                 raise CartError(error_messages['inactive_subevent'])
@@ -707,16 +715,16 @@ class CartManager:
             raise CartError('Applying a voucher to the whole cart should not be combined with other operations.')
         voucher_code = voucher_code.strip()
         if voucher_code_too_long(voucher_code):
-            raise VoucherNotFound(error_messages['voucher_invalid'])
+            raise VoucherRejected(error_messages['voucher_invalid'])
         try:
             voucher = self.event.vouchers.get(code__iexact=voucher_code)
         except Voucher.DoesNotExist:
-            raise VoucherNotFound(error_messages['voucher_invalid'])
+            raise VoucherRejected(error_messages['voucher_invalid'])
         voucher_use_diff = Counter()
         ops = []
 
         if not voucher.is_active():
-            raise CartError(error_messages['voucher_expired'])
+            raise VoucherRejected(error_messages['voucher_expired'])
 
         for p in self.positions.prefetch_related('addons'):
             if p.voucher_id:
@@ -755,7 +763,7 @@ class CartManager:
         ops.sort(key=lambda k: k[0], reverse=True)
         self._operations += [k[1] for k in ops]
         if not voucher_use_diff:
-            raise CartError(error_messages['voucher_no_match'])
+            raise VoucherRejected(error_messages['voucher_no_match'])
         self._voucher_use_diff += voucher_use_diff
 
     def add_new_products(self, products: List[dict]):
@@ -804,11 +812,11 @@ class CartManager:
             if i.get('voucher'):
                 voucher_code = i.get('voucher').strip()
                 if voucher_code_too_long(voucher_code):
-                    raise VoucherNotFound(error_messages['voucher_invalid'])
+                    raise VoucherRejected(error_messages['voucher_invalid'])
                 try:
                     voucher = self.event.vouchers.get(code__iexact=voucher_code)
                 except Voucher.DoesNotExist:
-                    raise VoucherNotFound(error_messages['voucher_invalid'])
+                    raise VoucherRejected(error_messages['voucher_invalid'])
                 else:
                     voucher_use_diff[voucher] += i['count']
 
@@ -1165,8 +1173,16 @@ class CartManager:
             # This ensures only one thread can check and modify voucher availability at a time
             voucher = Voucher.objects.select_for_update().get(pk=voucher.pk)
 
+            # Only count it as a failed attempt if the user submitted this voucher now, not if an expired
+            # cart position that already had it is being renewed.
+            submitted = any(
+                isinstance(op, (self.AddOperation, self.VoucherOperation)) and op.voucher == voucher
+                for op in self._operations
+            )
+            voucher_error = VoucherRejected if submitted else CartError
+
             if voucher.valid_until is not None and voucher.valid_until < self.now_dt:
-                raise CartError(error_messages['voucher_expired'])
+                raise voucher_error(error_messages['voucher_expired'])
 
             redeemed_in_carts = CartPosition.objects.filter(
                 Q(voucher=voucher) & Q(event=self.event) & Q(expires__gte=self.now_dt)
@@ -1180,7 +1196,7 @@ class CartManager:
                 if not voucher_ops or not all(
                     isinstance(op, self.AddOperation) and op.fallback_if_exhausted for op in voucher_ops
                 ):
-                    raise CartError(error_messages['voucher_redeemed'])
+                    raise voucher_error(error_messages['voucher_redeemed'])
                 v_avail = 0
 
             vouchers_ok[voucher] = v_avail
@@ -1562,7 +1578,7 @@ class CartManager:
             elif isinstance(op, self.VoucherOperation):
                 if vouchers_ok[op.voucher] < 1:
                     if iop == 0:
-                        raise CartError(error_messages['voucher_redeemed'])
+                        raise VoucherRejected(error_messages['voucher_redeemed'])
                     else:
                         # We fail silently if we could only apply the voucher to part of the cart, since that might
                         # be expected
@@ -1740,7 +1756,7 @@ def add_products_to_cart(
     :param event: The event ID in question
     :param products: A list of dicts with the keys product, variation, count, custom_price, voucher, seat ID
     :param cart_id: Session ID of a guest
-    :param voucher_failure_key: Rate-limit counter to increase if a voucher code is unknown
+    :param voucher_failure_key: Rate-limit counter to increase if a voucher is rejected
     :raises CartError: On any error that occurred
     :returns: {'success': bool, 'warning': str (optional)}
     """
@@ -1762,12 +1778,15 @@ def add_products_to_cart(
                     widget_data=widget_data,
                     sales_channel=sales_channel,
                 )
+                # The view checks the limit too, but more attempts may have failed while this task was queued.
+                if any(p.get('voucher') for p in products) and voucher_failure_limit_reached(voucher_failure_key):
+                    raise CartError(error_messages['voucher_rate_limited'])
                 try:
                     cm.add_new_products(products)
-                except VoucherNotFound:
+                    cm.commit()
+                except VoucherRejected:
                     record_voucher_failure(voucher_failure_key)
                     raise
-                cm.commit()
                 
                 warning = cm.get_last_warning()
                 if warning:
@@ -1821,18 +1840,21 @@ def apply_voucher(
     :param event: The event ID in question
     :param voucher: A voucher code
     :param session: Session ID of a guest
-    :param voucher_failure_key: Rate-limit counter to increase if the voucher code is unknown
+    :param voucher_failure_key: Rate-limit counter to increase if the voucher is rejected
     """
     with language(locale):
         try:
             try:
                 cm = CartManager(event=event, cart_id=cart_id, sales_channel=sales_channel)
+                # The view checks the limit too, but more attempts may have failed while this task was queued.
+                if voucher_failure_limit_reached(voucher_failure_key):
+                    raise CartError(error_messages['voucher_rate_limited'])
                 try:
                     cm.apply_voucher(voucher)
-                except VoucherNotFound:
+                    cm.commit()
+                except VoucherRejected:
                     record_voucher_failure(voucher_failure_key)
                     raise
-                cm.commit()
                 log_event('tickets', 'voucher.apply', OUTCOME_SUCCESS, event_id=event.pk)
             except LockTimeoutException:
                 self.retry()

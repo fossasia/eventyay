@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 import pytest
 from django.conf import settings
@@ -6,11 +7,16 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import CartPosition, Voucher
-from eventyay.base.services.cart import VoucherNotFound, apply_voucher
-from eventyay.base.services.voucher_ratelimit import VOUCHER_FAILURE_LIMIT, VOUCHER_FAILURE_WINDOW
+from eventyay.base.services.cart import CartError, VoucherRejected, add_products_to_cart, apply_voucher
+from eventyay.base.services.voucher_ratelimit import (
+    VOUCHER_FAILURE_LIMIT,
+    VOUCHER_FAILURE_WINDOW,
+    VOUCHER_RATE_LIMIT_MESSAGE,
+)
 from tests.stable.test_voucher_partial_redeem import CartTestMixin
 
 
@@ -164,10 +170,100 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
         # With a real worker the view may return before the task fails; the task records the failure itself.
         key = 'voucher_failures:test-key'
         for _ in range(VOUCHER_FAILURE_LIMIT):
-            with pytest.raises(VoucherNotFound):
+            with pytest.raises(VoucherRejected):
                 apply_voucher.apply(
                     args=(self.event.pk, 'WRONG', 'cart-id'),
                     kwargs={'voucher_failure_key': key},
                     throw=True,
                 )
+        assert cache.get(key) == VOUCHER_FAILURE_LIMIT
+
+    def make_voucher(self, **kwargs):
+        with scopes_disabled():
+            return Voucher.objects.create(event=self.event, **{'product': self.ticket, **kwargs})
+
+    def unusable_vouchers(self):
+        return {
+            'expired': self.make_voucher(valid_until=now() - timedelta(days=1)),
+            'redeemed': self.make_voucher(max_usages=1, redeemed=1),
+            'other product': self.make_voucher(product=self.shirt),
+        }
+
+    def add_to_cart(self, code):
+        return self.client.post(self.base + 'cart/add', {f'item_{self.ticket.id}': '1', '_voucher_code': code})
+
+    def assert_tenth_failure_blocks(self, attempt):
+        """``attempt`` must fail, count as exactly one failure, and be blocked afterwards."""
+        cache.clear()
+        self.fail_redeem(VOUCHER_FAILURE_LIMIT - 1)
+        assert attempt().status_code == 302
+        assert_rate_limited(attempt())
+
+    def test_redeem_counts_existing_but_unusable_vouchers(self):
+        vouchers = self.unusable_vouchers()
+        for name in ('expired', 'redeemed'):
+            with self.subTest(name):
+                self.assert_tenth_failure_blocks(lambda: self.redeem(vouchers[name].code))
+
+    def test_redeem_counts_voucher_locked_in_another_cart(self):
+        voucher = self.make_voucher(max_usages=1)
+        self.add_to_cart(voucher.code)
+        self.client = self.client_class()
+        self.assert_tenth_failure_blocks(lambda: self.redeem(voucher.code))
+
+    def test_redeem_does_not_count_voucher_in_own_cart(self):
+        # A successful add-to-cart redirects back to the redeem page of the same voucher.
+        voucher = self.make_voucher(max_usages=1)
+        self.add_to_cart(voucher.code)
+        with scopes_disabled():
+            assert CartPosition.objects.filter(event=self.event, voucher=voucher).count() == 1
+        for _ in range(VOUCHER_FAILURE_LIMIT + 1):
+            assert self.redeem(voucher.code).status_code == 302
+
+    def test_redeem_does_not_count_valid_voucher_outside_presale(self):
+        voucher = self.make_voucher()
+        self.event.presale_start = now() + timedelta(days=1)
+        self.event.save()
+        for _ in range(VOUCHER_FAILURE_LIMIT + 1):
+            assert self.redeem(voucher.code).status_code == 302
+
+    def test_cart_apply_voucher_counts_existing_but_unusable_vouchers(self):
+        self.client.post(self.base + 'cart/add', {f'item_{self.ticket.id}': '1'})
+        for name, voucher in self.unusable_vouchers().items():
+            with self.subTest(name):
+                self.assert_tenth_failure_blocks(
+                    lambda: self.client.post(self.base + 'cart/voucher', {'voucher': voucher.code})
+                )
+
+    def test_add_to_cart_counts_existing_but_unusable_vouchers(self):
+        for name, voucher in self.unusable_vouchers().items():
+            with self.subTest(name):
+                self.assert_tenth_failure_blocks(lambda: self.add_to_cart(voucher.code))
+
+    def test_renewing_cart_with_redeemed_voucher_is_not_counted(self):
+        voucher = self.make_voucher(max_usages=1)
+        self.add_to_cart(voucher.code)
+        with scopes_disabled():
+            CartPosition.objects.filter(voucher=voucher).update(expires=now() - timedelta(minutes=5))
+            Voucher.objects.filter(pk=voucher.pk).update(redeemed=1)
+        # Adding a product without a voucher renews the expired position, which fails for its old voucher.
+        for _ in range(VOUCHER_FAILURE_LIMIT + 1):
+            self.client.post(self.base + 'cart/add', {f'item_{self.ticket.id}': '1'})
+        assert self.redeem('WRONG').status_code == 302
+
+    def test_queued_cart_tasks_stop_once_limit_is_reached(self):
+        # These tasks passed the check in the view, but the limit was reached before a worker ran them.
+        key = 'voucher_failures:test-key'
+        cache.set(key, VOUCHER_FAILURE_LIMIT, VOUCHER_FAILURE_WINDOW)
+        voucher = self.make_voucher()
+        product = {'product': self.ticket.id, 'variation': None, 'count': 1, 'voucher': voucher.code}
+        for task, argument in ((apply_voucher, voucher.code), (add_products_to_cart, [product])):
+            with self.subTest(task.name), CaptureQueriesContext(connection) as ctx:
+                with pytest.raises(CartError, match=str(VOUCHER_RATE_LIMIT_MESSAGE)):
+                    task.apply(
+                        args=(self.event.pk, argument, 'cart-id'),
+                        kwargs={'voucher_failure_key': key},
+                        throw=True,
+                    )
+                assert_no_voucher_lookup(ctx.captured_queries)
         assert cache.get(key) == VOUCHER_FAILURE_LIMIT
