@@ -125,7 +125,7 @@ def build_organizer_frab_data(organizer, events, base_url):
     for index, day_date in enumerate(sorted(by_date.keys()), start=1):
         bounds = date_bounds[day_date]
         day_start = bounds['start'].replace(hour=4, minute=0, second=0, microsecond=0)
-        if bounds['start'].hour < 3:
+        if bounds['start'].hour < 4:
             day_start = (bounds['start'] - timedelta(days=1)).replace(hour=4, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1) - timedelta(minutes=1)
 
