@@ -433,7 +433,7 @@ class MailTemplate(PretalxModel):
                 'url',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/me/submissions/',
+                'https://eventyay.example.com/example-organizer/democon/me/submissions/',
                 is_visible=False,
             )
             kwargs = ['event', 'user']
@@ -442,7 +442,7 @@ class MailTemplate(PretalxModel):
                 'invitation_link',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/invitation/123abc/',
+                'https://eventyay.example.com/example-organizer/democon/invite/123abc/',
             )
         elif self.role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
             placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
@@ -471,7 +471,7 @@ class MailTemplate(PretalxModel):
                 'voucher_url',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/redeem/?voucher=SPEAKER-EXAMPLE',
+                'https://eventyay.example.com/example-organizer/democon/redeem/?voucher=SPEAKER-EXAMPLE',
                 _('Link to the ticket shop with this voucher applied'),
             )
 
