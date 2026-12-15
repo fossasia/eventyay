@@ -1,0 +1,210 @@
+/* Page-scoped layout and responsive fixes for Event Cancellation Settings (#7935) */
+
+.cancel-settings-form {
+  max-width: 960px;
+}
+
+.cancel-settings-form > .tabbed-form.tab-content {
+  padding: 16px 20px;
+}
+
+.cancel-settings-form > .tabbed-form > .tab-pane {
+  padding: 0;
+}
+
+.cancel-settings-form > .tabbed-form > .tab-pane > .alert:last-child {
+  margin-bottom: 0;
+}
+
+/* Consistent label-to-control vertical alignment on desktop */
+@media (min-width: 992px) {
+  .cancel-settings-form .control-label {
+    padding-top: 6px;
+  }
+
+  .cancel-settings-form .form-group {
+    margin-bottom: 16px;
+  }
+
+  .cancel-settings-form .form-group:last-child {
+    margin-bottom: 0;
+  }
+}
+
+/* Stack cleanly and remove blank checkbox label rows on tablet and mobile */
+@media (max-width: 991px) {
+  .cancel-settings-form .control-label.label-empty {
+    display: none;
+  }
+
+  .cancel-settings-form .control-label {
+    padding-top: 0;
+    padding-bottom: 6px;
+    margin-bottom: 0;
+    text-align: left;
+  }
+
+  html.rtl .cancel-settings-form .control-label {
+    text-align: right;
+  }
+
+  .cancel-settings-form .nav-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cancel-settings-form .nav-tabs > li {
+    flex: 0 0 auto;
+    float: none;
+  }
+
+  .cancel-settings-form .nav-tabs > li > a {
+    white-space: nowrap;
+  }
+}
+
+/* Constrain paid-order decimal inputs on desktop/tablet, full-width on mobile */
+.cancel-settings-form #id_cancel_allow_user_paid_keep,
+.cancel-settings-form #id_cancel_allow_user_paid_keep_percentage,
+.cancel-settings-form #id_cancel_allow_user_paid_adjust_fees_step {
+  width: 100%;
+  max-width: 160px;
+}
+
+@media (max-width: 767px) {
+  .cancel-settings-form #id_cancel_allow_user_paid_keep,
+  .cancel-settings-form #id_cancel_allow_user_paid_keep_percentage,
+  .cancel-settings-form #id_cancel_allow_user_paid_adjust_fees_step {
+    max-width: 100%;
+  }
+}
+
+/* Normalize radio button alignment and spacing across all three tabs */
+.cancel-settings-form .radio {
+  padding-top: 4px;
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+
+.cancel-settings-form .radio:last-child {
+  margin-bottom: 0;
+}
+
+.cancel-settings-form .radio > label {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: 0;
+  margin-bottom: 0;
+  line-height: 1.45;
+}
+
+html.rtl .cancel-settings-form .radio > label {
+  padding-right: 0;
+}
+
+.cancel-settings-form .radio > label input[type="radio"] {
+  position: static;
+  margin: 3px 0 0 0;
+  flex: 0 0 auto;
+}
+
+/* Relative date/time widget layout within cancellation settings */
+.cancel-settings-form .reldatetime .radio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 2px;
+  margin-bottom: 10px;
+}
+
+.cancel-settings-form .reldatetime .radio:last-child {
+  margin-bottom: 0;
+}
+
+.cancel-settings-form .reldatetime .radio > label {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.cancel-settings-form .reldatetime .reldatetime-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 100%;
+}
+
+.cancel-settings-form .reldatetime .reldatetime-inline-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cancel-settings-form .reldatetime .reldatetime-text {
+  white-space: nowrap;
+  color: inherit;
+}
+
+.cancel-settings-form .reldatetime input[type="number"] {
+  width: 80px;
+  max-width: 80px;
+}
+
+.cancel-settings-form .reldatetime input.timepickerfield {
+  width: 110px;
+  max-width: 110px;
+}
+
+.cancel-settings-form .reldatetime select {
+  width: auto;
+  max-width: 200px;
+}
+
+.cancel-settings-form .reldatetime input.datetimepicker {
+  width: 100%;
+  max-width: 200px;
+}
+
+@media (max-width: 767px) {
+  #page-wrapper .cancel-settings-form > .tabbed-form.tab-content {
+    padding: 0.75rem;
+  }
+
+  #page-wrapper form.cancel-settings-form > .tabbed-form > .tab-pane {
+    padding: 0;
+  }
+
+  .cancel-settings-form .reldatetime .radio {
+    display: block;
+  }
+
+  .cancel-settings-form .reldatetime .radio > label {
+    display: flex;
+    width: 100%;
+  }
+}
+
+/* Align Save section naturally with the constrained settings panel */
+.cancel-settings-form .submit-group {
+  margin: 16px 0 0 0 !important;
+  padding: 16px 0 0 0;
+  background: transparent;
+  border-top: 1px solid #e5e5e5;
+  text-align: right;
+}
+
+html.rtl .cancel-settings-form .submit-group {
+  text-align: left;
+}
+
+@media (max-width: 767px) {
+  #page-wrapper .cancel-settings-form .submit-group {
+    padding: 0.75rem 0 0 0;
+    background: transparent;
+  }
+}

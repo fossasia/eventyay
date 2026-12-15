@@ -1,7 +1,7 @@
 <template lang="pug">
 .v-preferences
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		h1 {{ $t('Your profile') }}
 	scrollbars(y)
 		.inputs

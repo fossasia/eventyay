@@ -170,6 +170,7 @@ from eventyay.control.forms.orders import (
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
 from eventyay.control.views import PaginationMixin
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.safedownload import check_token
 from eventyay.presale.utils import build_position_additional_fields
 
@@ -931,22 +932,26 @@ class OrderRefundCancel(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-            OrderRefund.REFUND_STATE_EXTERNAL,
-        ):
-            with transaction.atomic():
-                self.refund.state = OrderRefund.REFUND_STATE_CANCELED
-                self.refund.save()
+        with transaction.atomic():
+            # Lock and recheck so a refund completed concurrently, e.g. by a bulk refund, is never canceled.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            cancelable = refund.state in (
+                OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_EXTERNAL,
+            )
+            if cancelable:
+                refund.state = OrderRefund.REFUND_STATE_CANCELED
+                refund.save(update_fields=['state'])
                 self.order.log_action(
                     'eventyay.event.order.refund.canceled',
                     {
-                        'local_id': self.refund.local_id,
-                        'provider': self.refund.provider,
+                        'local_id': refund.local_id,
+                        'provider': refund.provider,
                     },
                     user=self.request.user,
                 )
+        if cancelable:
             messages.success(self.request, _('The refund has been canceled.'))
         else:
             messages.error(self.request, _('This refund can not be canceled at the moment.'))
@@ -1016,11 +1021,13 @@ class OrderRefundDone(OrderView):
         return get_object_or_404(self.order.refunds, pk=self.kwargs['refund'])
 
     def post(self, *args, **kwargs):
-        if self.refund.state in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-        ):
-            self.refund.done(user=self.request.user)
+        with transaction.atomic():
+            # Lock and recheck so a refund canceled concurrently is never completed.
+            refund = get_object_or_404(self.order.refunds.select_for_update(of=OF_SELF), pk=self.kwargs['refund'])
+            completable = refund.can_mark_done_manually()
+            if completable:
+                refund.done(user=self.request.user)
+        if completable:
             messages.success(self.request, _('The refund has been marked as done.'))
         else:
             messages.error(self.request, _('This refund can not be processed at the moment.'))
@@ -1551,6 +1558,29 @@ class OrderRefundView(OrderView):
         for p in payments:
             if p.payment_provider:
                 p.html_info = (p.payment_provider.payment_control_render_short(p) or '').strip()
+            # A payment can take part of this refund only while its provider can refund what is left of it.
+            # A full-only provider refunds the whole payment or nothing, so the payment must be untouched
+            # and fit within the refund total.
+            p.refund_selectable = p.available_amount > 0 and (
+                p.partial_refund_possible
+                or (p.full_refund_possible and p.available_amount == p.amount and p.amount <= full_refund)
+            )
+            if p.refund_selectable:
+                p.refund_unavailable_reason = ''
+            elif not (p.partial_refund_possible or p.full_refund_possible):
+                p.refund_unavailable_reason = _('This payment method does not support automatic refunds.')
+            elif p.available_amount <= 0:
+                p.refund_unavailable_reason = _('This payment has already been refunded in full.')
+            else:
+                p.refund_unavailable_reason = _('This payment can only be refunded automatically for its full amount.')
+
+        # Manual refunds come with "Transfer to other order", so they add two methods.
+        refund_method_count = (
+            sum(1 for p in payments if p.refund_selectable)
+            + len(new_refunds)
+            + (1 if allow_giftcard else 0)
+            + (2 if allow_manual else 0)
+        )
 
         return render(
             self.request,
@@ -1560,6 +1590,7 @@ class OrderRefundView(OrderView):
                 'new_refunds': new_refunds,
                 'allow_manual': allow_manual,
                 'allow_giftcard': allow_giftcard,
+                'show_split_refund': refund_method_count > 1,
                 'refund_revision': revision,
                 'refund_amount': full_refund,
                 'remainder': to_refund,

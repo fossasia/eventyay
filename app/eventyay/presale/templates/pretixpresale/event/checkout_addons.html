@@ -197,7 +197,7 @@
                                                                     {% endif %}
                                                                 {% endif %}
                                                             </div>
-                                                            {% if var.cached_availability.0 == 100 or var.initial %}
+                                                            {% if var.initial or var.cached_availability.0 == 100 and var.sales_state != 'expired' %}
                                                                 <div class="col-md-2 col-xs-6 availability-box available">
                                                                     {% if c.max_count == 1 or not c.multi_allowed %}
                                                                         <label class="item-checkbox-label">

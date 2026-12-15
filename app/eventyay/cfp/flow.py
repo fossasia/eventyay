@@ -5,12 +5,14 @@ from collections import OrderedDict
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import transaction
 from django.db.models import F
 from django.forms import ValidationError
 from django.http import HttpResponseNotAllowed
@@ -36,6 +38,7 @@ from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.person.forms import (
     SpeakerProfileForm,
     UserForm,
@@ -66,6 +69,7 @@ FIELD_STEP_MAP = {
     'content_locale': 'info',
     'image': 'info',
     'slides': 'info',
+    'session_videos': 'info',
     'do_not_record': 'info',
     # Speaker fields (ProfileStep)
     'fullname': 'profile',
@@ -124,6 +128,10 @@ FIELD_DEFAULTS = {
     'slides': {
         'label': _('Slides'),
         'help_text': '',
+    },
+    'session_videos': {
+        'label': _('Session videos'),
+        'help_text': _('YouTube, Vimeo, or Wikimedia Commons URL.'),
     },
     'do_not_record': {
         'label': _('Don’t record this session.'),
@@ -223,6 +231,59 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
         fields_list.append(field_entry)
 
     return config, field_entry
+
+
+class FlowFieldTexts(NamedTuple):
+    label: str
+    help_text: str
+    has_custom_label: bool
+    has_custom_help_text: bool
+
+
+def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str | None:
+    if hasattr(value, 'localize'):
+        localized = value.localize(locale)
+        return localized if (allow_empty or localized) else None
+    if isinstance(value, dict):
+        if not value:
+            return None
+        if locale in value and (allow_empty or value[locale]):
+            return value[locale]
+        localized = LazyI18nString(value).localize(locale)
+        return localized if (allow_empty or localized) else None
+    if value is None:
+        return None
+    text = str(value)
+    return text if (allow_empty or text) else None
+
+
+def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
+    """Resolve customized label and help_text for a built-in field with default fallback."""
+    _, raw_field = get_flow_field_entry(event, field_key, create=False)
+    field_data = raw_field or {}
+
+    custom_label = (
+        _localize_flow_value(field_data.get('label'), locale, allow_empty=False)
+        if field_data.get('label')
+        else None
+    )
+    label = custom_label or get_field_default(field_key, 'label', locale)
+
+    help_text_val = None
+    if 'help_text' in field_data and field_data['help_text'] is not None:
+        help_text_val = _localize_flow_value(field_data['help_text'], locale)
+
+    has_custom_help_text = help_text_val is not None
+    if not has_custom_help_text:
+        help_text_val = get_field_default(field_key, 'help_text', locale)
+
+    help_text = sanitize_rich_text(str(help_text_val)) if help_text_val else ''
+    return FlowFieldTexts(
+        label=label,
+        help_text=help_text,
+        has_custom_label=bool(custom_label),
+        has_custom_help_text=has_custom_help_text,
+    )
 
 
 
@@ -587,7 +648,7 @@ class FormFlowStep(TemplateFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         if not form.is_valid():
             # Merge any newly uploaded files into the session and remove session
@@ -601,7 +662,7 @@ class FormFlowStep(TemplateFlowStep):
         self.set_data(form.cleaned_data)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def set_data(self, data):
         self.cfp_session['data'][self.identifier] = json.loads(
@@ -859,7 +920,8 @@ class UserStep(GenericFlowStep, FormFlowStep):
         return context
 
     def done(self, request, draft=False):
-        if not getattr(request.user, 'is_authenticated', False):
+        needs_login = not getattr(request.user, 'is_authenticated', False)
+        if needs_login:
             form = self.get_form(from_storage=True)
             form.is_valid()
             uid = form.save()
@@ -869,7 +931,8 @@ class UserStep(GenericFlowStep, FormFlowStep):
             raise ValidationError(
                 _('There was an error when logging in. Please contact the organizer for further help.'),
             )
-        login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
+        if needs_login:
+            login(request, request.user, backend='django.contrib.auth.backends.ModelBackend')
 
     @property
     def label(self):
@@ -921,7 +984,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['name'] = user.fullname if user else user_data.get('register_name')
         result['read_only'] = False
         result['essential_only'] = True
-        result['enforce_account_name_match'] = True
+        result['allow_save_as_default'] = True
         return result
 
     def get_extra_form_kwargs(self):
@@ -971,12 +1034,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        email = getattr(self.request.user, 'email', None)
-        if email is None:
-            data = self.cfp_session.get('data', {}).get('user', {})
-            email = data.get('register_email', '')
-        if email:
-            result['gravatar_parameter'] = User(email=email).gravatar_parameter
         formset = kwargs.get('social_media_formset')
         if formset is None:
             formset = self.get_social_media_formset()
@@ -984,42 +1041,9 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         result['social_link_prefixes'] = social_link_prefixes() if formset is not None else {}
         result['show_social_links'] = formset is not None
 
-        fields_config = self.config.get('fields', [])
-        if isinstance(fields_config, dict):
-            field_data = fields_config.get('social_links', {})
-        else:
-            field_data = next(
-                (f for f in fields_config if isinstance(f, dict) and f.get('key') == 'social_links'),
-                {},
-            )
-
-        social_links_label = None
-        if field_data.get('label'):
-            lbl = field_data['label']
-            social_links_label = (
-                lbl.localize(self.request.LANGUAGE_CODE)
-                if hasattr(lbl, 'localize')
-                else (lbl.get(self.request.LANGUAGE_CODE) if isinstance(lbl, dict) else str(lbl))
-            )
-        if not social_links_label:
-            social_links_label = get_field_default('social_links', 'label', self.request.LANGUAGE_CODE)
-
-        social_links_help_text = None
-        if 'help_text' in field_data and field_data['help_text'] is not None:
-            ht = field_data['help_text']
-            social_links_help_text = (
-                ht.localize(self.request.LANGUAGE_CODE)
-                if hasattr(ht, 'localize')
-                else (ht.get(self.request.LANGUAGE_CODE) if isinstance(ht, dict) else str(ht))
-            )
-        if social_links_help_text is None:
-            social_links_help_text = get_field_default('social_links', 'help_text', self.request.LANGUAGE_CODE)
-
-        if social_links_help_text:
-            social_links_help_text = sanitize_rich_text(str(social_links_help_text))
-
-        result['social_links_label'] = social_links_label
-        result['social_links_help_text'] = social_links_help_text
+        field_texts = get_flow_field_texts(self.event, 'social_links', self.request.LANGUAGE_CODE)
+        result['social_links_label'] = field_texts.label
+        result['social_links_help_text'] = field_texts.help_text
         return result
 
     def post(self, request):
@@ -1036,7 +1060,7 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             if form.files:
                 self.set_files(form.files)
             prev_url = self.get_prev_url(request)
-            return redirect(prev_url) if prev_url else redirect(request.path)
+            return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
         form_valid = form.is_valid()
         formset_valid = self.social_media_formset_is_valid(formset)
@@ -1048,20 +1072,26 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             warning_messages = getattr(form, 'warning_messages', None) or []
             for warning in filter(None, warning_messages):
                 messages.warning(self.request, warning)
-            form.hide_top_errors = True
+            form.hide_top_errors = not form.non_field_errors()
             return self.render(form=form, social_media_formset=formset)
         self.set_data(form.cleaned_data)
         if formset is not None:
             self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
         self.set_files(form.files)
         next_url = self.get_next_url(request)
-        return redirect(next_url) if next_url else redirect(request.path)
+        return redirect(next_url) if next_url else redirect_to_local_url(request.path)
 
     def done(self, request, draft=False):
         form = self.get_form(from_storage=True)
         form.is_valid()
         form.user = request.user
+        # SubmitWizard undoes a default photo copy if its transaction rolls back later.
+        rollback_forms = getattr(request, 'default_photo_rollback_forms', None)
+        if rollback_forms is not None:
+            rollback_forms.append(form)
         form.save()
+        for warning in getattr(form, 'warning_messages', ()):
+            messages.warning(request, warning)
 
         additional_speaker = (form.cleaned_data.get('additional_speaker') or '').strip()
         submission = getattr(request, 'submission', None)
@@ -1106,12 +1136,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             'This information will be publicly displayed next to your session - '
             'you can always edit for as long as proposals are still open.'
         )
-
-    def get_csp_update(self, request):
-        return {
-            'img-src': 'https://www.gravatar.com',
-            'connect-src': 'https://www.gravatar.com',
-        }
 
 
 DEFAULT_STEPS = (
@@ -1224,11 +1248,35 @@ class CfPFlow:
         if isinstance(data, list) or (isinstance(data, dict) and 'steps' not in data):
             data = {'steps': data}
         data = self.get_config(data, json_compat=True)
-        self.event.cfp.settings['flow'] = data
-        self.event.cfp.save()
+        with transaction.atomic():
+            if self.event.cfp.pk:
+                locked_cfp = type(self.event.cfp).objects.select_for_update().get(pk=self.event.cfp.pk)
+                self.event.cfp.settings = locked_cfp.settings
+            _, existing_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if existing_sv and data:
+                info_step = data.setdefault('steps', {}).setdefault('info', {})
+                info_fields = info_step.setdefault('fields', [])
+                if isinstance(info_fields, list) and not any(
+                    isinstance(f, dict) and f.get('key') == 'session_videos' for f in info_fields
+                ):
+                    info_fields.append(json.loads(json.dumps(existing_sv, cls=I18nJSONEncoder)))
+            self.event.cfp.settings['flow'] = data
+            self.event.cfp.save(update_fields=['settings'] if self.event.cfp.pk else None)
+            self.config = data
+            _, saved_sv = get_flow_field_entry(self.event, 'session_videos', create=False)
+            if saved_sv != existing_sv and self.event.pk:
+                # Local import avoids circular import with eventyay.submission.forms.question.
+                from eventyay.common.session_video import sync_session_video_question_texts
+
+                sync_session_video_question_texts(self.event)
 
     def reset(self):
-        self.save_config(None)
+        # Local import avoids circular import with eventyay.submission.forms.question.
+        from eventyay.common.session_video import sync_session_video_question_texts
+
+        with transaction.atomic():
+            self.save_config(None)
+            sync_session_video_question_texts(self.event)
 
     def _get_step_config_from_data(self, data):
         step_config = {}

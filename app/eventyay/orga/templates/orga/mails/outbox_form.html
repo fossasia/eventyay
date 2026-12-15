@@ -1,6 +1,7 @@
 {% extends "orga/mails/base.html" %}
 {% load i18n %}
 {% load rich_text %}
+{% load orga_speaker_names %}
 {% load timezone %}
 
 {% block extra_title %}{% translate "Mail Editor" %} :: {% endblock extra_title %}
@@ -46,9 +47,9 @@
                         <div class="col col-md-9">
                             {% for user in form.instance.to_users.all %}
                                 {% if user in request.event.submitters %}
-                                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=user.code %}">{{ user }}</a>
+                                    <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=user.code %}">{% event_speaker_name user %}</a>
                                 {% else %}
-                                    {{ user }}{% endif %}{% if not forloop.last %},
+                                    {% event_speaker_name user %}{% endif %}{% if not forloop.last %},
                                     {% endif %}
                             {% endfor %}
                         </div>
@@ -87,14 +88,14 @@
                     <div class="col col-md-3 flip text-right font-weight-bold">
                         <div class="font-weight-bold">Text</div>
                     </div>
-                    <div class="col col-md-9">{{ form.instance.text|rich_text }}</div>
+                    <div class="col col-md-9">{{ form.instance.body_source|rich_text_email }}</div>
                 </div>
             </div>
         {% endif %}
 
         <div class="submit-group">
             {% if action == "edit" %}
-                <a class="btn btn-lg btn-danger mr-1" href={{ form.instance.urls.delete }}>{% translate "Discard" %}</a>
+                <a class="btn btn-lg btn-danger mr-1" href="{{ form.instance.urls.delete }}">{% translate "Discard" %}</a>
                 <a class="btn btn-lg btn-outline-danger flip mr-auto" href="{{ form.instance.urls.delete }}?all">{% translate "Discard all from this template" %}</a>
                 <span></span>
                 <button type="submit" class="btn btn-lg btn-success mr-1" name="form" value="save">

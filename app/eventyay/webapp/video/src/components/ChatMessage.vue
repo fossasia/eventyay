@@ -23,9 +23,10 @@
 							i.bunt-icon.mdi.mdi-file
 							| {{ file.name }}
 			.call(v-else-if="message.content.type === 'call'")
+				i.mdi.mdi-video-outline(aria-hidden="true")
 				.prompt(v-if="message.sender === user.id") {{ $t('You started a video call') }}
 				.prompt(v-else) {{ senderDisplayName }} {{ $t('invited you to a video call') }}
-				bunt-button(@click="$store.dispatch('chat/joinCall', message.content.body)") {{ $t('Join') }}
+				bunt-button(v-if="bbbCallEnabled", @click="$store.dispatch('chat/joinCall', message.content.body)") {{ $t('Join') }}
 			a.preview-card(v-if="message.content.preview_card", :href="message.content.preview_card.url", target="_blank")
 				.url {{ message.content.preview_card.url }}
 				img(v-if="message.content.preview_card.image", :src="message.content.preview_card.image")
@@ -73,6 +74,7 @@
 import moment from 'moment'
 import { mapState, mapGetters } from 'vuex'
 import { nativeToUrl as nativeEmojiToUrl, getEmojiDataFromNative } from 'lib/emoji'
+import { isVideoProviderDisabled } from 'lib/video-providers'
 import { getUserName } from 'lib/profile'
 import Avatar from 'components/Avatar'
 import ChatContent from 'components/ChatContent'
@@ -162,6 +164,10 @@ export default {
 		},
 		poll() {
 			return this.polls?.find(p => p.id === this.message.content?.poll_id)
+		},
+		bbbCallEnabled() {
+			const config = this.$store.state.world?.video_providers || window.eventyay?.video_providers
+			return !isVideoProviderDisabled('bbb', config)
 		},
 		isDirectChannel() {
 			return Boolean(this.activeJoinedChannel?.members?.length)
@@ -292,14 +298,25 @@ export default {
 			border: border-separator()
 			border-radius: 6px
 			align-self: flex-start
-			padding: 16px
+			box-sizing: border-box
+			max-width: 100%
+			padding: 10px 12px
 			margin-top: 8px
 			display: flex
-			flex-direction: column
+			flex-direction: row
+			align-items: center
+			gap: 10px
+			.mdi
+				flex: none
+				font-size: 22px
+				color: var(--color-primary, #2185d0)
+			.prompt
+				flex: 1
+				min-width: 0
 			.bunt-button
 				themed-button-primary()
-				margin-top: 16px
-				align-self: flex-end
+				flex: none
+				margin: 0
 		.preview-card
 			display: block
 			box-sizing: border-box

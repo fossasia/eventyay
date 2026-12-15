@@ -281,10 +281,23 @@ details.dropdown .dropdown-content {
 }
 
 .presale-sticky-tabs .header-row-right #user-dropdown,
-.presale-sticky-tabs .header-row-right #locale-dropdown {
+.presale-sticky-tabs .header-row-right #locale-dropdown,
+.presale-sticky-tabs .header-row-right #event-hub-menu {
   min-width: 160px;
   width: max-content;
   max-width: calc(100vw - 16px);
+}
+
+/* Follow the event theme so light navigation text stays readable on dark designs. */
+.presale-sticky-tabs .header-row-right #event-hub-menu {
+  background: var(--color-bg);
+}
+
+/* Same pair as the selected language, which stays readable on any theme. */
+#event-hub-menu .dropdown-item.active,
+#event-hub-menu .dropdown-item:hover {
+  background-color: var(--color-primary);
+  color: #fff;
 }
 
 details.dropdown .dropdown-content::before,
@@ -837,6 +850,15 @@ nav.navbar details.dropdown .dropdown-content {
   margin-top: 8px;
 }
 
+.navbar-top-links details.dropdown .dropdown-content form,
+.navbar-inverse details.dropdown .dropdown-content form,
+nav.navbar details.dropdown .dropdown-content form {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
 .navbar-top-links details.dropdown .dropdown-content .dropdown-item,
 .navbar-top-links details.dropdown .dropdown-content a.dropdown-item,
 .navbar-top-links details.dropdown .dropdown-content button.dropdown-item,
@@ -860,6 +882,17 @@ nav.navbar details.dropdown .dropdown-content button.dropdown-item {
   white-space: nowrap;
   color: var(--dropdown-item-accent, var(--color-primary, #2185d0));
   text-decoration: none;
+}
+
+.navbar-top-links details.dropdown .dropdown-content button.dropdown-item,
+.navbar-inverse details.dropdown .dropdown-content button.dropdown-item,
+nav.navbar details.dropdown .dropdown-content button.dropdown-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: start;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .navbar-top-links details.dropdown .dropdown-content .dropdown-item:hover,

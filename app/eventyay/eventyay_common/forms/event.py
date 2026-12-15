@@ -2,12 +2,14 @@ import logging
 import os
 from decimal import Decimal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from django import forms
 from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.utils.timezone import override
 from django.utils.translation import gettext_lazy as _
 from django_countries import countries
 from django_scopes import scope
@@ -614,3 +616,13 @@ class EventCloneForm(I18nModelForm):
                 _('You already have an event with this short name. Please choose another one.')
             )
         return slug
+
+    def full_clean(self):
+        # The request runs in the timezone of the event being cloned. Parse the
+        # dates in the timezone chosen here instead, so they keep the entered
+        # wall time and times that do not exist there are rejected.
+        tz_name = self.data.get(self.add_prefix('timezone')) if self.is_bound else None
+        if tz_name in common_timezones:
+            with override(ZoneInfo(tz_name)):
+                return super().full_clean()
+        return super().full_clean()

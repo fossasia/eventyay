@@ -29,7 +29,6 @@
 			)
 				.stream-card-header
 					.header-left
-						span.drag-handle(v-if="streams.length > 1", :title="$t('Drag to reorder')") :::
 						span.stream-title {{ $t('Stream') }} {{ index + 1 }}
 					button.btn-delete-stream(
 						v-if="streams.length > 1 || isScheduledMode"
@@ -156,7 +155,7 @@
 							:subtitle="$t('Add multi-language audio or video interpretation channels specifically for this stream.')"
 							:entries="stream.config.language_streams"
 							:roomId="roomId"
-							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 							:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 							:fallbackEntries="pluginLanguageStreamEntries"
 							:interpreter="interpretationConfig.interpreter"
@@ -234,7 +233,7 @@
 					:subtitle="isScheduledMode ? $t('These channels will be used whenever a stream schedule does not define its own specific interpretation channels.') : ''"
 					:entries="pluginLanguageStreamEntries"
 					:roomId="roomId"
-					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 					:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 					:fallbackEntries="pluginLanguageStreamEntries"
 					:interpreter="interpretationConfig.interpreter"
@@ -1282,10 +1281,6 @@ export default defineComponent({
 				display: flex
 				align-items: center
 				gap: 8px
-				.drag-handle
-					color: $clr-grey-400
-					font-size: 18px
-					cursor: grab
 				.stream-title
 					font-size: 15px
 					font-weight: 600
@@ -1670,7 +1665,7 @@ export default defineComponent({
 			gap: 10px
 			.btn-danger
 				themed-button-primary()
-				background-color: $clr-danger !important
+				background-color: $clr-danger
 			.btn-cancel
 				themed-button-secondary()
 

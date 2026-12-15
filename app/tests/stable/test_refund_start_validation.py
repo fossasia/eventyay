@@ -1,4 +1,7 @@
+import shutil
+import subprocess
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from django.test import override_settings
@@ -184,6 +187,24 @@ def test_zero_decimal_refund_method_rejects_unquantizable_value(organizer_client
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('amount', ['abc', '-5', '11.00', '1e28', 'Infinity'])
+def test_full_refund_ignores_partial_amount(organizer_client, paid_order, amount):
+    response = organizer_client.post(
+        _url(paid_order),
+        {
+            'start-mode': 'full',
+            'start-partial_amount': amount,
+            'start-action': 'do_nothing',
+        },
+    )
+
+    assert response.status_code == 200
+    assert not response.context['start_form'].errors
+    assert response.context['refund_amount'] == Decimal('10.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_client, paid_order):
     url = _url(paid_order)
     data = {'start-mode': 'full', 'start-action': 'do_nothing', 'start-partial_amount': '10.00'}
@@ -203,3 +224,101 @@ def test_stale_refund_page_reports_changed_history_after_full_refund(organizer_c
     messages = [str(m) for m in response.context['messages']]
     assert 'The refund history changed. Review the current balance before continuing.' in messages
     assert paid_order.refunds.count() == 1
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_start_module_and_partial_mode_interaction(organizer_client, paid_order):
+    response = _start(organizer_client, paid_order, '-5')
+    html = response.content.decode()
+
+    assert 'pretixcontrol/js/refund-start.js' in html
+    assert 'data-partial-amount-id="id_start-partial_amount"' in html
+    assert 'data-mode-name="start-mode"' in html
+    assert 'id="id_start-partial_amount"' in html
+    assert 'name="start-mode"' in html
+    assert 'value="partial"' in html
+
+    node = shutil.which('node')
+    assert node, "Node.js is required to test refund-start.js interactions."
+
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay/static/pretixcontrol/js/refund-start.js'
+
+    node_test = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const documentListeners = {};
+const amountListeners = {};
+let selectedMode = 'full';
+
+const fullMode = {
+    get checked() {
+        return selectedMode === 'full';
+    }
+};
+
+const partialMode = {
+    get checked() {
+        return selectedMode === 'partial';
+    },
+    set checked(value) {
+        if (value) selectedMode = 'partial';
+    }
+};
+
+const partialAmount = {
+    addEventListener: (event, callback) => {
+        amountListeners[event] = callback;
+    },
+    dispatchEvent: (event) => {
+        amountListeners[event.type]?.(event);
+    }
+};
+
+const form = {
+    dataset: {
+        partialAmountId: 'id_start-partial_amount',
+        modeName: 'start-mode'
+    },
+    querySelector: (selector) => {
+        assert.strictEqual(selector, 'input[name="start-mode"][value="partial"]');
+        return partialMode;
+    }
+};
+
+const document = {
+    addEventListener: (event, callback) => {
+        documentListeners[event] = callback;
+    },
+    querySelector: (selector) => {
+        assert.strictEqual(selector, 'form[data-partial-amount-id][data-mode-name]');
+        return form;
+    },
+    getElementById: (id) => {
+        assert.strictEqual(id, 'id_start-partial_amount');
+        return partialAmount;
+    }
+};
+
+vm.runInNewContext(source, { document });
+documentListeners.DOMContentLoaded();
+
+partialAmount.dispatchEvent({ type: 'focus' });
+assert.strictEqual(fullMode.checked, true);
+assert.strictEqual(partialMode.checked, false);
+
+partialAmount.dispatchEvent({ type: 'input' });
+assert.strictEqual(partialMode.checked, true);
+assert.strictEqual(fullMode.checked, false);
+
+console.log('Refund-start interaction tests passed.');
+"""
+    subprocess.run(
+        [node, '-e', node_test, str(js_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+

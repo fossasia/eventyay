@@ -9,6 +9,8 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
+			organiser-module-nav
+
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
 				i.fa.fa-exclamation-triangle
@@ -36,10 +38,11 @@ import {
 } from 'lib/video-providers'
 import features from 'features'
 import EditForm from './EditForm'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRoom',
-	components: { EditForm, VideoProviderDropdown },
+	components: { EditForm, VideoProviderDropdown, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},
@@ -194,57 +197,75 @@ export default {
 	background: $clr-white
 	min-height: 0
 	min-width: 0
+	width: 100%
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
 		h1
 			flex: auto
-			font-size: 24px
+			font-size: 30px
 			font-weight: 500
-			margin: 1px 16px 0 0
-			ellipsis()
+			color: #000000
+			margin: 0
+			line-height: 1.35
+			max-width: 100%
+			overflow: hidden
+			text-overflow: ellipsis
+			white-space: nowrap
+			padding-top: 0.05em
+			padding-bottom: 0.12em
+			box-sizing: content-box
 			.room-name
 				margin-left: 8px
-				font-size: 24px
-				line-height: 56px
-				font-weight: 600
-				// TODO decopypaste
+				font-size: inherit
+				line-height: inherit
+				font-weight: 500
 				.emoji
 					display: inline-block
 					vertical-align: middle
-					width: 36px
+					width: 1.2em
 					height: @width
 					&.needs-space
 						margin-right: 8px
-		.actions
-			display: flex
-			flex: none
-			.bunt-button:not(:last-child)
-				margin-right: 16px
 	.mystery-room
 		display: flex
-		flex-direction: column
-		align-items: flex-start
-		gap: 12px
-		padding: 16px 24px
-		border-bottom: 1px solid $clr-grey-200
+		flex-direction: row
+		align-items: center
+		justify-content: space-between
+		gap: 16px
+		margin: 8px 44px 16px 44px
+		padding: 14px 18px
+		background-color: #f8fafc
+		border: 1px solid #e2e8f0
+		border-radius: 4px
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 16px 16px 16px
+			flex-direction: column
+			align-items: stretch
+			gap: 12px
 		p
 			margin: 0
-			font-size: 16px
-			color: $clr-secondary-text-light
+			font-size: 14px
+			color: #475569
 	.disabled-provider-alert
 		display: flex
 		align-items: center
 		gap: 12px
-		padding: 12px 20px
+		margin: 8px 44px 16px 44px
+		padding: 12px 18px
 		background-color: #fef2f2
-		border-bottom: 1px solid #fee2e2
+		border: 1px solid #fecaca
+		border-radius: 4px
 		color: #991b1b
 		font-size: 14px
 		line-height: 1.4
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 16px 16px 16px
 		.alert-icon
 			display: flex
 			align-items: center
@@ -254,4 +275,7 @@ export default {
 			flex-shrink: 0
 		.alert-text
 			flex: 1
+			min-width: 0
 </style>
+
+

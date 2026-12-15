@@ -18,7 +18,7 @@ from eventyay.api.serializers.availability import (
 from eventyay.api.serializers.fields import UploadedFileField
 from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.auth import User
-from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.models.profile import SpeakerProfile, give_account_first_name
 from eventyay.base.models.question import TalkQuestionTarget
 from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
@@ -27,10 +27,17 @@ from eventyay.talk_rules.orga import is_reviewer_only_for_event
 from eventyay.talk_rules.submission import get_request_team
 
 
+class SpeakerNameField(CharField):
+    """The speaker's name for this event; writes go to the event profile only."""
+
+    def get_attribute(self, instance):
+        return instance.public_name
+
+
 @register_serializer(versions=CURRENT_VERSIONS)
 class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     code = CharField(source='user.code', read_only=True)
-    fullname = CharField(source='user.fullname')
+    fullname = SpeakerNameField(source='display_name')
     avatar_url = URLField(read_only=True)
     avatar_source = SerializerMethodField()
     avatar_license = SerializerMethodField()
@@ -122,13 +129,13 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
 
     @staticmethod
     def get_avatar_source(obj):
-        if obj.user.has_avatar and obj.user.avatar_source != '':
-            return obj.user.avatar_source
+        if obj.has_photo and obj.photo_source:
+            return obj.photo_source
 
     @staticmethod
     def get_avatar_license(obj):
-        if obj.user.has_avatar and obj.user.avatar_license != '':
-            return obj.user.avatar_license
+        if obj.has_photo and obj.photo_license:
+            return obj.photo_license
 
     @extend_schema_field(list[str])
     def get_submissions(self, obj):
@@ -265,7 +272,7 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
 
 @register_serializer(versions=CURRENT_VERSIONS)
 class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
-    avatar = UploadedFileField(required=False, source='speaker.user')
+    avatar = UploadedFileField(required=False, source='photo')
 
     def validate_avatar(self, avatar):
         if not avatar:
@@ -280,31 +287,30 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         return avatar
 
     def update(self, instance, validated_data):
-        avatar = validated_data.pop('avatar', None)
-        if not avatar and 'speaker' in validated_data and 'user' in validated_data['speaker']:
-            avatar = validated_data['speaker'].pop('user', None)
-        if not avatar and 'user' in validated_data and 'avatar' in validated_data['user']:
-            avatar = validated_data['user'].pop('avatar', None)
-
+        # The photo belongs to this event's profile; the account photo is left alone.
+        avatar = validated_data.pop('photo', None)
         user_fields = validated_data.pop('user', None) or {}
-        instance = super().update(instance, validated_data)
+        availabilities_data = validated_data.pop('availabilities', None)
+        # Save only the submitted columns, so a photo the background task
+        # replaced meanwhile is not written back from this loaded copy.
+        for key, value in validated_data.items():
+            setattr(instance, key, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        if availabilities_data is not None:
+            self._handle_availabilities(instance, availabilities_data, field='person')
         for key, value in user_fields.items():
             setattr(instance.user, key, value)
             instance.user.save(update_fields=[key])
+        # An account without a name takes its first one from the event, as in the profile form.
+        give_account_first_name(instance.user, instance.display_name)
         if avatar:
-            old_thumbnails_to_delete = []
-            for field_name in ('avatar_thumbnail', 'avatar_thumbnail_tiny'):
-                thumbnail = getattr(instance.user, field_name, None)
-                if thumbnail and thumbnail.name:
-                    old_thumbnails_to_delete.append(thumbnail)
-
-            instance.user.avatar_thumbnail = None
-            instance.user.avatar_thumbnail_tiny = None
-            instance.user.avatar.save(Path(avatar.name).name, avatar, save=True)
-            instance.user.process_image('avatar', generate_thumbnail=True)
-
-            for thumbnail in old_thumbnails_to_delete:
-                thumbnail.delete(save=False)
+            # Replaced files are deleted by FileCleanupMixin once this commits.
+            instance.photo_thumbnail = None
+            instance.photo_thumbnail_tiny = None
+            instance.photo.save(Path(avatar.name).name, avatar, save=False)
+            instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
+            instance.queue_photo_processing()
         return instance
 
     def validate_email(self, value):
