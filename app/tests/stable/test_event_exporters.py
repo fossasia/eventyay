@@ -27,8 +27,11 @@ from eventyay.base.models import (
     Question,
     QuestionAnswer,
     Quota,
-    Submission,
+    Room,
+    Schedule,
     TalkQuestion,
+    TalkSlot,
+    Track,
 )
 from eventyay.base.services.invoices import generate_invoice
 from eventyay.base.signals import register_data_exporters
@@ -72,35 +75,91 @@ ADVANCED_EXPORTERS = {'dekodi_nrei'}
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('export_format', ['csv', 'json'])
-def test_schedule_export_preserves_colliding_question_columns(event, export_format):
-    """Keep the proposal code, every selected answer, and existing unique headings."""
+def test_schedule_export_preserves_colliding_question_columns(event, user, export_format):
+    """Keep built-in columns, distinct case variants, and every selected question answer."""
     with scope(organizer=event.organizer, event=event), language('en'):
-        first = event.submissions.create(code='DEMO42', title='First proposal', submission_type=event.cfp.default_type)
+        track = Track.objects.create(event=event, name='Main Track')
+        room = Room.objects.create(event=event, name='Room A')
+        schedule = Schedule.objects.create(event=event, version='1.0', published=now())
+        user.fullname = 'Ada Lovelace'
+        user.save(update_fields=['fullname'])
+
+        first = event.submissions.create(
+            code='DEMO42', title='First proposal', track=track, submission_type=event.cfp.default_type
+        )
+        first.speakers.add(user)
+        slot = TalkSlot.objects.create(
+            schedule=schedule,
+            submission=first,
+            room=room,
+            start=now().replace(microsecond=0),
+            is_visible=True,
+        )
         second = event.submissions.create(
             code='DEMO43', title='Second proposal', submission_type=event.cfp.default_type
         )
-        title_label = str(Submission._meta.get_field('title').verbose_name)
-        question_labels = ['ID', 'ID (2)', 'ID', title_label]
+
+        question_labels = [
+            'ID',
+            'ID (2)',
+            'ID',
+            'id',
+            'Id',
+            'Proposal title',
+            'Track',
+            'Speaker names',
+            'Room',
+            'Start',
+            'Title',
+            'Speaker',
+        ]
         questions = [
             TalkQuestion.objects.create(event=event, question=label, target='submission', variant='string')
             for label in question_labels
         ]
-        for question, value in zip(questions, ['one', 'two', 'three', 'four'], strict=True):
+        answers = [f'answer-{idx}' for idx in range(1, len(questions) + 1)]
+        for question, value in zip(questions, answers, strict=True):
             Answer.objects.create(question=question, submission=first, answer=value)
         form = ScheduleExportForm(
             event=event,
             data={
                 'target': ['all'],
                 'title': True,
+                'track': True,
+                'speaker_names': True,
+                'room': True,
+                'start': True,
                 'export_format': export_format,
                 **{f'question_{question.pk}': True for question in questions},
             },
         )
         assert form.is_valid(), form.errors
         content = form.export_data().content.decode()
+        start_value = slot.local_start.isoformat()
 
-    headings = ['ID', title_label, 'ID (3)', 'ID (2)', 'ID (4)', f'{title_label} (2)']
+    headings = [
+        'ID',
+        'Proposal title',
+        'Track',
+        'Speaker names',
+        'Room',
+        'Start',
+        'ID (3)',
+        'ID (2)',
+        'ID (4)',
+        'id',
+        'Id',
+        'Proposal title (2)',
+        'Track (2)',
+        'Speaker names (2)',
+        'Room (2)',
+        'Start (2)',
+        'Title',
+        'Speaker',
+    ]
     empty = '' if export_format == 'csv' else None
+    first_speakers = user.fullname if export_format == 'csv' else [user.fullname]
+    second_speakers = '' if export_format == 'csv' else []
     if export_format == 'csv':
         reader = csv.DictReader(StringIO(content))
         assert reader.fieldnames == headings
@@ -109,8 +168,20 @@ def test_schedule_export_preserves_colliding_question_columns(event, export_form
         rows = json.loads(content)
         assert all(list(row) == headings for row in rows)
     assert rows == [
-        dict(zip(headings, [first.code, first.title, 'one', 'two', 'three', 'four'], strict=True)),
-        dict(zip(headings, [second.code, second.title, empty, empty, empty, empty], strict=True)),
+        dict(
+            zip(
+                headings,
+                [first.code, first.title, str(track.name), first_speakers, str(room.name), start_value, *answers],
+                strict=True,
+            )
+        ),
+        dict(
+            zip(
+                headings,
+                [second.code, second.title, empty, second_speakers, empty, empty, *([empty] * len(answers))],
+                strict=True,
+            )
+        ),
     ]
 
 
