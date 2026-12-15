@@ -12,7 +12,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0109_queuedmail_is_system_notice'),
+        ('base', '0110_user_default_speaker_profile'),
     ]
 
     operations = [
