@@ -618,3 +618,32 @@ article:last-child > .item-with-variations {
 .product-row.simple.is-exclusive-disabled {
     opacity: 0.55;
 }
+
+.alert.info-download {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.alert.info-download .info-download-text,
+.alert.info-download .info-download-label {
+    margin: 0;
+}
+
+.alert.info-download .info-download-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0;
+}
+
+.alert.info-download .info-download-actions .download-btn-form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.alert.info-download .info-download-actions .download-btn-form .btn {
+    white-space: normal;
+}
