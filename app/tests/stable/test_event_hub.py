@@ -1,4 +1,7 @@
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -197,3 +200,79 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
     assert 'Unsent event email' not in page.get_text()
     assert 'Other speaker email' not in page.get_text()
     assert 'Other event email' not in page.get_text()
+
+
+def test_mail_log_collapse_js_toggles_and_updates_aria():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not installed')
+
+    static_js_dir = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'common' / 'js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const makeEl = (attrs = {}) => {
+    const classes = new Set();
+    const listeners = {};
+    const store = { ...attrs };
+    return {
+        id: attrs.id || '',
+        classList: {
+            add: (c) => classes.add(c),
+            remove: (c) => classes.delete(c),
+            contains: (c) => classes.has(c),
+        },
+        getAttribute: (k) => (k in store ? store[k] : null),
+        setAttribute: (k, v) => { store[k] = String(v); },
+        addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+        click: () => (listeners.click || []).forEach((fn) => fn()),
+    };
+};
+
+const btn1 = makeEl({ 'data-toggle': 'collapse', 'data-target': '#mail-1', 'aria-expanded': 'false' });
+const btn2 = makeEl({ 'data-toggle': 'collapse', 'data-target': '#mail-2', 'aria-expanded': 'false' });
+const panel1 = makeEl({ id: 'mail-1', 'data-parent': '#accordion' });
+const panel2 = makeEl({ id: 'mail-2', 'data-parent': '#accordion' });
+
+const bySelector = {
+    '[data-toggle="collapse"]': [btn1, btn2],
+    '[data-parent="#accordion"]': [panel1, panel2],
+    '#mail-1': panel1,
+    '#mail-2': panel2,
+    '[data-target="#mail-1"]': btn1,
+    '[data-target="#mail-2"]': btn2,
+};
+
+global.document = {
+    readyState: 'complete',
+    querySelector: (sel) => bySelector[sel] || null,
+    querySelectorAll: (sel) => bySelector[sel] || [],
+};
+
+for (const file of process.argv.slice(1)) {
+    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
+}
+
+btn1.click();
+assert.strictEqual(panel1.classList.contains('show'), true);
+assert.strictEqual(btn1.getAttribute('aria-expanded'), 'true');
+assert.strictEqual(panel1.getAttribute('aria-hidden'), 'false');
+
+btn2.click();
+assert.strictEqual(panel2.classList.contains('show'), true);
+assert.strictEqual(btn2.getAttribute('aria-expanded'), 'true');
+assert.strictEqual(panel1.classList.contains('show'), false);
+assert.strictEqual(btn1.getAttribute('aria-expanded'), 'false');
+assert.strictEqual(panel1.getAttribute('aria-hidden'), 'true');
+
+btn2.click();
+assert.strictEqual(panel2.classList.contains('show'), false);
+assert.strictEqual(btn2.getAttribute('aria-expanded'), 'false');
+assert.strictEqual(panel2.getAttribute('aria-hidden'), 'true');
+"""
+    subprocess.run(
+        [node, '-e', node_script, str(static_js_dir / 'base.js'), str(static_js_dir / 'collapse.js')],
+        check=True,
+    )
