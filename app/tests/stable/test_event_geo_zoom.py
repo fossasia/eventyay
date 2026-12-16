@@ -85,10 +85,13 @@ def test_shared_map_frame_dimensions():
     assert css_path is not None
     with open(css_path, encoding='utf-8') as css_file:
         css = re.sub(r'\s+', ' ', css_file.read())
-    # 650 x 400 px on wide screens, the same taller box for both maps on phones.
+    # The same box on every page at each screen width: 650 x 400 px from 1200 px,
+    # 570 px wide below that, and the settings form width in a 4:5 box on phones.
     assert re.search(r'\.geo-map-frame \{[^}]*max-width: 650px;[^}]*aspect-ratio: 13 / 8;', css)
+    assert re.search(r'@media \(max-width: 1199px\) \{ \.geo-map-frame \{ max-width: 570px; \} \}', css)
     assert re.search(
-        r'@media \(max-width: 767px\) \{ \.geo-map-frame \{ aspect-ratio: 4 / 5; \} \}',
+        r'@media \(max-width: 767px\) \{ \.geo-map-frame \{ '
+        r'max-width: min\(650px, 100vw - 90px\); aspect-ratio: 4 / 5; \} \}',
         css,
     )
 
