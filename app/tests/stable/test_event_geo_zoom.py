@@ -80,11 +80,28 @@ def test_database_rejects_out_of_range_geo_zoom(event):
         Event.objects.filter(pk=event.pk).update(geo_zoom=GEO_ZOOM_MAX + 1)
 
 
+# Stylesheets that style the map boxes on the organizer settings, public and meetup pages.
+MAP_PAGE_STYLESHEETS = (
+    'pretixpresale/css/venue-map.css',
+    'pretixpresale/css/meetup.css',
+    'pretixcontrol/css/settings-mobile.css',
+    'pretixcontrol/scss/_forms.scss',
+)
+MAP_BOX_SELECTOR = re.compile(r'\.(geo-map-frame|public-geodata-group|meetup-location-map|leaflet-container)\b')
+SIZE_PROPERTY = re.compile(r'(?:^|[;{])\s*(width|max-width|min-width|height|max-height|min-height|aspect-ratio)\s*:')
+
+
+def read_static_css(path: str) -> str:
+    """Return a stylesheet without comments, with whitespace collapsed."""
+    found = finders.find(path)
+    assert found is not None, path
+    with open(found, encoding='utf-8') as css_file:
+        css = re.sub(r'/\*.*?\*/', '', css_file.read(), flags=re.DOTALL)
+    return re.sub(r'\s+', ' ', css)
+
+
 def test_shared_map_frame_dimensions():
-    css_path = finders.find('common/css/_geo_map.css')
-    assert css_path is not None
-    with open(css_path, encoding='utf-8') as css_file:
-        css = re.sub(r'\s+', ' ', css_file.read())
+    css = read_static_css('common/css/_geo_map.css')
     # The same box on every page at each screen width: 650 x 400 px from 1200 px,
     # 570 px wide below that, and the settings form width in a 4:5 box on phones.
     assert re.search(r'\.geo-map-frame \{[^}]*max-width: 650px;[^}]*aspect-ratio: 13 / 8;', css)
@@ -94,6 +111,16 @@ def test_shared_map_frame_dimensions():
         r'max-width: min\(650px, 100vw - 90px\); aspect-ratio: 4 / 5; \} \}',
         css,
     )
+
+
+@pytest.mark.parametrize('path', MAP_PAGE_STYLESHEETS)
+def test_page_stylesheets_do_not_override_map_size(path):
+    # Any size set here would make one page's map differ from the shared box.
+    css = read_static_css(path)
+    for selector, declarations in re.findall(r'([^{};]+)\{([^{}]*)\}', css):
+        if MAP_BOX_SELECTOR.search(selector):
+            size = SIZE_PROPERTY.search('{' + declarations)
+            assert size is None, f'{path}: "{selector.strip()}" sets {size.group(1)}'
 
 
 @pytest.mark.django_db
