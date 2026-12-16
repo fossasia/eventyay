@@ -16,7 +16,6 @@ from .common import AccountMenuMixIn
 class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView):
     template_name = 'eventyay_common/account/email-management.html'
 
-    @transaction.atomic
     def post(self, request, *args, **kwargs):
         if (
             any(
@@ -32,10 +31,12 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
             messages.error(request, _('Please select an email address first.'))
             return redirect(self.get_success_url())
 
-        if 'action_primary' in request.POST:
-            User.objects.select_for_update().only('pk').get(pk=request.user.pk)
-
         return super().post(request, *args, **kwargs)
+
+    @transaction.atomic
+    def _action_primary(self, request, *args, **kwargs):
+        User.objects.select_for_update().only('pk').get(pk=request.user.pk)
+        return super()._action_primary(request, *args, **kwargs)
 
     def get_success_url(self):
         # Override the success URL to use our custom URL instead of allauth's default

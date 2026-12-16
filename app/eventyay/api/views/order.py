@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.timezone import make_aware, now
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from PIL import Image
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -79,6 +79,7 @@ from eventyay.base.models import (
     generate_secret,
 )
 from eventyay.base.models.orders import QuestionAnswer, RevokedTicketSecret
+from eventyay.base.services.export import ExportError
 from eventyay.base.payment import PaymentException
 from eventyay.base.pdf import get_images
 from eventyay.base.secrets import assign_ticket_secret
@@ -121,6 +122,7 @@ from eventyay.base.signals import (
 )
 from eventyay.base.templatetags.money import money_filter
 from eventyay.control.signals import order_search_filter_q
+from eventyay.helpers.database import OF_SELF
 
 
 logger = logging.getLogger(__name__)
@@ -550,13 +552,12 @@ class OrderViewSet(viewsets.ModelViewSet):
                                 user=self.request.user if self.request.user.is_authenticated else None,
                                 auth=self.request.auth,
                             )
-                    except PaymentException as e:
+                    except PaymentException:
                         order.log_action(
                             'eventyay.event.order.payment.canceled.failed',
                             {
                                 'local_id': p.local_id,
                                 'provider': p.provider,
-                                'error': str(e),
                             },
                             user=self.request.user if self.request.user.is_authenticated else None,
                             auth=self.request.auth,
@@ -577,8 +578,11 @@ class OrderViewSet(viewsets.ModelViewSet):
                 )
             except Quota.QuotaExceededException as e:
                 raise QuotaExceededAPIException(str(e))
-            except PaymentException as e:
-                return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            except PaymentException:
+                return Response(
+                    {'detail': _('The payment could not be confirmed.')},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             except SendMailException:
                 pass
 
@@ -800,7 +804,7 @@ class OrderViewSet(viewsets.ModelViewSet):
                 auth=self.request.auth,
             )
         except DjangoValidationError as e:
-            msg = e.message if hasattr(e, 'message') else (e.messages[0] if hasattr(e, 'messages') else str(e))
+            msg = e.messages[0] if e.messages else _('The order could not be anonymized.')
             return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
         return self.retrieve(request, [], **kwargs)
 
@@ -1349,7 +1353,6 @@ class OrderPositionViewSet(mixins.DestroyModelMixin, mixins.UpdateModelMixin, vi
 
         # Always generate badge PDFs immediately so check-in print works without CachedTicket.
         if badge_download:
-            from eventyay.base.services.export import ExportError
             from eventyay.plugins.badges.providers import BadgeOutputProvider
 
             try:
@@ -1357,7 +1360,7 @@ class OrderPositionViewSet(mixins.DestroyModelMixin, mixins.UpdateModelMixin, vi
                     pos, layout=layout_override
                 )
             except ExportError as exc:
-                raise ValidationError(str(exc))
+                raise ValidationError(_('Could not generate the badge PDF.')) from exc
             except Exception:
                 log_event(
                     'tickets',
@@ -1588,8 +1591,11 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             )
         except Quota.QuotaExceededException as e:
             raise QuotaExceededAPIException(str(e))
-        except PaymentException as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except PaymentException:
+            return Response(
+                {'detail': _('The payment could not be confirmed.')},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except SendMailException:
             pass
         return self.retrieve(request, [], **kwargs)
@@ -1605,10 +1611,12 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         else:
             mark_refunded = request.data.get('mark_canceled', False)
 
-        # Lock the payment while checking the refundable amount and creating the refund, so that
-        # concurrent requests cannot both pass the check and refund more than was paid.
-        with transaction.atomic():
-            payment = OrderPayment.objects.select_for_update().get(pk=payment.pk)
+        # Use the same order lock as bulk refunds before reserving any of its refundable balance.
+        with scope(organizer=request.event.organizer, event=request.event), transaction.atomic():
+            order = get_object_or_404(
+                request.event.orders.select_for_update(of=OF_SELF), pk=payment.order_id,
+            )
+            payment = get_object_or_404(order.payments.select_for_update(of=OF_SELF), pk=payment.pk)
 
             if payment.state != OrderPayment.PAYMENT_STATE_CONFIRMED:
                 return Response(
@@ -1620,7 +1628,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 return Response({'detail': 'Refund method unavailable.'}, status=status.HTTP_400_BAD_REQUEST)
             full_refund_possible = payment.payment_provider.payment_refund_supported(payment)
             partial_refund_possible = payment.payment_provider.payment_partial_refund_supported(payment)
-            available_amount = payment.amount - payment.refunded_amount
+            available_amount = min(payment.amount - payment.refunded_amount, order.payment_refund_sum)
 
             if amount <= 0:
                 return Response(
@@ -1642,21 +1650,28 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     {'amount': ['Full refund not available for this payment method.']},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            r = payment.order.refunds.create(
+            r = order.refunds.create(
                 payment=payment,
                 source=OrderRefund.REFUND_SOURCE_ADMIN,
                 state=OrderRefund.REFUND_STATE_CREATED,
                 amount=amount,
                 provider=payment.provider,
+                info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True} if payment.provider == 'giftcard' else {},
             )
 
         try:
             r.payment_provider.execute_refund(r)
-        except PaymentException as e:
-            r.state = OrderRefund.REFUND_STATE_FAILED
-            r.save()
+        except PaymentException as exc:
+            OrderRefund.objects.filter(pk=r.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+                state=OrderRefund.REFUND_STATE_FAILED
+            )
+            # Provider exception text can contain payment or API details.
+            logger.warning(
+                'Payment refund failed (payment=%s, refund=%s, provider=%s, cause=%s)',
+                payment.pk, r.pk, payment.provider, type(exc.__cause__ or exc).__name__,
+            )
             return Response(
-                {'detail': 'External error: {}'.format(str(e))},
+                {'detail': 'The payment provider could not process the refund.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         else:
@@ -1712,8 +1727,12 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     user=self.request.user if self.request.user.is_authenticated else None,
                     auth=self.request.auth,
                 )
-        except PaymentException as e:
+        except PaymentException as exc:
             # Provider exception text may contain sensitive details, so it is not stored.
+            logger.warning(
+                'Payment cancellation failed (payment=%s, provider=%s, cause=%s)',
+                payment.pk, payment.provider, type(exc.__cause__ or exc).__name__,
+            )
             payment.order.log_action(
                 'eventyay.event.order.payment.canceled.failed',
                 {
@@ -1724,7 +1743,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 auth=self.request.auth,
             )
             return Response(
-                {'detail': 'External error: {}'.format(str(e))},
+                {'detail': 'The payment provider could not cancel the payment.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return self.retrieve(request, [], **kwargs)
@@ -1741,21 +1760,23 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
         order = get_order_for_nested_route(self.request, self.kwargs['order'])
         return order.refunds.all()
 
+    def get_locked_refund(self):
+        refund = self.get_object()
+        return get_object_or_404(self.get_queryset().select_for_update(of=OF_SELF), pk=refund.pk)
+
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        refund = self.get_object()
-
-        if refund.state not in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-            OrderRefund.REFUND_STATE_EXTERNAL,
-        ):
-            return Response(
-                {'detail': 'Invalid state of refund'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         with transaction.atomic():
+            refund = self.get_locked_refund()
+            if refund.state not in (
+                OrderRefund.REFUND_STATE_CREATED,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_EXTERNAL,
+            ):
+                return Response(
+                    {'detail': 'Invalid state of refund'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             refund.state = OrderRefund.REFUND_STATE_CANCELED
             refund.save()
             refund.order.log_action(
@@ -1806,21 +1827,17 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['POST'])
     def done(self, request, **kwargs):
-        refund = self.get_object()
-
-        if refund.state not in (
-            OrderRefund.REFUND_STATE_CREATED,
-            OrderRefund.REFUND_STATE_TRANSIT,
-        ):
-            return Response(
-                {'detail': 'Invalid state of refund'},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic():
+            refund = self.get_locked_refund()
+            if not refund.can_mark_done_manually():
+                return Response(
+                    {'detail': 'Invalid state of refund'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            refund.done(
+                user=self.request.user if self.request.user.is_authenticated else None,
+                auth=self.request.auth,
             )
-
-        refund.done(
-            user=self.request.user if self.request.user.is_authenticated else None,
-            auth=self.request.auth,
-        )
         return self.retrieve(request, [], **kwargs)
 
     def get_serializer_context(self):
