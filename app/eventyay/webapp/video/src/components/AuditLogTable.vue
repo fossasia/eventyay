@@ -182,6 +182,7 @@ async function resolveReferencedKiosks(candidateIds, requestId) {
 	}
 
 	const resolvedKiosks = {}
+	const apiErrorCode = error => error?.apiError?.code || error?.code || ''
 	try {
 		if (canListKiosks && !kioskListLoaded) {
 			const res = await api.call('user.list', { type: 'kiosk' })
@@ -205,7 +206,8 @@ async function resolveReferencedKiosks(candidateIds, requestId) {
 						resolvedKiosks[id] = name.trim()
 					}
 				} catch (error) {
-					if (error?.code === 'user.not_found' || error?.code === 'kiosks.disabled') {
+					const code = apiErrorCode(error)
+					if (code === 'user.not_found' || code === 'kiosks.disabled') {
 						attemptedKioskIds.add(id)
 					} else {
 						failedKioskIds.add(id)
@@ -219,6 +221,11 @@ async function resolveReferencedKiosks(candidateIds, requestId) {
 			for (const id of candidateIds) attemptedKioskIds.add(id)
 		}
 	} catch (error) {
+		const code = apiErrorCode(error)
+		if (code === 'kiosks.disabled') {
+			for (const id of candidateIds) attemptedKioskIds.add(id)
+			return
+		}
 		for (const id of candidateIds) failedKioskIds.add(id)
 		if (requestId === userFetchRequestId) {
 			console.warn('Could not resolve kiosks referenced in video activity', error)
