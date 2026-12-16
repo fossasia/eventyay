@@ -59,6 +59,12 @@
 		)
 			i.fa(:class="isFullscreen ? 'fa-compress' : 'fa-arrows-alt'", aria-hidden="true")
 			span.ml-1.d-none.d-sm-inline {{ isFullscreen ? $t('Exit fullscreen') : $t('Fullscreen') }}
+		.schedule-action-toast(v-if="scheduleActionError", role="alert")
+			.action-toast-message
+				i.fa.fa-exclamation-circle(aria-hidden="true")
+				span {{ scheduleActionError }}
+			button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
+				i.fa.fa-times(aria-hidden="true")
 	template(v-if="schedule")
 		#main-wrapper
 			#unassigned.no-print(v-if="caps.canDrag", :class="{'is-sidebar-collapsed': isSidebarCollapsed, 'is-collapsed': isUnassignedCollapsed, 'is-unassign-target': isUnassigning && canDropToDismissOrUnassign, 'is-break-target': isUnassigning && canDropToDismissOrUnassign && !draggedSession?.code}", @pointerenter="onUnassignedEnter", @pointerleave="onUnassignedLeave")
@@ -141,10 +147,6 @@
 			)
 				i.fa(:class="isSidebarCollapsed ? 'fa-bars' : 'fa-chevron-left'", aria-hidden="true")
 			#schedule-wrapper
-				.schedule-action-toast(v-if="scheduleActionError", role="alert")
-					span {{ scheduleActionError }}
-					button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
-						i.fa.fa-times(aria-hidden="true")
 				.schedule-controls(:style="actionsControlsStyle")
 					.date-selector(v-if="days && days.length", role="tablist", :aria-label="$t('Select date')")
 						button.day-btn(
@@ -178,8 +180,8 @@
 					@deleteSession="caps.canDelete ? deleteSessionDirect($event) : null",
 					@assignMembers="caps.canAssignMembers ? openAssignModal($event) : null",
 					@unscheduleSession="caps.canDrag ? unscheduleSession($event) : null")
-			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel")
-				form#session-editor(@click.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
+			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel", @pointerdown.stop="", @pointerup.stop="")
+				form#session-editor(@click.stop="", @pointerdown.stop="", @pointerup.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
 					h3.session-editor-title(v-if="editorSession.code")
 						a(v-if="caps.showSubmissionLinks && organizerSlug && eventSlug", :href="`${api.getOrgaEventBase()}/submissions/${editorSession.code}/`") {{ getLocalizedString(editorSession.title) }}
 						span(v-else) {{ getLocalizedString(editorSession.title) }}
@@ -241,9 +243,17 @@
 									li(v-for="warning of warnings[editorSession.code]") {{ warning.message }}
 					.button-row
 						input(type="submit")
-						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", @click="editorDelete", :loading="editorSessionWaiting") {{ $t('Delete') }}
-						bunt-button#btn-cancel(type="button", @click="editorCancel") {{ $t('Cancel') }}
-						bunt-button#btn-save(@click="editorSave", :loading="editorSessionWaiting") {{ $t('Save') }}
+						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", type="button", @click="editorDelete", :disabled="editorSessionWaiting")
+							span(v-if="editorDeleteWaiting")
+								i.fa.fa-spinner.fa-spin(aria-hidden="true")
+								|  {{ $t('Deleting…') }}
+							span(v-else) {{ $t('Delete') }}
+						bunt-button#btn-cancel(type="button", @click="editorCancel", :disabled="editorSessionWaiting") {{ $t('Cancel') }}
+						bunt-button#btn-save(type="button", @click="editorSave", :disabled="editorSessionWaiting")
+							span(v-if="editorSaveWaiting")
+								i.fa.fa-spinner.fa-spin(aria-hidden="true")
+								|  {{ $t('Saving…') }}
+							span(v-else) {{ $t('Save') }}
 			
 			#assign-modal-wrapper(v-if="assigningSession && caps.canAssignMembers", @click="closeAssignModal")
 				#session-editor(@click.stop="")
@@ -426,8 +436,11 @@ const warnings = reactive<Record<string, Warning[]>>({})
 const currentDay = ref<Moment | null>(null)
 const draggedSession = ref<SessionData | null>(null)
 const editorSession = ref<SessionData | null>(null)
-const editorSessionWaiting = ref<boolean>(false)
+const editorSaveWaiting = ref<boolean>(false)
+const editorDeleteWaiting = ref<boolean>(false)
+const editorSessionWaiting = computed(() => editorSaveWaiting.value || editorDeleteWaiting.value)
 const editorSessionError = ref<string>('')
+let lastModalClosedAt = 0
 const assigningSession = ref<SessionData | null>(null)
 const assigningWaiting = ref<boolean>(false)
 const assignModalError = ref<string>('')
@@ -1264,7 +1277,21 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
   }
 }
 
+function closeEditorModal(resetSaveWaiting = true): void {
+  if (resetSaveWaiting) {
+    editorSaveWaiting.value = false
+  }
+  editorDeleteWaiting.value = false
+  editorSession.value = null
+  editorSessionError.value = ''
+  lastModalClosedAt = Date.now()
+}
+
 function editorStart(session: SessionData | Talk): void {
+  if (editorSession.value || editorSessionWaiting.value || Date.now() - lastModalClosedAt < 400) return
+  if (String(session.id).startsWith('temp-')) return
+  editorSaveWaiting.value = false
+  editorDeleteWaiting.value = false
   editorSessionError.value = ''
   const newEditorSession = { ...session } as SessionData
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
@@ -1295,7 +1322,7 @@ function editorStart(session: SessionData | Talk): void {
 }
 
 function editorSubmit(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return
+  if (editorSessionWaiting.value || event.isComposing || event.keyCode === 229) return
 
   const target = event.target as HTMLElement | null
   if (
@@ -1315,47 +1342,52 @@ function editorSubmit(event: KeyboardEvent): void {
 }
 
 async function editorSave(): Promise<void> {
-  if (!editorSession.value || editorSessionWaiting.value) return
+  const activeEditor = editorSession.value
+  if (!activeEditor || editorSessionWaiting.value) return
 
-  editorSessionWaiting.value = true
-  if (editorSession.value.start) {
-    const startMoment = moment(editorSession.value.start)
-    editorSession.value.end = startMoment.clone().add(editorSession.value.duration ?? 0, 'minutes')
+  editorSaveWaiting.value = true
+  const duration = activeEditor.duration ?? 0
+  if (activeEditor.start) {
+    const startMoment = moment(activeEditor.start)
+    activeEditor.end = startMoment.clone().add(duration, 'minutes')
   }
-  
+
+  const normalizedTitle = typeof activeEditor.title === 'string'
+    ? { en: activeEditor.title }
+    : { ...activeEditor.title }
+
   const talk: Talk = {
-    id: editorSession.value.id,
-    code: editorSession.value.code,
-    title: typeof editorSession.value.title === 'string' 
-      ? { en: editorSession.value.title } 
-      : editorSession.value.title,
-    duration: editorSession.value.duration ?? 0,
-    start: typeof editorSession.value.start === 'string' ? editorSession.value.start : editorSession.value.start?.toISOString(),
-    end: typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString(),
-    room: typeof editorSession.value.room === 'object' && editorSession.value.room !== null ? (editorSession.value.room as any).id : editorSession.value.room,
-    speakers: editorSession.value.speakers?.map(s => 
+    id: activeEditor.id,
+    code: activeEditor.code,
+    title: normalizedTitle,
+    duration,
+    start: typeof activeEditor.start === 'string' ? activeEditor.start : activeEditor.start?.toISOString(),
+    end: typeof activeEditor.end === 'string' ? activeEditor.end : activeEditor.end?.toISOString(),
+    room: typeof activeEditor.room === 'object' && activeEditor.room !== null ? (activeEditor.room as { id: string | number }).id : activeEditor.room,
+    speakers: activeEditor.speakers?.map(s =>
       typeof s === 'string' ? s : s.name
     ) || [],
-    track: editorSession.value.track?.id,
-    abstract: editorSession.value.abstract,
-    state: editorSession.value.state
+    track: activeEditor.track?.id,
+    abstract: activeEditor.abstract,
+    state: activeEditor.state,
   }
 
   if (caps.canEditRoles) {
-    talk.roles = editorSession.value.roles?.filter((r) => r.id !== undefined)
+    talk.roles = activeEditor.roles?.filter((r) => r.id !== undefined)
   }
 
   try {
     await saveTalk(talk)
 
-    const sessionInSchedule = schedule.value?.talks.find((s) => s.id === editorSession.value?.id)
-    if (sessionInSchedule && editorSession.value) {
-      sessionInSchedule.end = typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString()
+    const sessionInSchedule = schedule.value?.talks.find((s) => String(s.id) === String(activeEditor.id))
+    if (sessionInSchedule) {
+      sessionInSchedule.end = talk.end
+      sessionInSchedule.duration = talk.duration
       if (!('submission' in sessionInSchedule)) {
-        sessionInSchedule.title = editorSession.value.title as Record<string, string>
+        sessionInSchedule.title = talk.title as Record<string, string>
       }
     }
-    editorSession.value = null
+    closeEditorModal(false)
 
     try {
       if (caps.showRoles) {
@@ -1368,26 +1400,31 @@ async function editorSave(): Promise<void> {
   } catch {
     editorSessionError.value = $t('Failed to save. Please try again.')
   } finally {
-    editorSessionWaiting.value = false
+    editorSaveWaiting.value = false
   }
 }
 
 function editorCancel(): void {
-  editorSession.value = null
-  editorSessionError.value = ''
+  if (editorSessionWaiting.value) return
+  closeEditorModal()
 }
 
 async function editorDelete(): Promise<void> {
-  if (!editorSession.value) return
-  let deleted: boolean
-  if (mode === 'shifts' || mode === 'public-shifts') {
-    deleted = await deleteShiftById(editorSession.value.id)
-  } else {
-    if (editorSession.value.code) return
-    deleted = await deleteTalkBreakById(editorSession.value.id)
-  }
-  if (deleted) {
-    editorSession.value = null
+  if (!editorSession.value || editorSessionWaiting.value) return
+  editorDeleteWaiting.value = true
+  try {
+    let deleted: boolean
+    if (mode === 'shifts' || mode === 'public-shifts') {
+      deleted = await deleteShiftById(editorSession.value.id)
+    } else {
+      if (editorSession.value.code) return
+      deleted = await deleteTalkBreakById(editorSession.value.id)
+    }
+    if (deleted) {
+      closeEditorModal()
+    }
+  } finally {
+    editorDeleteWaiting.value = false
   }
 }
 
@@ -3028,18 +3065,33 @@ html.rtl
 	align-items: center
 	justify-content: space-between
 	gap: 12px
+	position: fixed
+	top: 64px
+	left: 16px
+	right: 16px
+	width: fit-content
+	max-width: unquote("min(560px, calc(100vw - 32px))")
+	margin: 0 auto
 	background-color: #fee2e2
 	border: 1px solid #ef4444
 	color: #991b1b
 	padding: 8px 14px
-	margin: 8px 16px 0 16px
 	border-radius: 6px
 	font-size: 13px
 	font-weight: 500
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08)
+	white-space: normal
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14)
 	animation: dropZoneSlideDown 0.2s ease-out both
-	position: relative
-	z-index: 50
+	z-index: 1100
+	.action-toast-message
+		display: flex
+		align-items: center
+		gap: 8px
+		min-width: 0
+		i.fa
+			font-size: 14px
+			color: #dc2626
+			flex-shrink: 0
 	.action-toast-dismiss
 		background: none
 		border: none
@@ -3047,8 +3099,13 @@ html.rtl
 		cursor: pointer
 		padding: 2px 6px
 		border-radius: 4px
+		flex-shrink: 0
 		&:hover
 			background-color: rgba(239, 68, 68, 0.15)
+
+.schedule-editor-container.is-fullscreen .schedule-action-toast,
+.schedule-editor-container:fullscreen .schedule-action-toast
+	top: 16px
 
 .sidebar-divider-line
 	position: absolute
