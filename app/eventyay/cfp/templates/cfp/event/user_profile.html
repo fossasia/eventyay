@@ -1,8 +1,9 @@
 {% extends "cfp/event/base.html" %}
 {% load html_signal %}
 {% load i18n %}
+{% load rich_text %}
 
-{% block title %}{% translate "Your Profile" %} - {% endblock title %}
+{% block title %}{% translate "Your Speaker Profile" %} - {% endblock title %}
 
 {% block cfp_header %}
     {% include "cfp/includes/forms_header.html" %}
@@ -11,50 +12,67 @@
 {% block content %}
     {% html_signal "eventyay.cfp.signals.html_above_profile_page" sender=request.event request=request %}
 
-    <h2>{% translate "Your Profile" %}</h2>
+    <h2>{% translate "Your Speaker Profile" %}</h2>
     <p>
-        {% translate "This data will be displayed publicly if your proposal is accepted. It is also visible to reviewers." %}
+        {% translate "Information marked as public will be displayed publicly if your proposal is accepted. Information marked as not public is only visible to you and the event team." %}
     </p>
-    <form method="post" enctype="multipart/form-data" class="speaker-profile-form">
-        {% csrf_token %}
-        {% include "common/forms/errors.html" with form=profile_form %}
 
-        {% for field in profile_form %}
-            {% if field.name == 'avatar' %}
-                {% include "common/avatar.html" with form=profile_form %}
-            {% elif field.name == 'avatar_source' or field.name == 'avatar_license' %}
-                <fieldset{% if not field.field.required %} data-event-photo-metadata{% endif %}>
-                    {{ field.as_field_group }}
-                </fieldset>
-            {% elif field.name == 'availabilities' %}
-                {% include "common/availabilities.html" %}
-                {{ field.as_field_group }}
-            {% elif field.name == 'social_links' %}
-                {% include "common/speaker_social_links_formset.html" %}
-            {% elif field.name != 'use_default_profile_photo' %}
-                {{ field.as_field_group }}
-            {% endif %}
-        {% endfor %}
-
-        <div class="row">
-            <div class="col-md-4 flip ml-auto">
-                <input type="hidden" name="form" value="profile">
-                <button type="submit" class="btn btn-block btn-success btn-lg">
-                    {{ phrases.base.save }}
-                </button>
+    <div class="speaker-profile-overview">
+        {% for entry in profile_overview %}
+            <div class="submission-detail speaker-profile-entry" data-field="{{ entry.name }}">
+                <strong class="submission-detail-label">
+                    {{ entry.label }}
+                    {% if entry.is_public %}
+                        <span class="badge color-success speaker-profile-visibility" data-visibility="public">
+                            <i class="fa fa-globe" aria-hidden="true"></i> {% translate "Public" %}
+                        </span>
+                    {% else %}
+                        <span class="badge color-secondary speaker-profile-visibility" data-visibility="private">
+                            <i class="fa fa-lock" aria-hidden="true"></i> {% translate "Not public" %}
+                        </span>
+                    {% endif %}
+                </strong>
+                {% if not entry.value %}
+                    <div class="submission-detail-value text-muted">{% translate "Not provided" %}</div>
+                {% elif entry.kind == "photo" %}
+                    <div class="submission-detail-value">
+                        <img class="speaker-avatar-preview" src="{{ entry.value }}" alt="{% translate "Your speaker photo" %}">
+                    </div>
+                {% elif entry.kind == "rich_text" %}
+                    <div class="submission-detail-value">{{ entry.value|rich_text }}</div>
+                {% elif entry.kind == "answer" %}
+                    <div class="submission-detail-value">{% include "common/question_answer.html" with answer=entry.value %}</div>
+                {% elif entry.kind == "social_links" %}
+                    <ul class="submission-detail-value">
+                        {% for link in entry.value %}
+                            <li>
+                                {% if link.spec.icon_class %}<i class="fa {{ link.spec.icon_class }}" aria-hidden="true"></i>{% endif %}
+                                {{ link.spec.label }}:
+                                <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.url }}</a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% elif entry.kind == "availabilities" %}
+                    <ul class="submission-detail-value">
+                        {% for availability in entry.value %}
+                            <li>{{ availability.start|date:"DATE_FORMAT" }}, {{ availability.start|time:"TIME_FORMAT" }} – {% if availability.end|date:"Ymd" != availability.start|date:"Ymd" %}{{ availability.end|date:"DATE_FORMAT" }}, {% endif %}{{ availability.end|time:"TIME_FORMAT" }}</li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <div class="submission-detail-value">{{ entry.value }}</div>
+                {% endif %}
             </div>
+        {% endfor %}
+    </div>
+
+    <div class="row mt-4">
+        <div class="col-md-4 flip ml-auto">
+            <a href="{{ profile_edit_url }}" class="btn btn-block btn-primary btn-lg speaker-profile-edit">
+                <i class="fa fa-pencil" aria-hidden="true"></i> {% translate "Edit speaker profile" %}
+            </a>
         </div>
-    </form>
+    </div>
 
     {% html_signal "eventyay.common.signals.profile_bottom_html" sender=request.event user=user %}
 
 {% endblock content %}
-
-{% block body_bottom %}
-{% load static %}
-<script defer src="{% static 'js/jquery.js' %}"></script>
-<script defer src="{% static 'js/jquery.formset.js' %}"></script>
-<script defer src="{% static 'cfp/js/animateFormset.js' %}"></script>
-<script defer src="{% static 'cfp/js/talk_dependencies.js' %}"></script>
-<script type="module" src="{% static 'common/js/speaker_social_links.js' %}"></script>
-{% endblock %}

@@ -362,6 +362,13 @@ class SpeakerProfileForm(
             return self.user.default_speaker_photo
         return getattr(self.user, field)
 
+    def is_public_field(self, field_name):
+        if field_name == 'social_links':
+            # Social links are a formset, not a public field of this form, but
+            # public speaker pages show them when the CfP marks them public.
+            return self.event.get_feature_flag('show_schedule') and self.event.cfp.is_field_public('social_links')
+        return super().is_public_field(field_name)
+
     @property
     def avatar_preview_url(self):
         """URL of the photo shown next to the upload field."""

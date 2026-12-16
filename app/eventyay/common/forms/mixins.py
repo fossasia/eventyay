@@ -219,20 +219,27 @@ class PublicContent:
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        event = getattr(self, 'event', None)
-        if event and not event.get_feature_flag('show_schedule'):
-            return
         for field_name in self.Meta.public_fields:
-            if event and hasattr(event, 'cfp') and not event.cfp.is_field_public(field_name):
-                continue
             field = self.fields.get(field_name)
-            if field:
+            if field and self.is_public_field(field_name):
                 if not getattr(field, 'original_help_text', None):
                     field.original_help_text = field.help_text or ''
                 field.added_help_text = getattr(field, 'added_help_text', '') + str(phrases.base.public_content)
                 field.help_text = ' '.join(
                     str(part) for part in (field.original_help_text, field.added_help_text) if part
                 )
+
+    def is_public_field(self, field_name):
+        """Whether answers to this field are shown publicly, as the form's help text says."""
+        event = getattr(self, 'event', None)
+        if event and not event.get_feature_flag('show_schedule'):
+            return False
+        question = getattr(self.fields.get(field_name), 'question', None)
+        if question is not None:
+            return question.is_public
+        if field_name not in self.Meta.public_fields:
+            return False
+        return not (event and hasattr(event, 'cfp') and not event.cfp.is_field_public(field_name))
 
 
 class RequestRequire:

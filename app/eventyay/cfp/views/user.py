@@ -8,6 +8,7 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import (
@@ -50,8 +51,62 @@ from eventyay.talk_rules.person import can_view_information
 logger = logging.getLogger(__name__)
 
 
+# Choices made when saving the form, not stored profile data.
+PROFILE_FORM_ACTION_FIELDS = frozenset({'use_default_profile_photo', 'save_as_default'})
+
+
+def get_profile_overview(form):
+    """The saved value of every field of an unbound speaker profile form, in form order.
+
+    Driving the overview from the form keeps it in step with the organiser's
+    field configuration: fields the event does not ask for are not listed.
+    """
+    profile = form.instance
+    entries = []
+    for bound_field in form:
+        name = bound_field.name
+        if name in PROFILE_FORM_ACTION_FIELDS:
+            continue
+        field = bound_field.field
+        entry = {
+            'name': name,
+            'label': bound_field.label,
+            'is_public': form.is_public_field(name),
+        }
+        if name == 'avatar':
+            entry['kind'] = 'photo'
+            entry['value'] = form.avatar_preview_url
+        elif name == 'social_links':
+            entry['kind'] = 'social_links'
+            entry['label'] = _('Social links')
+            entry['value'] = list(profile.social_links.all()) if profile.pk else []
+        elif name == 'availabilities':
+            entry['kind'] = 'availabilities'
+            entry['value'] = list(profile.availabilities.all()) if profile.pk else []
+        elif getattr(field, 'question', None) is not None:
+            entry['kind'] = 'answer'
+            answer = field.answer
+            entry['value'] = answer if answer and answer.is_answered else None
+        elif name == 'biography':
+            entry['kind'] = 'rich_text'
+            entry['value'] = bound_field.value()
+        else:
+            entry['kind'] = 'text'
+            entry['value'] = bound_field.value()
+        entries.append(entry)
+    return entries
+
+
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
+    """Read-only overview of the speaker's own profile for this event.
+
+    Saving happens on :class:`ProfileEditView`. POSTs to this URL are still
+    handled the same way, so existing forms and clients keep working.
+    """
+
     template_name = 'cfp/event/user_profile.html'
+    edit_template_name = 'cfp/event/user_profile_edit.html'
+    show_overview = True
 
     def get_social_links_profile(self):
         return self.request.user.event_profile(self.request.event)
@@ -101,7 +156,18 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.get_social_links_context())
+        if self.show_overview:
+            context['profile_overview'] = get_profile_overview(self.profile_form)
+        url_kwargs = {'organizer': self.request.event.organizer.slug, 'event': self.request.event.slug}
+        context['profile_url'] = reverse('cfp:event.user.view', kwargs=url_kwargs)
+        context['profile_edit_url'] = reverse('cfp:event.user.profile.edit', kwargs=url_kwargs)
         return context
+
+    def render_edit_form(self, request, *args, **kwargs):
+        """Show the form again, with its errors, on the edit page."""
+        self.template_name = self.edit_template_name
+        self.show_overview = False
+        return super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         if is_form_bound(request, 'profile'):
@@ -111,14 +177,14 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
                 with transaction.atomic():
                     form = self.profile_form
                     if not form.is_valid() or not self.social_media_formset_is_valid():
-                        return super().get(request, *args, **kwargs)
+                        return self.render_edit_form(request, *args, **kwargs)
                     profile = form.save()
                     self.save_social_media_formset(profile)
                     profile.log_action('eventyay.user.profile.update', person=request.user)
                 committed = True
             except RequiredSpeakerPhotoCopyError as exc:
                 form.add_error('use_default_profile_photo', exc)
-                return super().get(request, *args, **kwargs)
+                return self.render_edit_form(request, *args, **kwargs)
             finally:
                 if not committed and form is not None:
                     form.rollback_default_photo()
@@ -137,12 +203,19 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             if self.questions_form.has_changed():
                 self.request.event.cache.set('rebuild_schedule_export', True, None)
         else:
-            return super().get(request, *args, **kwargs)
+            return self.render_edit_form(request, *args, **kwargs)
 
         messages.success(self.request, phrases.base.saved)
         return redirect(
             'cfp:event.user.view', organizer=self.request.event.organizer.slug, event=self.request.event.slug
         )
+
+
+class ProfileEditView(ProfileView):
+    """The speaker profile form. Saving returns to the read-only overview."""
+
+    template_name = ProfileView.edit_template_name
+    show_overview = False
 
 
 class SubmissionViewMixin:

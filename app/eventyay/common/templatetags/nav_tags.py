@@ -45,10 +45,11 @@ def event_hub(context, event: Event):
 
     if user_has_cfp_submissions(request, event):
         proposals_active = view_name.startswith('cfp:event.user.submission')
+        profile_active = view_name in ('cfp:event.user.view', 'cfp:event.user.profile.edit')
         items.extend(
             (
                 (event.urls.user_submissions, _('My proposals'), 'sticky-note-o', proposals_active),
-                (event.urls.user, _('Speaker profile'), 'address-card-o', view_name == 'cfp:event.user.view'),
+                (event.urls.user, _('Speaker profile'), 'address-card-o', profile_active),
                 (event.urls.user_mails, _('Speaker emails'), 'envelope', view_name == 'cfp:event.user.mails'),
             )
         )

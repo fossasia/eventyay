@@ -81,6 +81,7 @@ CFP_URLS_WITHOUT_TALKS_PUBLISHED = frozenset(
         'event.login',
         'invitation.view',
         'event.user.view',
+        'event.user.profile.edit',
         'event.user.submissions',
         'event.user.mails',
         'event.user.submission.edit',

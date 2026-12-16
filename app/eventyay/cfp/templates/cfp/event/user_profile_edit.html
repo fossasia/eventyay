@@ -1,0 +1,57 @@
+{% extends 'cfp/event/base.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% translate 'Edit your speaker profile' %} - {% endblock title %}
+
+{% block cfp_header %}
+  {% include 'cfp/includes/forms_header.html' %}
+{% endblock cfp_header %}
+
+{% block content %}
+  <h2>{% translate 'Edit your speaker profile' %}</h2>
+  <p>
+    {% translate 'This data will be displayed publicly if your proposal is accepted. It is also visible to reviewers.' %}
+  </p>
+  <form method="post" action="{{ profile_edit_url }}" enctype="multipart/form-data" class="speaker-profile-form">
+    {% csrf_token %}
+    {% include 'common/forms/errors.html' with form=profile_form %}
+
+    {% for field in profile_form %}
+      {% if field.name == 'avatar' %}
+        {% include 'common/avatar.html' with form=profile_form %}
+      {% elif field.name == 'avatar_source' or field.name == 'avatar_license' %}
+        <fieldset{% if not field.field.required %} data-event-photo-metadata{% endif %}>
+          {{ field.as_field_group }}
+        </fieldset>
+      {% elif field.name == 'availabilities' %}
+        {% include 'common/availabilities.html' %}
+        {{ field.as_field_group }}
+      {% elif field.name == 'social_links' %}
+        {% include 'common/speaker_social_links_formset.html' %}
+      {% elif field.name != 'use_default_profile_photo' %}
+        {{ field.as_field_group }}
+      {% endif %}
+    {% endfor %}
+
+    <div class="row speaker-profile-actions">
+      <div class="col-md-4 flip ml-auto d-flex">
+        <a href="{{ profile_url }}" class="speaker-profile-cancel text-nowrap mr-2">
+          {{ phrases.base.cancel }}
+        </a>
+        <input type="hidden" name="form" value="profile">
+        <button type="submit" class="btn btn-block btn-success btn-lg mt-0">
+          {{ phrases.base.save }}
+        </button>
+      </div>
+    </div>
+  </form>
+{% endblock content %}
+
+{% block body_bottom %}
+  <script defer src="{% static 'js/jquery.js' %}"></script>
+  <script defer src="{% static 'js/jquery.formset.js' %}"></script>
+  <script defer src="{% static 'cfp/js/animateFormset.js' %}"></script>
+  <script defer src="{% static 'cfp/js/talk_dependencies.js' %}"></script>
+  <script type="module" src="{% static 'common/js/speaker_social_links.js' %}"></script>
+{% endblock %}

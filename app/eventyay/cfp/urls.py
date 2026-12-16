@@ -33,6 +33,7 @@ urlpatterns = [
         name="invitation.view",
     ),
     path("me/", user.ProfileView.as_view(), name="event.user.view"),
+    path("me/edit/", user.ProfileEditView.as_view(), name="event.user.profile.edit"),
     path(
         "me/submissions/",
         user.SubmissionsListView.as_view(),
