@@ -55,7 +55,8 @@ def test_builtin_rows_leave_the_settings_cell_empty(admin_client, custom_questio
     custom = page.select_one(f'tr[dragsort-id="question:{custom_question.pk}"]')
 
     assert builtin.select('td')[-1].decode_contents() == ''
-    assert custom.select('td')[-1].select('a.btn')
+    actions = custom.select('td')[-1].select('a.btn')
+    assert [action['aria-label'] for action in actions] == ['Edit question', 'Delete question']
 
 
 @pytest.mark.django_db
