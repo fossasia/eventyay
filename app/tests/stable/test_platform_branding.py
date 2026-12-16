@@ -1,0 +1,231 @@
+import json
+import re
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, RequestFactory, override_settings
+from django.urls import reverse
+from django.utils import translation
+from django_scopes import scope
+from i18nfield.strings import LazyI18nString
+from PIL import Image
+
+from eventyay.base.models import User
+from eventyay.base.models.auth import StaffSession
+from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import (
+    DEFAULT_PLATFORM_ICON_STATIC,
+    DEFAULT_PLATFORM_NAME,
+    PLATFORM_ICON_SETTING,
+    PLATFORM_NAME_SETTING,
+    get_platform_branding,
+    get_platform_icon_url,
+    get_platform_name,
+    validate_platform_icon,
+)
+from eventyay.control.forms.global_settings import GlobalSettingsForm
+from eventyay.multidomain.views import VideoSPAView
+
+
+def make_raster_icon(fmt: str, filename: str, size=(64, 32)) -> SimpleUploadedFile:
+    buf = BytesIO()
+    img = Image.new('RGBA', size, (33, 133, 208, 255))
+    img.save(buf, format=fmt)
+    buf.seek(0)
+    content_type = 'image/png' if fmt == 'PNG' else 'image/webp'
+    return SimpleUploadedFile(filename, buf.read(), content_type=content_type)
+
+
+def make_svg_icon(content: bytes, filename: str = 'brand.svg') -> SimpleUploadedFile:
+    return SimpleUploadedFile(filename, content, content_type='image/svg+xml')
+
+
+def create_admin_client() -> Client:
+    admin = User.objects.create_user('branding-admin@example.com', 'testpass123', is_staff=True, is_superuser=True)
+    client = Client()
+    client.force_login(admin)
+    session = client.session
+    if not session.session_key:
+        session.save()
+    StaffSession.objects.create(user=admin, session_key=session.session_key, comment='')
+    return client
+
+
+@pytest.mark.django_db
+def test_platform_info_tab_positioned_before_meta_data():
+    form = GlobalSettingsForm()
+    group_keys = [group[0] for group in form.field_groups]
+    assert group_keys[0] == 'platform-info'
+    assert group_keys[1] == 'meta-data'
+
+    client = create_admin_client()
+    response = client.get(reverse('eventyay_admin:admin.global.settings'))
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    assert 'id="tab-platform-info"' in body
+    assert body.index('id="tab-platform-info"') < body.index('id="tab-meta-data"')
+
+
+@pytest.mark.django_db
+def test_platform_name_localization_and_fallbacks():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_NAME_SETTING)
+
+    # Preserves configured INSTANCE_NAME for existing deployments.
+    with override_settings(INSTANCE_NAME='Eventyay Custom Deployment'):
+        assert get_platform_name(locale='en', global_settings=gs) == 'Eventyay Custom Deployment'
+
+    # Falls back to 'eventyay' when INSTANCE_NAME is empty.
+    with override_settings(INSTANCE_NAME=''):
+        assert get_platform_name(locale='en', global_settings=gs) == DEFAULT_PLATFORM_NAME
+
+    # Localized names including non-Latin & RTL scripts.
+    localized = LazyI18nString({
+        'en': 'OpenConf',
+        'de': 'OffeneKonferenz',
+        'ar': 'مؤتمر مفتوح',
+        'ja': 'オープン会議',
+    })
+    gs.set(PLATFORM_NAME_SETTING, localized)
+
+    with override_settings(LANGUAGE_CODE='en'):
+        assert get_platform_name(locale='en', global_settings=gs) == 'OpenConf'
+        assert get_platform_name(locale='de', global_settings=gs) == 'OffeneKonferenz'
+        assert get_platform_name(locale='ar', global_settings=gs) == 'مؤتمر مفتوح'
+        assert get_platform_name(locale='ja', global_settings=gs) == 'オープン会議'
+        # Missing locale falls back to default platform language (en).
+        assert get_platform_name(locale='fr', global_settings=gs) == 'OpenConf'
+
+    # Active Django translation language is used automatically when locale is omitted.
+    with translation.override('ar'):
+        assert get_platform_name(global_settings=gs) == 'مؤتمر مفتوح'
+
+    # Non-English-only configuration still resolves instead of dropping to default.
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'ja': '日本語プラットフォーム'}))
+    with override_settings(LANGUAGE_CODE='en'):
+        assert get_platform_name(locale='fr', global_settings=gs) == '日本語プラットフォーム'
+
+
+@pytest.mark.django_db
+def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
+    validate_platform_icon(make_raster_icon('PNG', 'logo.png'))
+    validate_platform_icon(make_raster_icon('WEBP', 'logo.webp'))
+    safe_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14"/></svg>'
+    validate_platform_icon(make_svg_icon(safe_svg))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'filename,payload',
+    [
+        ('evil.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+        ('onload.svg', b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
+        ('js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"></a></svg>'),
+        ('xxe.svg', b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'),
+        ('not-svg.svg', b'<html><body>not an svg</body></html>'),
+        ('fake.png', b'not-really-a-png'),
+        ('bad.exe', b'MZ'),
+    ],
+)
+def test_platform_icon_validation_rejects_unsafe_or_invalid_files(filename, payload):
+    uploaded = SimpleUploadedFile(filename, payload)
+    with pytest.raises(ValidationError):
+        validate_platform_icon(uploaded)
+
+
+@pytest.mark.django_db
+def test_platform_icon_upload_and_reset_via_global_settings_form():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_ICON_SETTING)
+    assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=gs)
+    assert get_platform_branding(global_settings=gs)['is_custom_icon'] is False
+
+    # Upload a custom PNG icon through GlobalSettingsForm.
+    png_file = make_raster_icon('PNG', 'custom-brand.png')
+    form = GlobalSettingsForm(
+        data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp'},
+        files={PLATFORM_ICON_SETTING: png_file},
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+
+    gs = GlobalSettingsObject().settings
+    stored = gs.get(PLATFORM_ICON_SETTING, as_type=str, default='')
+    assert stored.startswith('file://')
+    stored_path = stored.removeprefix('file://')
+    assert default_storage.exists(stored_path)
+    branding = get_platform_branding(global_settings=gs)
+    assert branding['is_custom_icon'] is True
+    assert stored_path in branding['icon_url']
+
+    # Reset to default icon via ClearableFileInput clear flag.
+    reset_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            f'{PLATFORM_ICON_SETTING}-clear': 'on',
+        },
+    )
+    assert reset_form.is_valid(), reset_form.errors
+    reset_form.save()
+
+    gs = GlobalSettingsObject().settings
+    assert (gs.get(PLATFORM_ICON_SETTING, as_type=str, default='') or '') == ''
+    assert not default_storage.exists(stored_path)
+    assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=gs)
+
+
+@pytest.mark.django_db
+def test_platform_branding_renders_across_components_and_video_spa(organizer, event):
+    gs = GlobalSettingsObject().settings
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Unified Brand', 'ar': 'منصة موحدة'}))
+    gs.delete(PLATFORM_ICON_SETTING)
+
+    client = create_admin_client()
+
+    # Common dashboard & Platform admin settings
+    for url in (
+        reverse('eventyay_common:dashboard'),
+        reverse('eventyay_admin:admin.global.settings'),
+        reverse('presale:index'),
+    ):
+        resp = client.get(url)
+        assert resp.status_code == 200
+        body = resp.content.decode('utf-8')
+        assert 'Unified Brand' in body
+        assert 'navbar-brand-icon' in body
+
+    # Talks (orga) component
+    with scope(organizer=organizer, event=event):
+        orga_url = reverse('orga:event.dashboard', kwargs={'organizer': organizer.slug, 'event': event.slug})
+    orga_resp = client.get(orga_url)
+    assert orga_resp.status_code == 200
+    assert 'Unified Brand' in orga_resp.content.decode('utf-8')
+
+    # Video SPA injected window.eventyay config JSON (public & organizer)
+    admin_user = User.objects.get(email='branding-admin@example.com')
+    for is_organizer, path in (
+        (False, f'/{organizer.slug}/{event.slug}/video/'),
+        (True, f'/video/event/{organizer.slug}/{event.slug}/'),
+    ):
+        req = RequestFactory().get(path)
+        req.user = admin_user
+        req.session = SimpleNamespace(session_key=None)
+        req.LANGUAGE_CODE = 'ar'
+        with scope(organizer=organizer, event=event):
+            spa_resp = VideoSPAView.as_view(is_organizer=is_organizer)(
+                req,
+                organizer=organizer.slug,
+                event=event.slug,
+            )
+        assert spa_resp.status_code == 200
+        spa_html = spa_resp.content.decode('utf-8')
+        match = re.search(r'window\.eventyay\s*=\s*(\{.*?\});', spa_html, re.DOTALL)
+        assert match is not None
+        video_config = json.loads(match.group(1))
+        assert video_config['platformName'] == 'منصة موحدة'
+        assert DEFAULT_PLATFORM_ICON_STATIC in video_config['platformIconUrl']

@@ -1,0 +1,178 @@
+import os
+import re
+from io import BytesIO
+from urllib.parse import unquote
+
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as DefusedET
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.files.storage import default_storage
+from django.templatetags.static import static
+from django.utils import translation
+from django.utils.translation import gettext_lazy as _
+from i18nfield.strings import LazyI18nString
+from PIL import Image, UnidentifiedImageError
+
+from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.urls import get_file_url_path
+
+
+DEFAULT_PLATFORM_NAME = 'eventyay'
+DEFAULT_PLATFORM_ICON_STATIC = 'pretixbase/img/eventyay-icon.svg'
+PLATFORM_NAME_SETTING = 'platform_name'
+PLATFORM_ICON_SETTING = 'platform_icon'
+PLATFORM_ICON_EXTENSIONS = ('.png', '.svg', '.webp')
+
+FORBIDDEN_SVG_TAGS = frozenset({
+    'script',
+    'foreignobject',
+    'iframe',
+    'object',
+    'embed',
+    'applet',
+    'audio',
+    'video',
+    'animate',
+    'animatemotion',
+    'animatetransform',
+    'set',
+})
+UNSAFE_URI_PATTERN = re.compile(r'^\s*(javascript|vbscript|data)\s*:', re.IGNORECASE)
+
+
+def local_tag_name(tag: str) -> str:
+    if '}' in tag:
+        return tag.rsplit('}', 1)[-1].lower()
+    return tag.lower()
+
+
+def resolve_i18n_platform_name(raw_value, locale: str | None = None) -> str:
+    """Resolve a localized platform name with fallback to the default platform language."""
+    if not raw_value:
+        return ''
+    if isinstance(raw_value, str):
+        return raw_value.strip()
+
+    data = raw_value.data if isinstance(raw_value, LazyI18nString) else raw_value
+    if isinstance(data, str):
+        return data.strip()
+    if not isinstance(data, dict):
+        return str(raw_value).strip()
+
+    normalized = {k.lower(): (v or '').strip() for k, v in data.items() if isinstance(k, str)}
+
+    active_locale = (locale or translation.get_language() or '').lower()
+    default_locale = (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower()
+
+    candidates = []
+    for code in (active_locale, default_locale):
+        if code:
+            candidates.append(code)
+            if '-' in code:
+                candidates.append(code.split('-', 1)[0])
+            if '_' in code:
+                candidates.append(code.split('_', 1)[0])
+
+    for candidate in candidates:
+        value = normalized.get(candidate)
+        if value:
+            return value
+
+    for value in normalized.values():
+        if value:
+            return value
+    return ''
+
+
+def get_default_platform_name() -> str:
+    instance_name = (getattr(settings, 'INSTANCE_NAME', '') or '').strip()
+    return instance_name or DEFAULT_PLATFORM_NAME
+
+
+def get_platform_name(locale: str | None = None, global_settings=None) -> str:
+    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+    raw_name = gs.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    resolved = resolve_i18n_platform_name(raw_name, locale=locale)
+    return resolved or get_default_platform_name()
+
+
+def get_platform_icon_path(global_settings=None) -> str | None:
+    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+    raw_icon = gs.get(PLATFORM_ICON_SETTING, as_type=str, default='') or ''
+    return get_file_url_path(raw_icon)
+
+
+def get_platform_icon_url(global_settings=None) -> str:
+    icon_path = get_platform_icon_path(global_settings=global_settings)
+    if icon_path:
+        try:
+            return default_storage.url(icon_path)
+        except (OSError, ValueError):
+            pass
+    return static(DEFAULT_PLATFORM_ICON_STATIC)
+
+
+def get_platform_branding(locale: str | None = None, global_settings=None) -> dict[str, str | bool]:
+    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+    icon_path = get_platform_icon_path(global_settings=gs)
+    return {
+        'name': get_platform_name(locale=locale, global_settings=gs),
+        'icon_url': get_platform_icon_url(global_settings=gs),
+        'is_custom_icon': bool(icon_path),
+    }
+
+
+def validate_svg_content(raw_bytes: bytes) -> None:
+    """Reject malformed SVGs, XXE/entity declarations, scripts, event handlers, and unsafe URIs."""
+    try:
+        root = DefusedET.fromstring(raw_bytes)
+    except (DefusedXmlException, DefusedET.ParseError, ValueError) as exc:
+        raise ValidationError(_('The uploaded SVG file is invalid or contains unsafe XML constructs.')) from exc
+
+    if local_tag_name(root.tag) != 'svg':
+        raise ValidationError(_('The uploaded SVG file must have an <svg> root element.'))
+
+    for elem in root.iter():
+        if local_tag_name(elem.tag) in FORBIDDEN_SVG_TAGS:
+            raise ValidationError(_('The uploaded SVG file contains disallowed active content.'))
+        for attr_name, attr_value in elem.attrib.items():
+            clean_attr = local_tag_name(attr_name)
+            if clean_attr.startswith('on'):
+                raise ValidationError(_('The uploaded SVG file contains disallowed event handler attributes.'))
+            if clean_attr in ('href', 'src', 'action', 'formaction'):
+                decoded_val = unquote(attr_value or '')
+                if UNSAFE_URI_PATTERN.match(decoded_val) or decoded_val.strip().lower().startswith(('http://', 'https://', '//')):
+                    raise ValidationError(_('The uploaded SVG file contains disallowed external or script links.'))
+            if clean_attr == 'style' and re.search(r'url\s*\(|expression\s*\(|@import', attr_value or '', re.IGNORECASE):
+                raise ValidationError(_('The uploaded SVG file contains disallowed CSS directives.'))
+
+
+def validate_platform_icon(uploaded_file) -> None:
+    """Validate uploaded platform icon format and content (PNG, WebP, or safe SVG)."""
+    ext = os.path.splitext(uploaded_file.name or '')[1].lower()
+    if ext not in PLATFORM_ICON_EXTENSIONS:
+        raise ValidationError(_('Unsupported icon format. Please upload a PNG, SVG, or WebP image.'))
+
+    pos = uploaded_file.tell() if hasattr(uploaded_file, 'tell') else None
+    try:
+        if hasattr(uploaded_file, 'seek'):
+            uploaded_file.seek(0)
+        raw_bytes = uploaded_file.read()
+        if not raw_bytes:
+            raise ValidationError(_('The uploaded icon file is empty.'))
+
+        if ext == '.svg':
+            validate_svg_content(raw_bytes)
+        else:
+            try:
+                with Image.open(BytesIO(raw_bytes)) as img:
+                    img_format = (img.format or '').upper()
+                    img.verify()
+            except (UnidentifiedImageError, OSError, ValueError) as exc:
+                raise ValidationError(_('The uploaded file is not a valid image.')) from exc
+            if (ext == '.png' and img_format != 'PNG') or (ext == '.webp' and img_format != 'WEBP'):
+                raise ValidationError(_('The file content does not match its extension.'))
+    finally:
+        if pos is not None and hasattr(uploaded_file, 'seek'):
+            uploaded_file.seek(pos)

@@ -9,11 +9,19 @@ from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
+from i18nfield.forms import I18nFormField, I18nTextInput
 
 from eventyay.base.forms import SECRET_REDACTED, SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
 from eventyay.base.models.privacy import ConsentProvider
 from eventyay.base.settings import EVENT_SERIES_CREATION_ENABLED, MEETUP_CREATION_ENABLED, GlobalSettingsObject
 from eventyay.base.signals import register_global_settings
+from eventyay.common.branding import (
+    PLATFORM_ICON_EXTENSIONS,
+    PLATFORM_ICON_SETTING,
+    PLATFORM_NAME_SETTING,
+    get_default_platform_name,
+    validate_platform_icon,
+)
 from eventyay.common.urls import get_file_url_path
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField
@@ -35,6 +43,20 @@ class GlobalSettingsForm(SettingsForm):
         'seo_twitter_description',
         'seo_fallback_text',
     ]
+
+    platform_icon = ExtFileField(
+        label=_('Platform icon'),
+        ext_whitelist=PLATFORM_ICON_EXTENSIONS,
+        max_size=settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE],
+        required=False,
+        widget=forms.ClearableFileInput(
+            attrs={'accept': '.png,.svg,.webp,image/png,image/svg+xml,image/webp'}
+        ),
+        help_text=_(
+            'Custom icon displayed next to the platform name in the top navigation bar. '
+            'Supports PNG, SVG, and WebP. Aspect ratio is preserved automatically.'
+        ),
+    )
 
     seo_social_image = ExtFileField(
         label=_('Social preview image'),
@@ -76,6 +98,22 @@ class GlobalSettingsForm(SettingsForm):
         self._setting_default()
 
         super().__init__(*args, obj=self.obj, **kwargs)
+
+        enabled_locales = [code for code, _label in settings.LANGUAGES]
+        platform_name_field = I18nFormField(
+            locales=enabled_locales,
+            required=False,
+            label=_('Platform name'),
+            help_text=_(
+                'Name displayed in the top navigation bar across all components. '
+                'Leave blank to use the default ("{default}"). Supports Unicode and right-to-left scripts.'
+            ).format(default=get_default_platform_name()),
+            widget=I18nTextInput,
+            widget_kwargs={'attrs': {'placeholder': get_default_platform_name(), 'dir': 'auto'}},
+        )
+        self.fields[PLATFORM_NAME_SETTING] = platform_name_field
+        if isinstance(self.fields[PLATFORM_ICON_SETTING].widget, forms.ClearableFileInput):
+            self.fields[PLATFORM_ICON_SETTING].widget.clear_checkbox_label = _('Reset to default icon')
 
         anti_abuse_providers = [
             ('disabled', _('Disabled')),
@@ -542,6 +580,10 @@ class GlobalSettingsForm(SettingsForm):
             )
 
         self.field_groups = [
+            ('platform-info', _('Platform info'), [
+                PLATFORM_NAME_SETTING,
+                PLATFORM_ICON_SETTING,
+            ]),
             ('meta-data', _('Meta data'), [
                 'seo_homepage_title',
                 'seo_homepage_description',
@@ -676,25 +718,39 @@ class GlobalSettingsForm(SettingsForm):
 
         return data
 
-    def save(self):
-        image_field = 'seo_social_image'
-        current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
-        new_value = self.cleaned_data.get(image_field)
+    def clean_platform_icon(self):
+        uploaded = self.cleaned_data.get(PLATFORM_ICON_SETTING)
+        if isinstance(uploaded, UploadedFile):
+            validate_platform_icon(uploaded)
+        return uploaded
 
-        if isinstance(new_value, UploadedFile):
-            clean_name, ext = os.path.splitext(new_value.name or image_field)
-            new_filename = self.get_new_filename(clean_name)
-            base_path, _ = os.path.splitext(new_filename)
-            optimized_name = f'{base_path}{ext}'
-            try:
-                optimized_path = default_storage.save(optimized_name, new_value)
-                self.cleaned_data[image_field] = f"file://{optimized_path}"
+    def save(self):
+        for image_field in ('seo_social_image', PLATFORM_ICON_SETTING):
+            current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
+            new_value = self.cleaned_data.get(image_field)
+
+            if isinstance(new_value, UploadedFile):
+                clean_name, ext = os.path.splitext(new_value.name or image_field)
+                new_filename = self.get_new_filename(clean_name)
+                base_path, _ = os.path.splitext(new_filename)
+                stored_name = f'{base_path}{ext.lower()}'
+                try:
+                    stored_path = default_storage.save(stored_name, new_value)
+                    self.cleaned_data[image_field] = f'file://{stored_path}'
+                    current_file = get_file_url_path(current_value)
+                    if current_file:
+                        default_storage.delete(current_file)
+                except OSError:
+                    logger.exception('Could not store original image for %s', image_field)
+                    self.cleaned_data[image_field] = current_value
+            elif new_value is False:
                 current_file = get_file_url_path(current_value)
                 if current_file:
-                    default_storage.delete(current_file)
-            except OSError:
-                logger.exception('Could not store original image for %s', image_field)
-                self.cleaned_data[image_field] = current_value
+                    try:
+                        default_storage.delete(current_file)
+                    except OSError:
+                        logger.exception('Could not delete cleared image for %s', image_field)
+                self.cleaned_data[image_field] = ''
 
         return super().save()
 

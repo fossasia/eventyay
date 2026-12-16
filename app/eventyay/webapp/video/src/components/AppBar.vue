@@ -9,8 +9,8 @@
 		)
 			i.fa.fa-bars.fa-lg(aria-hidden="true")
 		a.navbar-brand(:href="platformHomeUrl", :class="{anonymous: isAnonymous}")
-			img(src="/eventyay-logo.svg", alt="eventyay")
-			span.brand-text eventyay
+			img.navbar-brand-icon(:src="platformIconUrl", :alt="platformName")
+			span.brand-text(dir="auto") {{ platformName }}
 		a.nav-view-event(
 			v-if="showDashboardLink",
 			:href="dashboardUrl",
@@ -235,6 +235,18 @@ const dashboardUrl = computed(() => {
 		return window.eventyay.dashboardUrl
 	}
 	return '/common/'
+})
+const platformName = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.platformName) {
+		return String(window.eventyay.platformName)
+	}
+	return 'eventyay'
+})
+const platformIconUrl = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.platformIconUrl) {
+		return String(window.eventyay.platformIconUrl)
+	}
+	return '/eventyay-logo.svg'
 })
 
 function buildMenuExternalHref(item) {
@@ -762,14 +774,20 @@ onBeforeUnmount(() => {
 				vertical-align: middle
 				height: 30px
 				width: auto
+				max-width: 120px
+				object-fit: contain
 				margin-top: 0
-				margin-right: 0.2em
+				margin-inline-end: 0.2em
 			.brand-text
 				font-size: 20px
 				font-weight: 500
 				color: #f8f9fa
-				line-height: 1
+				line-height: 1.2
 				letter-spacing: normal
+				max-width: 220px
+				overflow: hidden
+				text-overflow: ellipsis
+				white-space: nowrap
 			&:hover, &:focus
 				color: #fff
 				text-decoration: none

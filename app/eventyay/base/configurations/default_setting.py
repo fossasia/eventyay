@@ -2770,6 +2770,14 @@ Your {event} team"""
             required=False,
         ),
     },
+    'platform_name': {
+        'default': '',
+        'type': LazyI18nString,
+    },
+    'platform_icon': {
+        'default': '',
+        'type': str,
+    },
     'seo_homepage_title': {
         'default': '',
         'type': str,
