@@ -331,16 +331,22 @@ def test_send_initial_mails_renders_explicit_and_fallback_full_submission_conten
         submission.speakers.add(user)
 
         template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
-        template.text = LazyI18nString({'en': 'Custom header\n\n{full_submission_content}\n\nCustom footer'})
-        template.save()
+        for placeholder_spelling in (
+            '{full_submission_content}',
+            '{full_submission_content:>5}',
+            '{full\\_submission\\_content}',
+        ):
+            template.text = LazyI18nString({'en': f'Custom header\n\n{placeholder_spelling}\n\nCustom footer'})
+            template.save()
 
-        submission.send_initial_mails(person=user)
-        explicit_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
-        assert explicit_mail is not None
-        assert 'Custom header' in explicit_mail.text
-        assert 'My Great Talk' in explicit_mail.text
-        assert 'Custom footer' in explicit_mail.text
-        assert 'Full proposal content:' not in explicit_mail.text
+            submission.send_initial_mails(person=user)
+            explicit_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+            assert explicit_mail is not None
+            assert 'Custom header' in explicit_mail.text
+            assert 'My Great Talk' in explicit_mail.text
+            assert explicit_mail.text.count('My Great Talk') == 1
+            assert 'Custom footer' in explicit_mail.text
+            assert 'Full proposal content:' not in explicit_mail.text
 
         fallback_body = 'Default acknowledgment without content placeholder.'
         template.text = LazyI18nString({'en': fallback_body})

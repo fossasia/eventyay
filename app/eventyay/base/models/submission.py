@@ -32,6 +32,7 @@ from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.common.text.serialize import serialize_duration
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.placeholders import find_placeholder_names
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.signals import submission_state_change
 from eventyay.talk_rules.agenda import (
@@ -653,7 +654,7 @@ class Submission(GenerateCode, PretalxModel):
         template_text = copy.deepcopy(template.text)
         locale = self.get_email_locale(person.locale)
         with override(locale):
-            if '{full_submission_content}' not in str(template.text):
+            if 'full_submission_content' not in find_placeholder_names(str(template.text)):
                 template.text = (
                     str(template.text)
                     + '\n\n\n***********\n\n'
