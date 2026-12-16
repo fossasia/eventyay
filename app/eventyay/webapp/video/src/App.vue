@@ -735,6 +735,13 @@ export default {
 		width: 0
 		height: 0
 
+html.schedule-is-fullscreen
+	.c-app-bar,
+	.c-rooms-sidebar,
+	.c-organiser-sidebar,
+	.sidebar-backdrop
+		display: none
+
 @media print
 	@page
 		size: A4 landscape
@@ -773,7 +780,6 @@ export default {
 			break-inside: avoid
 			page-break-inside: avoid
 			box-shadow: none !important
-			border: 1px solid #ccc !important
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
