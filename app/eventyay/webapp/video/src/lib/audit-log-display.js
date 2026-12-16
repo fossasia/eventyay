@@ -268,8 +268,9 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		}
 		case 'auth.user.profile.changed': {
 			category = 'user'
-			const isAvailableKiosk = Boolean(objectId && Object.prototype.hasOwnProperty.call(kioskNames, objectId))
-			const isKiosk = isAvailableKiosk || isKioskSnapshot(data.new) || isKioskSnapshot(data.old)
+			const isConfirmedPerson = Boolean(objectId && Object.prototype.hasOwnProperty.call(userNames, objectId))
+			const isAvailableKiosk = Boolean(!isConfirmedPerson && objectId && Object.prototype.hasOwnProperty.call(kioskNames, objectId))
+			const isKiosk = isAvailableKiosk || (!isConfirmedPerson && (isKioskSnapshot(data.new) || isKioskSnapshot(data.old)))
 			if (isKiosk) {
 				reference = (isAvailableKiosk && kioskNames[objectId]) || snapshotDisplayName(data.new, data.old)
 				if (isAvailableKiosk) referenceRoute = { name: 'admin:kiosks:item', params: { kioskId: objectId } }

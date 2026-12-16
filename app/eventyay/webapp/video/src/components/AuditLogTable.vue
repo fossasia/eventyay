@@ -117,8 +117,9 @@ const emit = defineEmits(['retry', 'toggle-sort', 'select', 'user-names', 'kiosk
 const store = useStore()
 const fetchedUserNames = ref({})
 const fetchedKioskNames = ref({})
-const attemptedUserIds = new Set()
+const attemptedPersonIds = new Set()
 const attemptedKioskIds = new Set()
+const failedKioskIds = new Set()
 let kioskListLoaded = false
 let userFetchRequestId = 0
 let isUnmounted = false
@@ -175,7 +176,10 @@ async function resolveReferencedKiosks(candidateIds, requestId) {
 	const hasPerm = store?.getters?.hasPermission
 	const canListKiosks = isAdmin || (typeof hasPerm === 'function' && hasPerm('world:users.list'))
 	const canFetchKiosks = isAdmin || (typeof hasPerm === 'function' && hasPerm('world:kiosks.manage'))
-	if (!canListKiosks && !canFetchKiosks) return
+	if (!canListKiosks && !canFetchKiosks) {
+		for (const id of candidateIds) attemptedKioskIds.add(id)
+		return
+	}
 
 	const resolvedKiosks = {}
 	try {
@@ -192,20 +196,30 @@ async function resolveReferencedKiosks(candidateIds, requestId) {
 			for (const id of candidateIds) attemptedKioskIds.add(id)
 		} else if (canFetchKiosks) {
 			for (const id of candidateIds) {
-				attemptedKioskIds.add(id)
 				try {
 					const kiosk = await api.call('user.kiosk.fetch', { id })
 					if (isUnmounted || requestId !== userFetchRequestId) return
+					attemptedKioskIds.add(id)
 					const name = kiosk?.profile?.display_name
 					if (typeof name === 'string' && name.trim()) {
 						resolvedKiosks[id] = name.trim()
 					}
-				} catch {
-					// Deleted kiosk or non-kiosk record
+				} catch (error) {
+					if (error?.code === 'user.not_found' || error?.code === 'kiosks.disabled') {
+						attemptedKioskIds.add(id)
+					} else {
+						failedKioskIds.add(id)
+						if (requestId === userFetchRequestId) {
+							console.warn('Could not resolve kiosk referenced in video activity', id, error)
+						}
+					}
 				}
 			}
+		} else {
+			for (const id of candidateIds) attemptedKioskIds.add(id)
 		}
 	} catch (error) {
+		for (const id of candidateIds) failedKioskIds.add(id)
 		if (requestId === userFetchRequestId) {
 			console.warn('Could not resolve kiosks referenced in video activity', error)
 		}
@@ -230,53 +244,63 @@ async function resolveReferencedUsers(entries) {
 		!Object.prototype.hasOwnProperty.call(props.kioskNames, id) &&
 		!Object.prototype.hasOwnProperty.call(fetchedUserNames.value, id) &&
 		!Object.prototype.hasOwnProperty.call(fetchedKioskNames.value, id) &&
-		!attemptedUserIds.has(id)
+		!attemptedPersonIds.has(id)
 	)
-	if (!idsToFetch.length) return
+	const getPendingKioskIds = () => [...profileChangedIds].filter(id =>
+		!Object.prototype.hasOwnProperty.call(props.userNames, id) &&
+		!Object.prototype.hasOwnProperty.call(fetchedUserNames.value, id) &&
+		!Object.prototype.hasOwnProperty.call(props.kioskNames, id) &&
+		!Object.prototype.hasOwnProperty.call(fetchedKioskNames.value, id) &&
+		!attemptedKioskIds.has(id) &&
+		!failedKioskIds.has(id)
+	)
+	if (!idsToFetch.length && !getPendingKioskIds().length) return
 
 	const requestId = ++userFetchRequestId
-	const resolved = {}
-	const returnedIds = new Set()
-	try {
-		for (let i = 0; i < idsToFetch.length; i += USER_FETCH_BATCH_SIZE) {
-			const batch = idsToFetch.slice(i, i + USER_FETCH_BATCH_SIZE)
-			const users = await api.call('user.fetch', { ids: batch })
+	if (idsToFetch.length) {
+		const resolved = {}
+		const returnedIds = new Set()
+		try {
+			for (let i = 0; i < idsToFetch.length; i += USER_FETCH_BATCH_SIZE) {
+				const batch = idsToFetch.slice(i, i + USER_FETCH_BATCH_SIZE)
+				const users = await api.call('user.fetch', { ids: batch })
+				if (isUnmounted || requestId !== userFetchRequestId) return
+				for (const [id, user] of Object.entries(users || {})) {
+					const normalizedId = String(id)
+					returnedIds.add(normalizedId)
+					const name = user?.profile?.display_name
+					if (typeof name === 'string' && name.trim()) {
+						resolved[normalizedId] = name.trim()
+					}
+				}
+			}
 			if (isUnmounted || requestId !== userFetchRequestId) return
-			for (const [id, user] of Object.entries(users || {})) {
-				const normalizedId = String(id)
-				returnedIds.add(normalizedId)
-				const name = user?.profile?.display_name
-				if (typeof name === 'string' && name.trim()) {
-					resolved[normalizedId] = name.trim()
+			for (const id of idsToFetch) attemptedPersonIds.add(id)
+			const nextUsers = { ...fetchedUserNames.value }
+			let usersChanged = false
+			for (const id of idsToFetch) {
+				if (returnedIds.has(id)) {
+					const nextName = resolved[id] || ''
+					if (nextUsers[id] !== nextName) {
+						nextUsers[id] = nextName
+						usersChanged = true
+					}
 				}
 			}
-		}
-		if (isUnmounted || requestId !== userFetchRequestId) return
-		for (const id of idsToFetch) attemptedUserIds.add(id)
-		const nextUsers = { ...fetchedUserNames.value }
-		let usersChanged = false
-		for (const id of idsToFetch) {
-			if (returnedIds.has(id)) {
-				const nextName = resolved[id] || ''
-				if (nextUsers[id] !== nextName) {
-					nextUsers[id] = nextName
-					usersChanged = true
-				}
+			if (usersChanged) {
+				fetchedUserNames.value = nextUsers
+				emit('user-names', nextUsers)
 			}
-		}
-		if (usersChanged) {
-			fetchedUserNames.value = nextUsers
-			emit('user-names', nextUsers)
-		}
-		const missingKioskCandidateIds = idsToFetch.filter(
-			id => !returnedIds.has(id) && profileChangedIds.has(id) && !attemptedKioskIds.has(id)
-		)
-		await resolveReferencedKiosks(missingKioskCandidateIds, requestId)
-	} catch (error) {
-		if (requestId === userFetchRequestId) {
-			console.warn('Could not resolve users referenced in video activity', error)
+		} catch (error) {
+			if (requestId === userFetchRequestId) {
+				console.warn('Could not resolve users referenced in video activity', error)
+			}
+			return
 		}
 	}
+
+	const kioskCandidateIds = getPendingKioskIds()
+	await resolveReferencedKiosks(kioskCandidateIds, requestId)
 }
 
 watch(() => props.entries, entries => {
@@ -284,8 +308,11 @@ watch(() => props.entries, entries => {
 }, { immediate: true })
 
 watch(isConnected, connected => {
-	if (connected && Array.isArray(props.entries)) {
-		resolveReferencedUsers(props.entries)
+	if (connected) {
+		failedKioskIds.clear()
+		if (Array.isArray(props.entries)) {
+			resolveReferencedUsers(props.entries)
+		}
 	}
 })
 
