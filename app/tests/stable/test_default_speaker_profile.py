@@ -583,7 +583,7 @@ def test_removed_speaker_cannot_restore_details_from_profile_page(
     with scope(event=event):
         profile = SpeakerProfile.objects.create(user=user_with_defaults, event=event, removed_at=timezone.now())
     response = authenticated_client.post(
-        reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug}),
+        reverse('cfp:event.user.edit', kwargs={'organizer': event.organizer.slug, 'event': event.slug}),
         {
             'form': 'profile',
             'fullname': 'Restored Name',
@@ -629,7 +629,7 @@ def test_cfp_profile_view_prefills_and_honors_save_as_default_checkbox(
         event.save()
         SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
 
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = reverse('cfp:event.user.edit', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     get_response = authenticated_client.get(url)
     assert get_response.status_code == 200
     doc = BeautifulSoup(get_response.content, 'lxml')
@@ -670,7 +670,7 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     account_photo_name = user_with_defaults.profile_picture.name
     monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
 
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = reverse('cfp:event.user.edit', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     base_data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Speaker bio</p>'}
     response = authenticated_client.get(url)
     doc = BeautifulSoup(response.content, 'lxml')
@@ -1055,7 +1055,7 @@ def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previou
         raise RuntimeError('social links write failed')
 
     monkeypatch.setattr(ProfileView, 'save_social_media_formset', fail_social_links)
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = reverse('cfp:event.user.edit', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     with pytest.raises(RuntimeError, match='social links write failed'):
         authenticated_client.post(
             url,
@@ -1096,7 +1096,7 @@ def test_save_default_profile_warns_when_photo_copy_fails_while_saving_text_defa
 
     monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', fail_copy)
 
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = reverse('cfp:event.user.edit', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     response = authenticated_client.post(
         url,
         {

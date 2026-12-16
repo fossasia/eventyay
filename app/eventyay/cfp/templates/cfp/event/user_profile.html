@@ -2,7 +2,7 @@
 {% load html_signal %}
 {% load i18n %}
 
-{% block title %}{% translate "Your Profile" %} - {% endblock title %}
+{% block title %}{% translate "Edit your speaker profile" %} - {% endblock title %}
 
 {% block cfp_header %}
     {% include "cfp/includes/forms_header.html" %}
@@ -11,7 +11,7 @@
 {% block content %}
     {% html_signal "eventyay.cfp.signals.html_above_profile_page" sender=request.event request=request %}
 
-    <h2>{% translate "Your Profile" %}</h2>
+    <h2>{% translate "Edit your speaker profile" %}</h2>
     <p>
         {% translate "This data will be displayed publicly if your proposal is accepted. It is also visible to reviewers." %}
     </p>
@@ -38,6 +38,11 @@
 
         <div class="row">
             <div class="col-md-4 flip ml-auto">
+                <a href="{{ request.event.urls.user }}" class="btn btn-block btn-info btn-lg">
+                    {{ phrases.base.cancel }}
+                </a>
+            </div>
+            <div class="col-md-4 flip">
                 <input type="hidden" name="form" value="profile">
                 <button type="submit" class="btn btn-block btn-success btn-lg">
                     {{ phrases.base.save }}

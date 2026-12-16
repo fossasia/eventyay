@@ -176,12 +176,17 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
             mail = QueuedMail.objects.create(event=mail_event, subject=subject, text=subject, sent=sent)
             mail.to_users.add(recipient)
 
-    for url in (event.urls.user_submissions, event.urls.user, event.urls.user_mails):
+    for url, hub_url in (
+        (event.urls.user_submissions, event.urls.user_submissions),
+        (event.urls.user, event.urls.user),
+        (event.urls.user_edit, event.urls.user),
+        (event.urls.user_mails, event.urls.user_mails),
+    ):
         response = authenticated_client.get(url)
         assert response.status_code == 200
         page = BeautifulSoup(response.content, 'html.parser')
         assert page.select_one('#nav-tab-info')['href'] == event.urls.base
-        assert page.select_one('#event-hub [aria-current]')['href'] == url
+        assert page.select_one('#event-hub [aria-current]')['href'] == hub_url
 
     assert 'Your event email' in page.get_text()
     assert 'Unsent event email' not in page.get_text()

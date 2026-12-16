@@ -1,5 +1,6 @@
 import logging
 import urllib
+from dataclasses import dataclass
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -22,15 +23,18 @@ from django_context_decorator import context
 from django_scopes import scope
 
 from eventyay.base.models import (
+    Event,
     Resource,
     ResourceKind,
     SpeakerInvitation,
     SpeakerInvitationMailStates,
     SpeakerInvitationStates,
+    SpeakerProfile,
     Submission,
     SubmissionStates,
 )
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.cfp.flow import get_flow_field_texts
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
@@ -50,6 +54,95 @@ from eventyay.talk_rules.person import can_view_information
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ProfileOverviewField:
+    """One configured speaker field as shown on the read-only overview."""
+
+    name: str
+    label: str
+    value: object
+    is_public: bool
+    is_answer: bool = False
+
+
+def get_profile_field_configuration(event: Event) -> list | None:
+    try:
+        # TODO: There may be a mismatch somewhere else between how the config was saved and how it is loaded.
+        # We should use Pydantic model for saving and loading, to make sure the data is consistent.
+        return event.cfp_flow.config['steps']['profile']['fields']
+    except KeyError:
+        return None
+
+
+def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[ProfileOverviewField]:
+    """Collect the saved values behind the profile form.
+
+    Going through the form keeps the organiser's field selection, order and
+    labels identical on the overview and the edit page.
+    """
+    profile = form.instance
+    cfp = form.event.cfp
+    values = {
+        'avatar': profile.preview_photo_url('default'),
+        'availabilities': profile.availabilities.all(),
+        'social_links': profile.social_links.all(),
+    }
+    overview_fields = []
+    for name, field in form.fields.items():
+        label = field.label
+        is_answer = name.startswith('question_')
+        if is_answer:
+            value = field.answer
+            if value:
+                # Reuse the loaded question instead of querying it again for every answer.
+                value.question = field.question
+                value = value if value.is_answered else None
+            if not value and field.question.dependency_question_id:
+                # The edit page hides follow-up questions that do not apply to the speaker.
+                continue
+            is_public = field.question.is_public
+        else:
+            if name == 'social_links':
+                label = get_flow_field_texts(form.event, name, locale).label
+            value = values[name] if name in values else form.get_initial_for_field(field, name)
+            is_public = cfp.is_field_public(name)
+            if name in ('avatar_source', 'avatar_license'):
+                # The attribution is only published next to a public photo.
+                is_public = is_public and cfp.public_avatar
+        overview_fields.append(
+            ProfileOverviewField(
+                name=name,
+                label=label,
+                value=value,
+                is_public=is_public,
+                is_answer=is_answer,
+            )
+        )
+    return overview_fields
+
+
+class ProfileOverviewView(LoggedInEventPageMixin, TemplateView):
+    template_name = 'cfp/event/user_profile_overview.html'
+
+    @context
+    @cached_property
+    def profile(self) -> SpeakerProfile:
+        return self.request.user.event_profile(self.request.event)
+
+    @context
+    def profile_fields(self) -> list[ProfileOverviewField]:
+        if self.profile.removed_at:
+            return []
+        form = SpeakerProfileForm(
+            user=self.request.user,
+            event=self.request.event,
+            read_only=True,
+            with_email=False,
+            field_configuration=get_profile_field_configuration(self.request.event),
+        )
+        return get_profile_overview_fields(form, self.request.LANGUAGE_CODE)
+
+
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     template_name = 'cfp/event/user_profile.html'
 
@@ -63,20 +156,13 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
     @cached_property
     def profile_form(self):
         bind = is_form_bound(self.request, 'profile')
-        cfp_flow_config = self.request.event.cfp_flow.config
-        try:
-            # TODO: There may be a mismatch somewhere else between how the config was saved and how it is loaded.
-            # We should use Pydantic model for saving and loading, to make sure the data is consistent.
-            field_configuration = cfp_flow_config['steps']['profile']['fields']
-        except KeyError:
-            field_configuration = None
         return SpeakerProfileForm(
             user=self.request.user,
             event=self.request.event,
             read_only=False,
             with_email=False,
             allow_save_as_default=True,
-            field_configuration=field_configuration,
+            field_configuration=get_profile_field_configuration(self.request.event),
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
         )
@@ -786,7 +872,7 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
 
         messages.success(self.request, phrases.cfp.invite_accepted)
         return redirect(
-            'cfp:event.user.view', organizer=self.request.event.organizer.slug, event=self.request.event.slug
+            'cfp:event.user.edit', organizer=self.request.event.organizer.slug, event=self.request.event.slug
         )
 
 

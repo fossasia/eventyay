@@ -1,0 +1,84 @@
+{% extends 'cfp/event/base.html' %}
+
+{% load compress %}
+{% load html_signal %}
+{% load i18n %}
+{% load rich_text %}
+{% load static %}
+
+{% block title %}{% translate 'Your Speaker Profile' %} - {% endblock title %}
+
+{% block cfp_header %}
+  {% compress css %}
+    <link rel="stylesheet" type="text/css" href="{% static 'common/css/_forms.css' %}" />
+  {% endcompress %}
+{% endblock cfp_header %}
+
+{% block content %}
+  {% html_signal 'eventyay.cfp.signals.html_above_profile_page' sender=request.event request=request %}
+
+  <h2>{% translate 'Your Speaker Profile' %}</h2>
+  {% if profile.removed_at %}
+    <div class="alert alert-warning" role="alert">
+      {% translate 'Your speaker profile was removed and can no longer be edited.' %}
+    </div>
+  {% else %}
+    <p>
+      {% blocktranslate trimmed %}
+        Fields marked as public can be shown on the public event pages, for example after your proposal is accepted. All other fields are only visible to you and the event team.
+      {% endblocktranslate %}
+    </p>
+
+    {% for field in profile_fields %}
+      <div class="submission-detail" data-profile-field="{{ field.name }}">
+        <strong class="submission-detail-label">
+          {{ field.label }}
+          {% if field.is_public %}
+            <span class="badge color-success"><i class="fa fa-globe" aria-hidden="true"></i> {% translate 'Public' %}</span>
+          {% else %}
+            <span class="badge color-secondary"><i class="fa fa-lock" aria-hidden="true"></i> {% translate 'Not public' %}</span>
+          {% endif %}
+        </strong>
+        <div class="submission-detail-value">
+          {% if not field.value %}
+            <span class="text-muted">{% translate 'Not provided' %}</span>
+          {% elif field.is_answer %}
+            {% include 'common/question_answer.html' with answer=field.value %}
+          {% elif field.name == 'avatar' %}
+            <img class="speaker-avatar-preview" src="{{ field.value }}" alt="{{ field.label }}">
+          {% elif field.name == 'biography' %}
+            {{ field.value|rich_text }}
+          {% elif field.name == 'social_links' %}
+            <ul class="submission-detail-value">
+              {% for link in field.value %}
+                <li>
+                  {% if link.spec.icon_class %}<i class="fa {{ link.spec.icon_class }}" aria-hidden="true"></i>{% endif %}
+                  {{ link.spec.label }}:
+                  <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.url }}</a>
+                </li>
+              {% endfor %}
+            </ul>
+          {% elif field.name == 'availabilities' %}
+            <ul class="submission-detail-value">
+              {% for availability in field.value %}
+                <li>{{ availability.start|date:'DATE_FORMAT' }}, {{ availability.start|time:'TIME_FORMAT' }} – {{ availability.end|date:'DATE_FORMAT' }}, {{ availability.end|time:'TIME_FORMAT' }}</li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            {{ field.value|linebreaksbr }}
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+
+    <div class="row mt-4">
+      <div class="col-md-4 flip ml-auto">
+        <a href="{{ request.event.urls.user_edit }}" class="btn btn-block btn-success btn-lg">
+          {% translate 'Edit speaker profile' %}
+        </a>
+      </div>
+    </div>
+  {% endif %}
+
+  {% html_signal 'eventyay.common.signals.profile_bottom_html' sender=request.event user=request.user %}
+{% endblock content %}
