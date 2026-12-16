@@ -540,6 +540,11 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'A new payment {local_id} has been started instead of the previous one.'
         ),
         'eventyay.event.order.email.sent': _('An unidentified type email has been sent.'),
+        'eventyay.event.order.email.refund_queued': _('The refund notification was queued.'),
+        'eventyay.event.order.email.refund_sent': _('The refund notification was sent.'),
+        'eventyay.event.order.email.refund_suppressed': _(
+            'The refund notification was withheld because its recipient could not be verified.'
+        ),
         'eventyay.event.order.email.error': _('Sending of an email has failed.'),
         'eventyay.event.order.email.attachments.skipped': _(
             'The email has been sent without attachments since they would have been too large to be likely to arrive.'

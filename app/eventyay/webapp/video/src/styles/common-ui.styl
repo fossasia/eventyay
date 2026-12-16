@@ -401,3 +401,117 @@
 		color: $clr-secondary-text-light
 		font-size: 12px
 		line-height: 18px
+
+.v-app .table-responsive
+	overflow-x: auto
+	-webkit-overflow-scrolling: touch
+	min-width: 0
+
+.v-app .overview-table
+	width: 100%
+	border-collapse: collapse
+	text-align: left
+
+	th
+		padding: 0 16px
+		height: 44px
+		font-size: 14px
+		font-weight: 700
+		text-transform: none
+		letter-spacing: normal
+		color: #333333
+		background-color: #ffffff
+		border-bottom: 2px solid #e7e7e7
+
+	td
+		padding: 0 16px
+		height: 48px
+		font-size: 14px
+		color: #333333
+		border-bottom: 1px solid #e7e7e7
+		vertical-align: middle
+
+	tbody tr:hover td
+		background-color: #f5f5f5
+
+	.actions-col
+		text-align: right
+		white-space: nowrap
+
+	+below('s')
+		display: block
+		width: 100%
+
+		thead
+			display: none
+
+		tbody
+			display: flex
+			flex-direction: column
+			gap: 12px
+
+		tr
+			display: block
+			margin: 0
+			padding: 0
+			border: 1px solid #e7e7e7
+			border-radius: 4px
+			background-color: #ffffff
+			overflow: hidden
+
+		td
+			display: flex
+			align-items: center
+			justify-content: flex-end
+			flex-wrap: wrap
+			gap: 8px
+			height: auto
+			min-height: 40px
+			padding: 10px 12px
+			border-bottom: 1px solid #eeeeee
+			text-align: right
+
+			&:last-child
+				border-bottom: none
+
+			&::before
+				content: attr(data-label)
+				flex: 0 0 auto
+				max-width: 45%
+				margin-right: auto
+				text-align: left
+				font-size: 13px
+				font-weight: 600
+				color: #6c757d
+
+		.actions-col
+			white-space: normal
+			justify-content: flex-end
+			gap: 6px
+
+.v-app .btn-table-action
+	display: inline-flex
+	align-items: center
+	justify-content: center
+	gap: 4px
+	margin-left: 8px
+	height: 32px
+	padding: 0 10px
+	border: 1px solid var(--color-primary, #2185d0)
+	border-radius: 4px
+	background-color: #ffffff
+	box-sizing: border-box
+	font-size: 13px
+	font-weight: 600
+	line-height: 1
+	text-decoration: none
+	color: var(--color-primary, #2185d0)
+	white-space: nowrap
+	cursor: pointer
+
+	.mdi
+		font-size: 16px
+
+	&:hover
+		background-color: var(--color-primary, #2185d0)
+		color: #ffffff
