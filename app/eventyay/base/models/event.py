@@ -58,6 +58,7 @@ from eventyay.common.text.path import path_with_hash, resolve_media_path as _res
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls, is_http_url
 from eventyay.consts import TIMEZONE_CHOICES
+from eventyay.helpers.plugin_enable import is_video_enabled
 from eventyay.core.permissions import (
     MAX_PERMISSIONS_IF_SILENCED,
     ORGANIZER_ROLES,
@@ -2551,6 +2552,204 @@ class Event(
     @property
     def has_component_testmode(self):
         return bool(self.testmode or self.talks_testmode)
+
+    @staticmethod
+    def _open_quota_with_available_product_qs(event_ref=None):
+        from .product import Product, ProductVariation, Quota
+
+        available_products = Product.objects.filter_available(channel='web')
+        sq_active_product = available_products.filter(
+            variations__isnull=True,
+            quotas__pk=OuterRef('pk'),
+        ).values('pk')
+        sq_active_variation = ProductVariation.objects.filter(
+            active=True,
+            product__in=available_products,
+            quotas__pk=OuterRef('pk'),
+        ).values('pk')
+        qs = Quota.objects.filter(closed=False).filter(Q(size__isnull=True) | Q(size__gt=0))
+        if event_ref is not None:
+            qs = qs.filter(event=event_ref)
+        return qs.filter(Exists(sq_active_product) | Exists(sq_active_variation))
+
+    @classmethod
+    def with_overview_status_annotations(cls, qs, now_dt=None):
+        """Annotate boolean component-activity flags for overview status rendering."""
+        from .cfp import CfP
+        from .schedule import Schedule
+        from .type import SubmissionType
+
+        now_dt = now_dt or now()
+        with scopes_disabled():
+            open_quotas_qs = cls._open_quota_with_available_product_qs().select_related('event')
+            open_cfp = CfP.objects.filter(event=OuterRef('pk')).filter(
+                Q(deadline__isnull=True)
+                | Q(deadline__gte=now_dt)
+                | Exists(SubmissionType.objects.filter(event=OuterRef('event_id'), deadline__gte=now_dt))
+            )
+            published_schedule = Schedule.objects.filter(
+                event=OuterRef('pk'),
+                published__isnull=False,
+            )
+            return qs.annotate(
+                _has_open_cfp=Exists(open_cfp),
+                _has_published_schedule=Exists(published_schedule),
+            ).prefetch_related(
+                Prefetch('quotas', queryset=open_quotas_qs, to_attr='_overview_available_quotas')
+            )
+
+    @staticmethod
+    def attach_overview_ticket_availability(events, now_dt=None):
+        """Batch-compute quota availability across a page of annotated events."""
+        from ..services.quotas import QuotaAvailability
+        from .product import Quota
+
+        events = list(events)
+        bounded_quotas = []
+        for event in events:
+            quotas = getattr(event, '_overview_available_quotas', None)
+            if quotas is None:
+                continue
+            if any(q.size is None for q in quotas):
+                event._has_available_ticket_sales = True
+            elif not quotas:
+                event._has_available_ticket_sales = False
+            else:
+                bounded_quotas.extend(quotas)
+
+        if bounded_quotas:
+            qa = QuotaAvailability(early_out=True)
+            qa.queue(*bounded_quotas)
+            with scopes_disabled():
+                qa.compute(now_dt=now_dt, allow_cache=True)
+            for event in events:
+                if hasattr(event, '_has_available_ticket_sales'):
+                    continue
+                quotas = getattr(event, '_overview_available_quotas', ())
+                event._has_available_ticket_sales = any(
+                    qa.results.get(q, (Quota.AVAILABILITY_GONE, 0))[0] == Quota.AVAILABILITY_OK
+                    for q in quotas
+                )
+        return events
+
+    def _has_active_ticket_sales_setup(self, now_dt=None) -> bool:
+        if hasattr(self, '_has_available_ticket_sales'):
+            return bool(self._has_available_ticket_sales)
+        from .product import Quota
+
+        with scopes_disabled():
+            if hasattr(self, '_overview_available_quotas'):
+                quotas = self._overview_available_quotas
+            else:
+                quotas = list(self._open_quota_with_available_product_qs(self))
+            if any(q.size is None for q in quotas):
+                return True
+            return any(q.availability(now_dt=now_dt, allow_cache=True)[0] == Quota.AVAILABILITY_OK for q in quotas)
+
+    def _ticket_presale_has_ended(self, now_dt) -> bool:
+        if not self.has_subevents:
+            return bool(self.presale_has_ended)
+        if self.presale_end:
+            return now_dt > self.presale_end
+        end = getattr(self, 'max_fromto', None) or getattr(self, 'max_to', None) or getattr(self, 'max_from', None)
+        if end is not None:
+            return now_dt > end
+        with scopes_disabled():
+            active_subevents = self.subevents.filter(active=True)
+            return active_subevents.exists() and not active_subevents.filter(
+                Q(date_to__gte=now_dt) | Q(date_to__isnull=True, date_from__gte=now_dt)
+            ).exists()
+
+    def _ticket_overview_status(self, now_dt) -> dict[str, str] | None:
+        if not self.live or not self.tickets_published:
+            return None
+        if not self._has_active_ticket_sales_setup(now_dt=now_dt):
+            return None
+        if self._ticket_presale_has_ended(now_dt):
+            return {'key': 'presale_over', 'label': _('Presale over'), 'class': 'warning'}
+        if self.effective_presale_start and now_dt < self.effective_presale_start:
+            return {'key': 'presale_not_started', 'label': _('Presale not started'), 'class': 'warning'}
+        return {'key': 'on_sale', 'label': _('Tickets on sale'), 'class': 'success'}
+
+    def _talks_component_enabled(self) -> bool:
+        from eventyay.eventyay_common.utils import EventCreatedFor
+
+        return (
+            self.settings.get('create_for') == EventCreatedFor.BOTH.value
+            or self.settings.get('talk_schedule_public') is not None
+        )
+
+    def _cfp_overview_status(self) -> dict[str, str] | None:
+        if (
+            not self.live
+            or not self._talks_component_enabled()
+            or not (self.talks_published or self.private_testmode_talks_enabled)
+        ):
+            return None
+        if hasattr(self, '_has_open_cfp'):
+            is_open = bool(self._has_open_cfp)
+        else:
+            from .cfp import CfP
+
+            with scopes_disabled():
+                try:
+                    is_open = bool(self.cfp.is_open)
+                except CfP.DoesNotExist:
+                    is_open = False
+        if not is_open:
+            return None
+        return {'key': 'cfp_open', 'label': _('Call for proposals open'), 'class': 'info'}
+
+    def _schedule_overview_status(self) -> dict[str, str] | None:
+        if (
+            not self.live
+            or not self._talks_component_enabled()
+            or not self.talks_published
+            or not self.get_feature_flag('show_schedule')
+        ):
+            return None
+        if hasattr(self, '_has_published_schedule'):
+            has_schedule = bool(self._has_published_schedule)
+        else:
+            with scopes_disabled():
+                has_schedule = self.schedules.filter(published__isnull=False).exists()
+        if not has_schedule:
+            return None
+        return {'key': 'schedule_published', 'label': _('Schedule published'), 'class': 'success'}
+
+    def _video_overview_status(self) -> dict[str, str] | None:
+        if not self.live:
+            return None
+        if is_video_enabled(self) and self.settings.get('venueless_show_public_link', False):
+            return {'key': 'video_available', 'label': _('Online event available'), 'class': 'success'}
+        return None
+
+    def get_overview_statuses(self, now_dt=None) -> list[dict[str, str]]:
+        """Return all applicable publication, test-mode, and active component statuses."""
+        now_dt = now_dt or now()
+        if not self.live:
+            statuses = [{'key': 'draft', 'label': _('Draft'), 'class': 'danger'}]
+            if self.has_component_testmode or self.private_testmode:
+                statuses.append({'key': 'testmode', 'label': _('Test mode'), 'class': 'warning'})
+            return statuses
+
+        statuses = [{'key': 'published', 'label': _('Published'), 'class': 'success'}]
+        if self.has_component_testmode or self.private_testmode:
+            statuses.append({'key': 'testmode', 'label': _('Test mode'), 'class': 'warning'})
+
+        for component_status in (
+            self._ticket_overview_status(now_dt),
+            self._cfp_overview_status(),
+            self._schedule_overview_status(),
+            self._video_overview_status(),
+        ):
+            if component_status is not None:
+                statuses.append(component_status)
+        return statuses
+
+    @property
+    def overview_statuses(self) -> list[dict[str, str]]:
+        return self.get_overview_statuses()
 
     @staticmethod
     def exclude_talks_testmode(qs):

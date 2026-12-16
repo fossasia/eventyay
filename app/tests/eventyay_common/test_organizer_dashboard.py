@@ -136,3 +136,130 @@ def test_organizer_dashboard_revenue_currency_filter(organizer_client, organizer
     # Full list stays in the DOM for client-side filtering
     assert len(filtered.context['top_events']) >= 2
     assert {row['currency'] for row in filtered.context['top_events']} >= {'USD', 'INR'}
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL="https://testserver")
+def test_event_overview_statuses_consistent_across_all_four_views(
+    organizer_client, staff_user, organizer, event, team
+):
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from django.test import Client
+
+    from eventyay.base.models import CfP, Product, Quota, Schedule
+    from eventyay.base.models.auth import StaffSession
+
+    with scopes_disabled():
+        event.live = True
+        event.tickets_published = False
+        event.date_from = timezone.now() + timedelta(days=5)
+        event.date_to = timezone.now() + timedelta(days=6)
+        event.save()
+        team.can_view_orders = True
+        team.save()
+
+    admin_client = Client()
+    admin_client.force_login(staff_user)
+    session = admin_client.session
+    session.save()
+    StaffSession.objects.create(user=staff_user, session_key=session.session_key, comment='test')
+
+    urls = [
+        reverse('eventyay_common:organizer.events', kwargs={'organizer': organizer.slug}),
+        reverse('eventyay_common:events'),
+        reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug}) + '?refresh=1',
+        reverse('eventyay_admin:admin.events'),
+    ]
+
+    # 1. Published event with no active components -> Published only, never On sale
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert 'Published' in html
+        assert 'On sale' not in html
+        assert 'Tickets on sale' not in html
+
+    # 2. Enable active tickets + CFP + Schedule + Video + Test mode -> all appear together
+    with scopes_disabled():
+        event.tickets_published = True
+        event.talks_published = True
+        event.testmode = True
+        event.save()
+        event.settings.set('create_for', 'all')
+        event.settings.set('show_schedule', True)
+        event.settings.set('venueless_url', 'https://video.example.com/room')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'secret')
+        event.settings.set('venueless_show_public_link', True)
+
+        product = Product.objects.create(event=event, name='Ticket', default_price=Decimal('10.00'))
+        quota = Quota.objects.create(event=event, name='Main', size=20)
+        quota.products.add(product)
+        CfP.objects.update_or_create(event=event, defaults={'deadline': timezone.now() + timedelta(days=2)})
+        Schedule.objects.create(event=event, version='1.0', published=timezone.now() - timedelta(minutes=1))
+
+    expected_labels = [
+        'Published',
+        'Test mode',
+        'Tickets on sale',
+        'Call for proposals open',
+        'Schedule published',
+        'Online event available',
+    ]
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        for label in expected_labels:
+            assert label in html, f'Missing {label!r} in {url}'
+
+    # 3. Presale not started and Presale over across all four views
+    with scopes_disabled():
+        event.talks_published = False
+        event.testmode = False
+        event.settings.set('venueless_show_public_link', False)
+        event.presale_start = timezone.now() + timedelta(days=1)
+        event.save()
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert 'Published' in html
+        assert 'Presale not started' in html
+        assert 'Tickets on sale' not in html
+
+    with scopes_disabled():
+        event.presale_start = None
+        event.presale_end = timezone.now() - timedelta(hours=1)
+        event.save()
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert 'Published' in html
+        assert 'Presale over' in html
+        assert 'Tickets on sale' not in html
+
+    # 4. Draft event across all four views
+    with scopes_disabled():
+        event.live = False
+        event.save()
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert 'Draft' in html
+        assert 'Published' not in html
+        assert 'Tickets on sale' not in html
