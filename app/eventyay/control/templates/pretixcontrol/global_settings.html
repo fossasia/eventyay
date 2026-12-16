@@ -29,22 +29,22 @@
                             {% translate "Customize the platform name and icon displayed in the navigation bar across all components." %}
                         </p>
                         {% bootstrap_field form.platform_name layout='control' %}
-                        <div class="form-group">
-                            <label class="col-md-3 control-label">
-                                {% translate "Current platform icon" %}
+                        <div class='form-group'>
+                            <label class='col-md-3 control-label'>
+                                {% translate 'Current platform icon' %}
                             </label>
-                            <div class="col-md-9">
-                                <div class="platform-icon-preview-box">
-                                    <img src="{{ platform_branding.icon_url }}"
-                                         alt="{{ platform_branding.name }}"
-                                         class="platform-icon-preview-img" />
-                                    <span class="platform-icon-preview-name" dir="auto">{{ platform_branding.name }}</span>
+                            <div class='col-md-9'>
+                                <div class='platform-icon-preview-box'>
+                                    <img src='{{ platform_branding.icon_url }}'
+                                         alt='{{ platform_branding.name }}'
+                                         class='platform-icon-preview-img' />
+                                    <span class='platform-icon-preview-name' dir='auto'>{{ platform_branding.name }}</span>
                                 </div>
-                                <span class="help-block">
+                                <span class='help-block'>
                                     {% if platform_branding.is_custom_icon %}
                                         {% translate "Custom platform icon active. Check 'Reset to default icon' below and save to restore the default icon." %}
                                     {% else %}
-                                        {% translate "Currently using the default Eventyay icon." %}
+                                        {% translate 'Currently using the default Eventyay icon.' %}
                                     {% endif %}
                                 </span>
                             </div>

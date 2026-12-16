@@ -11,6 +11,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.db import DatabaseError, transaction
 from django.utils.translation import gettext_lazy as _
 from i18nfield.forms import I18nFormField, I18nTextInput
+from i18nfield.strings import LazyI18nString
 
 from eventyay.base.forms import SECRET_REDACTED, SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
 from eventyay.base.models.privacy import ConsentProvider
@@ -51,7 +52,10 @@ class GlobalSettingsForm(SettingsForm):
         max_size=settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE],
         required=False,
         widget=forms.ClearableFileInput(
-            attrs={'accept': '.png,.svg,.webp,image/png,image/svg+xml,image/webp'}
+            attrs={
+                'accept': '.png,.svg,.webp,image/png,image/svg+xml,image/webp',
+                'data-choose-file-label': _('Choose file'),
+            }
         ),
         help_text=_(
             'Custom icon displayed next to the platform name in the top navigation bar. '
@@ -739,6 +743,27 @@ class GlobalSettingsForm(SettingsForm):
         files_to_delete = []
         newly_saved_files = []
 
+        # Preserve any stored platform_name translations for locales currently disabled in settings.LANGUAGES.
+        if PLATFORM_NAME_SETTING in self.cleaned_data:
+            existing_name = self.obj.settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+            existing_data = existing_name.data if isinstance(existing_name, LazyI18nString) else existing_name
+            if isinstance(existing_data, dict):
+                enabled_locales = {code for code, _label in settings.LANGUAGES}
+                disabled_entries = {
+                    k: v for k, v in existing_data.items() if k not in enabled_locales and v
+                }
+                if disabled_entries:
+                    new_name = self.cleaned_data[PLATFORM_NAME_SETTING]
+                    if isinstance(new_name, LazyI18nString) and isinstance(new_name.data, dict):
+                        merged_data = {**disabled_entries, **new_name.data}
+                    elif isinstance(new_name, dict):
+                        merged_data = {**disabled_entries, **new_name}
+                    elif isinstance(new_name, str) and new_name:
+                        merged_data = {**disabled_entries, settings.LANGUAGE_CODE: new_name}
+                    else:
+                        merged_data = dict(disabled_entries)
+                    self.cleaned_data[PLATFORM_NAME_SETTING] = LazyI18nString(merged_data)
+
         for image_field in ('seo_social_image', PLATFORM_ICON_SETTING):
             current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
             new_value = self.cleaned_data.get(image_field)
@@ -769,6 +794,7 @@ class GlobalSettingsForm(SettingsForm):
             with transaction.atomic():
                 result = super().save()
         except (DatabaseError, ValidationError, OSError):
+            self.obj.settings.flush()
             for stored_path in newly_saved_files:
                 try:
                     default_storage.delete(stored_path)

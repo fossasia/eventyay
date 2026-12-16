@@ -1,6 +1,8 @@
 import os
 import re
+import warnings
 from io import BytesIO
+from typing import TypedDict
 from urllib.parse import unquote
 
 from defusedxml import DefusedXmlException
@@ -24,6 +26,14 @@ DEFAULT_PLATFORM_ICON_STATIC = 'pretixbase/img/eventyay-icon.svg'
 PLATFORM_NAME_SETTING = 'platform_name'
 PLATFORM_ICON_SETTING = 'platform_icon'
 PLATFORM_ICON_EXTENSIONS = ('.png', '.svg', '.webp')
+MAX_PLATFORM_ICON_DIMENSION = 4096
+
+
+class PlatformBranding(TypedDict):
+    name: str
+    names: dict[str, str]
+    icon_url: str
+    is_custom_icon: bool
 
 FORBIDDEN_SVG_TAGS = frozenset({
     'script',
@@ -39,8 +49,7 @@ FORBIDDEN_SVG_TAGS = frozenset({
     'animatetransform',
     'set',
 })
-UNSAFE_URI_PATTERN = re.compile(r'^\s*(javascript|vbscript|data)\s*:', re.IGNORECASE)
-CSS_URL_PATTERN = re.compile(r'url\s*\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)', re.IGNORECASE)
+CSS_URL_PATTERN = re.compile(r'url\s*\(\s*[\'"]?([^\'"()\s]+)', re.IGNORECASE)
 CSS_DANGEROUS_PATTERN = re.compile(r'expression\s*\(|@import', re.IGNORECASE)
 CSS_PRESENTATION_ATTRS = frozenset({
     'style',
@@ -140,7 +149,7 @@ def get_platform_icon_url(global_settings=None) -> str:
     if icon_path:
         try:
             return default_storage.url(icon_path)
-        except (OSError, ValueError):
+        except (OSError, ValueError, NotImplementedError):
             pass
     return static(DEFAULT_PLATFORM_ICON_STATIC)
 
@@ -167,8 +176,16 @@ def get_platform_name_map(global_settings=None) -> dict[str, str]:
     return {}
 
 
-def get_platform_branding(locale: str | None = None, global_settings=None) -> dict[str, object]:
-    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+def get_platform_branding(locale: str | None = None, global_settings=None) -> PlatformBranding:
+    try:
+        gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+    except (OperationalError, ProgrammingError):
+        return {
+            'name': get_default_platform_name(),
+            'names': {},
+            'icon_url': static(DEFAULT_PLATFORM_ICON_STATIC),
+            'is_custom_icon': False,
+        }
     icon_path = get_platform_icon_path(global_settings=gs)
     return {
         'name': get_platform_name(locale=locale, global_settings=gs),
@@ -203,7 +220,7 @@ def validate_svg_content(raw_bytes: bytes) -> None:
                 raise ValidationError(_('The uploaded SVG file contains disallowed event handler attributes.'))
             if clean_attr in ('href', 'src', 'action', 'formaction'):
                 decoded_val = re.sub(r'[\x00-\x20]', '', unquote(attr_value or ''))
-                if UNSAFE_URI_PATTERN.match(decoded_val) or decoded_val.lower().startswith(('http://', 'https://', '//')):
+                if decoded_val and not decoded_val.startswith('#'):
                     raise ValidationError(_('The uploaded SVG file contains disallowed external or script links.'))
             if clean_attr in CSS_PRESENTATION_ATTRS and has_unsafe_css_resource(attr_value or ''):
                 raise ValidationError(_('The uploaded SVG file contains disallowed CSS directives.'))
@@ -227,10 +244,28 @@ def validate_platform_icon(uploaded_file) -> None:
             validate_svg_content(raw_bytes)
         else:
             try:
-                with Image.open(BytesIO(raw_bytes)) as img:
-                    img_format = (img.format or '').upper()
-                    img.verify()
-            except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', Image.DecompressionBombWarning)
+                    with Image.open(BytesIO(raw_bytes)) as img:
+                        img_format = (img.format or '').upper()
+                        width, height = img.size
+                        if width > MAX_PLATFORM_ICON_DIMENSION or height > MAX_PLATFORM_ICON_DIMENSION:
+                            raise ValidationError(
+                                _(
+                                    'The uploaded icon dimensions exceed the maximum allowed size '
+                                    '({max_dim}x{max_dim}px).'
+                                ).format(
+                                    max_dim=MAX_PLATFORM_ICON_DIMENSION,
+                                )
+                            )
+                        img.verify()
+            except (
+                UnidentifiedImageError,
+                Image.DecompressionBombError,
+                Image.DecompressionBombWarning,
+                OSError,
+                ValueError,
+            ) as exc:
                 raise ValidationError(_('The uploaded file is not a valid image.')) from exc
             if (ext == '.png' and img_format != 'PNG') or (ext == '.webp' and img_format != 'WEBP'):
                 raise ValidationError(_('The file content does not match its extension.'))

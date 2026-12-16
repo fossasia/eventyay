@@ -1,18 +1,23 @@
 import json
+import re
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.conf import settings as django_settings
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError, ProgrammingError
+from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import translation
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
+from jinja2 import FileSystemLoader
 from PIL import Image
 
 from eventyay.base.models import User
@@ -29,6 +34,7 @@ from eventyay.common.branding import (
     validate_platform_icon,
 )
 from eventyay.control.forms.global_settings import GlobalSettingsForm
+from eventyay.jinja import environment as jinja_environment
 from eventyay.multidomain.views import VideoSPAView
 
 
@@ -131,6 +137,8 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         ('onload.svg', b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
         ('js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"></a></svg>'),
         ('ctrl-js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#10;script:alert(1)"></a></svg>'),
+        ('ftp-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="ftp://example.invalid/x"></a></svg>'),
+        ('file-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="file:///etc/passwd"></a></svg>'),
         ('style-import.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(https://example.invalid/x.css);</style></svg>'),
         ('fill-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.invalid/x.svg#x)"/></svg>'),
         ('xml-stylesheet.svg', b'<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'),
@@ -176,7 +184,7 @@ def test_platform_icon_upload_and_reset_via_global_settings_form():
     page_resp = admin_client.get(reverse('eventyay_admin:admin.global.settings'))
     assert page_resp.status_code == 200
     page_body = page_resp.content.decode('utf-8')
-    assert f'name="{PLATFORM_ICON_SETTING}-clear"' in page_body
+    assert re.search(rf"name=['\"]{PLATFORM_ICON_SETTING}-clear['\"]", page_body)
     assert 'Reset to default icon' in page_body
 
     # Reset to default icon via ClearableFileInput clear flag.
@@ -204,7 +212,8 @@ def test_platform_branding_renders_across_components_and_video_spa(organizer, ev
 
     client = create_admin_client()
 
-    # Common dashboard & Platform admin settings
+    # Common dashboard, Platform admin settings, Startpage, and Account login (Jinja)
+    navbar_brand_re = re.compile(r"class=['\"]navbar-brand-text[^'\"]*['\"][^>]*>\s*Unified Brand\s*</span>")
     for url in (
         reverse('eventyay_common:dashboard'),
         reverse('eventyay_admin:admin.global.settings'),
@@ -213,15 +222,30 @@ def test_platform_branding_renders_across_components_and_video_spa(organizer, ev
         resp = client.get(url)
         assert resp.status_code == 200
         body = resp.content.decode('utf-8')
-        assert 'Unified Brand' in body
+        assert navbar_brand_re.search(body), f'Navbar brand text missing on {url}'
         assert 'navbar-brand-icon' in body
+
+    # Account base (Jinja) renders configured platform branding
+    jinja_env = jinja_environment(
+        loader=FileSystemLoader(str(django_settings.BASE_DIR / 'jinja-templates')),
+        extensions=['jinja2.ext.i18n'],
+    )
+    jinja_html = jinja_env.get_template('account/base.jinja').render()
+    assert navbar_brand_re.search(jinja_html)
+
+    # Common auth base renders configured platform branding
+    auth_req = RequestFactory().get('/common/login/')
+    auth_req.user = AnonymousUser()
+    auth_html = render_to_string('eventyay_common/auth/base.html', request=auth_req)
+    assert navbar_brand_re.search(auth_html)
+    assert 'navbar-brand-icon' in auth_html
 
     # Talks (orga) component
     with scope(organizer=organizer, event=event):
         orga_url = reverse('orga:event.dashboard', kwargs={'organizer': organizer.slug, 'event': event.slug})
     orga_resp = client.get(orga_url)
     assert orga_resp.status_code == 200
-    assert 'Unified Brand' in orga_resp.content.decode('utf-8')
+    assert navbar_brand_re.search(orga_resp.content.decode('utf-8'))
 
     # Video SPA injected window.eventyay config JSON (public & organizer)
     admin_user = User.objects.get(email='branding-admin@example.com')
@@ -277,7 +301,11 @@ def test_platform_icon_storage_and_persistence_error_handling():
     with patch('eventyay.control.forms.global_settings.default_storage.save', side_effect=OSError('disk full')):
         resp = admin_client.post(
             reverse('eventyay_admin:admin.global.settings'),
-            data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp', PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'next.png')},
+            data={
+                'anti_abuse_provider': 'disabled',
+                'email_vendor': 'smtp',
+                PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'next.png'),
+            },
             follow=True,
         )
     assert resp.status_code == 200
@@ -308,6 +336,11 @@ def test_branding_database_error_fallbacks_and_recovery(exc_cls):
         with patch('eventyay.common.branding.GlobalSettingsObject', side_effect=exc_cls('table missing')):
             assert get_platform_name(locale='en') == 'Fallback Instance'
             assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url()
+            branding = get_platform_branding(locale='en')
+            assert branding['name'] == 'Fallback Instance'
+            assert branding['names'] == {}
+            assert branding['is_custom_icon'] is False
+            assert DEFAULT_PLATFORM_ICON_STATIC in branding['icon_url']
 
     # Error during gs.get()
     failing_gs = SimpleNamespace(get=lambda *args, **kwargs: (_ for _ in ()).throw(exc_cls('query failed')))
@@ -317,3 +350,38 @@ def test_branding_database_error_fallbacks_and_recovery(exc_cls):
 
     # Subsequent successful read returns configured branding
     assert get_platform_name(locale='en') == 'Configured Name'
+
+
+@pytest.mark.django_db
+def test_platform_icon_rejects_oversized_dimensions_and_handles_storage_url_not_implemented():
+    oversized_png = make_raster_icon('PNG', 'huge.png', size=(4097, 32))
+    with pytest.raises(ValidationError):
+        validate_platform_icon(oversized_png)
+
+    gs = GlobalSettingsObject().settings
+    gs.set(PLATFORM_ICON_SETTING, 'file://pub/_global/custom.png')
+    try:
+        with patch('eventyay.common.branding.default_storage.url', side_effect=NotImplementedError):
+            assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=gs)
+    finally:
+        gs.delete(PLATFORM_ICON_SETTING)
+
+
+@pytest.mark.django_db
+def test_global_settings_form_preserves_disabled_locale_translations():
+    gs = GlobalSettingsObject().settings
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Old English', 'zz-disabled': 'Kept Translation'}))
+
+    form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            f'{PLATFORM_NAME_SETTING}_0': 'New English',
+        },
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+
+    saved = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    assert saved.data.get('en') == 'New English'
+    assert saved.data.get('zz-disabled') == 'Kept Translation'
