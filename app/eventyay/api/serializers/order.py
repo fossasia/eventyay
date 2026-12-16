@@ -10,6 +10,7 @@ from django.db.models import F, Q, prefetch_related_objects
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy
 from django_countries.fields import Country
+from django_scopes import scope
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.relations import SlugRelatedField
@@ -23,6 +24,7 @@ from eventyay.api.serializers.product import (
 )
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.decimal import round_decimal
+from eventyay.common.forms.other_choice import join_choice_answer_labels
 from eventyay.base.i18n import language
 from eventyay.base.models import (
     CachedFile,
@@ -160,7 +162,9 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
     def to_representation(self, instance):
         r = super().to_representation(instance)
-        if r['answer'].startswith('file://') and instance.orderposition:
+        if not r.get('other_answer'):
+            r.pop('other_answer', None)
+        if r['answer'].startswith('file://') and instance.orderposition and instance.question.type == Question.TYPE_FILE:
             r['answer'] = reverse(
                 'api-v1:orderposition-answer',
                 kwargs={
@@ -178,6 +182,7 @@ class AnswerSerializer(I18nAwareModelSerializer):
         fields = (
             'question',
             'answer',
+            'other_answer',
             'question_identifier',
             'options',
             'option_identifiers',
@@ -215,26 +220,38 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
         data['options'] = []
         data['answer'] = cf.file
+        data['other_answer'] = ''
         return data
 
     def validate(self, data):
-        if data.get('question').type == Question.TYPE_FILE:
+        question = data['question']
+        other_answer = data.get('other_answer', '')
+        if other_answer and (
+            question.type not in Question.OTHER_OPTION_TYPES
+            or question.ask_during_checkin
+            or (not question.allow_other and not isinstance(self.root.instance, OrderPosition))
+        ):
+            raise ValidationError({'other_answer': gettext_lazy('This question does not accept a custom answer.')})
+        if question.type == Question.TYPE_FILE:
             return self._handle_file_upload(data)
-        elif data.get('question').type in Question.OPTION_TYPES:
-            if not data.get('options'):
+        elif question.type in Question.OPTION_TYPES:
+            options = data.get('options') or []
+            if not options and not other_answer:
                 raise ValidationError('You need to specify options if the question is of a choice type.')
-            if data.get('question').type in Question.SINGLE_CHOICE_TYPES and len(data.get('options')) > 1:
+            if question.type in Question.SINGLE_CHOICE_TYPES and len(options) + bool(other_answer) > 1:
                 raise ValidationError('You can specify at most one option for this question.')
-            for o in data.get('options'):
-                if o.question_id != data.get('question').pk:
+            for o in options:
+                if o.question_id != question.pk:
                     raise ValidationError('The specified option does not belong to this question.')
 
-            data['answer'] = ', '.join([str(o) for o in data.get('options')])
+            data['answer'] = join_choice_answer_labels([str(option) for option in options], other_answer)
+            data['other_answer'] = other_answer
 
         else:
             if data.get('options'):
                 raise ValidationError('You should not specify options if the question is not of a choice type.')
 
+            data['other_answer'] = ''
             if data.get('question').type == Question.TYPE_BOOLEAN:
                 if data.get('answer') in ['true', 'True', '1', 'TRUE']:
                     data['answer'] = 'True'
@@ -521,6 +538,11 @@ class OrderPositionSerializer(I18nAwareModelSerializer):
             'attendee_email',
         ]
         answers_data = validated_data.pop('answers', None)
+        if answers_data is not None:
+            # The order is locked in the view. Refresh the answers loaded before that lock.
+            with scope(event=self.context['event']):
+                instance.refresh_from_db()
+                answercache = {a.question_id: a for a in instance.answers.all()}
 
         name = validated_data.pop('attendee_name', '')
         if name and not validated_data.get('attendee_name_parts'):
@@ -534,16 +556,25 @@ class OrderPositionSerializer(I18nAwareModelSerializer):
 
         if answers_data is not None:
             qs_seen = set()
-            answercache = {a.question_id: a for a in instance.answers.all()}
             for answ_data in answers_data:
+                question = answ_data['question']
+                current_answer = answercache.get(question.pk)
+                other_answer = answ_data.get('other_answer')
+                if other_answer and not question.allow_other and (
+                    current_answer is None or current_answer.other_answer != other_answer
+                ):
+                    raise ValidationError({
+                        'answers': {'other_answer': gettext_lazy('This question does not accept a custom answer.')},
+                    })
                 options = answ_data.pop('options', [])
-                if answ_data['question'].pk in qs_seen:
-                    raise ValidationError(f'Question {answ_data["question"]} was sent twice.')
-                if answ_data['question'].pk in answercache:
-                    a = answercache[answ_data['question'].pk]
+                if question.pk in qs_seen:
+                    raise ValidationError(f'Question {question} was sent twice.')
+                if current_answer is not None:
+                    a = current_answer
                     if isinstance(answ_data['answer'], File):
                         a.file.save(answ_data['answer'].name, answ_data['answer'], save=False)
                         a.answer = 'file://' + a.file.name
+                        a.other_answer = ''
                     else:
                         for attr, value in answ_data.items():
                             setattr(a, attr, value)

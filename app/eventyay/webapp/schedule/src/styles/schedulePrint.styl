@@ -1,0 +1,245 @@
+.pretalx-schedule
+	.print-event-title,
+	.print-incomplete-notice
+		display: none
+
+.c-schedule-view
+	.print-event-title
+		display: none
+
+.c-grid-schedule
+	.print-grids
+		display: none
+
+.c-grid-schedule-wrapper > .c-grid-schedule.print-only
+	display: none
+
+@media print
+	.pretalx-schedule,
+	.c-schedule-view,
+	.c-grid-schedule-wrapper,
+	.c-grid-schedule-wrapper .screen-grids,
+	.c-grid-schedule
+		display: block
+		height: auto
+		min-height: 0
+		flex: none
+		overflow: visible
+	.pretalx-schedule
+		height: auto
+		overflow: visible
+		.print-event-title
+			display: block
+			font-size: 20px
+			font-weight: 700
+			margin: 0 0 8px
+			padding: 0 0 6px
+			border-bottom: 2px solid #333
+			break-after: avoid
+			page-break-after: avoid
+		&.schedule-print-incomplete
+			.print-incomplete-notice
+				display: block
+				margin: 0 0 12px
+				padding: 8px 12px
+				border: 1px solid #b45309
+				background: #fffbeb
+				color: #78350f
+				font-size: 12px
+				font-weight: 500
+				-webkit-print-color-adjust: exact
+				print-color-adjust: exact
+				color-adjust: exact
+			> .c-grid-schedule-wrapper
+				display: none
+			> .c-linear-schedule
+				display: none
+			> .bunt-progress-circular
+				display: none
+		&:fullscreen,
+		&.is-fullscreen,
+		&.is-printing-fullscreen
+			position: static
+			padding: 0
+			margin: 0
+			width: 100%
+			height: auto
+			max-width: 100%
+		.days
+			position: static
+		.error-messages
+			display: none
+	.pretalx-modal
+		display: none
+	.c-linear-schedule-session, .break
+		break-inside: avoid
+		page-break-inside: avoid
+		box-shadow: none
+		-webkit-print-color-adjust: exact
+		print-color-adjust: exact
+		color-adjust: exact
+		.time-box
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+		.info
+			border: 1px solid #ccc
+			border-left: none
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+		.session-icons
+			display: none
+	.c-linear-schedule-session
+		.info
+			background: #fff
+	.break
+		.info
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+	.c-grid-schedule
+		overflow: visible
+		.sticky-header,
+		.grid-viewport
+			display: none
+		.print-grids
+			display: block
+			overflow: visible
+			height: auto
+			.print-room-page + .print-room-page
+				break-before: page
+				page-break-before: always
+			table.print-chunk
+				width: 100%
+				border-collapse: collapse
+				table-layout: fixed
+				break-after: auto
+				page-break-after: auto
+				thead.print-chunk-head
+					display: table-header-group
+					th
+						padding: 0
+						border: none
+						font-weight: normal
+						text-align: left
+				tbody tr
+					break-inside: auto
+					page-break-inside: auto
+				td
+					padding: 0
+					border: none
+				.print-day-header
+					font-size: 15px
+					font-weight: 700
+					padding: 2px 0 6px
+					border-bottom: 2px solid #999
+					margin-bottom: 2px
+				.print-rooms-bar
+					display: grid
+					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
+					background-color: #fff
+					.room
+						text-align: center
+						font-size: 13px
+						font-weight: 600
+						padding: 6px 4px
+						border-bottom: 2px solid #ccc
+						min-width: 0
+						.room-name
+							display: block
+							white-space: normal
+							overflow-wrap: anywhere
+				.print-grid
+					display: grid
+					grid-template-columns: 78px repeat(var(--total-rooms), 1fr)
+					position: relative
+					background: linear-gradient(to right, #f5f5f5 78px, transparent 78px)
+					-webkit-print-color-adjust: exact
+					print-color-adjust: exact
+					color-adjust: exact
+					.timeslice
+						background: transparent
+						border-top: none
+						padding: 4px 6px 0
+						text-align: center
+						font-size: 11px
+						-webkit-print-color-adjust: exact
+						print-color-adjust: exact
+						color-adjust: exact
+					.timeline
+						position: relative
+						align-self: start
+						left: 0
+						height: 1px
+						background-color: #e0e0e0
+						-webkit-print-color-adjust: exact
+						print-color-adjust: exact
+						color-adjust: exact
+						&.gap
+							align-self: stretch
+							height: 100%
+							z-index: 0
+					.c-linear-schedule-session,
+					.c-grid-schedule-break
+						margin: 3px 4px
+						min-width: 0
+						font-size: 12px
+						box-sizing: border-box
+						break-inside: avoid
+						page-break-inside: avoid
+					.c-grid-schedule-break
+						.time-box
+							-webkit-print-color-adjust: exact
+							print-color-adjust: exact
+							color-adjust: exact
+						.info
+							-webkit-print-color-adjust: exact
+							print-color-adjust: exact
+							color-adjust: exact
+		.timeslice
+			position: static
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+		.timeline,
+		.timeline.gap
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+		.c-linear-schedule-session .time-box,
+		.break .time-box
+			-webkit-print-color-adjust: exact
+			print-color-adjust: exact
+			color-adjust: exact
+	.c-grid-schedule-wrapper .screen-grids.screen-only
+		display: none
+	.c-grid-schedule-wrapper > .c-grid-schedule.print-only
+		display: block
+	.c-grid-schedule-wrapper .screen-grids:not(.screen-only) > .c-grid-schedule:not(:last-child),
+	.c-grid-schedule-wrapper > .c-grid-schedule.print-only:not(:last-child)
+		break-after: page
+		page-break-after: always
+	.c-schedule-toolbar
+		display: none
+	.c-schedule-view
+		.print-event-title
+			display: block
+			font-size: 20px
+			font-weight: 700
+			margin: 0 0 8px
+			padding: 0 0 6px
+			border-bottom: 2px solid #333
+		&:fullscreen,
+		&.is-fullscreen,
+		&.is-printing-fullscreen
+			position: static
+			width: 100%
+			height: auto
+			padding: 0
+		.schedule-content
+			overflow: visible
+			height: auto
+			flex: none
+	.powered-by
+		display: none
