@@ -278,6 +278,35 @@ def test_overview_ignores_malformed_steps(event):
     assert help_texts['biography'] == get_field_default('biography', 'help_text', 'en')
 
 
+def test_overview_ignores_non_string_localized_values(event):
+    event.cfp_flow.save_config(
+        [
+            {
+                'identifier': 'info',
+                'fields': [
+                    {'key': 'title', 'label': {'en': 42}, 'help_text': {'en': ['hint']}},
+                    {'key': 'abstract', 'label': 123, 'help_text': ''},
+                ],
+            },
+            {
+                'identifier': 'profile',
+                'fields': [
+                    {'key': 'biography', 'label': {'en': 'About'}, 'help_text': {'en': ['invalid']}},
+                ],
+            },
+        ]
+    )
+    event.__dict__.pop('cfp_flow', None)
+
+    labels, help_texts = get_overview_field_texts(event, 'en')
+    assert labels['title'] == get_field_default('title', 'label', 'en')
+    assert help_texts['title'] == get_field_default('title', 'help_text', 'en')
+    assert labels['abstract'] == get_field_default('abstract', 'label', 'en')
+    assert help_texts['abstract'] == ''
+    assert labels['biography'] == 'About'
+    assert help_texts['biography'] == get_field_default('biography', 'help_text', 'en')
+
+
 @pytest.mark.parametrize(
     ('target', 'step', 'label', 'hint', 'expected_label', 'expected_hint'),
     [

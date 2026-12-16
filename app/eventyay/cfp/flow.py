@@ -329,18 +329,18 @@ class FlowFieldTexts(NamedTuple):
 def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str | None:
     if hasattr(value, 'localize'):
         localized = value.localize(locale)
-        return localized if (allow_empty or localized) else None
+        return localized if isinstance(localized, str) and (allow_empty or localized) else None
     if isinstance(value, dict):
-        if not value:
+        sanitized = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
+        if not sanitized:
             return None
-        if locale in value and (allow_empty or value[locale]):
-            return value[locale]
-        localized = LazyI18nString(value).localize(locale)
-        return localized if (allow_empty or localized) else None
-    if value is None:
-        return None
-    text = str(value)
-    return text if (allow_empty or text) else None
+        if locale in sanitized and (allow_empty or sanitized[locale]):
+            return sanitized[locale]
+        localized = LazyI18nString(sanitized).localize(locale)
+        return localized if isinstance(localized, str) and (allow_empty or localized) else None
+    if isinstance(value, str):
+        return value if (allow_empty or value) else None
+    return None
 
 
 def iter_flow_fields(config: dict) -> Iterator[tuple[str, str, dict]]:
