@@ -57,7 +57,7 @@ from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash, resolve_media_path as _resolve_media_path
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls, is_http_url
-from eventyay.consts import TIMEZONE_CHOICES
+from eventyay.consts import GEO_ZOOM_MAX, GEO_ZOOM_MIN, TIMEZONE_CHOICES
 from eventyay.core.permissions import (
     MAX_PERMISSIONS_IF_SILENCED,
     ORGANIZER_ROLES,
@@ -628,6 +628,16 @@ class Event(
             MinValueValidator(-180),
             MaxValueValidator(180),
         ],
+    )
+    geo_zoom = models.PositiveSmallIntegerField(
+        verbose_name=_('Map zoom level'),
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(GEO_ZOOM_MIN),
+            MaxValueValidator(GEO_ZOOM_MAX),
+        ],
+        help_text=_('Initial zoom level of the map shown on the public event page.'),
     )
     plugins = models.TextField(
         null=False,
@@ -1223,6 +1233,7 @@ class Event(
             self.location = other.location
             self.geo_lat = other.geo_lat
             self.geo_lon = other.geo_lon
+            self.geo_zoom = other.geo_zoom
             self.currency = other.currency
 
             with scope(event=other):

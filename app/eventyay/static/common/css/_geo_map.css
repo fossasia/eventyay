@@ -1,0 +1,20 @@
+/*
+ * Shared size of the event geolocation map.
+ *
+ * Used by the map in the organizer event settings and by the "Getting here"
+ * map on the public event page, so that both show the same geographical
+ * area at the saved zoom level. The box is 650 x 400 px on wide screens and
+ * keeps the same aspect ratio when it shrinks. On phones both maps switch to
+ * the same taller ratio so that they stay usable on narrow screens.
+ */
+.geo-map-frame {
+    width: 100%;
+    max-width: 650px;
+    aspect-ratio: 13 / 8;
+}
+
+@media (max-width: 767px) {
+    .geo-map-frame {
+        aspect-ratio: 4 / 5;
+    }
+}

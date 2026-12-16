@@ -464,6 +464,7 @@ class EventUpdateForm(I18nModelForm):
             'location',
             'geo_lat',
             'geo_lon',
+            'geo_zoom',
         ]
         field_classes = {
             'date_from': SplitDateTimeField,
@@ -472,6 +473,8 @@ class EventUpdateForm(I18nModelForm):
         }
         widgets = {
             'slug': SlugWidget(attrs={'data-slug-source': 'name'}),
+            # Set by the map in the geodata section when the organizer zooms.
+            'geo_zoom': forms.HiddenInput(),
             'date_from': SplitDateTimePickerWidget(),
             'date_to': SplitDateTimePickerWidget(attrs={'data-date-after': '#id_date_from_0'}),
             'date_admission': SplitDateTimePickerWidget(attrs={'data-date-default': '#id_date_from_0'}),
