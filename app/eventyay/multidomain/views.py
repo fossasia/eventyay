@@ -259,6 +259,8 @@ class VideoSPAView(View):
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
                 'platformName': platform_branding['name'],
+                'platformNames': platform_branding['names'],
+                'platformDefaultLocale': (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower(),
                 'platformIconUrl': platform_branding['icon_url'],
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),

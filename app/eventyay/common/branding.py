@@ -120,11 +120,34 @@ def get_platform_icon_url(global_settings=None) -> str:
     return static(DEFAULT_PLATFORM_ICON_STATIC)
 
 
-def get_platform_branding(locale: str | None = None, global_settings=None) -> dict[str, str | bool]:
+def get_platform_name_map(global_settings=None) -> dict[str, str]:
+    """Return a normalized {locale_lower: name} mapping of configured platform name translations."""
+    try:
+        gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+        raw_name = gs.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    except (OperationalError, ProgrammingError):
+        return {}
+    if not raw_name:
+        return {}
+    data = raw_name.data if isinstance(raw_name, LazyI18nString) else raw_name
+    if isinstance(data, dict):
+        return {
+            k.lower(): (v or '').strip()
+            for k, v in data.items()
+            if isinstance(k, str) and (v or '').strip()
+        }
+    if isinstance(data, str) and data.strip():
+        default_locale = (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower()
+        return {default_locale: data.strip()}
+    return {}
+
+
+def get_platform_branding(locale: str | None = None, global_settings=None) -> dict[str, object]:
     gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
     icon_path = get_platform_icon_path(global_settings=gs)
     return {
         'name': get_platform_name(locale=locale, global_settings=gs),
+        'names': get_platform_name_map(global_settings=gs),
         'icon_url': get_platform_icon_url(global_settings=gs),
         'is_custom_icon': bool(icon_path),
     }
@@ -148,8 +171,8 @@ def validate_svg_content(raw_bytes: bytes) -> None:
             if clean_attr.startswith('on'):
                 raise ValidationError(_('The uploaded SVG file contains disallowed event handler attributes.'))
             if clean_attr in ('href', 'src', 'action', 'formaction'):
-                decoded_val = unquote(attr_value or '')
-                if UNSAFE_URI_PATTERN.match(decoded_val) or decoded_val.strip().lower().startswith(('http://', 'https://', '//')):
+                decoded_val = re.sub(r'[\x00-\x20]', '', unquote(attr_value or ''))
+                if UNSAFE_URI_PATTERN.match(decoded_val) or decoded_val.lower().startswith(('http://', 'https://', '//')):
                     raise ValidationError(_('The uploaded SVG file contains disallowed external or script links.'))
             if clean_attr == 'style' and re.search(r'url\s*\(|expression\s*\(|@import', attr_value or '', re.IGNORECASE):
                 raise ValidationError(_('The uploaded SVG file contains disallowed CSS directives.'))
@@ -176,7 +199,7 @@ def validate_platform_icon(uploaded_file) -> None:
                 with Image.open(BytesIO(raw_bytes)) as img:
                     img_format = (img.format or '').upper()
                     img.verify()
-            except (UnidentifiedImageError, OSError, ValueError) as exc:
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
                 raise ValidationError(_('The uploaded file is not a valid image.')) from exc
             if (ext == '.png' and img_format != 'PNG') or (ext == '.webp' and img_format != 'WEBP'):
                 raise ValidationError(_('The file content does not match its extension.'))

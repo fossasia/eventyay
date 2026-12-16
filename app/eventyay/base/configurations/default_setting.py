@@ -2775,8 +2775,8 @@ Your {event} team"""
         'type': LazyI18nString,
     },
     'platform_icon': {
-        'default': '',
-        'type': str,
+        'default': None,
+        'type': File,
     },
     'seo_homepage_title': {
         'default': '',

@@ -1,11 +1,13 @@
 import json
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import OperationalError, ProgrammingError
 from django.test import Client, RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import translation
@@ -124,6 +126,7 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         ('evil.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
         ('onload.svg', b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
         ('js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"></a></svg>'),
+        ('ctrl-js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#10;script:alert(1)"></a></svg>'),
         ('xxe.svg', b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'),
         ('not-svg.svg', b'<html><body>not an svg</body></html>'),
         ('fake.png', b'not-really-a-png'),
@@ -160,6 +163,14 @@ def test_platform_icon_upload_and_reset_via_global_settings_form():
     branding = get_platform_branding(global_settings=gs)
     assert branding['is_custom_icon'] is True
     assert stored_path in branding['icon_url']
+
+    # Rendered settings page must show the Reset to default icon control after upload.
+    admin_client = create_admin_client()
+    page_resp = admin_client.get(reverse('eventyay_admin:admin.global.settings'))
+    assert page_resp.status_code == 200
+    page_body = page_resp.content.decode('utf-8')
+    assert f'name="{PLATFORM_ICON_SETTING}-clear"' in page_body
+    assert 'Reset to default icon' in page_body
 
     # Reset to default icon via ClearableFileInput clear flag.
     reset_form = GlobalSettingsForm(
@@ -228,4 +239,74 @@ def test_platform_branding_renders_across_components_and_video_spa(organizer, ev
         end = spa_html.index('</script>', start)
         video_config = json.loads(spa_html[start:end])
         assert video_config['platformName'] == 'منصة موحدة'
+        assert video_config['platformNames'] == {'en': 'Unified Brand', 'ar': 'منصة موحدة'}
         assert DEFAULT_PLATFORM_ICON_STATIC in video_config['platformIconUrl']
+
+
+@pytest.mark.django_db
+def test_platform_icon_decompression_bomb_raises_validation_error():
+    png_file = make_raster_icon('PNG', 'bomb.png')
+    with patch('eventyay.common.branding.Image.open', side_effect=Image.DecompressionBombError('too large')):
+        with pytest.raises(ValidationError):
+            validate_platform_icon(png_file)
+
+
+@pytest.mark.django_db
+def test_platform_icon_storage_and_persistence_error_handling():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_ICON_SETTING)
+
+    initial_form = GlobalSettingsForm(
+        data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp'},
+        files={PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'initial.png')},
+    )
+    assert initial_form.is_valid(), initial_form.errors
+    initial_form.save()
+    initial_path = GlobalSettingsObject().settings.get(PLATFORM_ICON_SETTING, as_type=str).removeprefix('file://')
+    assert default_storage.exists(initial_path)
+
+    # Storage OSError during upload keeps previous icon and reports failure.
+    admin_client = create_admin_client()
+    with patch('eventyay.control.forms.global_settings.default_storage.save', side_effect=OSError('disk full')):
+        resp = admin_client.post(
+            reverse('eventyay_admin:admin.global.settings'),
+            data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp', PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'next.png')},
+            follow=True,
+        )
+    assert resp.status_code == 200
+    assert default_storage.exists(initial_path)
+    assert 'could not be stored' in resp.content.decode('utf-8')
+
+    # DB persistence failure during replacement must not delete the previously stored icon.
+    replace_form = GlobalSettingsForm(
+        data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp'},
+        files={PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'replacement.png')},
+    )
+    assert replace_form.is_valid(), replace_form.errors
+    with patch('eventyay.base.forms.SettingsForm.save', side_effect=OperationalError('db down')):
+        with pytest.raises(OperationalError):
+            replace_form.save()
+    assert default_storage.exists(initial_path)
+    default_storage.delete(initial_path)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('exc_cls', [OperationalError, ProgrammingError])
+def test_branding_database_error_fallbacks_and_recovery(exc_cls):
+    gs = GlobalSettingsObject().settings
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Configured Name'}))
+
+    # Error during GlobalSettingsObject() initialization
+    with override_settings(INSTANCE_NAME='Fallback Instance'):
+        with patch('eventyay.common.branding.GlobalSettingsObject', side_effect=exc_cls('table missing')):
+            assert get_platform_name(locale='en') == 'Fallback Instance'
+            assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url()
+
+    # Error during gs.get()
+    failing_gs = SimpleNamespace(get=lambda *args, **kwargs: (_ for _ in ()).throw(exc_cls('query failed')))
+    with override_settings(INSTANCE_NAME=''):
+        assert get_platform_name(locale='en', global_settings=failing_gs) == DEFAULT_PLATFORM_NAME
+        assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=failing_gs)
+
+    # Subsequent successful read returns configured branding
+    assert get_platform_name(locale='en') == 'Configured Name'

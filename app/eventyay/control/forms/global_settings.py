@@ -725,6 +725,10 @@ class GlobalSettingsForm(SettingsForm):
         return uploaded
 
     def save(self):
+        self.failed_image_uploads = []
+        files_to_delete = []
+        newly_saved_files = []
+
         for image_field in ('seo_social_image', PLATFORM_ICON_SETTING):
             current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
             new_value = self.cleaned_data.get(image_field)
@@ -737,22 +741,37 @@ class GlobalSettingsForm(SettingsForm):
                 try:
                     stored_path = default_storage.save(stored_name, new_value)
                     self.cleaned_data[image_field] = f'file://{stored_path}'
+                    newly_saved_files.append(stored_path)
                     current_file = get_file_url_path(current_value)
                     if current_file:
-                        default_storage.delete(current_file)
+                        files_to_delete.append(current_file)
                 except OSError:
                     logger.exception('Could not store original image for %s', image_field)
                     self.cleaned_data[image_field] = current_value
+                    self.failed_image_uploads.append(image_field)
             elif new_value is False:
                 current_file = get_file_url_path(current_value)
                 if current_file:
-                    try:
-                        default_storage.delete(current_file)
-                    except OSError:
-                        logger.exception('Could not delete cleared image for %s', image_field)
-                self.cleaned_data[image_field] = ''
+                    files_to_delete.append(current_file)
+                self.cleaned_data[image_field] = None if image_field == PLATFORM_ICON_SETTING else ''
 
-        return super().save()
+        try:
+            result = super().save()
+        except Exception:
+            for stored_path in newly_saved_files:
+                try:
+                    default_storage.delete(stored_path)
+                except OSError:
+                    logger.exception('Could not clean up newly uploaded image %s', stored_path)
+            raise
+
+        for old_path in files_to_delete:
+            try:
+                default_storage.delete(old_path)
+            except OSError:
+                logger.exception('Could not delete replaced image %s', old_path)
+
+        return result
 
 
 class GlobalTicketingSettingsForm(SettingsForm):
