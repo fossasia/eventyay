@@ -196,6 +196,7 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
             assert toggle.get('aria-controls') == target_id
             panel = page.select_one(f'#{target_id}')
             assert panel is not None
+            assert panel.get('aria-hidden') == 'true'
             assert panel.get('aria-labelledby') == page.select_one('.mail-card .card-header')['id']
 
     assert 'Your event email' in page.get_text()
