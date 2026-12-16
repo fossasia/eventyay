@@ -28,7 +28,7 @@
           href="{% url 'eventyay_common:event.announcements.edit' organizer=request.event.organizer.slug event=request.event.slug announcement=item.pk %}">
           <div class="announcement-state">{% include 'eventyay_common/event/announcements/state_label.html' with announcement=item %}</div>
           <div class="announcement-text">{{ item.text }}</div>
-          <div class="announcement-show-until">{% if item.show_until %}{{ item.show_until|date:"DATETIME_FORMAT" }}{% endif %}</div>
+          <div class="announcement-show-until">{% if item.show_until %}{{ item.show_until_wall|date:"DATETIME_FORMAT" }}{% endif %}</div>
         </a>
       {% empty %}
         <p class="announcements-empty">{% trans "You haven't created any announcements yet." %}</p>

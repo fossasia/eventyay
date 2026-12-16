@@ -10,6 +10,30 @@ from eventyay.base.models.announcement import Announcement
 SHOW_UNTIL_FORMAT = '%Y-%m-%dT%H:%M'
 
 
+def event_wall_time(value):
+    """Naive event-local time of a stored instant, for display.
+
+    Near the ends of the datetime range the local time can fall outside the years Python
+    supports. Show the stored UTC time then, so the page still renders.
+    """
+    if not isinstance(value, dt.datetime) or not is_aware(value):
+        return value
+    try:
+        return localtime(value).replace(tzinfo=None)
+    except OverflowError:
+        return value.replace(tzinfo=None)
+
+
+def utc_offset_minutes(value):
+    """Event UTC offset at a stored instant, or '' if there is none to give."""
+    if isinstance(value, dt.datetime) and is_aware(value):
+        try:
+            return int(localtime(value).utcoffset().total_seconds() // 60)
+        except OverflowError:
+            pass
+    return ''
+
+
 class ShowUntilField(forms.DateTimeField):
     """Event-local date and time, with an optional UTC offset from the quick buttons.
 
@@ -20,6 +44,9 @@ class ShowUntilField(forms.DateTimeField):
     """
 
     offset_minutes = None
+
+    def prepare_value(self, value):
+        return event_wall_time(value)
 
     def to_python(self, value):
         if self.offset_minutes is not None and isinstance(value, str) and value.strip():
@@ -68,10 +95,22 @@ class AnnouncementForm(forms.ModelForm):
         """Value for the hidden offset input, so a saved or posted instant survives a re-save."""
         if self.is_bound:
             return self.data.get('show_until_offset', '')
-        value = self.initial.get('show_until') or self.instance.show_until
-        if isinstance(value, dt.datetime) and is_aware(value):
-            return int(localtime(value).utcoffset().total_seconds() // 60)
-        return ''
+        return utc_offset_minutes(self.initial.get('show_until') or self.instance.show_until)
+
+    def clean_show_until(self):
+        """Keep the stored instant when the field was not touched.
+
+        The input shows whole minutes only, so saving a text change would otherwise drop the
+        seconds of an expiry that was created through the websocket command.
+        """
+        stored = self.instance.show_until
+        if (
+            stored
+            and self.data.get('show_until') == event_wall_time(stored).strftime(SHOW_UNTIL_FORMAT)
+            and self.data.get('show_until_offset', '') == str(utc_offset_minutes(stored))
+        ):
+            return stored
+        return self.cleaned_data['show_until']
 
     def show_until_offset(self):
         """UTC offset in minutes that the quick buttons sent with show_until, if any."""

@@ -75,11 +75,6 @@ def create_announcement(**kwargs):
 
 
 @database_sync_to_async
-def get_announcement(pk, event):
-    return Announcement.objects.get(pk=pk, event=event).serialize_public()
-
-
-@database_sync_to_async
 def get_announcements(event, moderator=False, **kwargs):
     announcements = Announcement.objects.filter(event=event)
 

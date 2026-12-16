@@ -65,6 +65,12 @@ return channels_to_drop
 """
 
 
+def announcements_enabled(event_config):
+    # login() already resolved the event setting in its sync context, so no extra DB read here.
+    live_features = (event_config or {}).get("world", {}).get("live_features", {})
+    return bool(live_features.get("announcements"))
+
+
 class AuthModule(BaseModule):
     prefix = "user"
 
@@ -221,7 +227,7 @@ class AuthModule(BaseModule):
                         await get_announcements(
                             event=self.consumer.event.id, moderator=False
                         )
-                        if self._announcements_enabled(login_result.event_config)
+                        if announcements_enabled(login_result.event_config)
                         else []
                     ),
                 },
@@ -264,12 +270,6 @@ class AuthModule(BaseModule):
                     await sync_to_async(conftool_update_schedule.apply_async)(
                         kwargs={"event": str(self.consumer.event.id)}
                     )
-
-    @staticmethod
-    def _announcements_enabled(event_config):
-        # login() already resolved the event setting in its sync context, so no extra DB read here.
-        live_features = (event_config or {}).get("world", {}).get("live_features", {})
-        return bool(live_features.get("announcements"))
 
     async def _enforce_connection_limit(self):
         event_cfg = self._event_config()

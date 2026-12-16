@@ -17,7 +17,7 @@ from eventyay.base.services.announcement import (
     is_announcements_enabled,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
-from eventyay.eventyay_common.forms.announcement import AnnouncementForm
+from eventyay.eventyay_common.forms.announcement import AnnouncementForm, event_wall_time
 
 
 STATE_ORDER = {
@@ -72,6 +72,8 @@ class AnnouncementViewMixin(EventPermissionRequiredMixin):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['announcements'] = sorted_announcements(self.request.event)
+        for announcement in ctx['announcements']:
+            announcement.show_until_wall = event_wall_time(announcement.show_until)
         return ctx
 
     def edit_url(self, announcement):
@@ -85,13 +87,22 @@ class AnnouncementViewMixin(EventPermissionRequiredMixin):
         )
 
 
+class AnnouncementFormMixin(AnnouncementViewMixin):
+    form_class = AnnouncementForm
+
+    def form_invalid(self, form):
+        messages.error(self.request, _('We could not save your changes. See below for details.'))
+        return super().form_invalid(form)
+
+    def get_success_url(self):
+        return self.edit_url(self.object)
+
+
 class AnnouncementList(AnnouncementViewMixin, TemplateView):
     pass
 
 
-class AnnouncementCreate(AnnouncementViewMixin, CreateView):
-    form_class = AnnouncementForm
-
+class AnnouncementCreate(AnnouncementFormMixin, CreateView):
     def get_initial(self):
         initial = super().get_initial()
         clone_from = self.request.GET.get('clone')
@@ -112,16 +123,8 @@ class AnnouncementCreate(AnnouncementViewMixin, CreateView):
         messages.success(self.request, _('The announcement has been saved as a draft.'))
         return response
 
-    def form_invalid(self, form):
-        messages.error(self.request, _('We could not save your changes. See below for details.'))
-        return super().form_invalid(form)
 
-    def get_success_url(self):
-        return self.edit_url(self.object)
-
-
-class AnnouncementUpdate(AnnouncementViewMixin, UpdateView):
-    form_class = AnnouncementForm
+class AnnouncementUpdate(AnnouncementFormMixin, UpdateView):
     context_object_name = 'announcement'
 
     @transaction.atomic
@@ -142,13 +145,6 @@ class AnnouncementUpdate(AnnouncementViewMixin, UpdateView):
             )
         messages.success(self.request, _('Your changes have been saved.'))
         return response
-
-    def form_invalid(self, form):
-        messages.error(self.request, _('We could not save your changes. See below for details.'))
-        return super().form_invalid(form)
-
-    def get_success_url(self):
-        return self.edit_url(self.object)
 
 
 class AnnouncementStateChange(AnnouncementViewMixin, View):

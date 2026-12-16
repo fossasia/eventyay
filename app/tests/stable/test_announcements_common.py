@@ -1,9 +1,11 @@
 import datetime as dt
 import importlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.apps import apps
 from django.urls import reverse
 from django.utils.timezone import now
@@ -14,12 +16,14 @@ from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import Announcement, Event, LogEntry, Team, User
 from eventyay.base.services.announcement import (
     broadcast_announcement,
+    get_announcements,
     is_announcements_enabled_fresh,
     update_announcement,
 )
-from eventyay.base.services.event import _config_serializer
+from eventyay.base.services.event import _config_serializer, get_event_config_for_user
 from eventyay.eventyay_common.views.announcements import sorted_announcements
 from eventyay.features.live.modules.announcement import AnnouncementModule
+from eventyay.features.live.modules.auth import AuthModule
 
 
 BROADCAST = 'eventyay.eventyay_common.views.announcements.broadcast_announcement'
@@ -528,3 +532,88 @@ def test_offset_past_the_end_of_the_date_range_falls_back_to_event_time(organize
     )
     assert response.status_code == 302
     assert enabled_event.announcements.get().show_until == dt.datetime(9999, 12, 31, 23, 59, tzinfo=dt.UTC)
+
+
+@pytest.mark.django_db
+def test_text_edit_keeps_the_seconds_of_the_stored_expiry(organizer_client, enabled_event, draft):
+    enabled_event.settings.timezone = 'Europe/Berlin'
+    stored = dt.datetime(2030, 1, 1, 11, 0, 45, tzinfo=dt.UTC)
+    draft.show_until = stored
+    draft.save()
+    edit_url = url(enabled_event, 'event.announcements.edit', announcement=draft.pk)
+    form = organizer_client.get(edit_url).context['form']
+    shown = {'show_until': form['show_until'].value().strftime('%Y-%m-%dT%H:%M')}
+    shown['show_until_offset'] = form.show_until_offset_value()
+
+    organizer_client.post(edit_url, {'text': 'New text', **shown})
+    draft.refresh_from_db()
+    assert draft.text == 'New text'
+    assert draft.show_until == stored
+
+    organizer_client.post(edit_url, {'text': 'New text', 'show_until': '2030-01-01T12:05', 'show_until_offset': ''})
+    draft.refresh_from_db()
+    assert draft.show_until == dt.datetime(2030, 1, 1, 11, 5, tzinfo=dt.UTC)
+
+
+@pytest.mark.django_db
+def test_page_renders_when_the_local_expiry_is_out_of_range(organizer_client, enabled_event, draft):
+    # In Berlin this instant is in year 10000, which Python cannot represent.
+    enabled_event.settings.timezone = 'Europe/Berlin'
+    stored = dt.datetime(9999, 12, 31, 23, 59, tzinfo=dt.UTC)
+    draft.show_until = stored
+    draft.save()
+    edit_url = url(enabled_event, 'event.announcements.edit', announcement=draft.pk)
+
+    assert organizer_client.get(url(enabled_event, 'event.announcements')).status_code == 200
+    response = organizer_client.get(edit_url)
+    assert response.status_code == 200
+    assert 'value="9999-12-31T23:59"' in response.content.decode()
+    clone_url = url(enabled_event, 'event.announcements.add') + f'?clone={draft.pk}'
+    assert organizer_client.get(clone_url).status_code == 200
+
+    organizer_client.post(edit_url, {'text': 'New text', 'show_until': '9999-12-31T23:59', 'show_until_offset': ''})
+    draft.refresh_from_db()
+    assert draft.text == 'New text'
+    assert draft.show_until == stored
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('enabled', [True, False])
+def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
+    event.config = {'live_features': {'announcements': not enabled}}
+    event.save()
+    event.settings.announcements_enabled = enabled
+    active = Announcement.objects.create(event=event, text='Live', state=Announcement.States.ACTIVE)
+    with scope(event=event):
+        event_config = get_event_config_for_user(event, User.objects.create_user(email='a@example.com', password='pw'))
+    result = SimpleNamespace(
+        user=MagicMock(),
+        view=None,
+        event_config=event_config,
+        chat_channels=[],
+        chat_notification_counts={},
+    )
+
+    consumer = MagicMock()
+    consumer.event = event
+    consumer.scope = {'query_string': b''}
+    consumer.send_json = AsyncMock()
+    consumer.channel_layer.group_add = AsyncMock()
+    redis = MagicMock()
+    redis.return_value.__aenter__ = AsyncMock(return_value=MagicMock(hgetall=AsyncMock(return_value={})))
+    redis.return_value.__aexit__ = AsyncMock(return_value=False)
+    auth = 'eventyay.features.live.modules.auth'
+    with (
+        patch(f'{auth}.login', return_value=result),
+        patch(f'{auth}.get_announcements', AsyncMock(return_value=get_announcements.func(event=event.pk))),
+        patch(f'{auth}.aredis', redis),
+        patch(f'{auth}.register_user_connection', AsyncMock()),
+        patch(f'{auth}.ChatService.enforce_forced_joins', AsyncMock()),
+        patch.object(Event, 'has_permission_async', AsyncMock(return_value=True)),
+    ):
+        async_to_sync(AuthModule(consumer).login)({'client_id': 'abc'})
+
+    message, payload = consumer.send_json.await_args.args[0]
+    assert message == 'authenticated'
+    assert payload['event.config']['world']['live_features']['announcements'] is enabled
+    assert [a['id'] for a in payload['announcements']] == ([str(active.pk)] if enabled else [])
