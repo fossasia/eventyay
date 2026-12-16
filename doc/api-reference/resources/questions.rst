@@ -40,6 +40,9 @@ identifier                            string                     An arbitrary st
 ask_during_checkin                    boolean                    If ``true``, this question will not be asked while
                                                                  buying the ticket, but will show up when redeeming
                                                                  the ticket instead.
+allow_other                           boolean                    Allow a custom answer for a ``C`` or ``M`` question.
+                                                                 Cannot be combined with ``ask_during_checkin``.
+other_label                           multi-lingual string       Optional label for the Other option.
 hidden                                boolean                    If ``true``, the question will only be shown in the
                                                                  backend.
 print_on_invoice                      boolean                    If ``true``, the question will only be shown on

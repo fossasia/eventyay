@@ -7,6 +7,8 @@ from django.utils.html import escape, format_html, strip_tags
 from django.utils.safestring import mark_safe
 from django.utils.translation import pgettext
 
+from eventyay.common.forms.other_choice import apply_bootstrap3_choice_classes
+
 
 def render_label(
     content,
@@ -146,6 +148,10 @@ class CheckoutFieldRenderer(FieldRenderer):
             + html
         )
         return html
+
+    def post_widget_render(self, html):
+        html = super().post_widget_render(html)
+        return apply_bootstrap3_choice_classes(self.widget, html, self.get_size_class())
 
     def put_inside_label(self, html):
         content = '{field} {label}'.format(field=html, label=self.label)
