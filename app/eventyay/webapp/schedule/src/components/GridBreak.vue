@@ -1,12 +1,11 @@
 <template lang="pug">
 .c-grid-schedule-break(:style="style")
 	.time-box
-		.start(v-if="hasAmPm", class="has-ampm")
-			.time {{ session.start.clone().tz(timezone).format('h:mm') }}
-			.ampm {{ session.start.clone().tz(timezone).format('A') }}
-		.start(v-else)
-			.time {{ session.start.clone().tz(timezone).format('HH:mm') }}
-		.duration {{ getPrettyDuration(session.start, session.end) }}
+		.start(:class="{ 'has-ampm': hasAmPm }")
+			.clock
+				.time {{ hasAmPm ? session.start.clone().tz(timezone).format('h:mm') : session.start.clone().tz(timezone).format('HH:mm') }}
+				.ampm(v-if="hasAmPm") {{ session.start.clone().tz(timezone).format('A') }}
+			.duration {{ getPrettyDuration(session.start, session.end) }}
 		.buffer
 	.info
 		.title {{ getLocalizedString(session.title) }}
@@ -43,7 +42,7 @@ export default {
 	z-index: 10
 	display: flex
 	align-items: stretch
-	min-height: 96px
+	min-height: 80px
 	overflow: hidden
 	color: rgb(13 15 16)
 	position: relative
@@ -69,6 +68,11 @@ export default {
 			color: $clr-primary-text-dark
 			&.has-ampm
 				align-self: stretch
+			.clock
+				display: flex
+				flex-direction: column
+				align-items: center
+				max-width: 100%
 			.time
 				font-size: 14px
 				font-weight: 700
