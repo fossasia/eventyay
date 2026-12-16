@@ -658,6 +658,8 @@ class GlobalSettingsForm(SettingsForm):
             self.fields['turnstile_secret_key']._required = True
 
         for name, field in self.fields.items():
+            if name == PLATFORM_ICON_SETTING:
+                continue
             if isinstance(field.widget, forms.ClearableFileInput):
                 field.widget.attrs['data-eventyay-file-wrapper'] = 'disabled'
                 field.widget.attrs['data-event-settings-image-tools'] = 'enabled'
