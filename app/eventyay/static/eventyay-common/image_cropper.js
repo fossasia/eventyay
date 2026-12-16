@@ -61,13 +61,18 @@ $(function() {
                     }
                     image.src = evt.target.result;
 
+                    var src = image.src;
                     var setupCropper = function() {
-                        if (cropper) {
-                            cropper.destroy();
-                        }
-                        cropper = new Cropper(image, {
-                            aspectRatio: config[inputId].ratio,
-                            viewMode: 1,
+                        whenImageLoaded(function() {
+                            if (image.src !== src) return; // a newer file was selected meanwhile
+                            if (cropper) {
+                                cropper.destroy();
+                            }
+                            fitDialogToImage();
+                            cropper = new Cropper(image, {
+                                aspectRatio: config[inputId].ratio,
+                                viewMode: 1,
+                            });
                         });
                     };
 
@@ -83,9 +88,56 @@ $(function() {
         });
     }
 
+    function whenImageLoaded(callback) {
+        if (image.complete && image.naturalWidth) {
+            callback();
+        } else {
+            $(image).one('load', callback);
+        }
+    }
+
+    // The image area has a fixed, viewport-bounded size (settings.css). Shrink the
+    // dialog's width (portrait images) or height (landscape images) to the image's
+    // aspect ratio so no empty space is left around it. It never grows beyond the
+    // CSS size, so it still fits the viewport.
+    var MIN_IMAGE_AREA_WIDTH = 320;
+    var MIN_IMAGE_AREA_HEIGHT = 120;
+    function resetDialogSize() {
+        $modal.find('.modal-dialog').css('width', '');
+        $modal.find('.modal-content').css('height', '');
+    }
+    function fitDialogToImage() {
+        resetDialogSize();
+        var container = $modal.find('.img-container')[0];
+        var areaWidth = container.clientWidth;
+        var areaHeight = container.clientHeight;
+        if (!areaWidth || !areaHeight || !image.naturalWidth || !image.naturalHeight) return;
+        var imageRatio = image.naturalWidth / image.naturalHeight;
+        if (imageRatio < areaWidth / areaHeight) {
+            var targetWidth = Math.max(Math.round(areaHeight * imageRatio), MIN_IMAGE_AREA_WIDTH);
+            if (targetWidth < areaWidth) {
+                var $dialog = $modal.find('.modal-dialog');
+                $dialog.css('width', ($dialog.outerWidth() - (areaWidth - targetWidth)) + 'px');
+            }
+        } else {
+            var targetHeight = Math.max(Math.round(areaWidth / imageRatio), MIN_IMAGE_AREA_HEIGHT);
+            if (targetHeight < areaHeight) {
+                var $content = $modal.find('.modal-content');
+                $content.css('height', ($content.outerHeight() - (areaHeight - targetHeight)) + 'px');
+            }
+        }
+    }
+
     Object.keys(config).forEach(initCropperForInput);
 
+    // Scopes the raised backdrop z-index in settings.css to the cropper modal.
+    $modal.on('show.bs.modal', function() {
+        $('body').addClass('cropper-open');
+    });
+
     $modal.on('hidden.bs.modal', function() {
+        $('body').removeClass('cropper-open');
+        resetDialogSize();
         if (cropper) {
             cropper.destroy();
             cropper = null;

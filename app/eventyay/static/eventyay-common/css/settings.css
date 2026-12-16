@@ -364,20 +364,68 @@
     font-weight: 500;
 }
 
+/*
+ * Shared image cropper modal (see eventyay-common/image_cropper.js).
+ * nav.navbar, which contains the organizer sidebar, is fixed at z-index 1100,
+ * so the modal and its backdrop must stack above it. The backdrop is raised
+ * only while the cropper is open (body.cropper-open) to leave other modals as they are.
+ */
 #cropperModal {
-    z-index: 1060;
+    z-index: 1300;
 }
+body.cropper-open .modal-backdrop {
+    z-index: 1290;
+}
+/*
+ * The dialog takes a fixed size bounded by the viewport. Header and footer keep
+ * their natural height; the image area takes the remaining space and shrinks
+ * first. image_cropper.js may then shrink the dialog to the image's aspect ratio.
+ */
 #cropperModal .modal-dialog {
-    margin-top: 80px;
+    margin: 10px auto;
+    max-width: calc(100vw - 20px);
+}
+#cropperModal .modal-content {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 20px);
+    height: calc(100dvh - 20px);
+    max-height: 680px;
+}
+#cropperModal .modal-header,
+#cropperModal .modal-footer {
+    flex: 0 0 auto;
+}
+#cropperModal .modal-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
 }
 #cropperModal .img-container {
-    max-height: 500px;
+    flex: 1 1 auto;
+    min-height: 120px;
     overflow: hidden;
-    display: flex;
-    justify-content: center;
 }
+/*
+ * The source <img> is never shown: Cropper.js renders its own copies of it.
+ * Hiding it avoids a flash of the raw, full-width image while a new file is
+ * read and Cropper.js loads it (noticeable with large photos).
+ */
 #cropperImage {
+    display: block;
     max-width: 100%;
+    visibility: hidden;
+}
+@media (min-width: 768px) {
+    #cropperModal .modal-dialog {
+        margin: 20px auto;
+    }
+    #cropperModal .modal-content {
+        height: calc(100vh - 40px);
+        height: calc(100dvh - 40px);
+    }
 }
 
 .thumbnailed-file-initial-hidden {
