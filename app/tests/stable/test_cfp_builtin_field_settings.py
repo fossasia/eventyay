@@ -212,7 +212,7 @@ def test_builtin_field_settings_reset_to_default(organizer_client, event):
 
 
 def test_forms_overview_renders_settings_links_and_custom_labels(organizer_client, event):
-    """Verify Forms overview page renders settings buttons and custom field label under field name."""
+    """Verify Forms overview page renders settings buttons, the custom field label and its help text."""
     # Customize a field first
     url = reverse(
         'orga:cfp.field.settings',
@@ -234,9 +234,9 @@ def test_forms_overview_renders_settings_links_and_custom_labels(organizer_clien
 
     # Verify settings link for notes is rendered
     assert url in content
-    # Verify standard field name and custom label below it are displayed
-    assert 'Notes' in content
-    assert 'Private Notes for Committee' in content
+    # Verify the custom label and the custom help text are displayed
+    assert '<div class="font-weight-bold">Private Notes for Committee</div>' in content
+    assert 'Only organizers will see these notes.' in content
     # Verify the old floating photo-settings popover is not in the overview page
     assert 'profile-picture-settings-popover' not in content
 
