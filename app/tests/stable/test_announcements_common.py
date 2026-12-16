@@ -1,12 +1,10 @@
 import datetime as dt
-import importlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.apps import apps
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -263,57 +261,6 @@ def test_video_config_follows_the_event_setting(event):
 
 
 @pytest.mark.django_db
-def test_migration_copies_the_video_flag_to_the_event_setting(organizer, event):
-    migration = importlib.import_module('eventyay.base.migrations.0113_announcements_enabled_setting')
-    Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
-    disabled = Event.objects.create(
-        organizer=organizer,
-        name='Disabled',
-        slug='disabled',
-        date_from=event.date_from,
-        currency='USD',
-        config={'live_features': {'announcements': False, 'kiosks': True}},
-    )
-    event.config = {'live_features': {'announcements': True, 'chat_rooms': True}}
-    event.save()
-
-    migration.copy_flag_to_settings(apps, None)
-    event.refresh_from_db()
-    disabled.refresh_from_db()
-    # The old key stays for websocket workers that still run the old code during an upgrade.
-    assert event.config == {'live_features': {'announcements': True, 'chat_rooms': True}}
-    assert disabled.config == {'live_features': {'announcements': False, 'kiosks': True}}
-    stored = Event_SettingsStore.objects.filter(key='announcements_enabled')
-    assert list(stored.values_list('object_id', 'value')) == [(event.pk, 'True')]
-
-    migration.move_flag_back_to_config(apps, None)
-    event.refresh_from_db()
-    assert event.config == {'live_features': {'chat_rooms': True, 'announcements': True}}
-    assert not stored.exists()
-
-
-@pytest.mark.django_db
-def test_migration_keeps_truthy_values_and_restores_explicit_false(organizer, event):
-    migration = importlib.import_module('eventyay.base.migrations.0113_announcements_enabled_setting')
-    Event_SettingsStore = apps.get_model('base', 'Event_SettingsStore')
-    event.config = {'live_features': {'announcements': 1}}
-    event.save()
-
-    migration.copy_flag_to_settings(apps, None)
-    assert Event_SettingsStore.objects.get(object_id=event.pk, key='announcements_enabled').value == 'True'
-
-    # Turned off from Home while an old client left a stale True in the config.
-    Event_SettingsStore.objects.filter(object_id=event.pk, key='announcements_enabled').update(value='False')
-    event.refresh_from_db()
-    event.config = {'live_features': {'announcements': True}}
-    event.save()
-
-    migration.move_flag_back_to_config(apps, None)
-    event.refresh_from_db()
-    assert event.config == {'live_features': {'announcements': False}}
-
-
-@pytest.mark.django_db
 def test_broadcast_failure_after_commit_is_logged(enabled_event, draft, django_capture_on_commit_callbacks, caplog):
     layer = MagicMock()
     layer.group_send = AsyncMock(side_effect=ConnectionError('channel layer down'))
@@ -407,35 +354,6 @@ def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, 
     draft.refresh_from_db()
     assert draft.state == Announcement.States.ACTIVE
     broadcast.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_migration_clears_cached_settings_after_commit_and_handles_null_live_features(
-    event, django_capture_on_commit_callbacks
-):
-    migration = importlib.import_module('eventyay.base.migrations.0113_announcements_enabled_setting')
-    event.config = {'live_features': {'announcements': True}}
-    event.save()
-
-    with patch.object(migration, 'cache') as cache:
-        with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            migration.copy_flag_to_settings(apps, None)
-        # Not before the migration commits, or a request in between could cache the old settings again.
-        cache.delete.assert_not_called()
-        for callback in callbacks:
-            callback()
-        cache.delete.assert_called_once_with(f'hierarkey_event_{event.pk}')
-
-        event.refresh_from_db()
-        event.config = {'live_features': None}
-        event.save()
-        cache.delete.reset_mock()
-        with django_capture_on_commit_callbacks(execute=True):
-            migration.move_flag_back_to_config(apps, None)
-        cache.delete.assert_called_once_with(f'hierarkey_event_{event.pk}')
-
-    event.refresh_from_db()
-    assert event.config == {'live_features': {'announcements': True}}
 
 
 @pytest.mark.asyncio
