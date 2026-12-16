@@ -83,12 +83,12 @@
                         </td>
                         <td class="text-right access-code-actions" data-label="{% translate 'Settings' %}">
                             <div class="access-code-actions-row">
-                                <div data-destination="{{ code.urls.cfp_url.full }}"
-                                     role="button"
-                                     title="{% translate "Copy access code link" %}"
-                                     class="btn btn-sm btn-info copyable-text">
+                                <button type="button"
+                                        data-destination="{{ code.urls.cfp_url.full }}"
+                                        title="{% translate "Copy access code link" %}"
+                                        class="btn btn-sm btn-info copyable-text">
                                     <i class="fa fa-copy"></i>
-                                </div>
+                                </button>
                                 <a href="{{ code.urls.send }}"
                                    title="{% translate "Send access code as email" %}"
                                    class="btn btn-sm btn-info">
