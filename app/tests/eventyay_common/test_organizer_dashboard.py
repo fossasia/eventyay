@@ -173,15 +173,17 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         reverse('eventyay_admin:admin.events'),
     ]
 
+    from bs4 import BeautifulSoup
+
     # 1. Published event with no active components -> Published only, never On sale
     for idx, url in enumerate(urls):
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
-        assert 'Published' in html
-        assert 'On sale' not in html
-        assert 'Tickets on sale' not in html
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert 'Published' in tbody_text
+        assert 'On sale' not in tbody_text
+        assert 'Tickets on sale' not in tbody_text
 
     # 2. Enable active tickets + CFP + Schedule + Video + Test mode -> all appear together
     with scopes_disabled():
@@ -231,10 +233,10 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
-        assert 'Published' in html
-        assert 'Presale not started' in html
-        assert 'Tickets on sale' not in html
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert 'Published' in tbody_text
+        assert 'Presale not started' in tbody_text
+        assert 'Tickets on sale' not in tbody_text
 
     with scopes_disabled():
         event.presale_start = None
@@ -245,10 +247,10 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
-        assert 'Published' in html
-        assert 'Presale over' in html
-        assert 'Tickets on sale' not in html
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert 'Published' in tbody_text
+        assert 'Presale over' in tbody_text
+        assert 'Tickets on sale' not in tbody_text
 
     # 4. Draft event across all four views (My Events defaults to Live tab, so request ?status=draft)
     with scopes_disabled():
@@ -265,8 +267,8 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
-        assert str(event.name) in html
-        assert 'Draft' in html
-        assert 'Published' not in html
-        assert 'Tickets on sale' not in html
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert str(event.name) in tbody_text
+        assert 'Draft' in tbody_text
+        assert 'Published' not in tbody_text
+        assert 'Tickets on sale' not in tbody_text

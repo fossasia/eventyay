@@ -23,6 +23,7 @@ from django.utils import timezone
 from django.utils.timezone import get_current_timezone, make_aware, now
 from django.utils.translation import gettext, pgettext_lazy
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scopes_disabled
 
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.forms.widgets import (
@@ -31,23 +32,29 @@ from eventyay.base.forms.widgets import (
 )
 from eventyay.helpers.timezone import get_browser_timezone, attach_timezone_to_naive_clock_time
 from eventyay.base.models import (
+    CfP,
     Checkin,
     Event,
+    Event_SettingsStore,
     EventMetaProperty,
     EventMetaValue,
     Invoice,
     InvoiceAddress,
-    Product,
     Order,
     OrderPayment,
     OrderPosition,
     OrderRefund,
     Organizer,
+    Product,
     Question,
     QuestionAnswer,
+    Quota,
+    Schedule,
     SubEvent,
+    SubmissionType,
     Voucher,
 )
+from eventyay.base.models.event import evaluate_ticket_availability_for_events
 from eventyay.base.signals import register_payment_providers
 from eventyay.control.forms.widgets import Select2
 from eventyay.control.signals import order_search_filter_q
@@ -1312,6 +1319,12 @@ class EventFilterForm(FilterForm):
             ('live', _('Live')),
             ('draft', _('Draft')),
             ('past', _('Past')),
+            ('published', _('Published')),
+            ('testmode', _('Test mode')),
+            ('on_sale', _('Tickets on sale')),
+            ('cfp_open', _('Call for proposals open')),
+            ('schedule_published', _('Schedule published')),
+            ('video_available', _('Online event available')),
         ),
         widget=forms.SelectMultiple(attrs={
             'data-model-select2': 'tags',
@@ -1378,29 +1391,6 @@ class EventFilterForm(FilterForm):
     def filter_qs(self, qs):
         fdata = self.cleaned_data
 
-        statuses = fdata.get('status')
-        if statuses:
-            q_past = Q(
-                Q(has_subevents=False)
-                & Q(
-                    Q(Q(date_to__isnull=True) & Q(date_from__lt=now()))
-                    | Q(Q(date_to__isnull=False) & Q(date_to__lt=now()))
-                )
-            )
-            q_live = Q(live=True) & ~q_past
-            q_draft = Q(live=False) & ~q_past
-            
-            q_status = Q()
-            if 'live' in statuses:
-                q_status |= q_live
-            if 'draft' in statuses:
-                q_status |= q_draft
-            if 'past' in statuses:
-                q_status |= q_past
-                
-            if q_status:
-                qs = qs.filter(q_status)
-
         if fdata.get('organizer'):
             qs = qs.filter(organizer=fdata.get('organizer'))
 
@@ -1432,6 +1422,108 @@ class EventFilterForm(FilterForm):
                     )
         for f in filters_by_property_name.values():
             qs = qs.filter(f)
+
+        statuses = fdata.get('status')
+        if statuses:
+            now_dt = now()
+            with scopes_disabled():
+                has_any_active_sub = Exists(SubEvent.objects.filter(event=OuterRef('pk'), active=True))
+                has_open_active_sub = Exists(
+                    SubEvent.objects.filter(event=OuterRef('pk'), active=True).filter(
+                        Q(date_to__gte=now_dt) | Q(date_to__isnull=True, date_from__gte=now_dt)
+                    )
+                )
+                q_past = (
+                    Q(has_subevents=False)
+                    & Q(
+                        Q(Q(date_to__isnull=True) & Q(date_from__lt=now_dt))
+                        | Q(Q(date_to__isnull=False) & Q(date_to__lt=now_dt))
+                    )
+                ) | (Q(has_subevents=True) & has_any_active_sub & ~has_open_active_sub)
+                q_live = Q(live=True) & ~q_past
+                q_draft = Q(live=False) & ~q_past
+
+                available_products = Product.objects.filter_available(channel='web', now_dt=now_dt)
+                q_on_sale_prefilter = (
+                    Q(live=True, tickets_published=True)
+                    & Q(Q(presale_start__isnull=True) | Q(presale_start__lte=now_dt))
+                    & Q(Q(presale_end__isnull=True) | Q(presale_end__gte=now_dt))
+                    & Exists(
+                        Quota.objects.filter(event=OuterRef('pk'), closed=False)
+                        .filter(Q(size__isnull=True) | Q(size__gt=0))
+                        .filter(
+                            Q(products__in=available_products)
+                            | Q(variations__active=True, variations__product__in=available_products)
+                        )
+                    )
+                )
+                if 'on_sale' in statuses:
+                    candidates = list(
+                        qs.filter(q_on_sale_prefilter)
+                        .select_related('organizer')
+                        .prefetch_related('_settings_objects', 'organizer___settings_objects')
+                    )
+                    availability_map = evaluate_ticket_availability_for_events(candidates, now_dt=now_dt)
+                    on_sale_ids = [eid for eid, state in availability_map.items() if state == 'on_sale']
+                    q_on_sale = Q(pk__in=on_sale_ids)
+                else:
+                    q_on_sale = Q(pk__in=())
+                q_cfp_open = Q(live=True, talks_published=True) & Exists(
+                    CfP.objects.filter(event=OuterRef('pk')).filter(
+                        Q(deadline__isnull=True)
+                        | Q(deadline__gte=now_dt)
+                        | Exists(SubmissionType.objects.filter(event=OuterRef('event_id'), deadline__gte=now_dt))
+                    )
+                )
+                q_schedule_published = Q(live=True, talks_published=True) & Exists(
+                    Schedule.objects.filter(event=OuterRef('pk'), published__isnull=False)
+                )
+                q_testmode = (
+                    Q(testmode=True)
+                    | Q(private_testmode=True)
+                    | Exists(
+                        Event_SettingsStore.objects.filter(
+                            object_id=OuterRef('pk'),
+                            key='talks_testmode',
+                            value='True',
+                        )
+                    )
+                )
+                q_video_available = (
+                    Q(live=True)
+                    & Exists(
+                        Event_SettingsStore.objects.filter(
+                            object_id=OuterRef('pk'),
+                            key='venueless_show_public_link',
+                            value='True',
+                        )
+                    )
+                    & Exists(
+                        Event_SettingsStore.objects.filter(
+                            object_id=OuterRef('pk'),
+                            key='venueless_url',
+                        ).exclude(value='')
+                    )
+                )
+
+                status_q_map = {
+                    'live': q_live,
+                    'draft': q_draft,
+                    'past': q_past,
+                    'published': Q(live=True),
+                    'testmode': q_testmode,
+                    'on_sale': q_on_sale,
+                    'cfp_open': q_cfp_open,
+                    'schedule_published': q_schedule_published,
+                    'video_available': q_video_available,
+                }
+                q_status = Q()
+                for status_key in statuses:
+                    if status_key in status_q_map:
+                        q_status |= status_q_map[status_key]
+
+                if q_status:
+                    qs = qs.filter(q_status)
 
         if fdata.get('ordering'):
             qs = qs.order_by(self.get_order_by())
