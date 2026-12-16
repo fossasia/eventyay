@@ -3587,14 +3587,14 @@ def test_event_overview_statuses_components_variations_series_and_annotations():
             tickets_published=True,
         )
         s_item = Item.objects.create(event=series, name='Series Ticket', default_price=Decimal('10.00'))
-        s_quota = Quota.objects.create(event=series, name='Series Quota', size=10)
-        s_quota.products.add(s_item)
-        series.subevents.create(
+        s_se = series.subevents.create(
             name='Past Date',
             date_from=now() - timedelta(days=3),
             date_to=now() - timedelta(days=2),
             active=True,
         )
+        s_quota = Quota.objects.create(event=series, subevent=s_se, name='Series Quota', size=10)
+        s_quota.products.add(s_item)
         assert [s['key'] for s in series.get_overview_statuses()] == ['published', 'presale_over']
 
         # Same-day event with date_to=None in event timezone remains on sale today
@@ -3725,12 +3725,12 @@ def test_event_overview_statuses_quotas_product_constraints_missing_cfp_and_unan
             tickets_published=True,
         )
         s_item = Item.objects.create(event=series, name='Series Pass', default_price=Decimal('10.00'))
-        s_quota = Quota.objects.create(event=series, name='Series Unlimited', size=None)
-        s_quota.products.add(s_item)
-        series.subevents.create(
+        s_se = series.subevents.create(
             name='Ended Date',
             date_from=now() - timedelta(days=2),
             date_to=now() - timedelta(days=1),
             active=True,
         )
+        s_quota = Quota.objects.create(event=series, subevent=s_se, name='Series Unlimited', size=None)
+        s_quota.products.add(s_item)
         assert [s['key'] for s in series.get_overview_statuses()] == ['published', 'presale_over']

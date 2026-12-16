@@ -5,7 +5,7 @@ import logging
 import os
 import string
 import uuid
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from contextlib import suppress
 from datetime import datetime, time, timedelta
 from operator import attrgetter
@@ -31,7 +31,7 @@ from django.core.validators import (
     RegexValidator,
 )
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models import DateTimeField, Exists, OuterRef, Prefetch, Q, Subquery, Value
 from django.template.defaultfilters import date as _date
 from django.urls import reverse
 from django.utils.crypto import get_random_string
@@ -156,7 +156,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
     results: dict[int, str] = {}
     events_by_id: dict[int, Event] = {}
     for event in events:
-        if event.pk and event.live and event.tickets_published:
+        if event.pk and event.live and event.tickets_published and 'web' in event.sales_channels:
             events_by_id[event.pk] = event
         elif event.pk:
             results[event.pk] = ''
@@ -168,7 +168,16 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
         Product.objects.filter_available(channel='web', now_dt=now_dt)
         .filter(event_id__in=events_by_id.keys())
         .select_related('event')
-        .prefetch_related('quotas__subevent', 'variations__quotas__subevent')
+        .prefetch_related(
+            'quotas__event',
+            'quotas__subevent',
+            'variations__quotas__event',
+            'variations__quotas__subevent',
+            'bundles__bundled_product__quotas__event',
+            'bundles__bundled_product__quotas__subevent',
+            'bundles__bundled_variation__quotas__event',
+            'bundles__bundled_variation__quotas__subevent',
+        )
     )
 
     series_ids = [eid for eid, ev in events_by_id.items() if ev.has_subevents]
@@ -191,6 +200,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
 
     products_by_event = defaultdict(list)
     all_quotas = []
+    variation_quotas_by_subevent: dict[tuple[int, int | None], list[Quota]] = defaultdict(list)
     for product in products:
         products_by_event[product.event_id].append(product)
         variations = list(product.variations.all())
@@ -198,46 +208,94 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
             all_quotas.extend(product.quotas.all())
         else:
             for variation in variations:
-                all_quotas.extend(variation.quotas.all())
+                var_quotas = list(variation.quotas.all())
+                all_quotas.extend(var_quotas)
+                for q in var_quotas:
+                    if q.subevent_id is not None and (not product.event.has_subevents or not q.subevent.active):
+                        continue
+                    variation_quotas_by_subevent[(variation.pk, q.subevent_id)].append(q)
+        for bundle in product.bundles.all():
+            if bundle.bundled_variation_id:
+                all_quotas.extend(bundle.bundled_variation.quotas.all())
+            elif bundle.bundled_product_id:
+                all_quotas.extend(bundle.bundled_product.quotas.all())
 
     quota_cache = {}
+    quota_availability_cache = {}
     if all_quotas:
         unique_quotas = list({q.pk: q for q in all_quotas}.values())
         qa = QuotaAvailability(early_out=True)
         qa.queue(*unique_quotas)
         qa.compute(now_dt=now_dt, allow_cache=True)
         quota_cache = qa.results
+        quota_availability_cache = {q.pk: res for q, res in quota_cache.items()}
 
-    def _quotas_ok(quotas_list) -> bool:
-        return bool(quotas_list) and all(
-            not q.closed
-            and (
-                q.size is None
-                or (q.size > 0 and quota_cache.get(q, (Quota.AVAILABILITY_GONE, 0))[0] == Quota.AVAILABILITY_OK)
-            )
-            for q in quotas_list
-        )
+    def _quotas_ok(quotacounter: Counter) -> bool:
+        if not quotacounter:
+            return False
+        for q, required_count in quotacounter.items():
+            if q.closed:
+                return False
+            if q.size is None:
+                continue
+            if q.size <= 0:
+                return False
+            avail = quota_cache.get(q, (Quota.AVAILABILITY_GONE, 0))
+            if avail[0] != Quota.AVAILABILITY_OK:
+                return False
+            if avail[1] is not None and avail[1] < required_count:
+                return False
+        return True
 
-    def _candidate_subevents(quotas_iter, event_obj, product_id, variation_id=None):
+    def _group_quotas_by_subevent(quotas_iter, event_obj):
         by_subevent = defaultdict(list)
         for q in quotas_iter:
             if q.subevent_id is not None and (not event_obj.has_subevents or not q.subevent.active):
                 continue
             by_subevent[q.subevent_id].append(q)
+        return by_subevent
+
+    def _candidate_subevents(quotas_iter, event_obj, product_obj, variation_id=None):
+        by_subevent = _group_quotas_by_subevent(quotas_iter, event_obj)
+        bundles = list(product_obj.bundles.all())
+        bundled_items_with_quotas = [
+            (
+                bundle.count,
+                _group_quotas_by_subevent(
+                    (bundle.bundled_variation or bundle.bundled_product).quotas.all(),
+                    event_obj,
+                ),
+            )
+            for bundle in bundles
+            if bundle.bundled_variation_id or bundle.bundled_product_id
+        ]
+
+        def _date_is_eligible(subevent_id):
+            own_quotas = by_subevent.get(subevent_id, ())
+            if not own_quotas:
+                return False
+            quotacounter = Counter()
+            for q in own_quotas:
+                quotacounter[q] += 1
+            for count, bundled_by_subevent in bundled_items_with_quotas:
+                bundled_quotas = bundled_by_subevent.get(subevent_id, ())
+                if not bundled_quotas:
+                    return False
+                for q in bundled_quotas:
+                    quotacounter[q] += count
+            return _quotas_ok(quotacounter)
 
         if not event_obj.has_subevents:
-            if _quotas_ok(by_subevent.get(None, ())):
+            if _date_is_eligible(None):
                 yield None
             return
 
-        event_wide_quotas = by_subevent.get(None, ())
         for se in active_subevents_by_event.get(event_obj.pk, ()):
-            if (se.pk, product_id) in disabled_products:
+            if (se.pk, product_obj.pk) in disabled_products:
                 continue
             if variation_id is not None and (se.pk, variation_id) in disabled_variations:
                 continue
-            combined = list(event_wide_quotas) + list(by_subevent.get(se.pk, ()))
-            if _quotas_ok(combined):
+            if _date_is_eligible(se.pk):
                 yield se
 
     state_priority = {'on_sale': 3, 'presale_not_started': 2, 'presale_over': 1, '': 0}
@@ -246,7 +304,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
         for product in products_by_event.get(event_id, ()):
             variations = list(product.variations.all())
             if not variations:
-                for sub_obj in _candidate_subevents(product.quotas.all(), event_obj, product.pk):
+                for sub_obj in _candidate_subevents(product.quotas.all(), event_obj, product):
                     candidate = _subevent_sales_window_state(event_obj, sub_obj, now_dt)
                     if state_priority[candidate] > state_priority[best_state]:
                         best_state = candidate
@@ -256,8 +314,27 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 for variation in variations:
                     if not variation.active:
                         continue
-                    for sub_obj in _candidate_subevents(variation.quotas.all(), event_obj, product.pk, variation.pk):
-                        if not variation.is_available(now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_cache):
+                    needs_sellout_check = bool(
+                        variation.available_from
+                        and variation.available_from > now_dt
+                        and product.start_next_variation_on_sellout
+                    )
+                    previous = variation._previous_active_variation() if needs_sellout_check else None
+                    for sub_obj in _candidate_subevents(variation.quotas.all(), event_obj, product, variation.pk):
+                        if previous is not None:
+                            sub_id = sub_obj.pk if sub_obj is not None else None
+                            previous._subevent_quotas = variation_quotas_by_subevent.get((previous.pk, sub_id), ())
+                            try:
+                                available = variation.is_available(
+                                    now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
+                                )
+                            finally:
+                                del previous._subevent_quotas
+                        else:
+                            available = variation.is_available(
+                                now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
+                            )
+                        if not available:
                             continue
                         candidate = _subevent_sales_window_state(event_obj, sub_obj, now_dt)
                         if state_priority[candidate] > state_priority[best_state]:
@@ -2734,6 +2811,7 @@ class Event(
         from .schedule import Schedule
         from .type import SubmissionType
 
+        supplied_now = now_dt
         now_dt = now_dt or now()
         with scopes_disabled():
             open_cfp = CfP.objects.filter(event=OuterRef('pk')).filter(
@@ -2748,6 +2826,7 @@ class Event(
             return qs.annotate(
                 _has_open_cfp=Exists(open_cfp),
                 _has_published_schedule=Exists(published_schedule),
+                _overview_cfp_now_dt=Value(supplied_now, output_field=DateTimeField()),
             )
 
     @classmethod
@@ -2758,12 +2837,15 @@ class Event(
             results = evaluate_ticket_availability_for_events(events, now_dt=now_dt)
         for event in events:
             event._overview_ticket_state = results.get(event.pk, '')
+            event._overview_ticket_state_now_dt = now_dt
         return events
 
-    def _ticket_overview_status(self, now_dt) -> OverviewStatusBadge | None:
-        if not self.live or not self.tickets_published:
+    def _ticket_overview_status(self, now_dt, *, explicit_now=False) -> OverviewStatusBadge | None:
+        if not self.live or not self.tickets_published or 'web' not in self.sales_channels:
             return None
-        if hasattr(self, '_overview_ticket_state'):
+        if hasattr(self, '_overview_ticket_state') and (
+            not explicit_now or getattr(self, '_overview_ticket_state_now_dt', None) == now_dt
+        ):
             state = self._overview_ticket_state
         else:
             with scope(organizer=self.organizer, event=self):
@@ -2786,14 +2868,16 @@ class Event(
             or self.settings.get('talk_schedule_public') is not None
         )
 
-    def _cfp_overview_status(self, now_dt) -> 'OverviewStatusBadge | None':
+    def _cfp_overview_status(self, now_dt, *, explicit_now=False) -> 'OverviewStatusBadge | None':
         if (
             not self.live
             or not self._talks_component_enabled()
             or not (self.talks_published or self.private_testmode_talks_enabled)
         ):
             return None
-        if hasattr(self, '_has_open_cfp'):
+        if hasattr(self, '_has_open_cfp') and (
+            not explicit_now or getattr(self, '_overview_cfp_now_dt', None) == now_dt
+        ):
             is_open = bool(self._has_open_cfp)
         else:
             from .cfp import CfP
@@ -2838,6 +2922,7 @@ class Event(
 
     def get_overview_statuses(self, now_dt=None) -> list[OverviewStatusBadge]:
         """Return all applicable publication, test-mode, and active component statuses."""
+        explicit_now = now_dt is not None
         now_dt = now_dt or now()
         if not self.live:
             statuses = [make_overview_status('draft', _('Draft'), 'danger')]
@@ -2850,8 +2935,8 @@ class Event(
             statuses.append(make_overview_status('testmode', _('Test mode'), 'warning'))
 
         for component_status in (
-            self._ticket_overview_status(now_dt),
-            self._cfp_overview_status(now_dt),
+            self._ticket_overview_status(now_dt, explicit_now=explicit_now),
+            self._cfp_overview_status(now_dt, explicit_now=explicit_now),
             self._schedule_overview_status(),
             self._video_overview_status(),
         ):

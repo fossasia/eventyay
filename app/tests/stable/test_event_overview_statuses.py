@@ -4,7 +4,10 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from bs4 import BeautifulSoup
+from django.db import connection
 from django.test import Client, RequestFactory, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scope
@@ -16,6 +19,7 @@ from eventyay.base.models import (
     OrderPosition,
     Organizer,
     Product,
+    ProductBundle,
     ProductVariation,
     Quota,
     Schedule,
@@ -23,8 +27,20 @@ from eventyay.base.models import (
     SubEventProductVariation,
 )
 from eventyay.base.models.auth import StaffSession
-from eventyay.base.models.event import evaluate_ticket_availability_for_events
+from eventyay.base.models.event import (
+    _subevent_sales_window_state,
+    evaluate_ticket_availability_for_events,
+)
 from eventyay.control.forms.filter import EventFilterForm
+
+
+def _event_row_text(html_bytes, event_name):
+    soup = BeautifulSoup(html_bytes, 'html.parser')
+    for tr in soup.select('tbody tr'):
+        text = tr.get_text(' ', strip=True)
+        if str(event_name) in text:
+            return text
+    raise AssertionError(f'Event row for {event_name!r} not found in tbody')
 
 
 @pytest.mark.django_db
@@ -268,13 +284,13 @@ def test_event_filter_form_supports_standardized_statuses(organizer, user, team)
             date_to=now_dt + timedelta(days=6),
             live=False,
         )
-        ev_past_series = Event.objects.create(
+        ev_past_single = Event.objects.create(
             organizer=organizer,
-            name='Past Series',
-            slug='filter-past-series',
+            name='Past Event',
+            slug='filter-past-event',
             date_from=now_dt - timedelta(days=5),
             date_to=now_dt - timedelta(days=4),
-            has_subevents=True,
+            has_subevents=False,
             live=True,
         )
 
@@ -286,13 +302,8 @@ def test_event_filter_form_supports_standardized_statuses(organizer, user, team)
     with scope(organizer=organizer, event=ev_cfp):
         CfP.objects.update_or_create(event=ev_cfp, defaults={'deadline': now_dt + timedelta(days=2)})
 
-    with scope(organizer=organizer, event=ev_past_series):
-        ev_past_series.subevents.create(
-            name='Ended',
-            date_from=now_dt - timedelta(days=3),
-            date_to=now_dt - timedelta(days=2),
-            active=True,
-        )
+    with scope(organizer=organizer, event=ev_past_single):
+        pass
 
     rf = RequestFactory()
     base_qs = organizer.events.all()
@@ -308,7 +319,7 @@ def test_event_filter_form_supports_standardized_statuses(organizer, user, team)
     assert _filtered_slugs(['on_sale']) == {'filter-on-sale'}
     assert _filtered_slugs(['cfp_open']) == {'filter-cfp'}
     assert _filtered_slugs(['on_sale', 'draft']) == {'filter-on-sale', 'filter-draft'}
-    assert _filtered_slugs(['past']) == {'filter-past-series'}
+    assert _filtered_slugs(['past']) == {'filter-past-event'}
     assert _filtered_slugs(['live']) == {'filter-on-sale', 'filter-cfp'}
 
 
@@ -486,7 +497,7 @@ def test_overview_statuses_rendered_across_all_four_views(organizer_client, staf
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
+        row_text = _event_row_text(response.content, event.name)
         for label in (
             'Published',
             'Tickets on sale',
@@ -494,23 +505,49 @@ def test_overview_statuses_rendered_across_all_four_views(organizer_client, staf
             'Schedule published',
             'Online event available',
         ):
-            assert label in html, f'Missing {label!r} in {url}'
+            assert label in row_text, f'Missing {label!r} in {url}'
+
+    # Presale not started and Presale over transitions across all four views
+    with scope(organizer=organizer):
+        event.talks_published = False
+        event.settings.set('venueless_show_public_link', False)
+        event.presale_start = now_dt + timedelta(days=1)
+        event.save()
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        row_text = _event_row_text(response.content, event.name)
+        assert 'Published' in row_text
+        assert 'Presale not started' in row_text
+        assert 'Tickets on sale' not in row_text
+
+    with scope(organizer=organizer):
+        event.presale_start = None
+        event.presale_end = now_dt - timedelta(hours=1)
+        event.save()
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        row_text = _event_row_text(response.content, event.name)
+        assert 'Published' in row_text
+        assert 'Presale over' in row_text
+        assert 'Tickets on sale' not in row_text
 
     # Draft event explicitly requested on My Events (?status=draft) and other overviews
     with scope(organizer=organizer):
         event.live = False
         event.save()
     for idx, url in enumerate(urls):
-        from bs4 import BeautifulSoup
-
         active_client = admin_client if idx == 3 else organizer_client
         target_url = f'{url}&status=draft' if '?' in url else f'{url}?status=draft'
         response = active_client.get(target_url)
         assert response.status_code == 200
-        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
-        assert str(event.name) in tbody_text
-        assert 'Draft' in tbody_text
-        assert 'Tickets on sale' not in tbody_text
+        row_text = _event_row_text(response.content, event.name)
+        assert 'Draft' in row_text
+        assert 'Published' not in row_text
+        assert 'Tickets on sale' not in row_text
 
 
 @pytest.mark.django_db
@@ -540,6 +577,24 @@ def test_event_filter_form_on_sale_matches_past_date_with_future_presale_and_sam
             live=True,
             tickets_published=True,
         )
+        # Event.save() normalizes date_to=None to date_from + 24 hours.
+        assert ev_same_day.date_to == earlier_today + timedelta(hours=24)
+
+    # Exercise the no-end same-day fallback directly with an unsaved in-memory Event.
+    in_memory_same_day = Event(
+        organizer=organizer,
+        name='In Memory Same Day',
+        slug='in-memory-same-day',
+        date_from=earlier_today,
+        date_to=None,
+        presale_end=None,
+        live=True,
+        tickets_published=True,
+    )
+    in_memory_same_day.__dict__['timezone'] = tz
+    with scope(organizer=organizer):
+        assert _subevent_sales_window_state(in_memory_same_day, None, now_midday) == 'on_sale'
+        assert _subevent_sales_window_state(in_memory_same_day, None, now_midday + timedelta(days=1)) == 'presale_over'
 
     for ev in (ev_past_date_future_presale, ev_same_day):
         with scope(organizer=organizer, event=ev):
@@ -622,3 +677,317 @@ def test_event_filter_form_narrows_candidates_before_on_sale_evaluation(organize
 
     assert seen_candidate_slugs == ['target-summit']
     assert result_slugs == {'target-summit'}
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_event_filter_form_component_presale_and_admin_list_filters(organizer, user, staff_user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        ev_private_cfp = Event.objects.create(
+            organizer=organizer,
+            name='Private Talks CFP',
+            slug='private-talks-cfp',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=False,
+            private_testmode=True,
+        )
+        ev_disabled_talks = Event.objects.create(
+            organizer=organizer,
+            name='Disabled Talks',
+            slug='disabled-talks',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+        ev_hidden_schedule = Event.objects.create(
+            organizer=organizer,
+            name='Hidden Schedule',
+            slug='hidden-schedule',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+        ev_visible_schedule = Event.objects.create(
+            organizer=organizer,
+            name='Visible Schedule',
+            slug='visible-schedule',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+        ev_incomplete_video = Event.objects.create(
+            organizer=organizer,
+            name='Incomplete Video',
+            slug='incomplete-video',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+        )
+        ev_valid_video = Event.objects.create(
+            organizer=organizer,
+            name='Valid Video',
+            slug='valid-video',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+        )
+        ev_presale_future = Event.objects.create(
+            organizer=organizer,
+            name='Presale Future',
+            slug='presale-future',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            presale_start=now_dt + timedelta(days=1),
+            live=True,
+            tickets_published=True,
+        )
+        ev_presale_past = Event.objects.create(
+            organizer=organizer,
+            name='Presale Past',
+            slug='presale-past',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            presale_end=now_dt - timedelta(hours=1),
+            live=True,
+            tickets_published=True,
+        )
+        ev_on_sale = Event.objects.create(
+            organizer=organizer,
+            name='On Sale Admin',
+            slug='on-sale-admin',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+        ev_past_draft_series = Event.objects.create(
+            organizer=organizer,
+            name='Past Draft Series',
+            slug='past-draft-series',
+            date_from=now_dt - timedelta(days=5),
+            date_to=now_dt - timedelta(days=4),
+            has_subevents=True,
+            live=False,
+        )
+
+    with scope(organizer=organizer, event=ev_private_cfp):
+        ev_private_cfp.settings.set('create_for', 'all')
+        ev_private_cfp.settings.set('private_testmode_talks', True)
+        CfP.objects.update_or_create(event=ev_private_cfp, defaults={'deadline': now_dt + timedelta(days=2)})
+
+    with scope(organizer=organizer, event=ev_disabled_talks):
+        ev_disabled_talks.settings.set('create_for', 'tickets')
+        CfP.objects.update_or_create(event=ev_disabled_talks, defaults={'deadline': now_dt + timedelta(days=2)})
+
+    with scope(organizer=organizer, event=ev_hidden_schedule):
+        ev_hidden_schedule.settings.set('create_for', 'all')
+        ev_hidden_schedule.feature_flags['show_schedule'] = False
+        ev_hidden_schedule.save(update_fields=['feature_flags'])
+        CfP.objects.update_or_create(event=ev_hidden_schedule, defaults={'deadline': now_dt - timedelta(days=1)})
+        Schedule.objects.create(event=ev_hidden_schedule, version='1.0', published=now_dt - timedelta(minutes=1))
+
+    with scope(organizer=organizer, event=ev_visible_schedule):
+        ev_visible_schedule.settings.set('create_for', 'all')
+        ev_visible_schedule.feature_flags['show_schedule'] = True
+        ev_visible_schedule.save(update_fields=['feature_flags'])
+        CfP.objects.update_or_create(event=ev_visible_schedule, defaults={'deadline': now_dt - timedelta(days=1)})
+        Schedule.objects.create(event=ev_visible_schedule, version='1.0', published=now_dt - timedelta(minutes=1))
+
+    with scope(organizer=organizer, event=ev_incomplete_video):
+        ev_incomplete_video.settings.set('venueless_url', 'https://video.example.com/room')
+        ev_incomplete_video.settings.set('venueless_show_public_link', True)
+
+    with scope(organizer=organizer, event=ev_valid_video):
+        ev_valid_video.settings.set('venueless_url', 'https://video.example.com/room')
+        ev_valid_video.settings.set('venueless_issuer', 'issuer')
+        ev_valid_video.settings.set('venueless_audience', 'audience')
+        ev_valid_video.settings.set('venueless_secret', 'secret')
+        ev_valid_video.settings.set('venueless_show_public_link', True)
+
+    for ev in (ev_presale_future, ev_presale_past, ev_on_sale):
+        with scope(organizer=organizer, event=ev):
+            p = Product.objects.create(event=ev, name='Ticket', default_price=Decimal('10.00'))
+            q = Quota.objects.create(event=ev, name='Main', size=5)
+            q.products.add(p)
+
+    with scope(organizer=organizer, event=ev_past_draft_series):
+        ev_past_draft_series.subevents.create(
+            name='Ended', date_from=now_dt - timedelta(days=5), date_to=now_dt - timedelta(days=4), active=True
+        )
+
+    rf = RequestFactory()
+
+    def _filtered_slugs(status_list):
+        req = rf.get('/', {'status': status_list})
+        req.user = user
+        req.session = type('S', (), {'session_key': ''})()
+        form = EventFilterForm(data=req.GET, request=req, organizer=organizer)
+        assert form.is_valid(), form.errors
+        return set(form.filter_qs(organizer.events.all()).values_list('slug', flat=True))
+
+    assert _filtered_slugs(['cfp_open']) == {'private-talks-cfp'}
+    assert _filtered_slugs(['schedule_published']) == {'visible-schedule'}
+    assert _filtered_slugs(['video_available']) == {'valid-video'}
+    assert _filtered_slugs(['presale_not_started']) == {'presale-future'}
+    assert _filtered_slugs(['presale_over']) == {'presale-past'}
+    assert 'past-draft-series' in _filtered_slugs(['draft'])
+    assert 'past-draft-series' not in _filtered_slugs(['past'])
+
+    # AdminEventList preserves selected component/ticket status without My Events tab normalization
+    admin_client = Client()
+    admin_client.force_login(staff_user)
+    session = admin_client.session
+    session.save()
+    StaffSession.objects.create(user=staff_user, session_key=session.session_key, comment='test')
+    resp = admin_client.get(reverse('eventyay_admin:admin.events') + '?status=on_sale')
+    assert resp.status_code == 200
+    assert _event_row_text(resp.content, ev_on_sale.name)
+    assert str(ev_presale_future.name) not in ''.join(
+        t.get_text() for t in BeautifulSoup(resp.content, 'html.parser').select('tbody')
+    )
+
+
+@pytest.mark.django_db
+def test_ticket_availability_sales_channels_series_quotas_bundles_and_now_dt(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        ev_no_web = Event.objects.create(
+            organizer=organizer,
+            name='No Web Channel',
+            slug='no-web-channel',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+            sales_channels=['kiosk'],
+        )
+        ev_series_null_quota = Event.objects.create(
+            organizer=organizer,
+            name='Series Null Quota',
+            slug='series-null-quota',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+        ev_bundle = Event.objects.create(
+            organizer=organizer,
+            name='Bundle Capacity',
+            slug='bundle-capacity',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+        ev_long_series = Event.objects.create(
+            organizer=organizer,
+            name='Long Series',
+            slug='long-series',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=20),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+        ev_time_edge = Event.objects.create(
+            organizer=organizer,
+            name='Time Edge',
+            slug='time-edge',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            presale_end=now_dt + timedelta(hours=1),
+            live=True,
+            tickets_published=True,
+            talks_published=True,
+        )
+
+    with scope(organizer=organizer, event=ev_no_web):
+        p = Product.objects.create(event=ev_no_web, name='Ticket', default_price=Decimal('10.00'))
+        q = Quota.objects.create(event=ev_no_web, name='Q', size=5)
+        q.products.add(p)
+        assert [b['key'] for b in ev_no_web.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+    with scope(organizer=organizer, event=ev_series_null_quota):
+        p = Product.objects.create(event=ev_series_null_quota, name='Ticket', default_price=Decimal('10.00'))
+        ev_series_null_quota.subevents.create(
+            name='D1', date_from=now_dt + timedelta(days=5), date_to=now_dt + timedelta(days=6), active=True
+        )
+        q_null = Quota.objects.create(event=ev_series_null_quota, subevent=None, name='CopiedNull', size=5)
+        q_null.products.add(p)
+        assert [b['key'] for b in ev_series_null_quota.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+    with scope(organizer=organizer, event=ev_bundle):
+        p_main = Product.objects.create(event=ev_bundle, name='Main', default_price=Decimal('20.00'))
+        p_addon = Product.objects.create(
+            event=ev_bundle, name='Addon', default_price=Decimal('5.00'), require_bundling=True
+        )
+        q_main = Quota.objects.create(event=ev_bundle, name='QMain', size=5)
+        q_main.products.add(p_main)
+        q_addon = Quota.objects.create(event=ev_bundle, name='QAddon', size=1)
+        q_addon.products.add(p_addon)
+        ProductBundle.objects.create(base_product=p_main, bundled_product=p_addon, count=2)
+        assert [b['key'] for b in ev_bundle.get_overview_statuses(now_dt=now_dt)] == ['published']
+        q_addon.size = 2
+        q_addon.save()
+        assert 'on_sale' in [b['key'] for b in ev_bundle.get_overview_statuses(now_dt=now_dt)]
+
+    with scope(organizer=organizer, event=ev_long_series):
+        p_tier = Product.objects.create(
+            event=ev_long_series,
+            name='Tiered',
+            default_price=Decimal('10.00'),
+            start_next_variation_on_sellout=True,
+        )
+        v1 = ProductVariation.objects.create(
+            product=p_tier, value='Early', position=1, active=True, available_until=now_dt - timedelta(hours=1)
+        )
+        v2 = ProductVariation.objects.create(
+            product=p_tier, value='Next', position=2, active=True, available_from=now_dt + timedelta(days=1)
+        )
+        for i in range(10):
+            se = ev_long_series.subevents.create(
+                name=f'D{i}',
+                date_from=now_dt + timedelta(days=5 + i),
+                date_to=now_dt + timedelta(days=6 + i),
+                active=True,
+            )
+            q1 = Quota.objects.create(event=ev_long_series, subevent=se, name=f'Q1-{i}', size=5)
+            q1.variations.add(v1)
+            q2 = Quota.objects.create(event=ev_long_series, subevent=se, name=f'Q2-{i}', size=5)
+            q2.variations.add(v2)
+
+    with CaptureQueriesContext(connection) as ctx:
+        Event.attach_overview_ticket_availability([ev_long_series], now_dt=now_dt)
+    assert ev_long_series._overview_ticket_state == ''
+    assert len(ctx) <= 18
+
+    with scope(organizer=organizer, event=ev_time_edge):
+        ev_time_edge.settings.set('create_for', 'all')
+        p_t = Product.objects.create(event=ev_time_edge, name='T', default_price=Decimal('10.00'))
+        q_t = Quota.objects.create(event=ev_time_edge, name='Q', size=5)
+        q_t.products.add(p_t)
+        CfP.objects.update_or_create(event=ev_time_edge, defaults={'deadline': now_dt + timedelta(hours=1)})
+
+    annotated = list(Event.with_overview_status_annotations(Event.objects.filter(pk=ev_time_edge.pk), now_dt=now_dt))
+    Event.attach_overview_ticket_availability(annotated, now_dt=now_dt)
+    ev_loaded = annotated[0]
+    assert {b['key'] for b in ev_loaded.get_overview_statuses(now_dt=now_dt)} == {'published', 'on_sale', 'cfp_open'}
+    assert {b['key'] for b in ev_loaded.get_overview_statuses(now_dt=now_dt + timedelta(hours=2))} == {
+        'published',
+        'presale_over',
+    }
+
+    rf = RequestFactory()
+    req = rf.get('/', {'status': ['on_sale']})
+    req.user = user
+    req.session = type('S', (), {'session_key': ''})()
+    form = EventFilterForm(data=req.GET, request=req, organizer=organizer)
+    assert form.is_valid(), form.errors
+    assert 'no-web-channel' not in set(form.filter_qs(organizer.events.all()).values_list('slug', flat=True))

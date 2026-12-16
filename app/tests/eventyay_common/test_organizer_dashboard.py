@@ -1,4 +1,5 @@
 import pytest
+from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -173,17 +174,23 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         reverse('eventyay_admin:admin.events'),
     ]
 
-    from bs4 import BeautifulSoup
-
     # 1. Published event with no active components -> Published only, never On sale
+    def _event_row_text(html_bytes):
+        soup = BeautifulSoup(html_bytes, 'html.parser')
+        for tr in soup.select('tbody tr'):
+            text = tr.get_text(' ', strip=True)
+            if str(event.name) in text:
+                return text
+        raise AssertionError(f'Event row for {event.name!r} not found in tbody')
+
     for idx, url in enumerate(urls):
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
-        assert 'Published' in tbody_text
-        assert 'On sale' not in tbody_text
-        assert 'Tickets on sale' not in tbody_text
+        row_text = _event_row_text(response.content)
+        assert 'Published' in row_text
+        assert 'On sale' not in row_text
+        assert 'Tickets on sale' not in row_text
 
     # 2. Enable active tickets + CFP + Schedule + Video + Test mode -> all appear together
     with scopes_disabled():
@@ -217,9 +224,9 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
-        html = response.content.decode()
+        row_text = _event_row_text(response.content)
         for label in expected_labels:
-            assert label in html, f'Missing {label!r} in {url}'
+            assert label in row_text, f'Missing {label!r} in {url}'
 
     # 3. Presale not started and Presale over across all four views
     with scopes_disabled():
