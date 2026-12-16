@@ -22,7 +22,6 @@
 			p {{ $t('This room does not have a video option yet.') }}
 			VideoProviderDropdown(:label="$t('Add Video')", variant="action", @select="addVideoProvider")
 		edit-form(:config="config", @deleted="roomDeleted")
-	bunt-progress-circular(v-else, size="huge")
 </template>
 <script>
 import { mapGetters } from 'vuex'

@@ -29,7 +29,6 @@
 		.ui-form-actions
 			.errors(v-if="saveError || validationErrors.length") {{ saveError || validationErrors.join(', ') }}
 			bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
-	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		prompt.delete-prompt(v-if="showDeletePrompt", @close="showDeletePrompt = false")
 			.content
@@ -68,7 +67,8 @@ export default {
 			showDeletePrompt: false,
 			deletingKioskName: '',
 			deleting: false,
-			deleteError: null
+			deleteError: null,
+			_unwatchConnected: null
 		}
 	},
 	computed: {
@@ -117,6 +117,25 @@ export default {
 		}
 	},
 	async created() {
+		await this.loadKiosk()
+		if (!this.kiosk && !this.error) {
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.kiosk && !this.error) {
+						if (this._unwatchConnected) this._unwatchConnected()
+						this._unwatchConnected = null
+						this.loadKiosk()
+					}
+				}
+			)
+		}
+	},
+	beforeUnmount() {
+		if (this._unwatchConnected) this._unwatchConnected()
+	},
+	methods: {
+		async loadKiosk() {
 		try {
 			this.kiosk = await api.call('user.kiosk.fetch', {id: this.kioskId})
 			if (this.kiosk.profile.show_reactions == null) this.kiosk.profile.show_reactions = true
@@ -142,8 +161,7 @@ export default {
 			this.error = error
 			console.error(error)
 		}
-	},
-	methods: {
+		},
 		setSlide(key, value) {
 			if (!this.kiosk?.profile) return
 			if (!this.kiosk.profile.slides || typeof this.kiosk.profile.slides !== 'object') {
