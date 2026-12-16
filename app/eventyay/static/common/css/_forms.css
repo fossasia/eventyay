@@ -544,19 +544,18 @@ ul.speaker-other-submissions {
   color: var(--color-primary);
   background: white;
   border: 1px solid var(--color-primary);
-  border-radius: 0.3rem;
-
+   border-radius: 0.3rem;
   &:hover,
   &:focus {
     text-decoration: none;
     background: var(--color-bg-light, #f3f6fa);
   }
 }
-
 .speaker-profile-actions .btn {
   flex: 1 1 0;
   width: auto;
 }
+
 
 /* Phone number questions: the country code sits next to the number instead
    of on a line of its own. */
