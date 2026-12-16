@@ -47,6 +47,8 @@ from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
 from eventyay.talk_rules.person import can_view_information
+
+
 logger = logging.getLogger(__name__)
 
 
