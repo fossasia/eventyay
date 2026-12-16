@@ -53,7 +53,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: app/uv.lock
 
       - name: Sync dependencies
         run: uv sync --directory app
@@ -118,6 +121,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd="pg_isready -U eventyay -d eventyay-db"
           --health-interval=10s
           --health-timeout=5s
@@ -193,6 +197,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd="pg_isready -U eventyay -d eventyay-db"
           --health-interval=10s
           --health-timeout=5s
@@ -221,7 +226,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: app/uv.lock
 
       - name: Sync dependencies
         run: uv sync --directory app
