@@ -127,6 +127,14 @@ function summarizeChanges(keys, labels, t) {
 	return named.join(', ')
 }
 
+function resolveLocalizedString(value, localize = defaultLocalize) {
+	if (typeof value === 'string') return value.trim()
+	const primary = localize(value)
+	if (typeof primary === 'string' && primary.trim()) return primary.trim()
+	const fallback = defaultLocalize(value)
+	return typeof fallback === 'string' ? fallback.trim() : ''
+}
+
 export function describeAuditEntry(entry, { t: translate, localize = defaultLocalize, roomNames = {}, userNames = {} } = {}) {
 	const t = (key, params) => translate(key, params ? { ...params, interpolation: { escapeValue: false } } : undefined)
 	const type = typeof entry?.type === 'string' ? entry.type : ''
@@ -144,7 +152,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 	const roomName = (...snapshots) => {
 		for (const snapshot of snapshots) {
 			if (!isPlainObject(snapshot)) continue
-			const name = (localize(snapshot.name) || defaultLocalize(snapshot.name) || '').trim()
+			const name = resolveLocalizedString(snapshot.name, localize)
 			if (name) return name
 		}
 		const objectId = data.object != null ? String(data.object) : null
@@ -163,12 +171,13 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 	let message = ''
 
 	const objectId = data.object != null ? String(data.object).trim() : ''
+	const isAvailableRoom = Boolean(objectId && Object.prototype.hasOwnProperty.call(roomNames, objectId))
 
 	switch (type) {
 		case 'event.room.added': {
 			category = 'room'
 			reference = roomName(data.new)
-			if (objectId) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
+			if (isAvailableRoom) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
 			message = reference ? t('Created room “{{name}}”', { name: reference }) : t('Created a room')
 			break
 		}
@@ -177,7 +186,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 			const oldName = roomName(data.old)
 			const newName = roomName(data.new)
 			reference = newName || oldName
-			if (objectId) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
+			if (isAvailableRoom) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
 			const keys = changedKeys(data.old, data.new)
 			if (oldName && newName && oldName !== newName) {
 				message = t('Renamed room “{{old}}” to “{{name}}”', { old: oldName, name: newName })
@@ -341,7 +350,7 @@ export function buildRoomNamesMap(rooms, localize = defaultLocalize) {
 	if (!Array.isArray(rooms)) return names
 	for (const room of rooms) {
 		if (!room || room.id == null) continue
-		const name = (typeof room.name === 'string' ? room.name : localize(room.name) || '').trim()
+		const name = resolveLocalizedString(room.name, localize)
 		if (name) names[String(room.id)] = name
 	}
 	return names

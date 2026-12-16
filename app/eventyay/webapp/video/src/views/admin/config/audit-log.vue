@@ -43,7 +43,8 @@
 			:error-text="$t('Failed to load audit logs')",
 			@toggle-sort="toggleSort",
 			@retry="fetchEntries",
-			@select="detailsPrompt = $event"
+			@select="detailsPrompt = $event",
+			@user-names="resolvedUserNames = $event"
 		)
 	.pagination-bar(v-if="entries !== null && !error")
 		nav.pagination-container
@@ -133,7 +134,8 @@ export default {
 			error: false,
 			debouncedSearch: null,
 			currentRequestId: 0,
-			lastFetchedSearch: ''
+			lastFetchedSearch: '',
+			resolvedUserNames: {}
 		}
 	},
 	computed: {
@@ -152,7 +154,8 @@ export default {
 			return describeAuditEntry(this.detailsPrompt, {
 				t,
 				localize: value => this.$localize(value),
-				roomNames: this.activityRoomNames
+				roomNames: this.activityRoomNames,
+				userNames: this.resolvedUserNames
 			}).message
 		},
 		displayedEntries() {
@@ -165,7 +168,8 @@ export default {
 					const description = describeAuditEntry(entry, {
 						t,
 						localize: value => this.$localize(value),
-						roomNames: this.activityRoomNames
+						roomNames: this.activityRoomNames,
+						userNames: this.resolvedUserNames
 					})
 					return (
 						actor?.profile?.display_name?.toLowerCase()?.includes(q) ||
