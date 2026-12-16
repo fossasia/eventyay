@@ -3,6 +3,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -901,9 +902,10 @@ FLOW_STYLE_KEYS = (
 
 def _flow_float(value, default=0.0):
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
         return default
+    return parsed if math.isfinite(parsed) else default
 
 
 def _flow_direction(members):
@@ -1051,15 +1053,27 @@ def _vertical_spans_overlap(span_a, span_b):
     return span_a[0] < span_b[1] and span_b[0] < span_a[1]
 
 
-def _tighten_downward_flow_spacing(packed, locked_members=None):
-    """Place each downward-flow textarea below the previous textarea's box."""
+def _downward_slot_gaps(slots):
+    textarea_slots = [slot for slot in slots if slot.get('type') == 'textarea']
+    gaps = []
+    for prev_slot, cur_slot in zip(textarea_slots, textarea_slots[1:]):
+        prev_low, _ = _flow_textarea_vertical_span(prev_slot)
+        _, cur_high = _flow_textarea_vertical_span(cur_slot)
+        gaps.append(max(0.0, prev_low - cur_high))
+    return gaps
+
+
+def _tighten_downward_flow_spacing(packed, locked_members=None, slot_gaps=None):
+    """Place each downward-flow textarea below the previous textarea using designed slot gaps."""
     locked_members = locked_members or []
+    slot_gaps = slot_gaps or []
     textareas = [item for item in packed if item.get('type') == 'textarea']
     if len(textareas) < 2:
         return [copy.deepcopy(item) for item in packed]
 
     adjusted = []
     last_text = None
+    text_index = 0
     for item in packed:
         drawn = copy.deepcopy(item)
         if drawn.get('type') != 'textarea':
@@ -1069,8 +1083,15 @@ def _tighten_downward_flow_spacing(packed, locked_members=None):
         if last_text is None:
             adjusted.append(drawn)
             last_text = drawn
+            text_index += 1
             continue
-        target_bottom = _flow_float(last_text.get('bottom')) - _textarea_extent_mm(last_text)
+        last_low, _ = _flow_textarea_vertical_span(last_text)
+        gap = slot_gaps[text_index - 1] if text_index - 1 < len(slot_gaps) else 0.0
+        desired_top = last_low - gap
+        if drawn.get('downward', False):
+            target_bottom = desired_top
+        else:
+            target_bottom = desired_top - _textarea_extent_mm(drawn)
         new_span = _flow_textarea_collision_span(drawn, target_bottom)
         for lock in locked_members:
             if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
@@ -1079,6 +1100,7 @@ def _tighten_downward_flow_spacing(packed, locked_members=None):
         drawn['bottom'] = str(target_bottom)
         adjusted.append(drawn)
         last_text = drawn
+        text_index += 1
     return adjusted
 
 
@@ -1130,7 +1152,8 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
             packed.append(drawn)
 
         if direction == 'down' and skipped_slots:
-            packed = _tighten_downward_flow_spacing(packed, locked_members)
+            slot_gaps = _downward_slot_gaps(unlocked)
+            packed = _tighten_downward_flow_spacing(packed, locked_members, slot_gaps)
 
         for slot_idx in unlocked_indices:
             skip_indices.add(slot_idx)

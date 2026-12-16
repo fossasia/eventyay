@@ -3,6 +3,7 @@ import pytest
 from eventyay.base.pdf import (
     Renderer,
     _flow_float,
+    _flow_textarea_vertical_span,
     _textarea_extent_mm,
     apply_layout_flow,
     drop_line_emptied_by_placeholder,
@@ -80,8 +81,10 @@ def test_legal_name_and_home_wiki_have_no_blank_gap():
     packed = _pack(layout, ['attendee_job_title'])
     assert [obj['content'] for obj in packed] == ['attendee_name', 'home_wiki']
     assert packed[0]['bottom'] == '85'
+    # Preserves the 4.77 mm designed gap between Slot 1 (85.00) and Slot 2 (76..80.23)
+    # without overlapping or dropping down to Slot 3 (64.00).
     assert _flow_float(packed[1]['bottom']) == pytest.approx(
-        _flow_float(packed[0]['bottom']) - _textarea_extent_mm(packed[0]),
+        85.0 - (85.0 - (76.0 + _textarea_extent_mm(layout[1]))) - _textarea_extent_mm(packed[1]),
         abs=0.01,
     )
 
@@ -174,10 +177,7 @@ def test_middle_hidden_field_promotes_later_field():
     packed = _pack(layout, ['job'])
     assert [obj['content'] for obj in packed] == ['attendee_name', 'wiki']
     assert packed[0]['bottom'] == '85'
-    assert _flow_float(packed[1]['bottom']) == pytest.approx(
-        _flow_float(packed[0]['bottom']) - _textarea_extent_mm(packed[0]),
-        abs=0.01,
-    )
+    assert _flow_float(packed[1]['bottom']) == pytest.approx(76.0, abs=0.01)
     assert packed[1]['fontsize'] == '12.0'
 
 
@@ -329,10 +329,7 @@ def test_default_badge_layout_compacts_unselected_fields():
     text = [obj for obj in packed if obj['type'] == 'textarea']
     assert [obj['content'] for obj in text] == ['attendee_name', 'attendee_company']
     assert text[0]['bottom'] == '85'
-    assert _flow_float(text[1]['bottom']) == pytest.approx(
-        _flow_float(text[0]['bottom']) - _textarea_extent_mm(text[0]),
-        abs=0.01,
-    )
+    assert _flow_float(text[1]['bottom']) == pytest.approx(83.0, abs=0.01)
     assert text[1]['fontsize'] == '12.0'
     barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
     assert barcode['bottom'] == '34'
@@ -440,3 +437,52 @@ def test_empty_value_compacts_like_unselected_field():
     assert [obj['content'] for obj in text] == ['attendee_company']
     assert text[0]['bottom'] == '85'
     assert text[0]['fontsize'] == '12.0'
+
+
+def test_mixed_downward_flow_does_not_overlap():
+    layout = [
+        _textarea(
+            content='a',
+            bottom='85',
+            fontsize='12.0',
+            downward=True,
+            flow_adopt_slot_style=False,
+        ),
+        _textarea(
+            content='b',
+            bottom='75',
+            fontsize='12.0',
+            downward=False,
+            flow_adopt_slot_style=False,
+        ),
+        _textarea(
+            content='c',
+            bottom='65',
+            fontsize='12.0',
+            downward=False,
+            flow_adopt_slot_style=False,
+        ),
+    ]
+    packed = _pack(layout, ['c'], implicit_groups=False)
+    assert [obj['content'] for obj in packed] == ['a', 'b']
+    span_a = _flow_textarea_vertical_span(packed[0])
+    span_b = _flow_textarea_vertical_span(packed[1])
+    assert span_b[1] <= span_a[0] + 0.01
+
+
+def test_downward_flow_preserves_consistent_inter_slot_spacing():
+    layout = [
+        _textarea(content='name', flow_group='', bottom='86', fontsize='14.0', downward=True),
+        _textarea(content='job', flow_group='', bottom='77', fontsize='10.5', downward=True),
+        _textarea(content='company', flow_group='', bottom='70', fontsize='10.5', downward=True),
+        _textarea(content='wiki', flow_group='', bottom='63', fontsize='9.0', downward=True),
+    ]
+    full = _pack(layout, [])
+    missing_job = _pack(layout, ['job'])
+    missing_name = _pack(layout, ['name'])
+
+    def gaps(items):
+        spans = [_flow_textarea_vertical_span(item) for item in items]
+        return [round(prev[0] - cur[1], 2) for prev, cur in zip(spans, spans[1:])]
+
+    assert gaps(full)[:2] == gaps(missing_job) == gaps(missing_name)

@@ -1,6 +1,5 @@
-import re
-
 import pytest
+from bs4 import BeautifulSoup
 from django.http import HttpResponse
 from django.test import Client
 from django.urls import reverse
@@ -19,11 +18,17 @@ def orga_client(client: Client, user: User, team) -> Client:
 
 
 def assert_active_sort_link(response: HttpResponse, sort_key: str, icon: str) -> None:
-    pattern = (
-        rf'<a href="\?sort={re.escape(sort_key)}" '
-        rf'class="sort-link sort-active" aria-current="true"[^>]*><i class="fa {re.escape(icon)}"'
-    )
-    assert re.search(pattern, response.text)
+    doc = BeautifulSoup(response.content, 'html.parser')
+    active_links = doc.select('thead a.sort-link.sort-active[aria-current="true"]')
+    assert len(active_links) == 1
+    active = active_links[0]
+    assert active['href'] == '?'
+    assert icon in active.select_one('i.fa')['class']
+
+    opposite_key = sort_key[1:] if sort_key.startswith('-') else f'-{sort_key}'
+    header_cell = active.find_parent('th')
+    assert header_cell is not None
+    assert header_cell.select_one(f'a.sort-link[href="?sort={opposite_key}"]') is not None
 
 
 @pytest.mark.django_db

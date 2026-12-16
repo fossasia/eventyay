@@ -64,6 +64,7 @@ from eventyay.base.settings import (
 )
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.consts import SizeKey
+from eventyay.common.forms.other_choice import OtherChoice, clear_hidden_other_error, with_other_choice
 from eventyay.control.forms import ExtFileField, SplitDateTimeField
 from eventyay.helpers.countries import CachedCountries
 from eventyay.helpers.escapejson import escapejson_attr
@@ -772,6 +773,8 @@ class BaseQuestionsForm(forms.Form):
                     help_text=help_text,
                     initial=initial.answer if initial else None,
                 )
+            if q.type in Question.OTHER_OPTION_TYPES:
+                field = with_other_choice(field, q, initial)
             field.question = q
             if answers:
                 field.answer = answers[0]
@@ -826,17 +829,23 @@ class BaseQuestionsForm(forms.Form):
             if 'question_%d' % parentid not in d:
                 return False
             dval = d.get('question_%d' % parentid)
+            if isinstance(dval, OtherChoice):
+                return 'True' in qvals or any(o.identifier in qvals for o in dval.options)
             return (
                 ('True' in qvals and dval)
                 or ('False' in qvals and not dval)
                 or (isinstance(dval, QuestionOption) and dval.identifier in qvals)
-                or (isinstance(dval, (list, QuerySet)) and any(qval in [o.identifier for o in dval] for qval in qvals))
+                or (isinstance(dval, (list, tuple, QuerySet)) and any(o.identifier in qvals for o in dval))
             )
 
         def question_is_required(q):
             return q.required and (
                 not q.dependency_question_id or question_is_visible(q.dependency_question_id, q.dependency_values)
             )
+
+        for q in question_cache.values():
+            if q.dependency_question_id and not question_is_visible(q.dependency_question_id, q.dependency_values):
+                clear_hidden_other_error(self, 'question_%d' % q.pk, d)
 
         if not self.all_optional:
             for q in question_cache.values():
