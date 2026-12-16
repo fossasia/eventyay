@@ -360,3 +360,29 @@ def test_send_initial_mails_renders_explicit_and_fallback_full_submission_conten
         assert 'My Great Talk' in fallback_mail.text
         template.refresh_from_db()
         assert str(template.text) == fallback_body
+
+        tiptap_explicit = '<p>Custom header</p><p>Content: {full_submission_content}</p>'
+        template.text = LazyI18nString({'en': tiptap_explicit})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        tiptap_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert tiptap_mail is not None
+        tiptap_html = tiptap_mail.make_html()
+        assert '<strong>' in tiptap_html
+        assert '**' not in tiptap_html
+        assert 'My Great Talk' in tiptap_html
+        assert 'Full proposal content:' not in tiptap_html
+
+        tiptap_fallback = '<p>Tiptap acknowledgment without placeholder.</p>'
+        template.text = LazyI18nString({'en': tiptap_fallback})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        tiptap_fallback_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert tiptap_fallback_mail is not None
+        tiptap_fallback_html = tiptap_fallback_mail.make_html()
+        assert 'Full proposal content:' in tiptap_fallback_html
+        assert '<strong>' in tiptap_fallback_html
+        assert '**' not in tiptap_fallback_html
+        assert 'My Great Talk' in tiptap_fallback_html

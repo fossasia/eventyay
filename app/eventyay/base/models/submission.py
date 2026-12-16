@@ -654,12 +654,23 @@ class Submission(GenerateCode, PretalxModel):
         template_text = copy.deepcopy(template.text)
         locale = self.get_email_locale(person.locale)
         with override(locale):
-            if 'full_submission_content' not in find_placeholder_names(str(template.text)):
-                template.text = (
-                    str(template.text)
-                    + '\n\n\n***********\n\n'
-                    + str(_('Full proposal content:\n\n') + '{full_submission_content}')
-                )
+            raw_text = str(template.text)
+            if 'full_submission_content' not in find_placeholder_names(raw_text):
+                from eventyay.base.templatetags.rich_text import is_tiptap_email_html
+
+                if is_tiptap_email_html(raw_text):
+                    template.text = (
+                        raw_text
+                        + '<hr><p>'
+                        + str(_('Full proposal content:'))
+                        + '</p>{full_submission_content}'
+                    )
+                else:
+                    template.text = (
+                        raw_text
+                        + '\n\n\n***********\n\n'
+                        + str(_('Full proposal content:\n\n') + '{full_submission_content}')
+                    )
         template.to_mail(
             user=person,
             event=self.event,

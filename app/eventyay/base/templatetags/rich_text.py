@@ -191,7 +191,7 @@ def is_tiptap_email_html(source: str) -> bool:
 # Placeholders whose values are Markdown (``{orders}`` is a bullet list of order
 # links). Legacy bodies compile them as part of the body; editor (Tiptap) HTML
 # bodies must compile the value itself before inserting it.
-MARKDOWN_PLACEHOLDERS = frozenset({'orders'})
+MARKDOWN_PLACEHOLDERS = frozenset({'orders', 'full_submission_content'})
 
 _PREVIEW_PLACEHOLDER_CONTEXT: tuple[str, ...] = (
     'event',

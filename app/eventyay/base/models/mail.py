@@ -371,8 +371,16 @@ class MailTemplate(PretalxModel):
                 logger.warning('Mail template (pk=%s, role=%s) uses placeholders not available in this context', self.pk, self.role)
             try:
                 rich_text = import_module('eventyay.base.templatetags.rich_text')
-                subject = escape_stray_braces(str(self.subject)).format_map(defaultdict(str, context))
-                text = escape_stray_braces(str(self.text)).format_map(defaultdict(str, context))
+                raw_subject = str(self.subject)
+                raw_text = str(self.text)
+                if rich_text.is_tiptap_email_html(raw_text):
+                    from eventyay.base.services.mail import _html_mail_context, _stringify_mail_context
+
+                    text_context = _html_mail_context(_stringify_mail_context(context))
+                else:
+                    text_context = context
+                subject = escape_stray_braces(raw_subject).format_map(defaultdict(str, context))
+                text = escape_stray_braces(raw_text).format_map(defaultdict(str, text_context))
                 text = rich_text.unwrap_resolved_email_chips(text)
             except (KeyError, IndexError, ValueError):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='render_error', event_id=event.pk if event else None, object_id=self.pk)
