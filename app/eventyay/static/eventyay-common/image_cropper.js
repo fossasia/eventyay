@@ -53,95 +53,163 @@ $(function() {
                 
                 cropApplied = false;
                 currentInput = inputId;
+                const selection = startSelection();
                 var reader = new FileReader();
                 reader.onload = function(evt) {
-                    if (cropper) {
-                        cropper.destroy();
-                        cropper = null;
-                    }
+                    if (selection !== activeSelection) return;
                     image.src = evt.target.result;
 
-                    var src = image.src;
                     var setupCropper = function() {
-                        whenImageLoaded(function() {
-                            if (image.src !== src) return; // a newer file was selected meanwhile
-                            if (cropper) {
-                                cropper.destroy();
-                            }
+                        if (selection !== activeSelection) return;
+                        waitForImage(selection, function() {
                             fitDialogToImage();
+                            window.addEventListener('resize', fitDialogToImage);
                             cropper = new Cropper(image, {
                                 aspectRatio: config[inputId].ratio,
                                 viewMode: 1,
+                                ready: function() {
+                                    if (selection === activeSelection) saveBtn.disabled = false;
+                                },
                             });
                         });
                     };
 
-                    if ($modal.is(':visible')) {
-                        setupCropper();
-                    } else {
-                        $modal.one('shown.bs.modal', setupCropper);
-                        $modal.modal({ backdrop: 'static', keyboard: false }).modal('show');
-                    }
+                    showModal(setupCropper);
+                };
+                reader.onerror = function() {
+                    if (selection !== activeSelection) return;
+                    console.error('image_cropper: could not read the selected file', file.name, reader.error);
+                    showModal(function() {
+                        if (selection === activeSelection) showLoadError();
+                    });
                 };
                 reader.readAsDataURL(file);
             }
         });
     }
 
-    function whenImageLoaded(callback) {
-        if (image.complete && image.naturalWidth) {
-            callback();
+    const modalEl = document.getElementById('cropperModal');
+    const saveBtn = document.getElementById('cropperSaveBtn');
+    if (!modalEl || !saveBtn) return;
+    const dialogEl = modalEl.querySelector('.modal-dialog');
+    const contentEl = modalEl.querySelector('.modal-content');
+    const imageArea = modalEl.querySelector('.img-container');
+
+    // Each file selection gets a new id. Asynchronous callbacks (file reading,
+    // image decoding) of an older selection, or of a closed modal, compare their
+    // id with activeSelection and do nothing when they are stale.
+    let activeSelection = 0;
+    let removeImageListeners = null;
+    let loadErrorEl = null;
+
+    function startSelection() {
+        resetLoadState();
+        saveBtn.disabled = true;
+        activeSelection += 1;
+        return activeSelection;
+    }
+
+    // Undoes everything a selection may have set up; used before a new
+    // selection starts and when the modal closes.
+    function resetLoadState() {
+        activeSelection += 1;
+        if (removeImageListeners) removeImageListeners();
+        window.removeEventListener('resize', fitDialogToImage);
+        if (cropper) {
+            cropper.destroy();
+            cropper = null;
+        }
+        if (loadErrorEl) loadErrorEl.hidden = true;
+        resetDialogSize();
+    }
+
+    // Bootstrap 3 triggers its modal events through jQuery only, so they cannot
+    // be observed with addEventListener.
+    function showModal(onShown) {
+        if (modalEl.getClientRects().length > 0) {
+            onShown();
         } else {
-            $(image).one('load', callback);
+            $modal.one('shown.bs.modal', onShown);
+            document.body.classList.add('cropper-open');
+            $modal.modal({ backdrop: 'static', keyboard: false }).modal('show');
         }
     }
 
-    // The image area has a fixed, viewport-bounded size (settings.css). Shrink the
-    // dialog's width (portrait images) or height (landscape images) to the image's
-    // aspect ratio so no empty space is left around it. It never grows beyond the
-    // CSS size, so it still fits the viewport.
-    var MIN_IMAGE_AREA_WIDTH = 320;
-    var MIN_IMAGE_AREA_HEIGHT = 120;
+    function waitForImage(selection, onLoaded) {
+        if (image.complete) {
+            if (image.naturalWidth) onLoaded();
+            else showLoadError();
+            return;
+        }
+        const handleLoad = function() {
+            removeImageListeners();
+            if (selection === activeSelection) onLoaded();
+        };
+        const handleError = function() {
+            removeImageListeners();
+            if (selection === activeSelection) showLoadError();
+        };
+        image.addEventListener('load', handleLoad);
+        image.addEventListener('error', handleError);
+        removeImageListeners = function() {
+            image.removeEventListener('load', handleLoad);
+            image.removeEventListener('error', handleError);
+            removeImageListeners = null;
+        };
+    }
+
+    function showLoadError() {
+        console.error('image_cropper: the selected file could not be loaded as an image');
+        saveBtn.disabled = true;
+        if (!loadErrorEl) {
+            const message = 'This image could not be loaded. Please choose a different file.';
+            loadErrorEl = document.createElement('p');
+            loadErrorEl.className = 'alert alert-danger';
+            loadErrorEl.setAttribute('role', 'alert');
+            loadErrorEl.textContent = typeof window.gettext === 'function' ? window.gettext(message) : message;
+            imageArea.before(loadErrorEl);
+        }
+        loadErrorEl.hidden = false;
+    }
+
+    // The image area has a fixed, viewport-bounded size (settings.css). Cap the
+    // dialog's width (portrait images) or height (landscape images) at the image's
+    // aspect ratio so no empty space is left around it. Only max-width/max-height
+    // are set, so the viewport-relative CSS sizes still win when the viewport
+    // shrinks; the fit is also recomputed on resize while the cropper is open.
+    const MIN_IMAGE_AREA_WIDTH = 320;
+    const MIN_IMAGE_AREA_HEIGHT = 120;
     function resetDialogSize() {
-        $modal.find('.modal-dialog').css('width', '');
-        $modal.find('.modal-content').css('height', '');
+        dialogEl.style.maxWidth = '';
+        contentEl.style.maxHeight = '';
     }
     function fitDialogToImage() {
         resetDialogSize();
-        var container = $modal.find('.img-container')[0];
-        var areaWidth = container.clientWidth;
-        var areaHeight = container.clientHeight;
+        const areaWidth = imageArea.clientWidth;
+        const areaHeight = imageArea.clientHeight;
         if (!areaWidth || !areaHeight || !image.naturalWidth || !image.naturalHeight) return;
-        var imageRatio = image.naturalWidth / image.naturalHeight;
+        const imageRatio = image.naturalWidth / image.naturalHeight;
         if (imageRatio < areaWidth / areaHeight) {
-            var targetWidth = Math.max(Math.round(areaHeight * imageRatio), MIN_IMAGE_AREA_WIDTH);
+            const targetWidth = Math.max(Math.round(areaHeight * imageRatio), MIN_IMAGE_AREA_WIDTH);
             if (targetWidth < areaWidth) {
-                var $dialog = $modal.find('.modal-dialog');
-                $dialog.css('width', ($dialog.outerWidth() - (areaWidth - targetWidth)) + 'px');
+                const dialogWidth = dialogEl.getBoundingClientRect().width - (areaWidth - targetWidth);
+                dialogEl.style.maxWidth = `min(${Math.round(dialogWidth)}px, calc(100vw - 20px))`;
             }
         } else {
-            var targetHeight = Math.max(Math.round(areaWidth / imageRatio), MIN_IMAGE_AREA_HEIGHT);
+            const targetHeight = Math.max(Math.round(areaWidth / imageRatio), MIN_IMAGE_AREA_HEIGHT);
             if (targetHeight < areaHeight) {
-                var $content = $modal.find('.modal-content');
-                $content.css('height', ($content.outerHeight() - (areaHeight - targetHeight)) + 'px');
+                const contentHeight = contentEl.getBoundingClientRect().height - (areaHeight - targetHeight);
+                contentEl.style.maxHeight = `${Math.round(contentHeight)}px`;
             }
         }
     }
 
     Object.keys(config).forEach(initCropperForInput);
 
-    // Scopes the raised backdrop z-index in settings.css to the cropper modal.
-    $modal.on('show.bs.modal', function() {
-        $('body').addClass('cropper-open');
-    });
-
     $modal.on('hidden.bs.modal', function() {
-        $('body').removeClass('cropper-open');
-        resetDialogSize();
-        if (cropper) {
-            cropper.destroy();
-            cropper = null;
-        }
+        document.body.classList.remove('cropper-open');
+        resetLoadState();
+        saveBtn.disabled = false;
         if (!cropApplied && currentInput) {
             // If the user cancelled, clear the file input so the uncropped image isn't saved.
             $('#' + currentInput).val('');
