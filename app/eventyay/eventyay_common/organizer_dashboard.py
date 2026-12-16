@@ -53,9 +53,8 @@ class ActionRequiredCard(TypedDict, total=False):
     description: str
     icon: str
     tone: str
-    url: str | None
-    cta: str | None
-    hint: str | None
+    url: str
+    cta: str
     affected_events: list[ActionEventItem]
     visible_events: list[ActionEventItem]
     overflow_events: list[ActionEventItem]
@@ -145,9 +144,6 @@ def build_event_action_card(
     visible_events = affected_events[:MAX_VISIBLE_ACTION_EVENTS]
     overflow_events = affected_events[MAX_VISIBLE_ACTION_EVENTS:]
 
-    card_url: str | None = None
-    card_cta: str | None = None
-    card_hint: str | None = None
     if len(affected_events) == 1:
         card_url = affected_events[0]['url']
         card_cta = single_cta
@@ -155,7 +151,8 @@ def build_event_action_card(
         card_url = multi_url
         card_cta = multi_cta
     else:
-        card_hint = _('Select an event above')
+        card_url = affected_events[0]['url']
+        card_cta = _('Review next event')
 
     return {
         'title': title,
@@ -165,7 +162,6 @@ def build_event_action_card(
         'tone': tone,
         'url': card_url,
         'cta': card_cta,
-        'hint': card_hint,
         'affected_events': affected_events,
         'visible_events': visible_events,
         'overflow_events': overflow_events,
@@ -610,7 +606,6 @@ def build_action_required_cards(
                     if len(integration_links) == 1
                     else _('Manage integrations')
                 ),
-                'hint': None,
                 'action_links': integration_links if len(integration_links) > 1 else [],
             }
         )

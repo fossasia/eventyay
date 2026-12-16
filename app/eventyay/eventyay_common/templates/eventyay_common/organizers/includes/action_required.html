@@ -55,14 +55,10 @@
             </ul>
           {% endif %}
         </div>
-        {% if card.url %}
-          <a class='od-action-btn' href='{{ card.url }}'>
-            {{ card.cta }}
-            <span aria-hidden='true'>&gt;</span>
-          </a>
-        {% else %}
-          <div class='od-action-hint'>{{ card.hint }}</div>
-        {% endif %}
+        <a class='od-action-btn' href='{{ card.url }}'>
+          {{ card.cta }}
+          <span aria-hidden='true'>&gt;</span>
+        </a>
       </article>
     {% endfor %}
   </div>

@@ -293,7 +293,7 @@ def test_organizer_dashboard_cards_have_four_part_structure_for_subgrid(organize
             {'od-action-header'},
             {'od-action-count'},
             {'od-action-desc'},
-            {'od-action-btn', 'od-action-hint'},
+            {'od-action-btn'},
         ),
     )
     assert_card_slots(

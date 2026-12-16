@@ -51,8 +51,7 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         title_el = article.select_one('.od-action-title')
         count_el = article.select_one('.od-action-count')
         btn_el = article.select_one('.od-action-btn')
-        hint_el = article.select_one('.od-action-hint')
-        assert title_el and count_el and (btn_el or hint_el)
+        assert title_el and count_el and btn_el
         events = [
             {
                 'name': li.select_one('.od-action-event-link').get_text(strip=True),
@@ -68,9 +67,8 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         ]
         cards[title_el.get_text(strip=True)] = {
             'count': int(count_el.get_text(strip=True)),
-            'cta_text': btn_el.get_text(strip=True) if btn_el else None,
-            'cta_url': btn_el['href'] if btn_el else None,
-            'hint_text': hint_el.get_text(strip=True) if hint_el else None,
+            'cta_text': btn_el.get_text(strip=True),
+            'cta_url': btn_el['href'],
             'events': events,
             'more': article.select_one('.od-action-more > summary'),
         }
@@ -289,10 +287,14 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     assert response.status_code == 200
     cards = _cards_by_title(response.content.decode())
 
+    expected_top_orders_pa = (
+        f"{reverse('control:event.orders', kwargs={'organizer': organizer.slug, 'event': event_b.slug})}"
+        '?status=pa'
+    )
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_url'] is None
-    assert approval_card['hint_text'] == 'Select an event above'
+    assert approval_card['cta_text'] == 'Review next event>'
+    assert approval_card['cta_url'] == expected_top_orders_pa
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
