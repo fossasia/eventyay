@@ -98,12 +98,13 @@ class AnnouncementForm(forms.ModelForm):
         return utc_offset_minutes(self.initial.get('show_until') or self.instance.show_until)
 
     def clean_show_until(self):
-        """Keep the stored instant when the field was not touched.
+        """Keep an existing instant when the field was not touched.
 
-        The input shows whole minutes only, so saving a text change would otherwise drop the
-        seconds of an expiry that was created through the websocket command.
+        The input shows whole minutes only, so saving a text change, or creating a clone
+        without editing the expiry, would otherwise drop the seconds. A clone has no stored
+        row yet; the create view passes the source expiry as initial data.
         """
-        stored = self.instance.show_until
+        stored = self.instance.show_until or self.initial.get('show_until')
         if (
             stored
             and self.data.get('show_until') == event_wall_time(stored).strftime(SHOW_UNTIL_FORMAT)
