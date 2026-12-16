@@ -26,6 +26,7 @@ from eventyay.celery_app import app
 from eventyay.common.exceptions import SendMailException
 from eventyay.core.tasks import EventTask
 from eventyay.helpers.models import modelcopy
+from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
 from eventyay.multidomain.urlreverse import build_absolute_uri
 
 
@@ -606,38 +607,40 @@ def allocate_and_send_vouchers(
             result['available'] = settings.batch_remaining_count()
             return result
 
-    for profile, assignment in newly_allocated + retry_or_resend:
-        claimed = _claim_assignment_for_send(assignment)
-        if claimed is None:
-            continue
-        locked, was_already_sent = claimed
-        previous_sent_at = locked.sent_at
-        restore_status = SpeakerVoucherStatus.SENT if was_already_sent else SpeakerVoucherStatus.NOT_SENT
-        mail = _send_voucher_email(event, profile, locked.voucher, requestor=requestor)
-        if mail is None:
-            _release_send_claim(
-                locked,
-                restore_status=restore_status,
-                sent_at=previous_sent_at if was_already_sent else None,
+    pending_sends = newly_allocated + retry_or_resend
+    with preloaded_speaker_names(speaker_names_for(event, (profile.user_id for profile, _assignment in pending_sends))):
+        for profile, assignment in pending_sends:
+            claimed = _claim_assignment_for_send(assignment)
+            if claimed is None:
+                continue
+            locked, was_already_sent = claimed
+            previous_sent_at = locked.sent_at
+            restore_status = SpeakerVoucherStatus.SENT if was_already_sent else SpeakerVoucherStatus.NOT_SENT
+            mail = _send_voucher_email(event, profile, locked.voucher, requestor=requestor)
+            if mail is None:
+                _release_send_claim(
+                    locked,
+                    restore_status=restore_status,
+                    sent_at=previous_sent_at if was_already_sent else None,
+                )
+                continue
+            locked.status = SpeakerVoucherStatus.SENT
+            locked.sent_at = now()
+            locked.save(update_fields=['status', 'sent_at'])
+            action = 'eventyay.speaker.voucher.resent' if was_already_sent else 'eventyay.speaker.voucher.sent'
+            locked.log_action(
+                action,
+                person=requestor,
+                orga=True,
+                data={
+                    'voucher_code': locked.voucher.code,
+                    'speaker_user_id': profile.user.pk if profile.user else None,
+                },
             )
-            continue
-        locked.status = SpeakerVoucherStatus.SENT
-        locked.sent_at = now()
-        locked.save(update_fields=['status', 'sent_at'])
-        action = 'eventyay.speaker.voucher.resent' if was_already_sent else 'eventyay.speaker.voucher.sent'
-        locked.log_action(
-            action,
-            person=requestor,
-            orga=True,
-            data={
-                'voucher_code': locked.voucher.code,
-                'speaker_user_id': profile.user.pk if profile.user else None,
-            },
-        )
-        if was_already_sent:
-            result['resent'] += 1
-        else:
-            result['sent'] += 1
+            if was_already_sent:
+                result['resent'] += 1
+            else:
+                result['sent'] += 1
 
     return result
 

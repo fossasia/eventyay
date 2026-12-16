@@ -71,6 +71,15 @@ General Settings
 ``allowed_hosts``
     A list of host/domain names that this Django site can serve.
 
+``csrf_trusted_origins``
+    A list of additional origins Django trusts for cross-site form submissions.
+    Include the scheme, for example ``https://portal.example.org``.
+    Set a TOML array or pass a JSON array in the environment, such as
+    ``EVY_CSRF_TRUSTED_ORIGINS='["https://portal.example.org"]'``.
+    The list replaces the default ``["https://eventyay.com"]``.
+    An empty array clears that default. Development still adds the standard
+    local and emulator origins.
+
 Database Settings
 ~~~~~~~~~~~~~~~~~
 

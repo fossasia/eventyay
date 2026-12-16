@@ -29,12 +29,16 @@
     {% for field in form %}
         {% if field.name == 'avatar' %}
             {% include "common/avatar.html" with form=form %}
+        {% elif field.name == 'avatar_source' or field.name == 'avatar_license' %}
+            <fieldset{% if not field.field.required %} data-event-photo-metadata{% endif %}>
+                {{ field.as_field_group }}
+            </fieldset>
         {% elif field.name == 'availabilities' %}
             {% include "common/availabilities.html" %}
             {{ field.as_field_group }}
         {% elif field.name == 'social_links' %}
             {% include "common/speaker_social_links_formset.html" %}
-        {% else %}
+        {% elif field.name != 'use_default_profile_photo' %}
             {{ field.as_field_group }}
         {% endif %}
     {% endfor %}
