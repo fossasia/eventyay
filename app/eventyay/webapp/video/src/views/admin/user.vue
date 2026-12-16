@@ -49,7 +49,6 @@
 					.field-row
 						.field-label {{ $t('Moderation state') }}
 						.field-value {{ user.moderation_state || '–' }}
-	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		user-action-prompt(v-if="userAction", :action="userAction", :user="user", :closeDelay="0", @close="completedUserAction")
 	transition(name="prompt")
@@ -86,7 +85,9 @@ export default {
 			savingAvatar: false,
 			blockSave: false,
 			saving: false,
-			edit: false
+			edit: false,
+			_unwatchConnected: null,
+			_isUnmounted: false
 		}
 	},
 	validations() {
@@ -116,10 +117,43 @@ export default {
 		},
 	},
 	async created() {
-		this.user = await api.call('user.fetch', { id: this.userId })
-		this.originalDisplayName = this.user?.profile?.display_name || null
+		await this.reloadUser()
+		if (!this.user) {
+			this.watchConnectedForLoad()
+		}
+	},
+	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
 	},
 	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.user) {
+						this.reloadUser()
+					}
+				}
+			)
+		},
+		async reloadUser() {
+			if (this._isUnmounted) return
+			try {
+				this.user = await api.call('user.fetch', { id: this.userId })
+				this.originalDisplayName = this.user?.profile?.display_name || null
+				this.clearConnectedWatcher()
+			} catch (error) {
+				if (this._isUnmounted) return
+				console.error('Failed to load user', error)
+			}
+		},
 		async openDM() {
 			await this.$store.dispatch('chat/openDirectMessage', { users: [this.user] })
 		},

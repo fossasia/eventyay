@@ -35,6 +35,8 @@ $(function () {
     }
 
     function toggleSidebar() {
+        // A toggle before the deferred class below still animates.
+        document.body.classList.add('sidebar-motion');
         $body.toggleClass('sidebar-minimized');
         if (isTabletOrDesktop()) {
             localStorage.setItem('sidebar-minimized', $body.hasClass('sidebar-minimized'));
@@ -95,6 +97,14 @@ $(function () {
 
     updateCSSVariables();
     initializeSidebar();
+
+    // Turn on sidebar motion only after the stored state has been painted,
+    // so a page load does not animate the sidebar open or closed.
+    window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+            document.body.classList.add('sidebar-motion');
+        });
+    });
 
     $sidebarToggleButton.on('click', function (e) {
         e.preventDefault();
