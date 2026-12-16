@@ -51,25 +51,28 @@ def _cards_by_title(html: str) -> dict[str, dict]:
     for article in soup.select('.od-action-grid > .od-action-card'):
         title_el = article.select_one('.od-action-title')
         count_el = article.select_one('.od-action-count')
+        actions_el = article.select_one('.od-action-actions')
         btn_el = article.select_one('.od-action-btn')
-        assert title_el and count_el and btn_el
-        events = [
-            {
-                'name': li.select_one('.od-action-event-link').get_text(strip=True),
-                'url': li.select_one('.od-action-event-link')['href'],
-                'meta': (
-                    li.select_one('.od-action-event-meta').get_text(strip=True)
-                    if li.select_one('.od-action-event-meta')
-                    else ''
-                ),
-            }
-            for li in article.select('.od-action-event-item')
-            if li.select_one('.od-action-event-link')
-        ]
+        assert title_el and count_el and actions_el
+        events = []
+        for li in article.select('.od-action-event-item'):
+            link_el = li.select_one('.od-action-event-link')
+            if not link_el:
+                continue
+            name_el = link_el.select_one('.od-action-event-name')
+            meta_el = link_el.select_one('.od-action-event-meta')
+            meta_text = meta_el.get_text(' ', strip=True).removesuffix('>').strip() if meta_el else ''
+            events.append(
+                {
+                    'name': name_el.get_text(strip=True) if name_el else link_el.get_text(strip=True),
+                    'url': link_el['href'],
+                    'meta': meta_text,
+                }
+            )
         cards[title_el.get_text(strip=True)] = {
             'count': int(count_el.get_text(strip=True)),
-            'cta_text': btn_el.get_text(strip=True),
-            'cta_url': btn_el['href'],
+            'cta_text': btn_el.get_text(strip=True) if btn_el else None,
+            'cta_url': btn_el['href'] if btn_el else None,
             'events': events,
             'more': article.select_one('.od-action-more > summary'),
         }
@@ -201,26 +204,26 @@ def test_single_event_actions_link_directly_to_filtered_views(organizer_client, 
     expected_outbox = str(event.orga_urls.outbox)
 
     assert cards['Orders need approval']['count'] == 1
-    assert cards['Orders need approval']['cta_url'] == expected_orders_pa
+    assert cards['Orders need approval']['cta_url'] is None
     assert cards['Orders need approval']['events'][0]['url'] == expected_orders_pa
 
     assert cards['Pending refunds']['count'] == 1
-    assert cards['Pending refunds']['cta_url'] == expected_refunds
+    assert cards['Pending refunds']['events'][0]['url'] == expected_refunds
 
     assert cards['Cancellation requests']['count'] == 1
-    assert cards['Cancellation requests']['cta_url'] == expected_cancel
+    assert cards['Cancellation requests']['events'][0]['url'] == expected_cancel
 
     assert cards['Proposals requiring review']['count'] == 1
-    assert cards['Proposals requiring review']['cta_url'] == expected_reviews
+    assert cards['Proposals requiring review']['events'][0]['url'] == expected_reviews
 
     assert cards['Sessions requiring confirmation']['count'] == 1
-    assert cards['Sessions requiring confirmation']['cta_url'] == expected_unconfirmed
+    assert cards['Sessions requiring confirmation']['events'][0]['url'] == expected_unconfirmed
 
     assert cards['Unscheduled sessions']['count'] == 1
-    assert cards['Unscheduled sessions']['cta_url'] == expected_schedule
+    assert cards['Unscheduled sessions']['events'][0]['url'] == expected_schedule
 
     assert cards['Pending emails']['count'] == 1
-    assert cards['Pending emails']['cta_url'] == expected_outbox
+    assert cards['Pending emails']['events'][0]['url'] == expected_outbox
 
 
 @pytest.mark.django_db
@@ -288,14 +291,9 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     assert response.status_code == 200
     cards = _cards_by_title(response.content.decode())
 
-    expected_top_orders_pa = (
-        f"{reverse('control:event.orders', kwargs={'organizer': organizer.slug, 'event': event_b.slug})}"
-        '?status=pa'
-    )
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_text'] == 'Review Orders>'
-    assert approval_card['cta_url'] == expected_top_orders_pa
+    assert approval_card['cta_url'] is None
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -442,7 +440,7 @@ def test_action_required_respects_permissions_and_track_limits(client, organizer
     assert 'Orders need approval' not in reviewer_cards
     assert reviewer_cards['Proposals requiring review']['count'] == 1
     assert reviewer_cards['Proposals requiring review']['events'][0]['name'] == event.name
-    assert sub_allowed.event.slug in reviewer_cards['Proposals requiring review']['cta_url']
+    assert sub_allowed.event.slug in reviewer_cards['Proposals requiring review']['events'][0]['url']
 
 
 @pytest.mark.django_db
@@ -479,15 +477,15 @@ def test_action_card_caps_visible_events_with_compact_overflow(organizer_client,
     card = soup.select_one('.od-action-grid > .od-action-card')
     assert card is not None
     # Direct top-level list has 4 visible events, overflow holds the remaining 2.
-    visible_items = card.select('.od-action-desc > .od-action-events > .od-action-event-item')
+    visible_items = card.select('.od-action-actions > .od-action-events > .od-action-event-item')
     overflow_items = card.select('.od-action-more .od-action-event-item')
     more_summary = card.select_one('.od-action-more > summary')
     assert len(visible_items) == 4
     assert len(overflow_items) == 2
     assert more_summary is not None
     assert '+2 more events' in more_summary.get_text(strip=True)
-    visible_names = [li.select_one('.od-action-event-link').get_text(strip=True) for li in visible_items]
-    overflow_names = [li.select_one('.od-action-event-link').get_text(strip=True) for li in overflow_items]
+    visible_names = [li.select_one('.od-action-event-name').get_text(strip=True) for li in visible_items]
+    overflow_names = [li.select_one('.od-action-event-name').get_text(strip=True) for li in overflow_items]
     all_names = visible_names + overflow_names
     assert len(all_names) == 6
     assert set(all_names) == {ev.name for ev in events}
@@ -597,7 +595,7 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
     assert cards['Unscheduled sessions']['count'] == 2
     assert cards['Proposals requiring review']['count'] == 1
     assert (
-        cards['Proposals requiring review']['cta_url']
+        cards['Proposals requiring review']['events'][0]['url']
         == f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
     )
 
@@ -607,7 +605,10 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
     fallback_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
     assert fallback_resp.status_code == 200
     fallback_cards = _cards_by_title(fallback_resp.content.decode())
-    assert fallback_cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.submissions}?state=submitted'
+    assert (
+        fallback_cards['Proposals requiring review']['events'][0]['url']
+        == f'{event.orga_urls.submissions}?state=submitted'
+    )
 
 
 @pytest.mark.django_db

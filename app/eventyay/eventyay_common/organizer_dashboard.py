@@ -60,6 +60,8 @@ class ActionRequiredCard(TypedDict, total=False):
     overflow_events: list[ActionEventItem]
     overflow_events_count: int
     action_links: list[dict[str, str]]
+    multi_url: str | None
+    multi_cta: str | None
 
 
 def _is_hubspot_nav_item(item: dict) -> bool:
@@ -166,6 +168,8 @@ def build_event_action_card(
         'visible_events': visible_events,
         'overflow_events': overflow_events,
         'overflow_events_count': len(overflow_events),
+        'multi_url': multi_url if len(affected_events) > 1 else None,
+        'multi_cta': multi_cta if len(affected_events) > 1 else None,
     }
 
 
@@ -630,7 +634,7 @@ def build_action_required_cards(
                     if len(integration_links) == 1
                     else _('Manage Integrations')
                 ),
-                'action_links': integration_links if len(integration_links) > 1 else [],
+                'action_links': integration_links,
             }
         )
 

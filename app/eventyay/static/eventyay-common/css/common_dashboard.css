@@ -3232,14 +3232,15 @@ body:has(.od-dashboard) #page-content {
   font-family: var(--od-font-body);
   font-size: 13.5px;
   line-height: 1.45;
-  color: var(--od-muted);
+  color: var(--od-muted)
+}
+.od-action-actions {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 0
-}
-.od-action-summary {
-  margin: 0
+  margin-top: auto;
+  min-width: 0;
+  width: 100%
 }
 .od-action-events {
   list-style: none;
@@ -3247,30 +3248,59 @@ body:has(.od-dashboard) #page-content {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px
+  gap: 6px
 }
 .od-action-event-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.35
+  margin: 0
 }
 .od-action-event-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  border: 1px solid var(--od-border);
+  background: var(--od-surface);
   color: var(--od-text);
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.35;
   text-decoration: none;
-  min-width: 0;
-  overflow-wrap: anywhere
+  transition: border-color .15s ease,background .15s ease,color .15s ease
 }
 .od-action-event-link:hover,
 .od-action-event-link:focus-visible {
-  color: var(--od-blue);
-  text-decoration: underline
+  border-color: var(--od-blue);
+  background: var(--od-blue-soft);
+  color: var(--od-text);
+  text-decoration: none
+}
+.od-action-danger .od-action-event-link:hover,
+.od-action-danger .od-action-event-link:focus-visible {
+  border-color: var(--od-red);
+  background: var(--od-red-soft)
+}
+.od-action-warning .od-action-event-link:hover,
+.od-action-warning .od-action-event-link:focus-visible {
+  border-color: var(--od-orange);
+  background: var(--od-orange-soft)
+}
+.od-action-caution .od-action-event-link:hover,
+.od-action-caution .od-action-event-link:focus-visible {
+  border-color: var(--od-yellow);
+  background: var(--od-yellow-soft)
+}
+.od-action-event-name {
+  min-width: 0;
+  overflow-wrap: anywhere
 }
 .od-action-event-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--od-muted);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0
@@ -3286,7 +3316,7 @@ body:has(.od-dashboard) #page-content {
   outline-offset: 2px
 }
 .od-action-more .od-action-events {
-  margin-top: 4px
+  margin-top: 6px
 }
 .od-action-btn {
   display: inline-flex;
@@ -3494,6 +3524,10 @@ body:has(.od-dashboard) #page-content {
   .td-action-grid .td-action-ok,
   .od-action-grid .od-action-btn {
     justify-self: start
+  }
+  .od-action-grid .od-action-actions {
+    align-self: end;
+    width: 100%
   }
 }
 .od-panel {
