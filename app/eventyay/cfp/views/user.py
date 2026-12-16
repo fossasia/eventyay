@@ -9,6 +9,7 @@ from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.urls import reverse
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import (
@@ -46,18 +47,11 @@ from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
 from eventyay.talk_rules.person import can_view_information
-
-
 logger = logging.getLogger(__name__)
-
-
-# Choices made when saving the form, not stored profile data.
-PROFILE_FORM_ACTION_FIELDS = frozenset({'use_default_profile_photo', 'save_as_default'})
 
 
 def get_profile_overview(form):
     """The saved value of every field of an unbound speaker profile form, in form order.
-
     Driving the overview from the form keeps it in step with the organiser's
     field configuration: fields the event does not ask for are not listed.
     """
@@ -65,8 +59,6 @@ def get_profile_overview(form):
     entries = []
     for bound_field in form:
         name = bound_field.name
-        if name in PROFILE_FORM_ACTION_FIELDS:
-            continue
         field = bound_field.field
         entry = {
             'name': name,
@@ -82,7 +74,7 @@ def get_profile_overview(form):
             entry['value'] = list(profile.social_links.all()) if profile.pk else []
         elif name == 'availabilities':
             entry['kind'] = 'availabilities'
-            entry['value'] = list(profile.availabilities.order_by('start')) if profile.pk else []
+            entry['value'] = list(profile.availabilities.all()) if profile.pk else []
         elif getattr(field, 'question', None) is not None:
             entry['kind'] = 'answer'
             answer = field.answer
@@ -97,9 +89,9 @@ def get_profile_overview(form):
     return entries
 
 
+
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     """Read-only overview of the speaker's own profile for this event.
-
     Saving happens on :class:`ProfileEditView`. POSTs to this URL are still
     handled the same way, so existing forms and clients keep working.
     """
