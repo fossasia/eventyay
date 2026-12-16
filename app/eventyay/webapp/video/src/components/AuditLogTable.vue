@@ -49,7 +49,9 @@
 						span.activity-type-label
 							i.mdi(:class="row.icon", aria-hidden="true")
 							span {{ row.categoryLabel }}
-					td.activity-ref(:data-label="$t('Reference')", :class="{muted: !row.reference}") {{ row.reference || '–' }}
+					td.activity-ref(:data-label="$t('Reference')", :class="{muted: !row.reference}")
+						router-link.activity-ref-link(v-if="row.reference && canOpenReference(row.referenceRoute)", :to="row.referenceRoute", @click.stop) {{ row.reference }}
+						span(v-else) {{ row.reference || '–' }}
 					td.activity-msg(:data-label="$t('Message')") {{ row.message }}
 </template>
 <script>
@@ -131,7 +133,7 @@ export default {
 				userNames: this.mergedUserNames,
 				formatWhen: ts => {
 					const m = moment(ts)
-					return m.isValid() ? m.format('L LT') : '–'
+					return m.isValid() ? m.format('MMM D, HH:mm') : '–'
 				},
 				formatFullWhen: ts => {
 					const m = moment(ts)
@@ -158,6 +160,17 @@ export default {
 		this.userFetchRequestId++
 	},
 	methods: {
+		canOpenReference(route) {
+			if (!route) return false
+			const isAdmin = Boolean(this.$store?.getters?.isAdminMode)
+			if (isAdmin) return true
+			const hasPerm = this.$store?.getters?.hasPermission
+			if (typeof hasPerm !== 'function') return false
+			if (route.name === 'admin:rooms:item') return hasPerm('room:update')
+			if (route.name === 'admin:user' || route.name === 'admin:users') return hasPerm('world:users.list')
+			if (route.name === 'admin:config') return hasPerm('world:update')
+			return false
+		},
 		onRowActivate(row) {
 			if (!this.interactive) return
 			this.$emit('select', row.entry)
@@ -247,11 +260,28 @@ export default {
 			margin-left: 0
 
 	.audit-activity-table
+		th
+			text-transform: uppercase
+			color: #64748b
+			font-weight: 600
+			font-size: 11px
+			height: auto
+			padding: 10px 14px
+			border-bottom: 1px solid #e5e7eb
+
 		td
 			font-size: 13px
+			color: #222222
 			height: auto
-			padding-top: 10px
-			padding-bottom: 10px
+			border-bottom: 1px solid #f3f4f6
+			+above('s')
+				padding: 12px 14px
+
+		tbody tr:last-child td
+			border-bottom: none
+
+		tbody tr:hover td
+			background-color: #f8fafc
 
 		.sort-header
 			display: inline-flex
@@ -261,6 +291,7 @@ export default {
 			border: none
 			padding: 0
 			font: inherit
+			text-transform: inherit
 			color: inherit
 			cursor: pointer
 			user-select: none
@@ -286,7 +317,6 @@ export default {
 
 		.activity-when
 			white-space: nowrap
-			color: #475569
 
 		.activity-user-cell
 			display: inline-flex
@@ -315,9 +345,15 @@ export default {
 				font-size: 13px
 
 		.activity-ref
-			color: var(--color-primary, #2185d0)
-			font-weight: 500
 			overflow-wrap: anywhere
+
+			.activity-ref-link
+				color: var(--color-primary, #2185d0)
+				font-weight: 500
+				text-decoration: none
+
+				&:hover
+					text-decoration: underline
 
 		.activity-msg
 			overflow-wrap: anywhere

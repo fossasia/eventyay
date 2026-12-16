@@ -132,21 +132,22 @@
 						span {{ $t('Active until:') }} {{ formatTime(item.show_until) }}
 
 	.section-block.recent-activity(v-if="canViewActivity")
-		.section-header
-			h2
-				i.mdi.mdi-history(aria-hidden="true")
-				span {{ $t('Recent video activity') }}
-		audit-log-table(
-			:entries="recentActivityEntries",
-			:error="activityError",
-			:room-names="activityRoomNames",
-			:empty-text="$t('No video activity yet.')",
-			:error-text="$t('Failed to load recent activity')",
-			@retry="loadRecentActivity"
-		)
-		router-link.section-link.view-all-activity(:to="{name: 'admin:logs'}")
-			span {{ $t('View all activity') }}
-			i.mdi.mdi-chevron-right(aria-hidden="true")
+		.activity-card
+			.activity-card-header
+				h2
+					span.activity-icon-box(aria-hidden="true")
+						i.mdi.mdi-history
+					span {{ $t('Recent video activity') }}
+			.activity-card-body
+				audit-log-table(
+					:entries="recentActivityEntries",
+					:error="activityError",
+					:room-names="activityRoomNames",
+					:empty-text="$t('No video activity yet.')",
+					:error-text="$t('Failed to load recent activity')",
+					@retry="loadRecentActivity"
+				)
+			router-link.view-all-activity(:to="{name: 'admin:logs'}") {{ $t('View all activity') }} >
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -671,15 +672,55 @@ export default {
 					margin-top: 3px
 
 	.recent-activity
-		.section-header h2
-			display: inline-flex
-			align-items: center
-			gap: 6px
+		.activity-card
+			background-color: #ffffff
+			border: 1px solid #e5e7eb
+			border-radius: 4px
+			box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06)
+			overflow: hidden
 
-			.mdi
-				color: #64748b
-				font-size: 18px
+		.activity-card-header
+			display: flex
+			align-items: center
+			padding: 12px 18px
+			background-color: #f8fafc
+			border-bottom: 1px solid #e5e7eb
+
+			h2
+				margin: 0
+				display: flex
+				align-items: center
+				gap: 10px
+				font-size: 20px
+				font-weight: 600
+				color: #222222
+				line-height: 1.2
+
+			.activity-icon-box
+				display: inline-flex
+				align-items: center
+				justify-content: center
+				width: 30px
+				height: 30px
+				border-radius: 3px
+				background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
+				color: var(--color-primary, #2185d0)
+				font-size: 16px
+				flex-shrink: 0
+
+		.activity-card-body
+			padding: 4px 18px 8px
 
 		.view-all-activity
-			margin-top: 12px
+			display: block
+			padding: 10px 16px
+			font-size: 12.5px
+			font-weight: 500
+			color: var(--color-primary, #2185d0)
+			text-decoration: none
+			text-align: center
+			border-top: 1px solid #f0f2f4
+
+			&:hover
+				text-decoration: underline
 </style>

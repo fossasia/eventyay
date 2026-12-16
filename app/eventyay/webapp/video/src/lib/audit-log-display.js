@@ -159,12 +159,16 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 
 	let category = 'other'
 	let reference = ''
+	let referenceRoute = null
 	let message = ''
+
+	const objectId = data.object != null ? String(data.object).trim() : ''
 
 	switch (type) {
 		case 'event.room.added': {
 			category = 'room'
 			reference = roomName(data.new)
+			if (objectId) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
 			message = reference ? t('Created room “{{name}}”', { name: reference }) : t('Created a room')
 			break
 		}
@@ -173,6 +177,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 			const oldName = roomName(data.old)
 			const newName = roomName(data.new)
 			reference = newName || oldName
+			if (objectId) referenceRoute = { name: 'admin:rooms:item', params: { roomId: objectId } }
 			const keys = changedKeys(data.old, data.new)
 			if (oldName && newName && oldName !== newName) {
 				message = t('Renamed room “{{old}}” to “{{name}}”', { old: oldName, name: newName })
@@ -204,6 +209,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		case 'event.updated': {
 			category = 'event'
 			reference = t('Video settings')
+			referenceRoute = { name: 'admin:config' }
 			const keys = changedKeys(data.old, data.new)
 			message = keys.length
 				? t('Updated event settings: {{fields}}', { fields: summarizeChanges(keys, eventFieldLabels(t), t) })
@@ -213,6 +219,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		case 'event.tokens.generate': {
 			category = 'access'
 			reference = t('Access tokens')
+			referenceRoute = { name: 'admin:users' }
 			const number = Number(data.number)
 			const days = Number(data.days)
 			if (Number.isFinite(number) && number > 0 && Number.isFinite(days) && days > 0) {
@@ -233,18 +240,21 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		case 'auth.user.traits.changed': {
 			category = 'user'
 			reference = userName()
+			if (objectId) referenceRoute = { name: 'admin:user', params: { userId: objectId } }
 			message = t('Updated user traits')
 			break
 		}
 		case 'auth.user.profile.changed': {
 			category = 'user'
 			reference = userName()
+			if (objectId) referenceRoute = { name: 'admin:user', params: { userId: objectId } }
 			message = data.is_admin ? t('Updated a user profile as an administrator') : t('Updated user profile')
 			break
 		}
 		case 'auth.user.pretalx_id.changed': {
 			category = 'user'
 			reference = userName()
+			if (objectId) referenceRoute = { name: 'admin:user', params: { userId: objectId } }
 			message = data.new ? t('Linked user to a speaker profile') : t('Unlinked user from a speaker profile')
 			break
 		}
@@ -263,6 +273,9 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 			if (MODERATION_TYPES[type]) {
 				category = 'moderation'
 				reference = userName()
+				if (objectId && type !== 'auth.user.deleted') {
+					referenceRoute = { name: 'admin:user', params: { userId: objectId } }
+				}
 				const action = MODERATION_TYPES[type]
 				const named = {
 					banned: () => t('Banned user'),
@@ -285,6 +298,7 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		icon: ACTIVITY_CATEGORIES[category].icon,
 		categoryLabel: categoryLabels[category],
 		reference,
+		referenceRoute,
 		message
 	}
 }
