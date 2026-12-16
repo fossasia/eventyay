@@ -3,7 +3,10 @@
 $(function () {
     const DEFAULT_TILES = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
     const DEFAULT_ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+    // Keep in sync with GEO_ZOOM_* in eventyay/consts.py and public_geo.js.
     const DEFAULT_ZOOM = 15;
+    const MIN_ZOOM = 0;
+    const MAX_ZOOM = 18;
 
     function cleanup(l) {
         return $.trim(l.replace(/\n/g, ", "));
@@ -55,6 +58,8 @@ $(function () {
         var $notifications = $(".geodata-autoupdate", $section).detach();
         var $lat = $("input[name$=geo_lat]", $section).first();
         var $lon = $("input[name$=geo_lon]", $section).first();
+        // Optional: only forms that store the zoom level render this input.
+        var zoomInput = $section.get(0).querySelector("input[name$=geo_zoom]");
         var $grp = $(".geodata-group", $section);
         var geocodeUrl = $grp.attr("data-geocode-url") || "/control/geocode/";
         var lat;
@@ -87,6 +92,17 @@ $(function () {
                 return p;
             }
             return null;
+        }
+
+        function getZoom() {
+            if (!zoomInput) {
+                return DEFAULT_ZOOM;
+            }
+            var zoom = Number.parseInt(zoomInput.value, 10);
+            if (Number.isInteger(zoom) && zoom >= MIN_ZOOM && zoom <= MAX_ZOOM) {
+                return zoom;
+            }
+            return DEFAULT_ZOOM;
         }
 
         function showUpdatedConfirmation() {
@@ -146,7 +162,7 @@ $(function () {
             if ($notifications.attr("data-notify") === "confirm-pin") {
                 $notifications.attr("data-notify", "");
             }
-            center(DEFAULT_ZOOM);
+            center(getZoom());
         }).keyup(function () {
             window.clearTimeout(debounceLatLonChange);
             debounceLatLonChange = window.setTimeout(center, 300);
@@ -171,7 +187,7 @@ $(function () {
             $lat.val(lat);
             $lon.val(lon).trigger("change");// change-event is needed by bulk-edit
             touched = false;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             pendingPin = null;
             showUpdatedConfirmation();
         });
@@ -184,13 +200,13 @@ $(function () {
             $lon.val(pendingPin.lon).trigger("change");
             pendingPin = null;
             touched = true;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             showUpdatedConfirmation();
         });
 
         $resetPinButton.click(function () {
             pendingPin = null;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             $notifications.attr("data-notify", "");
         });
 
@@ -210,7 +226,7 @@ $(function () {
         var attrib = $grp.attr("data-attrib") || DEFAULT_ATTRIB;
 
         if (typeof L !== "undefined") {
-            var $map = $("<div>");
+            var $map = $("<div>").addClass("geo-map-frame");
             var $mapWrap = $("<div>").addClass("col-md-9 col-md-offset-3").append($map);
             if ($notifications.length) {
                 $mapWrap.append($notifications);
@@ -219,8 +235,21 @@ $(function () {
             var map = L.map($map.get(0));
             L.tileLayer(tiles, {
                 attribution: attrib,
-                maxZoom: 18,
+                maxZoom: MAX_ZOOM,
             }).addTo(map);
+
+            // Remember the zoom level the organizer picks, it is stored on save
+            // and used as the initial zoom of the public event page map.
+            map.on("zoomend", function () {
+                if (!zoomInput || !getPoint()) {
+                    return;
+                }
+                // The stored field is an integer, so never write a fractional zoom.
+                var zoom = Math.round(map.getZoom());
+                if (zoom !== getZoom()) {
+                    zoomInput.value = String(zoom);
+                }
+            });
 
             var marker = L.marker(getPoint() || [0, 0], {
                 draggable: true,
@@ -274,7 +303,7 @@ $(function () {
                 }
             };
 
-            center(DEFAULT_ZOOM);
+            center(getZoom());
         } else {
             if ($notifications.length) {
                 $notifications.appendTo($fallbackLabel);

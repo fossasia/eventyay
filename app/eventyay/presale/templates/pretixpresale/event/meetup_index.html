@@ -130,11 +130,12 @@
                         <div class="public-geodata-group meetup-location-map"
                              data-lat="{{ venue_map_location.lat }}"
                              data-lon="{{ venue_map_location.lon }}"
+                             data-zoom="{{ venue_map_zoom }}"
                              data-tiles="{{ global_settings.leaflet_tiles }}"
                              data-attrib="{{ global_settings.leaflet_tiles_attribution }}"
                              data-icon="{% static 'leaflet/images/marker-icon.png' %}"
                              data-shadow="{% static 'leaflet/images/marker-shadow.png' %}">
-                            <div class="public-geodata-map meetup-map-container" aria-hidden="true"></div>
+                            <div class="public-geodata-map meetup-map-container" role="region" aria-label="{% trans 'Map of the event location' %}"></div>
                         </div>
                     {% endif %}
                 </div>
