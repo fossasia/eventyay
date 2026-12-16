@@ -25,6 +25,7 @@ from rest_framework import serializers
 
 from eventyay.base.models import Choices, User
 from eventyay.base.services.speaker_invite_limits import record_speaker_invite_send
+from eventyay.base.templatetags.rich_text import is_tiptap_email_html
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash
@@ -656,8 +657,6 @@ class Submission(GenerateCode, PretalxModel):
         with override(locale):
             raw_text = str(template.text)
             if 'full_submission_content' not in find_placeholder_names(raw_text):
-                from eventyay.base.templatetags.rich_text import is_tiptap_email_html
-
                 if is_tiptap_email_html(raw_text):
                     template.text = (
                         raw_text

@@ -179,6 +179,72 @@ def _orga_lifecycle_placeholders():
     return result
 
 
+def get_role_placeholders(role: str | None) -> dict[str, SimpleFunctionalMailTextPlaceholder]:
+    """Return role-specific Talk mail placeholders for a ``MailTemplateRoles`` value."""
+    placeholders = {}
+    if role == MailTemplateRoles.QUESTION_REMINDER:
+        placeholders['questions'] = SimpleFunctionalMailTextPlaceholder(
+            'questions',
+            ['user'],
+            None,
+            _('- First missing field\n- Second missing field'),
+            _('The list of custom fields that the user has not responded to, as bullet points'),
+        )
+        placeholders['url'] = SimpleFunctionalMailTextPlaceholder(
+            'url',
+            ['event', 'user'],
+            None,
+            'https://eventyay.example.com/democon/me/submissions/',
+            is_visible=False,
+        )
+    elif role == MailTemplateRoles.NEW_SPEAKER_INVITE:
+        placeholders['invitation_link'] = SimpleFunctionalMailTextPlaceholder(
+            'invitation_link',
+            ['event', 'user'],
+            None,
+            'https://eventyay.example.com/democon/invitation/123abc/',
+        )
+    elif role == MailTemplateRoles.NEW_SUBMISSION:
+        placeholders['full_submission_content'] = SimpleFunctionalMailTextPlaceholder(
+            'full_submission_content',
+            ['submission'],
+            None,
+            _('**Title**: This Is a Proposal Title\n\n**Abstract**: An abstract of the proposal'),
+            _('The full content of the proposal (title, fields, and custom field answers)'),
+        )
+    elif role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
+        placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
+            'orga_url',
+            ['event', 'submission'],
+            None,
+            'https://eventyay.example.com/orga/events/democon/submissions/124ABCD/',
+        )
+    elif role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
+        placeholders.update(_withdraw_orga_placeholders())
+    elif role in (
+        MailTemplateRoles.EVENT_CREATED,
+        MailTemplateRoles.CFP_CLOSED,
+        MailTemplateRoles.EVENT_OVER,
+    ):
+        placeholders.update(_orga_lifecycle_placeholders())
+    elif role == MailTemplateRoles.SPEAKER_VOUCHER:
+        placeholders['voucher_code'] = SimpleFunctionalMailTextPlaceholder(
+            'voucher_code',
+            ['event', 'user'],
+            None,
+            'SPEAKER-EXAMPLE',
+            _('The unique ticket voucher code for this speaker'),
+        )
+        placeholders['voucher_url'] = SimpleFunctionalMailTextPlaceholder(
+            'voucher_url',
+            ['event', 'user'],
+            None,
+            'https://eventyay.example.com/democon/redeem/?voucher=SPEAKER-EXAMPLE',
+            _('Link to the ticket shop with this voucher applied'),
+        )
+    return placeholders
+
+
 class MailTemplate(PretalxModel):
     """MailTemplates can be used to create.
 
@@ -373,14 +439,13 @@ class MailTemplate(PretalxModel):
                 rich_text = import_module('eventyay.base.templatetags.rich_text')
                 raw_subject = str(self.subject)
                 raw_text = str(self.text)
-                if rich_text.is_tiptap_email_html(raw_text):
-                    from eventyay.base.services.mail import _html_mail_context, _stringify_mail_context
-
-                    text_context = _html_mail_context(_stringify_mail_context(context))
-                else:
-                    text_context = context
                 subject = escape_stray_braces(raw_subject).format_map(defaultdict(str, context))
-                text = escape_stray_braces(raw_text).format_map(defaultdict(str, text_context))
+                if rich_text.is_tiptap_email_html(raw_text):
+                    from eventyay.base.services.mail import format_html_email_body
+
+                    text = format_html_email_body(raw_text, defaultdict(str, context))
+                else:
+                    text = escape_stray_braces(raw_text).format_map(defaultdict(str, context))
                 text = rich_text.unwrap_resolved_email_chips(text)
             except (KeyError, IndexError, ValueError):
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='render_error', event_id=event.pk if event else None, object_id=self.pk)
@@ -428,68 +493,7 @@ class MailTemplate(PretalxModel):
 
     @cached_property
     def valid_placeholders(self):
-        placeholders = {}
-        if self.role == MailTemplateRoles.QUESTION_REMINDER:
-            placeholders['questions'] = SimpleFunctionalMailTextPlaceholder(
-                'questions',
-                ['user'],
-                None,
-                _('- First missing field\n- Second missing field'),
-                _('The list of custom fields that the user has not responded to, as bullet points'),
-            )
-            placeholders['url'] = SimpleFunctionalMailTextPlaceholder(
-                'url',
-                ['event', 'user'],
-                None,
-                'https://eventyay.example.com/democon/me/submissions/',
-                is_visible=False,
-            )
-            kwargs = ['event', 'user']
-        elif self.role == MailTemplateRoles.NEW_SPEAKER_INVITE:
-            placeholders['invitation_link'] = SimpleFunctionalMailTextPlaceholder(
-                'invitation_link',
-                ['event', 'user'],
-                None,
-                'https://eventyay.example.com/democon/invitation/123abc/',
-            )
-        elif self.role == MailTemplateRoles.NEW_SUBMISSION:
-            placeholders['full_submission_content'] = SimpleFunctionalMailTextPlaceholder(
-                'full_submission_content',
-                ['submission'],
-                None,
-                _('**Title**: This Is a Proposal Title\n\n**Abstract**: An abstract of the proposal'),
-                _('The full content of the proposal (title, fields, and custom field answers)'),
-            )
-        elif self.role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
-            placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
-                'orga_url',
-                ['event', 'submission'],
-                None,
-                'https://eventyay.example.com/orga/events/democon/submissions/124ABCD/',
-            )
-        elif self.role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
-            placeholders.update(_withdraw_orga_placeholders())
-        elif self.role in (
-            MailTemplateRoles.EVENT_CREATED,
-            MailTemplateRoles.CFP_CLOSED,
-            MailTemplateRoles.EVENT_OVER,
-        ):
-            placeholders.update(_orga_lifecycle_placeholders())
-        elif self.role == MailTemplateRoles.SPEAKER_VOUCHER:
-            placeholders['voucher_code'] = SimpleFunctionalMailTextPlaceholder(
-                'voucher_code',
-                ['event', 'user'],
-                None,
-                'SPEAKER-EXAMPLE',
-                _('The unique ticket voucher code for this speaker'),
-            )
-            placeholders['voucher_url'] = SimpleFunctionalMailTextPlaceholder(
-                'voucher_url',
-                ['event', 'user'],
-                None,
-                'https://eventyay.example.com/democon/redeem/?voucher=SPEAKER-EXAMPLE',
-                _('Link to the ticket shop with this voucher applied'),
-            )
+        placeholders = get_role_placeholders(self.role)
 
         kwargs = ['event', 'user', 'submission', 'slot']
         if self.role:

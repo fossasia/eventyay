@@ -547,6 +547,9 @@ class ComposeMailPreview(EventPermissionRequired, View):
             return JsonResponse({'error': 'html must be a string'}, status=400)
 
         locale = data.get('locale') or request.event.locale
+        role = data.get('role') or request.GET.get('role')
+        if not isinstance(role, str) or role not in MailTemplateRoles.values:
+            role = None
 
         from eventyay.base.services.mail import expand_email_variable_chips
         from eventyay.base.templatetags.rich_text import build_email_preview_context
@@ -558,6 +561,7 @@ class ComposeMailPreview(EventPermissionRequired, View):
             context_dict = build_email_preview_context(
                 request.event,
                 ['event', 'submission', 'user', 'slot'],
+                role=role,
             )
             expanded = escape_stray_braces(safe_html).format_map(context_dict)
             preview_html = expand_email_variable_chips(expanded, dict(context_dict))

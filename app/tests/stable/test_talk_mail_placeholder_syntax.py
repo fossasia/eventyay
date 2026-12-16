@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest import mock
 
@@ -15,6 +16,7 @@ from eventyay.base.models import (
     SubmissionType,
     Team,
 )
+from eventyay.base.templatetags.rich_text import build_email_preview_context
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
     get_mail_context,
@@ -386,3 +388,88 @@ def test_send_initial_mails_renders_explicit_and_fallback_full_submission_conten
         assert '<strong>' in tiptap_fallback_html
         assert '**' not in tiptap_fallback_html
         assert 'My Great Talk' in tiptap_fallback_html
+
+
+@pytest.mark.django_db
+def test_tiptap_mail_applies_format_spec_before_html_escaping(event, user):
+    """Format specs like ``{submission_title:.3}`` operate on unescaped text before escaping."""
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='A&B',
+            abstract='Abstract',
+        )
+        submission.speakers.add(user)
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.text = LazyI18nString(
+            {
+                'en': (
+                    '<p>Short: {submission_title:.3} | Two: {submission_title:.2}</p><p>{full_submission_content}</p>'
+                ),
+            }
+        )
+        template.save()
+
+        mail = template.to_mail(
+            user=user,
+            event=event,
+            context_kwargs={'user': user, 'submission': submission},
+            context={'full_submission_content': submission.get_content_for_mail(locale='en')},
+            commit=False,
+        )
+
+    assert 'Short: A&amp;B | Two: A&amp;' in mail.text
+    assert 'A&amp;a' not in mail.text
+    assert '<strong>' in mail.text
+    assert '**' not in mail.text
+
+
+@pytest.mark.django_db
+def test_new_submission_preview_context_resolves_full_submission_content_only_for_role(orga_client, event):
+    """Preview resolves ``{full_submission_content}`` only when scoped to ``NEW_SUBMISSION``."""
+    default_ctx = build_email_preview_context(event, ['event', 'submission', 'user', 'slot'])
+    assert 'full_submission_content' not in default_ctx
+
+    accept_ctx = build_email_preview_context(
+        event,
+        ['event', 'submission', 'user', 'slot'],
+        role=MailTemplateRoles.SUBMISSION_ACCEPT,
+    )
+    assert 'full_submission_content' not in accept_ctx
+
+    new_sub_ctx = build_email_preview_context(
+        event,
+        ['event', 'submission', 'user', 'slot'],
+        role=MailTemplateRoles.NEW_SUBMISSION,
+    )
+    assert 'full_submission_content' in new_sub_ctx
+    assert '<strong>' in new_sub_ctx['full_submission_content']
+    assert '**' not in new_sub_ctx['full_submission_content']
+
+    preview_url = f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/preview'
+    chip_html = (
+        '<p>{full_submission_content}</p>'
+        '<p><span class="tiptap-placeholder-chip" data-variable="full_submission_content">'
+        '{full_submission_content}</span></p>'
+    )
+    scoped_resp = orga_client.post(
+        f'{preview_url}?role={MailTemplateRoles.NEW_SUBMISSION}',
+        data=json.dumps({'html': chip_html}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert scoped_resp.status_code == 200
+    scoped_html = scoped_resp.json()['html']
+    assert '{full_submission_content}' not in scoped_html
+    assert scoped_html.count('<strong>') >= 2
+
+    unrelated_resp = orga_client.post(
+        f'{preview_url}?role={MailTemplateRoles.SUBMISSION_ACCEPT}',
+        data=json.dumps({'html': '<p>{full_submission_content}</p>'}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert unrelated_resp.status_code == 200
+    assert '{full_submission_content}' in unrelated_resp.json()['html']
