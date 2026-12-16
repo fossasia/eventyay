@@ -2,7 +2,12 @@ import pytest
 from django_scopes import scope
 
 from eventyay.base.models import SpeakerSocialLink
-from eventyay.common.social_links import build_social_link_url, serialize_social_link
+from eventyay.common.social_links import (
+    build_social_link_url,
+    infer_social_network,
+    parse_social_links_from_csv,
+    serialize_social_link,
+)
 from eventyay.person.forms.social_link import (
     build_speaker_social_links_formset,
     save_speaker_social_links,
@@ -22,6 +27,29 @@ def test_build_social_link_url_rejects_non_http_schemes():
         build_social_link_url('website', 'javascript://%0Aalert(1)')
     with pytest.raises(ValidationError):
         build_social_link_url('github', 'ftp://files.example.com/user')
+
+
+@pytest.mark.parametrize(
+    ('url', 'expected'),
+    (
+        ('https://github.com/octocat', 'github'),
+        ('http://github.com/octocat', 'github'),
+        ('https://www.youtube.com/@mychannel', 'youtube'),
+        ('https://www.instagram.com/someone', 'instagram'),
+        ('https://WWW.LINKEDIN.COM/in/someone', 'linkedin'),
+        ('https://x.com/someone', 'x'),
+        ('https://example.com/page', 'website'),
+    ),
+)
+def test_infer_social_network_accepts_http_and_www_variants(url, expected):
+    assert infer_social_network(url) == expected
+
+
+def test_parse_social_links_from_csv_infers_network_for_http_and_www_urls():
+    assert parse_social_links_from_csv('http://github.com/octocat; https://www.youtube.com/@mychannel') == [
+        ('github', 'http://github.com/octocat'),
+        ('youtube', 'https://www.youtube.com/@mychannel'),
+    ]
 
 
 @pytest.mark.django_db

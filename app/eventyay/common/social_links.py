@@ -2,6 +2,7 @@ import json
 import re
 from collections import OrderedDict
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
@@ -223,14 +224,28 @@ def infer_social_network(url: str) -> str | None:
     normalized = normalize_url_scheme(url or '').lower()
     if not normalized:
         return None
+    parsed = urlsplit(normalized)
+    host = (parsed.hostname or '').lower()
+    path = parsed.path or ''
+    if host and parsed.scheme in ('http', 'https'):
+        for key, spec in SOCIAL_LINK_SPECS.items():
+            if key == 'website':
+                continue
+            prefix_parsed = urlsplit(spec.prefix.lower())
+            prefix_host = (prefix_parsed.hostname or '').lower()
+            prefix_path = prefix_parsed.path or '/'
+            if not prefix_host:
+                continue
+            if host in {prefix_host, f'www.{prefix_host}'} and path.startswith(prefix_path):
+                return key
+        return 'website'
+    # Fallback for scheme-less or otherwise unparsable values: keep legacy prefix matching.
     for key, spec in SOCIAL_LINK_SPECS.items():
         if key == 'website':
             continue
         prefix = spec.prefix.lower()
         if prefix and normalized.startswith(prefix):
             return key
-    if normalized.startswith(('http://', 'https://')):
-        return 'website'
     return None
 
 
