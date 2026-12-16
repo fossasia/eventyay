@@ -56,6 +56,10 @@ def test_parse_social_links_from_exported_csv():
         ('website', 'https://example.com'),
     ]
     assert parse_social_links_from_csv('https://x.com/ada') == [('x', 'https://x.com/ada')]
+    assert parse_social_links_from_csv('http://github.com/octocat') == [('github', 'http://github.com/octocat')]
+    assert parse_social_links_from_csv('https://www.youtube.com/@mychannel') == [
+        ('youtube', 'https://www.youtube.com/@mychannel')
+    ]
     assert parse_social_links_from_csv('github: octocat') == [('github', 'https://github.com/octocat')]
 
 

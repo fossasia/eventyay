@@ -2,6 +2,7 @@ import json
 import re
 from collections import OrderedDict
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
@@ -219,19 +220,26 @@ def resolve_social_network(name: str) -> str | None:
     return None
 
 
+def _strip_scheme_and_www(value: str) -> str:
+    parsed = urlsplit(value)
+    host = parsed.netloc.lower()
+    if host.startswith('www.'):
+        host = host[4:]
+    return f'{host}{parsed.path}'.lower()
+
+
 def infer_social_network(url: str) -> str | None:
-    normalized = normalize_url_scheme(url or '').lower()
-    if not normalized:
+    normalized = normalize_url_scheme((url or '').strip()).lower()
+    if not normalized or not is_http_url(normalized):
         return None
+    target = _strip_scheme_and_www(normalized)
     for key, spec in SOCIAL_LINK_SPECS.items():
         if key == 'website':
             continue
-        prefix = spec.prefix.lower()
-        if prefix and normalized.startswith(prefix):
+        prefix = _strip_scheme_and_www(spec.prefix)
+        if prefix and target.startswith(prefix):
             return key
-    if normalized.startswith(('http://', 'https://')):
-        return 'website'
-    return None
+    return 'website'
 
 
 def format_social_links_for_csv(links) -> str:
