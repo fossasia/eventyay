@@ -111,7 +111,7 @@
         width: 100%;
     }
 
-    .cfp-forms-page .cfp-option-table thead th:first-child {
+    .cfp-forms-page .cfp-option-table thead th.dragsort-handle-column + th {
         width: 30%;
     }
 
@@ -261,6 +261,13 @@
         text-align: right;
     }
 
+    .cfp-forms-page .cfp-option-table tbody td.dragsort-handle-column {
+        float: left;
+        width: auto;
+        padding-right: 0;
+        border: none;
+    }
+
     .cfp-forms-page .cfp-option-table tbody td:last-child {
         border-bottom: none;
     }
@@ -387,6 +394,32 @@
 .cfp-forms-page .cfp-option-table tbody th small,
 .cfp-forms-page .cfp-option-table tbody th .small {
     font-weight: normal;
+}
+
+@media (min-width: 769px) {
+    .cfp-forms-page .cfp-option-table tbody tr.cfp-intro-text-row th {
+        max-width: 0;
+    }
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-heading {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+}
+
+.cfp-forms-page .cfp-option-table tbody th .cfp-intro-text p {
+    margin: 0;
 }
 
 .cfp-builtin-field-settings-form {
