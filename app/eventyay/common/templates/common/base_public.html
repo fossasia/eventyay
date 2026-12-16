@@ -77,6 +77,7 @@
             <link rel="stylesheet" type="text/css" href="{% static "common/css/banner.css" %}" />
         {% endcompress %}
         <link rel="stylesheet" type="text/css" href="{% static 'common/css/fileInput.css' %}" />
+        <link rel="stylesheet" href="{% static 'common/css/question-other.css' %}">
         {% block stylesheets %}{% endblock stylesheets %}
         {% block public_stylesheets %}{% endblock public_stylesheets %}
         {% if current_event %}
@@ -99,6 +100,7 @@
         {# Keep tiptapLoader outside the compress block so document.currentScript keeps data-tiptap-* attributes (see common/js/tiptapLoader.js). #}
         <script type="module" src="{% static 'common/js/tiptapLoader.js' %}" data-tiptap-js="{% static 'editor/editor.js' %}" data-tiptap-css="{% static 'editor/editor.css' %}"></script>
         <script type="module" src="{% static 'common/js/dismissAlert.js' %}"></script>
+        <script type="module" src="{% static 'common/js/question-other.js' %}"></script>
         <meta id="eventyay-file-input-i18n" data-choose-file="{% translate 'Choose file' %}">
         {% block scripts %}{% endblock scripts %}
         {% block custom_header %}{% endblock custom_header %}
