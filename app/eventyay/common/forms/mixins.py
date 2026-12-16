@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.core.files import File
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
-from django.db.models import Q
+from django.db.models import Q, prefetch_related_objects
 from django.utils.crypto import get_random_string
 from django.utils.translation import gettext_lazy as _
 from django_countries.fields import Country, CountryField
@@ -405,8 +405,11 @@ class QuestionFieldsMixin:
 
         answers_by_question = {}
         if target_object:
+            answers = list(target_object.answers.all())
+            # One query for all selected options; answers prefetched by the caller are skipped.
+            prefetch_related_objects(answers, 'options')
             # Build a lookup dict to avoid scanning all answers for each question
-            for answer in target_object.answers.all():
+            for answer in answers:
                 # Preserve the first answer per question to match previous behavior
                 answers_by_question.setdefault(answer.question_id, answer)
 
@@ -417,6 +420,8 @@ class QuestionFieldsMixin:
             if target_object:
                 answer = answers_by_question.get(question.id)
                 if answer:
+                    # Reuse the loaded question so rendering the answer does not query it again.
+                    answer.question = question
                     initial_object = answer
                     initial = answer.answer_file if question.variant == TalkQuestionVariant.FILE else answer.answer
 

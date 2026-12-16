@@ -5,11 +5,21 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scope
+from i18nfield.strings import LazyI18nString
 
-from eventyay.base.models import Answer, SpeakerSocialLink, TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
+from eventyay.base.models import (
+    Answer,
+    AnswerOption,
+    SpeakerSocialLink,
+    TalkQuestion,
+    TalkQuestionTarget,
+    TalkQuestionVariant,
+)
 
 
 @pytest.fixture
@@ -85,6 +95,7 @@ def test_profile_opens_as_read_only_overview(speaker_client, profile, overview_u
     assert response.status_code == 200
     assert 'cfp/event/user_profile.html' in [template.name for template in response.templates]
     content = response.content.decode()
+    assert re.search(r'<title>\s*Your Speaker Profile - ', content)
     assert '<h2>Your Speaker Profile</h2>' in content
     assert 'Your Profile' not in content
     assert 'speaker-profile-form' not in content
@@ -290,3 +301,98 @@ def test_posting_to_overview_url_still_saves(speaker_client, event, profile, ove
     response = speaker_client.post(overview_url, profile_post_data(biography=''))
     assert response.status_code == 200
     assert 'cfp/event/user_profile_edit.html' in [template.name for template in response.templates]
+
+
+def make_choice_answer(event, user, variant, labels, chosen):
+    """A speaker question with translated options, answered with ``chosen``.
+
+    ``Answer.answer`` is set to stale text, as saved in another language earlier.
+    """
+    question = make_speaker_question(event, f'Pick ({variant})', variant=variant)
+    with scope(event=event):
+        options = {
+            key: AnswerOption.objects.create(question=question, answer=LazyI18nString(label))
+            for key, label in labels.items()
+        }
+        answer = Answer.objects.create(question=question, person=user, answer='STALE SAVED TEXT')
+        answer.options.add(*(options[key] for key in chosen))
+    return question
+
+
+COLOURS = {
+    'red': {'en': 'Red', 'de': 'Rot'},
+    'blue': {'en': 'Blue', 'de': 'Blau'},
+    'green': {'en': 'Green', 'de': 'Gruen'},
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('variant', 'chosen', 'expected', 'unexpected'),
+    [
+        (TalkQuestionVariant.MULTIPLE, ['red', 'green'], ['Red', 'Green'], ['Blue']),
+        (TalkQuestionVariant.CHOICES, ['blue'], ['Blue'], ['Red', 'Green']),
+        (TalkQuestionVariant.SELECT, ['green'], ['Green'], ['Red', 'Blue']),
+    ],
+    ids=['checkbox', 'radio', 'select'],
+)
+def test_overview_shows_selected_options(
+    speaker_client, event, user, profile, overview_url, variant, chosen, expected, unexpected
+):
+    question = make_choice_answer(event, user, variant, COLOURS, chosen)
+
+    html = entry_html(speaker_client.get(overview_url).content.decode(), f'question_{question.pk}')
+
+    assert 'Not provided' not in html
+    assert 'STALE SAVED TEXT' not in html
+    for label in expected:
+        assert label in html
+    for label in unexpected:
+        assert label not in html
+
+
+@pytest.mark.django_db
+def test_selected_options_follow_event_language(speaker_client, event, user, profile, overview_url):
+    question = make_choice_answer(event, user, TalkQuestionVariant.MULTIPLE, COLOURS, ['red', 'blue'])
+
+    html = entry_html(speaker_client.get(overview_url).content.decode(), f'question_{question.pk}')
+    assert 'Red' in html and 'Blue' in html
+
+    event.settings.locales = ['de']
+    event.settings.content_locales = ['de']
+    html = entry_html(speaker_client.get(overview_url).content.decode(), f'question_{question.pk}')
+    assert 'Rot' in html and 'Blau' in html
+    assert 'Red' not in html and 'Blue' not in html
+
+
+@pytest.mark.django_db
+def test_non_choice_answers_render_as_before(speaker_client, event, user, profile, overview_url):
+    boolean = make_speaker_question(event, 'Needs travel support', variant=TalkQuestionVariant.BOOLEAN)
+    number = make_speaker_question(event, 'Years of experience', variant=TalkQuestionVariant.NUMBER)
+    with scope(event=event):
+        Answer.objects.create(question=boolean, person=user, answer='True')
+        Answer.objects.create(question=number, person=user, answer='12')
+
+    content = speaker_client.get(overview_url).content.decode()
+
+    assert 'yes' in entry_html(content, f'question_{boolean.pk}')
+    assert '12' in entry_html(content, f'question_{number.pk}')
+
+
+@pytest.mark.django_db
+def test_overview_does_not_query_each_answers_question(speaker_client, event, user, profile, overview_url):
+    for index in range(5):
+        make_choice_answer(event, user, TalkQuestionVariant.SELECT, COLOURS, ['blue'])
+        with scope(event=event):
+            Answer.objects.create(question=make_speaker_question(event, f'Text {index}'), person=user, answer='a')
+
+    with CaptureQueriesContext(connection) as queries:
+        content = speaker_client.get(overview_url).content.decode()
+
+    assert content.count('Blue') >= 5
+    single_question_lookups = [
+        query['sql']
+        for query in queries.captured_queries
+        if 'FROM "base_talkquestion"' in query['sql'] and '"base_talkquestion"."id" = ' in query['sql']
+    ]
+    assert single_question_lookups == []

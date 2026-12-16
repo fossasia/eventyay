@@ -1,6 +1,7 @@
 {% load i18n %}
 {% load phone_format %}
 {% load rich_text %}
+{% load presale_locale %}
 
 {% if answer.question.variant == "file" %}
     {% include "common/includes/answer_file.html" with answer=answer %}
@@ -20,6 +21,9 @@
     {% if answer.answer_datetime %}{{ answer.answer_datetime|date:"DATE_FORMAT" }}, {{ answer.answer_datetime|time:"TIME_FORMAT" }}{% else %}{{ answer.answer }}{% endif %}
 {% elif answer.question.variant == "tel" %}
     {{ answer.answer|phone_format }}
+{% elif answer.question.variant == 'choices' or answer.question.variant == 'multiple_choice' or answer.question.variant == 'select' %}
+    {% comment %}Answer.answer keeps the option text in the language used when saving; show the options themselves.{% endcomment %}
+    {% for option in answer.options.all %}{% if not forloop.first %}, {% endif %}{{ option.answer|event_localize }}{% endfor %}
 {% elif answer %}
     {{ answer.answer|rich_text }}
 {% else %}
