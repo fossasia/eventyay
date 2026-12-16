@@ -506,7 +506,7 @@
                                                                 <img src="{{ q.answer.backend_file_url }}?token={% answer_token request q.answer %}" alt="{{ q.answer.file_name }}">
                                                             </a>
                                                         {% endif %}
-                                                    {% elif q.type == "M" %}
+                                                    {% elif q.type == 'M' and not q.answer.other_answer %}
                                                         {{ q.answer|rich_text_snippet }}
                                                     {% else %}
                                                         {{ q.answer|linebreaksbr }}
