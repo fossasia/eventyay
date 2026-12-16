@@ -40,8 +40,59 @@
   }
 }
 
-.mail-card .card-header {
-  cursor: pointer;
+.mail-card {
+  .card-header {
+    padding: 0;
+  }
+
+  .mail-card-toggle {
+    background: transparent;
+    border: 0;
+    padding: 0.75rem 1.25rem;
+    gap: 0.25rem 0.75rem;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .mail-card-subject {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mail-card-meta {
+    flex-shrink: 0;
+    white-space: nowrap;
+    margin-inline-start: auto;
+  }
+
+  @media (max-width: 576px) {
+    .mail-card-toggle {
+      flex-wrap: wrap;
+    }
+
+    .mail-card-subject {
+      flex: 1 1 auto;
+    }
+  }
+
+  .mail-card-chevron {
+    transition: transform 0.2s ease;
+  }
+
+  .mail-card-toggle[aria-expanded="true"] .mail-card-chevron {
+    transform: rotate(180deg);
+  }
+
+  .collapse:not(.show) {
+    display: none;
+  }
+
+  .collapse.show {
+    display: block;
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 dialog {
