@@ -677,6 +677,77 @@
     border: 0;
   }
 
+  #page-wrapper .table-responsive:has(.vouchers-table) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #page-wrapper .vouchers-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 860px;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents {
+    min-width: 880px;
+  }
+
+  #page-wrapper .vouchers-table th {
+    overflow-wrap: break-word;
+  }
+
+  #page-wrapper .vouchers-table td {
+    overflow-wrap: anywhere;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-select {
+    width: 36px;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-code {
+    width: 28%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-redemptions {
+    width: 14%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-expiry {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-tag {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-product {
+    width: auto;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-actions {
+    width: 100px;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-code {
+    width: 27%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-redemptions {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-expiry {
+    width: 10%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-tag {
+    width: 10%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-date {
+    width: 14%;
+  }
+
   #page-wrapper .vouchers-table .vouchers-select-all-text {
     display: none;
   }

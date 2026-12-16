@@ -979,30 +979,35 @@ class Schedule(PretalxModel):
         to be sent on schedule release."""
 
         mails = []
-        for speaker, data in self.speakers_concerned.items():
-            locale = speaker.get_locale_for_event(self.event)
-            notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
-            slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
-            submissions = [slot.submission for slot in slots]
-            mails.append(
-                self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
-                    user=speaker,
-                    event=self.event,
-                    context_kwargs={'user': speaker},
-                    context={'notifications': notifications},
-                    commit=save,
-                    locale=locale,
-                    submissions=submissions,
-                    attachments=[
-                        {
-                            'name': f'{slot.frab_slug}.ics',
-                            'content': slot.full_ical().serialize(),
-                            'content_type': 'text/calendar',
-                        }
-                        for slot in slots
-                    ],
+        concerned = self.speakers_concerned
+        # Local import: mail context imports schedule notifications.
+        from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
+
+        with preloaded_speaker_names(speaker_names_for(self.event, concerned)):
+            for speaker, data in concerned.items():
+                locale = speaker.get_locale_for_event(self.event)
+                notifications = render_notifications(data, event=self.event, speaker=speaker, locale=locale)
+                slots = list(data.get('create') or []) + [talk['new_slot'] for talk in (data.get('update') or [])]
+                submissions = [slot.submission for slot in slots]
+                mails.append(
+                    self.event.get_mail_template(MailTemplateRoles.NEW_SCHEDULE).to_mail(
+                        user=speaker,
+                        event=self.event,
+                        context_kwargs={'user': speaker},
+                        context={'notifications': notifications},
+                        commit=save,
+                        locale=locale,
+                        submissions=submissions,
+                        attachments=[
+                            {
+                                'name': f'{slot.frab_slug}.ics',
+                                'content': slot.full_ical().serialize(),
+                                'content_type': 'text/calendar',
+                            }
+                            for slot in slots
+                        ],
+                    )
                 )
-            )
         return mails
 
     generate_notifications.alters_data = True
@@ -1198,6 +1203,19 @@ class Schedule(PretalxModel):
         show_description = self.event.cfp.public_description
         show_slides = self.event.cfp.public_slides
         show_biography = self.event.cfp.public_biography
+        avatar_allowed = self.event.cfp.request_avatar and (
+            not respect_public_visibility or self.event.cfp.public_avatar
+        )
+        show_avatar_source = (
+            avatar_allowed
+            and self.event.cfp.request_avatar_source
+            and (not respect_public_visibility or self.event.cfp.is_field_public('avatar_source'))
+        )
+        show_avatar_license = (
+            avatar_allowed
+            and self.event.cfp.request_avatar_license
+            and (not respect_public_visibility or self.event.cfp.is_field_public('avatar_license'))
+        )
         base_url = str(self.event.urls.base)
         full_base_url = str(self.event.urls.base.full())
         # Resolve recording providers once; providers are event-level, not per-talk.
@@ -1449,6 +1467,11 @@ class Schedule(PretalxModel):
             }
             if not compact:
                 speaker_data['biography'] = getattr(profile, 'biography', '') if show_biography else ''
+                if profile and profile.has_photo:
+                    if show_avatar_source and profile.photo_source:
+                        speaker_data['avatar_source'] = profile.photo_source
+                    if show_avatar_license and profile.photo_license:
+                        speaker_data['avatar_license'] = profile.photo_license
             if profile:
                 avatar_urls = profile.list_photo_urls(include=include_avatar)
             else:

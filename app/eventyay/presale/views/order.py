@@ -15,7 +15,6 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.core.files import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
@@ -44,7 +43,6 @@ from eventyay.base.models import (
     Quota,
     TaxRule,
 )
-from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.base.models.checkin import Checkin, CheckinList
 from eventyay.base.models.orders import (
     CachedCombinedTicket,
@@ -81,8 +79,9 @@ from eventyay.base.signals import (
     register_ticket_outputs,
 )
 from eventyay.base.templatetags.money import money_filter
-from eventyay.base.views.mixins import OrderQuestionsViewMixin
+from eventyay.base.views.mixins import OrderQuestionsViewMixin, loggable_value
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
@@ -194,6 +193,17 @@ class OrderPositionDetailMixin(NoSearchIndexViewMixin):
     @cached_property
     def order(self):
         return self.position.order if self.position else None
+
+    def get_position_url(self):
+        return eventreverse(
+            self.request.event,
+            'presale:event.order.position',
+            kwargs={
+                'order': self.order.code,
+                'secret': self.position.web_secret,
+                'position': self.position.positionid,
+            },
+        )
 
 class OrderProtectedActionMixin:
     allow_guest_access = True
@@ -327,18 +337,6 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
         return redirect(redirect_url)
 
 
-    def get_position_url(self):
-        return eventreverse(
-            self.request.event,
-            'presale:event.order.position',
-            kwargs={
-                'order': self.order.code,
-                'secret': self.position.web_secret,
-                'position': self.position.positionid,
-            },
-        )
-
-
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderOpen(EventViewMixin, OrderDetailMixin, View):
     def get(self, request, *args, **kwargs):
@@ -380,6 +378,24 @@ class TicketPageMixin:
         return ctx
 
 
+def assign_position_download_buttons(event, positions, download_buttons):
+    if not download_buttons:
+        for pos in positions:
+            pos.download_buttons = []
+        return
+    providers = {
+        provider.identifier: provider
+        for _receiver, response in register_ticket_outputs.send(event)
+        for provider in (response(event),)
+    }
+    for pos in positions:
+        pos.download_buttons = [
+            b
+            for b in download_buttons
+            if b['identifier'] in providers and providers[b['identifier']].is_available_for_position(pos)
+        ]
+
+
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, CartMixin, TicketPageMixin, TemplateView):
     template_name = 'pretixpresale/event/order.html'
@@ -397,7 +413,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if not provider.is_enabled:
+            if not provider.is_available_for_order(self.order):
                 continue
             buttons.append(
                 {
@@ -419,6 +435,11 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
             downloads=ctx['can_download'],
             queryset=self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule'),
             order=self.order,
+        )
+        assign_position_download_buttons(
+            self.request.event,
+            ctx['cart']['positions'],
+            ctx['download_buttons'] if ctx['can_download'] else [],
         )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
         ctx['can_download_multi'] = any([b['multi'] for b in self.download_buttons]) and (
@@ -513,11 +534,12 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
     @cached_property
     def download_buttons(self):
         buttons = []
+        positions = [self.position, *self.position.addons.all()]
 
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if not provider.is_enabled:
+            if not any(pos.generate_ticket and provider.is_available_for_position(pos) for pos in positions):
                 continue
             buttons.append(
                 {
@@ -543,6 +565,11 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
                 Q(pk=self.position.pk) | Q(addon_to__id=self.position.pk)
             ),
             order=self.order,
+        )
+        assign_position_download_buttons(
+            self.request.event,
+            ctx['cart']['positions'],
+            ctx['download_buttons'] if ctx['can_download'] else [],
         )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
         return ctx
@@ -1000,22 +1027,13 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     return self.get(request, *args, **kwargs)
         if hasattr(self.invoice_form, 'save'):
             self.invoice_form.save()
+        changes = [
+            {key: loggable_value(form.cleaned_data.get(key)) for key in form.changed_data}
+            for form in self.forms
+        ]
         self.order.log_action(
             'eventyay.event.order.modified',
-            {
-                'invoice_data': self.invoice_form.cleaned_data,
-                'data': [
-                    {
-                        k: (
-                            f.cleaned_data.get(k).name
-                            if isinstance(f.cleaned_data.get(k), File)
-                            else f.cleaned_data.get(k)
-                        )
-                        for k in f.changed_data
-                    }
-                    for f in self.forms
-                ],
-            },
+            {'invoice_data': self.invoice_form.cleaned_data, 'data': changes},
         )
         order_modified.send(sender=self.request.event, order=self.order)
         if request.GET.get('generate_invoice') == 'true':
@@ -1321,7 +1339,12 @@ class OrderDownloadMixin:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
         if not self.order.ticket_download_available:
             return self.error(OrderError(_('Ticket download is not (yet) enabled for this order.')))
-        if 'position' in kwargs and not self.order_position.generate_ticket:
+        if 'position' in kwargs:
+            if not self.order_position.generate_ticket or not self.output.is_available_for_position(
+                self.order_position
+            ):
+                return self.error(OrderError(_('Ticket download is not enabled for this product.')))
+        elif not self.output.is_available_for_order(self.order):
             return self.error(OrderError(_('Ticket download is not enabled for this product.')))
 
         if (

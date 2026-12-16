@@ -16,6 +16,8 @@ function fakeGithub({
   current,
   onPullGet,
   onCreateComment,
+  permission = 'read',
+  roleName = permission,
 } = {}) {
   const calls = { comments: [], closed: [], updates: [] };
   const pages = developmentPages ?? [development];
@@ -49,6 +51,9 @@ function fakeGithub({
           calls.comments.push(body);
           onCreateComment?.(body);
         },
+      },
+      repos: {
+        getCollaboratorPermissionLevel: async () => ({ data: { permission, role_name: roleName } }),
       },
       pulls: {
         get: async () => ({ data: onPullGet ? onPullGet() : current }),
@@ -200,8 +205,33 @@ test('paginates Development references beyond the first page', async () => {
   assert.match(calls.comments[0], /linked to #2,/);
 });
 
-test('leaves a PR without a linked issue open', async () => {
+test('closes a PR without a linked issue', async () => {
   const calls = await run({ pr: { body: 'Related to #1' }, issues: { 1: { labels: ['not verified'] } } });
+  assert.deepEqual(calls.closed, [10]);
+  assert.equal(
+    calls.comments[0],
+    ['Hi @someone, thanks for your contribution!', '', 'This pull request is not linked to an issue, so we are closing it for now.'].join('\n'),
+  );
+});
+
+test('leaves an unlinked PR open when its description changes before close', async () => {
+  const pr = {
+    number: 10,
+    state: 'open',
+    body: '',
+    author_association: 'CONTRIBUTOR',
+    user: { login: 'someone', type: 'User' },
+  };
+  let pullGets = 0;
+  const calls = await run({
+    pr,
+    issues: { 1: { labels: ['verified'] } },
+    onPullGet: () => {
+      pullGets += 1;
+      return pullGets === 1 ? pr : { ...pr, body: 'Fixes #1' };
+    },
+  });
+  assert.match(calls.comments[0], /not linked to an issue/);
   assert.deepEqual(calls.closed, []);
 });
 
@@ -230,10 +260,22 @@ test('closes when only the Development link points at an unverified issue', asyn
   assert.match(calls.comments[0], /linked to #2,/);
 });
 
-test('ignores references to pull requests and missing issues', async () => {
+test('closes a PR that only references a pull request or a missing issue', async () => {
   const calls = await run({ pr: { body: 'Fixes #1, fixes #2' }, issues: { 1: { labels: [], pull_request: {} } } });
-  assert.deepEqual(calls.closed, []);
+  assert.deepEqual(calls.closed, [10]);
 });
+
+  for (const roleName of ['admin', 'maintain', 'write']) {
+    test(`leaves a PR open when the author has ${roleName} access`, async () => {
+      const calls = await run({
+        pr: { body: '' },
+        permission: roleName === 'maintain' ? 'write' : roleName,
+        roleName,
+      });
+      assert.deepEqual(calls.closed, []);
+      assert.deepEqual(calls.comments, []);
+    });
+  }
 
   test('closes a PR by a MEMBER when linked to an unverified issue', async () => {
     const calls = await run({

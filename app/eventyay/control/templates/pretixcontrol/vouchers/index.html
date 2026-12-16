@@ -129,10 +129,10 @@
                     <form action="{% url "control:event.vouchers.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post">
                         {% csrf_token %}
                         <div class="table-responsive">
-                            <table class="table table-hover table-flip tickets-table vouchers-table">
+                            <table class="table table-hover table-flip tickets-table vouchers-table{% if request.event.has_subevents %} vouchers-table-subevents{% endif %}">
                             <thead>
                             <tr>
-                                <th>
+                                <th class="vouchers-col-select">
                                     {% if "can_change_vouchers" in request.eventpermset %}
                                         <label aria-label="{% trans "Select all vouchers" %}" class="batch-select-label vouchers-select-all-label">
                                             <input type="checkbox" data-toggle-table />
@@ -140,39 +140,39 @@
                                         </label>
                                     {% endif %}
                                 </th>
-                                <th>
+                                <th class="vouchers-col-code">
                                     {% trans "Voucher code" %}
                                     <a href="?{% url_replace request 'ordering' '-code' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'code' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-redemptions">
                                     {% trans "Redemptions" %}
                                     <a href="?{% url_replace request 'ordering' '-redeemed' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'redeemed' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-expiry">
                                     {% trans "Expiry" %}
                                     <a href="?{% url_replace request 'ordering' '-valid_until' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'valid_until' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-tag">
                                     {% trans "Tag" %}
                                     <a href="?{% url_replace request 'ordering' '-tag' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'tag' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-product">
                                     {% trans "Product" %}
                                     <a href="?{% url_replace request 'ordering' '-item' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'item' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
                                 {% if request.event.has_subevents %}
-                                    <th>
+                                    <th class="vouchers-col-date">
                                         {% trans "Date" context "subevent" %}
                                         <a href="?{% url_replace request 'ordering' '-subevent' %}"><i class="fa fa-caret-down"></i></a>
                                         <a href="?{% url_replace request 'ordering' 'subevent' %}"><i class="fa fa-caret-up"></i></a>
                                     </th>
                                 {% endif %}
-                                <th></th>
+                                <th class="vouchers-col-actions"></th>
                             </tr>
                             </thead>
                             <tbody>
