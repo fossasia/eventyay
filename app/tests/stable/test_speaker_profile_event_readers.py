@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 from bs4 import BeautifulSoup
+from django.contrib.auth.models import AnonymousUser
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -221,6 +222,80 @@ def test_schedule_and_speaker_cards_show_event_name_and_photo(speaker, event, re
     assert cards[0]['name'] == 'Stage Name'
     assert _stem(profile.photo.name) in cards[0]['avatar']
     assert speaker_names == 'Stage Name'
+
+
+@pytest.mark.django_db
+def test_public_speaker_photo_attribution_respects_request_and_visibility(
+    speaker, event, profile_for, released_schedule
+):
+    profile = profile_for(speaker, event)
+    profile.photo_source = 'Photo by Example'
+    profile.photo_license = 'CC BY 4.0'
+    profile.save()
+    event.cfp.fields['avatar_source']['public'] = True
+    event.cfp.fields['avatar_license']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    request = Request(APIRequestFactory().get('/'))
+    request.user = AnonymousUser()
+    request.event = event
+
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+        compact_schedule_data = released_schedule.build_data(compact=True)
+
+    assert card['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in card
+    assert api_data['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert schedule_speaker['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in schedule_speaker
+    compact_speaker = next(item for item in compact_schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in compact_speaker
+    assert 'avatar_license' not in compact_speaker
+
+    event.cfp.fields['avatar_source']['public'] = False
+    event.cfp.fields['avatar_license']['public'] = True
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_source' not in card
+    assert card['avatar_license'] == 'CC BY 4.0'
+    assert 'avatar_source' not in api_data
+    assert api_data['avatar_license'] == 'CC BY 4.0'
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in schedule_speaker
+    assert schedule_speaker['avatar_license'] == 'CC BY 4.0'
+
+    event.cfp.fields['avatar']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_license' not in card
+    assert 'avatar_license' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_license' not in schedule_speaker
+
+    event.cfp.fields['avatar']['public'] = True
+    event.cfp.fields['avatar_source']['visibility'] = 'do_not_ask'
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_source' not in card
+    assert 'avatar_source' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in schedule_speaker
 
 
 @pytest.mark.django_db

@@ -33,7 +33,6 @@ python tools/test_webhook_receiver.py
 You'll see:
 ```
 Webhook test receiver running on http://0.0.0.0:9999
-HMAC secret: test-webhook-secret-12345
 Waiting for webhook deliveries...
 ```
 

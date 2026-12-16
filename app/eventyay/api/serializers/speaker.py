@@ -54,7 +54,10 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         request = self.context.get('request')
         is_public_view = bool(request and not request.user.has_perm('base.orga_list_speakerprofile', self.event))
 
-        if not self.event.cfp.request_avatar or (is_public_view and not self.event.cfp.public_avatar):
+        avatar_hidden = not self.event.cfp.request_avatar or (
+            is_public_view and not self.event.cfp.public_avatar
+        )
+        if avatar_hidden:
             self.fields.pop('avatar_url')
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
@@ -66,9 +69,17 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             is_public_view and not self.event.cfp.is_field_public('organization')
         ):
             self.fields.pop('organization', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_source'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_source
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_source'))
+        ):
             self.fields.pop('avatar_source', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_license'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_license
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_license'))
+        ):
             self.fields.pop('avatar_license', None)
         if not self.event.cfp.request_social_links or (
             is_public_view and not self.event.cfp.is_field_public('social_links')
