@@ -123,6 +123,7 @@ class BaseSettings(_BaseSettings):
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
     csrf_trusted_origins: list[str] = ['https://eventyay.com']
+    cors_allowed_origins: list[str] = []
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
