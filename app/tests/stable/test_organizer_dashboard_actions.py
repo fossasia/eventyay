@@ -288,14 +288,14 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     assert response.status_code == 200
     cards = _cards_by_title(response.content.decode())
 
-    expected_multi_orders_url = reverse(
-        'eventyay_common:organizer.action_items',
-        kwargs={'organizer': organizer.slug, 'action_type': 'orders-approval'},
+    expected_top_orders_pa = (
+        f"{reverse('control:event.orders', kwargs={'organizer': organizer.slug, 'event': event_b.slug})}"
+        '?status=pa'
     )
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
     assert approval_card['cta_text'] == 'Review Orders>'
-    assert approval_card['cta_url'] == expected_multi_orders_url
+    assert approval_card['cta_url'] == expected_top_orders_pa
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -664,145 +664,3 @@ def test_reviewer_only_on_draft_event_sees_open_reviews_and_respects_can_review(
     assert closed_resp.status_code == 200
     closed_cards = _cards_by_title(closed_resp.content.decode())
     assert 'Proposals requiring review' not in closed_cards
-
-
-@pytest.mark.django_db
-@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
-def test_cross_event_action_items_views_list_all_events_and_filter(
-    organizer_client, client, organizer, event, team
-):
-    with scopes_disabled():
-        event.name = 'Action Queue A'
-        event.live = True
-        event.build_initial_data()
-        event.save()
-        event_b = _create_live_event(organizer, 'Action Queue B', 'action-queue-b', days_ahead=25)
-        team.can_change_orders = True
-        team.can_change_submissions = True
-        team.is_reviewer = True
-        team.save()
-
-        now = timezone.now()
-        for idx, ev in enumerate((event, event_b), start=1):
-            Order.objects.create(
-                event=ev,
-                code=f'QUE{idx}',
-                status=Order.STATUS_PENDING,
-                require_approval=True,
-                email=f'buyer{idx}@example.com',
-                datetime=now,
-                total=Decimal('20.00'),
-                locale='en',
-            )
-            paid = Order.objects.create(
-                event=ev,
-                code=f'QREF{idx}',
-                status=Order.STATUS_PAID,
-                datetime=now,
-                total=Decimal('20.00'),
-                locale='en',
-            )
-            pay = OrderPayment.objects.create(
-                order=paid,
-                local_id=1,
-                state=OrderPayment.PAYMENT_STATE_CONFIRMED,
-                amount=Decimal('20.00'),
-                provider='manual',
-                payment_date=now,
-            )
-            OrderRefund.objects.create(
-                order=paid,
-                payment=pay,
-                local_id=1,
-                state=OrderRefund.REFUND_STATE_CREATED,
-                source=OrderRefund.REFUND_SOURCE_ADMIN,
-                amount=Decimal('20.00'),
-                provider='manual',
-            )
-            with scope(organizer=organizer, event=ev):
-                sub_type = ev.cfp.default_type
-                Submission.objects.create(
-                    event=ev,
-                    title=f'Accepted Session {idx}',
-                    state=SubmissionStates.ACCEPTED,
-                    submission_type=sub_type,
-                    content_locale='en',
-                )
-                Submission.objects.create(
-                    event=ev,
-                    title=f'Unscheduled Session {idx}',
-                    state=SubmissionStates.CONFIRMED,
-                    submission_type=sub_type,
-                    content_locale='en',
-                )
-                QueuedMail.objects.create(
-                    event=ev,
-                    to=f'mail{idx}@example.com',
-                    subject=f'Queued Mail {idx}',
-                    text='Body',
-                    is_draft=False,
-                    is_system_notice=False,
-                )
-
-        # User limited to event_b only sees event_b's items on the cross-event queue.
-        scoped_user = User.objects.create_user(
-            email='scoped-queue@example.com',
-            password='pass',
-            fullname='Scoped User',
-            locale='en',
-        )
-        scoped_team = Team.objects.create(
-            organizer=organizer,
-            name='Only Event B',
-            all_events=False,
-            can_change_orders=True,
-        )
-        scoped_team.limit_events.add(event_b)
-        scoped_team.members.add(scoped_user)
-
-    refunds_queue_url = reverse(
-        'eventyay_common:organizer.action_items',
-        kwargs={'organizer': organizer.slug, 'action_type': 'pending-refunds'},
-    )
-    refunds_resp = organizer_client.get(refunds_queue_url)
-    assert refunds_resp.status_code == 200
-    assert refunds_resp.context['total_count'] == 2
-    assert len(refunds_resp.context['items']) == 2
-    assert {row['event_slug'] for row in refunds_resp.context['items']} == {
-        event.slug,
-        event_b.slug,
-    }
-
-    unconfirmed_queue_url = reverse(
-        'eventyay_common:organizer.action_items',
-        kwargs={'organizer': organizer.slug, 'action_type': 'unconfirmed-sessions'},
-    )
-    unconfirmed_resp = organizer_client.get(unconfirmed_queue_url)
-    assert unconfirmed_resp.status_code == 200
-    assert unconfirmed_resp.context['total_count'] == 2
-    assert 'Accepted Session 1' in unconfirmed_resp.content.decode()
-    assert 'Accepted Session 2' in unconfirmed_resp.content.decode()
-
-    filtered_resp = organizer_client.get(f'{unconfirmed_queue_url}?event={event_b.slug}')
-    assert filtered_resp.status_code == 200
-    assert filtered_resp.context['total_count'] == 2
-    assert filtered_resp.context['filtered_count'] == 1
-    assert filtered_resp.context['items'][0]['event_slug'] == event_b.slug
-
-    # Unknown action type returns 404.
-    invalid_url = reverse(
-        'eventyay_common:organizer.action_items',
-        kwargs={'organizer': organizer.slug, 'action_type': 'nonexistent'},
-    )
-    assert organizer_client.get(invalid_url).status_code == 404
-
-    # Scoped user sees only event_b in pending-refunds and 0 items in unconfirmed-sessions.
-    client.force_login(scoped_user)
-    scoped_refunds = client.get(refunds_queue_url)
-    assert scoped_refunds.status_code == 200
-    assert scoped_refunds.context['total_count'] == 1
-    assert scoped_refunds.context['items'][0]['event_slug'] == event_b.slug
-
-    scoped_unconfirmed = client.get(unconfirmed_queue_url)
-    assert scoped_unconfirmed.status_code == 200
-    assert scoped_unconfirmed.context['total_count'] == 0

@@ -8,7 +8,7 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Max, Min, Prefetch
 from django.db.models.functions import Coalesce, Greatest
-from django.http import Http404, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
@@ -18,7 +18,6 @@ from django.views.generic import (
     CreateView,
     FormView,
     ListView,
-    TemplateView,
     UpdateView,
 )
 from rest_framework.decorators import api_view
@@ -50,10 +49,7 @@ from eventyay.control.permissions import (
 from eventyay.control.signals import nav_organizer
 from eventyay.control.tasks import delete_organizer_data
 from eventyay.control.views import PaginationMixin
-from eventyay.eventyay_common.organizer_dashboard import (
-    build_organizer_action_items,
-    build_organizer_dashboard_overview,
-)
+from eventyay.eventyay_common.organizer_dashboard import build_organizer_dashboard_overview
 from eventyay.eventyay_common.permissions import get_cloneable_event_ids
 from eventyay.eventyay_common.views.organizer_analytics import OrganizerAnalyticsView
 from eventyay.helpers.stripe_utils import (
@@ -355,29 +351,6 @@ class OrganizerDashboard(OrganizerDetailViewMixin, OrganizerAnalyticsView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx.update(build_organizer_dashboard_overview(self.request, ctx))
-        return ctx
-
-
-class OrganizerActionItemsView(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixin, TemplateView):
-    template_name = 'eventyay_common/organizers/action_items.html'
-    permission = None
-
-    @property
-    def organizer(self):
-        return self.request.organizer
-
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        action_type = self.kwargs['action_type']
-        event_slug = (self.request.GET.get('event') or '').strip()
-        action_ctx = build_organizer_action_items(
-            self.request,
-            action_type=action_type,
-            event_slug=event_slug,
-        )
-        if action_ctx is None:
-            raise Http404()
-        ctx.update(action_ctx)
         return ctx
 
 

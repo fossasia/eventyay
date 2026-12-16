@@ -51,11 +51,6 @@ urlpatterns = [
         name='organizer.dashboard',
     ),
     path(
-        'organizer/<str:organizer>/actions/<str:action_type>/',
-        organizer_views.organizer_view.OrganizerActionItemsView.as_view(),
-        name='organizer.action_items',
-    ),
-    path(
         'organizer/<str:organizer>/edit',
         organizer_views.organizer_view.OrganizerUpdate.as_view(),
         name='organizer.edit',

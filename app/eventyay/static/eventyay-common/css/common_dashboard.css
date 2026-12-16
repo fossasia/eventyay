@@ -3288,19 +3288,6 @@ body:has(.od-dashboard) #page-content {
 .od-action-more .od-action-events {
   margin-top: 4px
 }
-.od-action-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px
-}
-.od-action-empty {
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px
-}
 .od-action-btn {
   display: inline-flex;
   align-items: center;
