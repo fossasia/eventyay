@@ -76,6 +76,7 @@ function run({ mobile, actions }) {
     const toggle = { addEventListener: (type, fn) => handlers.toggle.push(fn), contains: (el) => el === toggle };
     const sidebar = {
         classList: {
+            add: (c) => classes.add(c),
             toggle: (c) => (classes.has(c) ? classes.delete(c) : classes.add(c)),
             contains: (c) => classes.has(c),
             remove: (c) => classes.delete(c),
@@ -91,6 +92,7 @@ function run({ mobile, actions }) {
     };
     const context = {
         onReady: (fn) => fn(),
+        requestAnimationFrame: (fn) => fn(),
         addEventListener() {},
         matchMedia: () => ({ matches: mobile }),
         eventyaySidebarState: { setCollapsed: (collapsed) => saved.push(collapsed) },

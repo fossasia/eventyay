@@ -35,6 +35,8 @@ $(function () {
     }
 
     function toggleSidebar() {
+        // A toggle before the deferred class below still animates.
+        document.body.classList.add('sidebar-motion');
         $body.toggleClass('sidebar-minimized');
         // Only a desktop choice is saved, so closing the mobile menu keeps the desktop preference.
         if (isTabletOrDesktop() && window.eventyaySidebarState) {
@@ -83,6 +85,14 @@ $(function () {
 
     updateCSSVariables();
     initializeSidebar();
+
+    // Turn on sidebar motion only after the stored state has been painted,
+    // so a page load does not animate the sidebar open or closed.
+    window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+            document.body.classList.add('sidebar-motion');
+        });
+    });
 
     $sidebarToggleButton.on('click', function (e) {
         e.preventDefault();

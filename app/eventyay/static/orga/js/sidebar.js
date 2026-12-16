@@ -27,8 +27,17 @@ onReady(() => {
 
     // The saved expanded/collapsed state is already applied while the page is
     // parsed by common/js/sidebarState.js, so nothing jumps on load.
+    if (sidebar) {
+        // Turn on sidebar motion only after the stored state has been
+        // painted, so a page load does not animate the sidebar.
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => sidebar.classList.add("sidebar-motion"))
+        })
+    }
     if (sidebar && element) {
         element.addEventListener("click", () => {
+            // A toggle before the deferred class above still animates.
+            sidebar.classList.add("sidebar-motion")
             sidebar.classList.toggle(cls)
             // Only a desktop choice is saved, so the mobile menu keeps the desktop preference.
             if (!isMobile() && window.eventyaySidebarState) {
