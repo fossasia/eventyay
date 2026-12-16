@@ -111,8 +111,8 @@
             {% endif %}
             <div class="navbar-header">
                 <a class="navbar-brand" href="{% url 'presale:index' %}">
-                    <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ site_name }}" />
-                    <span class="hidden-xs">{{ site_name }}</span>
+                    <img src="{{ platform_icon_url }}" alt="{{ platform_name }}" />
+                    <span class="hidden-xs">{{ platform_name }}</span>
                 </a>
                 {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
             </div>

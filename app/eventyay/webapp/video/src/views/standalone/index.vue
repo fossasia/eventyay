@@ -6,7 +6,7 @@
 		.standalone-header
 			.left
 				.logo
-					img(:src="brandLogoUrl", alt="Eventyay")
+					img(:src="brandLogoUrl", :alt="brandName")
 				.identity(v-if="eventTitle || room")
 					.meta-stack(v-if="eventTitle")
 						span.meta-label {{ $t('Event') }}
@@ -28,7 +28,7 @@
 <script>
 import { mapState } from 'vuex'
 import config from 'config'
-import { themeVariables, DEFAULT_LOGO } from 'theme'
+import { themeVariables } from 'theme'
 import ReactionsOverlay from 'components/ReactionsOverlay.vue'
 const SLIDE_WIDTH = 960
 const SLIDE_HEIGHT = 700
@@ -72,12 +72,12 @@ export default {
 			return this.world?.title || window.eventyay?.eventTitle || ''
 		},
 		brandLogoUrl() {
-			const basePath = config?.basePath ?? ''
-			if (!basePath || basePath === '/') {
-				return DEFAULT_LOGO.url || '/eventyay-video-logo.png'
-			}
-			const normalized = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath
-			return `${normalized}/eventyay-video-logo.png`
+			const branding = window.eventyay?.platformBranding
+			return branding?.iconUrl || branding?.defaultIconUrl || '/static/pretixbase/img/eventyay-icon.svg'
+		},
+		brandName() {
+			const branding = window.eventyay?.platformBranding
+			return branding?.fallback || 'eventyay'
 		},
 		style() {
 			return {

@@ -104,8 +104,8 @@
             </button>
             <div class="navbar-header">
                 <a class="navbar-brand" href="{% url 'presale:index' %}">
-                    <img loading="lazy" src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ site_name }}" />
-                    {{ site_name }}
+                    <img loading="lazy" src="{{ platform_icon_url }}" alt="{{ platform_name }}" />
+                    {{ platform_name }}
                 </a>
                 {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
                 {% if request.event %}

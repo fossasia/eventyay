@@ -9,8 +9,8 @@
 		)
 			i.fa.fa-bars.fa-lg(aria-hidden="true")
 		a.navbar-brand(:href="platformHomeUrl", :class="{anonymous: isAnonymous}")
-			img(src="/eventyay-logo.svg", alt="eventyay")
-			span.brand-text eventyay
+			img(:src="platformIconUrl", :alt="platformBrandName")
+			span.brand-text(dir="auto", :title="platformBrandName") {{ platformBrandName }}
 		a.nav-view-event(
 			v-if="showDashboardLink",
 			:href="dashboardUrl",
@@ -90,6 +90,28 @@ import Avatar from 'components/Avatar'
 import config from 'config'
 import i18n from 'i18n'
 import { resolveLanguageOptions } from 'locales'
+
+function resolveVideoPlatformName(locale) {
+	const branding = window.eventyay?.platformBranding
+	const names = branding?.names || {}
+	const fallback = branding?.fallback || 'eventyay'
+	const normalized = (locale || '').replace('_', '-').toLowerCase()
+	const candidates = [normalized]
+	if (normalized.includes('-')) candidates.push(normalized.split('-')[0])
+	for (const code of candidates) {
+		const value = names[code]
+		if (value?.trim()) return value.trim()
+	}
+	for (const value of Object.values(names)) {
+		if (value?.trim()) return value.trim()
+	}
+	return fallback
+}
+
+function resolveVideoPlatformIconUrl() {
+	const branding = window.eventyay?.platformBranding
+	return branding?.iconUrl || branding?.defaultIconUrl || '/static/pretixbase/img/eventyay-icon.svg'
+}
 
 const props = defineProps({
 	showActions: {
@@ -197,6 +219,8 @@ const isOrganizerNavVisible = computed(() => {
 const showPublicVideoLink = computed(() => Boolean(window.eventyay?.isOrganizerArea))
 const publicVideoUrl = computed(() => window.eventyay?.publicVideoUrl || '/')
 const platformHomeUrl = computed(() => window.eventyay?.platformHomeUrl || '/')
+const platformIconUrl = computed(() => resolveVideoPlatformIconUrl())
+const platformBrandName = computed(() => resolveVideoPlatformName(currentLanguage.value))
 const homeUrl = computed(() => window.eventyay?.homeUrl || null)
 const ticketUrl = computed(() => window.eventyay?.ticketUrl || null)
 const talkUrl = computed(() => window.eventyay?.talkUrl || null)
@@ -762,6 +786,7 @@ onBeforeUnmount(() => {
 				vertical-align: middle
 				height: 30px
 				width: auto
+				object-fit: contain
 				margin-top: 0
 				margin-right: 0.2em
 			.brand-text

@@ -22,6 +22,7 @@ from django.views.generic import TemplateView
 from eventyay.base.models import SystemLog, Event
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event
+from eventyay.common.context_processors import platform_branding_video_payload
 from eventyay.base.models.auth import ShortToken
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
 from eventyay.consts import SizeKey
@@ -181,6 +182,7 @@ class AppView(View):
                         "eventTitle": str(event.name),
                         "visibleLogoUrl": event.visible_logo_url or "",
                         "visibleHeaderImageUrl": event.visible_header_image_url or "",
+                        "platformBranding": platform_branding_video_payload(),
                     }
                 )
             ),

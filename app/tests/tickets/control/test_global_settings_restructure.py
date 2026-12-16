@@ -50,6 +50,7 @@ class TestGlobalSettingsTabsAndSections:
 
         # Expected order of tabs
         expected_tabs = [
+            'platform-info',
             'meta-data',
             'event-creation',
             'organizers',
@@ -76,6 +77,7 @@ class TestGlobalSettingsTabsAndSections:
         content = response.content.decode('utf-8')
 
         # Check fieldset IDs for tabs
+        assert 'id="tab-platform-info"' in content
         assert 'id="tab-meta-data"' in content
         assert 'id="tab-event-creation"' in content
         assert 'id="tab-organizers"' in content
@@ -434,6 +436,10 @@ class TestLegacyUrlsAndRedirects:
     def test_global_settings_query_tab_redirects_for_metadata_and_update(self, staff_client):
         url = reverse('eventyay_admin:admin.global.settings')
 
+        response = staff_client.get(f'{url}?tab=platform-info')
+        assert response.status_code == 302
+        assert response['Location'].endswith('#tab-platform-info')
+
         for tab in ('meta_data', 'metadata', 'meta-data'):
             response = staff_client.get(f'{url}?tab={tab}')
             assert response.status_code == 302
@@ -443,6 +449,41 @@ class TestLegacyUrlsAndRedirects:
             response = staff_client.get(f'{url}?tab={tab}')
             assert response.status_code == 302
             assert response['Location'] == f"{reverse('eventyay_admin:admin.global.settings')}#tab-update-check"
+
+
+@pytest.fixture
+def clear_platform_branding():
+    gs = GlobalSettingsObject()
+    gs.settings.set('platform_name', None)
+    gs.settings.set('platform_icon', None)
+    yield
+    gs.settings.set('platform_name', None)
+    gs.settings.set('platform_icon', None)
+
+
+@pytest.mark.django_db
+def test_platform_name_resolution_fallback_and_icon_validation(clear_platform_branding):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from django.test import override_settings
+    from i18nfield.strings import LazyI18nString
+
+    from eventyay.common.context_processors import platform_branding_video_payload, resolve_platform_name
+
+    gs = GlobalSettingsObject()
+    with override_settings(INSTANCE_NAME='Eventyay Dev'):
+        assert resolve_platform_name('en') == 'Eventyay Dev'
+    gs.settings.set('platform_name', LazyI18nString({'ar': 'إيفنتياي'}))
+    assert resolve_platform_name('ar') == 'إيفنتياي'
+    payload = platform_branding_video_payload()
+    assert payload['names']['ar'] == 'إيفنتياي'
+
+    unsafe_svg = SimpleUploadedFile(
+        'unsafe.svg',
+        b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        content_type='image/svg+xml',
+    )
+    form = GlobalSettingsForm({}, {'platform_icon': unsafe_svg})
+    assert not form.is_valid()
 
 
 @pytest.mark.django_db

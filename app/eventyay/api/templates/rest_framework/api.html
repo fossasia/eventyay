@@ -15,7 +15,7 @@
 
 {% block branding %}
     <a class="navbar-brand" rel="nofollow" href="#">
-        <img loading="lazy" src="{% static "common/img/icons/icon.svg" %}" alt="{% translate "The eventyay logo" %}">
-        <span>eventyay API</span>
+        <img loading="lazy" src="{{ platform_icon_url }}" alt="{{ platform_name }}">
+        <span>{{ platform_name }} API</span>
     </a>
 {% endblock branding %}

@@ -70,6 +70,8 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-payment-gateways')
         if tab in ('cart',):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-cart')
+        if tab in ('platform_info', 'platform-info', 'platforminfo', 'branding'):
+            return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-platform-info')
         if tab in ('meta_data', 'metadata', 'meta-data'):
             return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-meta-data')
         if tab in ('update_check', 'update', 'update-check'):

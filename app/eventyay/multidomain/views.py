@@ -25,6 +25,7 @@ from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
+from eventyay.common.context_processors import platform_branding_video_payload
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
@@ -268,6 +269,7 @@ class VideoSPAView(View):
                 'eventTimezone': get_event_timezone_name(event),
                 'eventTitle': str(event.name),
                 'uiLanguage': getattr(request, 'ui_language', None) or get_language() or '',
+                'platformBranding': platform_branding_video_payload(),
                 'eventLanguage': getattr(request, 'event_language', None) or event.locale or '',
                 'eventLanguageLinked': bool(getattr(request, 'event_language_enforce_ui', True)),
                 **public_video_header_context(event),

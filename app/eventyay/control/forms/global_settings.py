@@ -9,11 +9,14 @@ from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
+from i18nfield.forms import I18nFormField, I18nTextInput
+from i18nfield.strings import LazyI18nString
 
 from eventyay.base.forms import SECRET_REDACTED, SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
 from eventyay.base.models.privacy import ConsentProvider
 from eventyay.base.settings import EVENT_SERIES_CREATION_ENABLED, MEETUP_CREATION_ENABLED, GlobalSettingsObject
 from eventyay.base.signals import register_global_settings
+from eventyay.common.image import validate_image
 from eventyay.common.urls import get_file_url_path
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField
@@ -47,6 +50,18 @@ class GlobalSettingsForm(SettingsForm):
         ),
     )
 
+    platform_icon = ExtFileField(
+        label=_('Platform icon'),
+        ext_whitelist=('.png', '.svg', '.webp', '.jpg', '.jpeg', '.gif'),
+        max_size=settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE],
+        required=False,
+        help_text=_(
+            'Icon displayed next to the platform name in the top navigation bar. '
+            'We recommend a square image; aspect ratio is preserved. '
+            'Clear the field and save to restore the default Eventyay icon.'
+        ),
+    )
+
     def _setting_default(self):
         """
         Load default email setting form .cfg file if not set
@@ -76,6 +91,17 @@ class GlobalSettingsForm(SettingsForm):
         self._setting_default()
 
         super().__init__(*args, obj=self.obj, **kwargs)
+
+        self.fields['platform_name'] = I18nFormField(
+            label=_('Platform name'),
+            required=False,
+            widget=I18nTextInput,
+            help_text=_(
+                'Name shown in the top navigation bar. Leave blank in all languages to use the '
+                'configured instance name. Supports Unicode and right-to-left scripts.'
+            ),
+        )
+        self.fields['platform_name'].widget.enabled_locales = [code for code, _ in settings.LANGUAGES]
 
         anti_abuse_providers = [
             ('disabled', _('Disabled')),
@@ -542,6 +568,10 @@ class GlobalSettingsForm(SettingsForm):
             )
 
         self.field_groups = [
+            ('platform-info', _('Platform info'), [
+                'platform_name',
+                'platform_icon',
+            ]),
             ('meta-data', _('Meta data'), [
                 'seo_homepage_title',
                 'seo_homepage_description',
@@ -628,6 +658,22 @@ class GlobalSettingsForm(SettingsForm):
                 url = 'https://' + url
         return url
 
+    def clean_platform_icon(self):
+        data = self.cleaned_data.get('platform_icon')
+        if isinstance(data, UploadedFile):
+            try:
+                validate_image(data)
+            except ValidationError as exc:
+                raise forms.ValidationError(exc.messages) from exc
+        return data
+
+    def clean_platform_name(self):
+        data = self.cleaned_data.get('platform_name')
+        if isinstance(data, LazyI18nString) and data.data:
+            if not any(str(text).strip() for text in data.data.values()):
+                return None
+        return data
+
     def clean_etherpad_pad_name_pattern(self):
         pattern = (self.cleaned_data.get('etherpad_pad_name_pattern') or '').strip()
         if pattern and '{submission}' not in pattern and '{token}' not in pattern:
@@ -677,24 +723,24 @@ class GlobalSettingsForm(SettingsForm):
         return data
 
     def save(self):
-        image_field = 'seo_social_image'
-        current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
-        new_value = self.cleaned_data.get(image_field)
+        for image_field in ('seo_social_image', 'platform_icon'):
+            current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
+            new_value = self.cleaned_data.get(image_field)
 
-        if isinstance(new_value, UploadedFile):
-            clean_name, ext = os.path.splitext(new_value.name or image_field)
-            new_filename = self.get_new_filename(clean_name)
-            base_path, _ = os.path.splitext(new_filename)
-            optimized_name = f'{base_path}{ext}'
-            try:
-                optimized_path = default_storage.save(optimized_name, new_value)
-                self.cleaned_data[image_field] = f"file://{optimized_path}"
-                current_file = get_file_url_path(current_value)
-                if current_file:
-                    default_storage.delete(current_file)
-            except OSError:
-                logger.exception('Could not store original image for %s', image_field)
-                self.cleaned_data[image_field] = current_value
+            if isinstance(new_value, UploadedFile):
+                clean_name, ext = os.path.splitext(new_value.name or image_field)
+                new_filename = self.get_new_filename(clean_name)
+                base_path, _ = os.path.splitext(new_filename)
+                optimized_name = f'{base_path}{ext}'
+                try:
+                    optimized_path = default_storage.save(optimized_name, new_value)
+                    self.cleaned_data[image_field] = f"file://{optimized_path}"
+                    current_file = get_file_url_path(current_value)
+                    if current_file:
+                        default_storage.delete(current_file)
+                except OSError:
+                    logger.exception('Could not store original image for %s', image_field)
+                    self.cleaned_data[image_field] = current_value
 
         return super().save()
 
