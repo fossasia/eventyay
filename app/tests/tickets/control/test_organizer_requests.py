@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from bs4 import BeautifulSoup
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -643,6 +644,24 @@ def test_default_fields_follow_active_required_and_position(client, admin, data)
     assert client.post(reverse('eventyay_admin:admin.organizer_forms.order'), {'order': order}).status_code == 302
     events.refresh_from_db()
     assert events.position == 4
+
+
+def test_organizer_request_form_rows_use_shared_drag_handle(client, admin):
+    page = BeautifulSoup(client.get(reverse('eventyay_admin:admin.organizer_forms')).content, 'lxml')
+    body = page.select_one('tbody[dragsort-url]')
+    assert body['dragsort-url'] == reverse('eventyay_admin:admin.organizer_forms.order')
+    rows = body.select('tr[dragsort-id]')
+    assert rows
+    handles = body.select(
+        'tr[dragsort-id] > td.dragsort-handle-column:first-child > button.dragsort-button.dragsort-handle'
+    )
+    assert len(handles) == len(rows)
+    assert all(handle.select_one('svg.dragsort-handle-icon') for handle in handles)
+    assert handles[0]['aria-label'].startswith('Move ')
+    assert not body.select('.fa-arrows')
+    assert page.select_one('thead tr > th.dragsort-handle-column:first-child')
+    name_row = body.select_one('tr[dragsort-id="field:name"]')
+    assert name_row.select('td')[-1].decode_contents() == ''
 
 
 def test_organizer_request_form_order_ajax(client, admin):
