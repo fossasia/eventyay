@@ -136,33 +136,14 @@
 			h2
 				i.mdi.mdi-history(aria-hidden="true")
 				span {{ $t('Recent video activity') }}
-		.activity-card
-			.activity-state(v-if="activityLoading && recentActivity === null", role="status")
-				bunt-progress-circular(size="small", :aria-label="$t('Loading')")
-			.activity-state.error-state(v-else-if="activityError")
-				p {{ $t('Failed to load recent activity') }}
-				button.btn-table-action(type="button", @click="loadRecentActivity") {{ $t('Retry') }}
-			.activity-state(v-else-if="!recentActivityRows.length")
-				p {{ $t('No video activity yet.') }}
-			.table-responsive(v-else)
-				table.overview-table.activity-table
-					thead
-						tr
-							th {{ $t('When') }}
-							th {{ $t('User') }}
-							th {{ $t('Type') }}
-							th {{ $t('Reference') }}
-							th {{ $t('Message') }}
-					tbody
-						tr(v-for="row in recentActivityRows", :key="row.id")
-							td.activity-when(:data-label="$t('When')", :title="row.fullTimestamp") {{ row.when }}
-							td.activity-user(:data-label="$t('User')", :class="{muted: !row.hasUser}") {{ row.user }}
-							td(:data-label="$t('Type')")
-								span.activity-badge(:class="`type-${row.category}`")
-									i.mdi(:class="row.icon", aria-hidden="true")
-									span {{ row.categoryLabel }}
-							td.activity-ref(:data-label="$t('Reference')", :class="{muted: !row.reference}") {{ row.reference || '–' }}
-							td.activity-msg(:data-label="$t('Message')") {{ row.message }}
+		audit-log-table(
+			:entries="recentActivityEntries",
+			:error="activityError",
+			:room-names="activityRoomNames",
+			:empty-text="$t('No video activity yet.')",
+			:error-text="$t('Failed to load recent activity')",
+			@retry="loadRecentActivity"
+		)
 		router-link.section-link.view-all-activity(:to="{name: 'admin:logs'}")
 			span {{ $t('View all activity') }}
 			i.mdi.mdi-chevron-right(aria-hidden="true")
@@ -174,38 +155,32 @@ import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
-import { auditUserLabel, describeAuditEntry, latestEntries } from 'lib/audit-log-display'
+import AuditLogTable from 'components/AuditLogTable'
+import { buildRoomNamesMap, latestEntries } from 'lib/audit-log-display'
 
 const RECENT_ACTIVITY_LIMIT = 10
-const USER_REFERENCE_TYPES = new Set([
-	'auth.user.traits.changed',
-	'auth.user.profile.changed',
-	'auth.user.pretalx_id.changed',
-	'auth.user.banned',
-	'auth.user.deleted',
-	'auth.user.silenced',
-	'auth.user.reactivated',
-	'auth.user.blocked',
-	'auth.user.unblocked'
-])
 
 export default {
 	name: 'VideoOrganiserOverview',
-	components: { OrganiserModuleNav },
+	components: { OrganiserModuleNav, AuditLogTable },
 	data() {
 		return {
 			configuredRooms: null,
 			recentActivity: null,
 			activityLoading: false,
 			activityError: false,
-			activityRequestId: 0,
-			referencedUserNames: {}
+			activityRequestId: 0
 		}
 	},
 	watch: {
 		connected(connected) {
 			if (connected) {
 				this.loadConfiguredRooms()
+				this.loadRecentActivity()
+			}
+		},
+		canViewActivity(canView) {
+			if (canView && this.connected && this.recentActivity === null && !this.activityLoading) {
 				this.loadRecentActivity()
 			}
 		},
@@ -221,7 +196,6 @@ export default {
 		this.loadRecentActivity()
 	},
 	beforeUnmount() {
-		// Ignore responses that arrive after the dashboard is left.
 		this.activityRequestId++
 	},
 	computed: {
@@ -312,38 +286,15 @@ export default {
 			if (title && dates) return `${title} · ${dates}`
 			return title || dates || ''
 		},
-		// Same requirement as the admin:logs route guard; the backend additionally
-		// enforces EVENT_UPDATE on event.auditlog.list.
 		canViewActivity() {
-			return this.hasPermission('world:update') || this.isAdminMode
+			return this.hasPermission('world:update')
 		},
 		activityRoomNames() {
-			const names = {}
-			for (const room of this.sourceRooms) {
-				const name = typeof room.name === 'string' ? room.name : this.$localize(room.name)
-				if (name) names[String(room.id)] = name
-			}
-			return names
+			return buildRoomNamesMap(this.sourceRooms, value => this.$localize(value))
 		},
-		recentActivityRows() {
-			const t = (key, params) => this.$t(key, params)
-			return latestEntries(this.recentActivity, RECENT_ACTIVITY_LIMIT).map(entry => {
-				const description = describeAuditEntry(entry, {
-					t,
-					localize: value => this.$localize(value),
-					roomNames: this.activityRoomNames,
-					userNames: this.referencedUserNames
-				})
-				const timestamp = moment(entry.timestamp)
-				return {
-					id: entry.id,
-					when: timestamp.isValid() ? timestamp.format('L LT') : '–',
-					fullTimestamp: timestamp.isValid() ? timestamp.format('LLLL') : '',
-					user: auditUserLabel(entry.user, t),
-					hasUser: Boolean(entry.user),
-					...description
-				}
-			})
+		recentActivityEntries() {
+			if (this.recentActivity === null) return null
+			return latestEntries(this.recentActivity, RECENT_ACTIVITY_LIMIT)
 		},
 	},
 	methods: {
@@ -370,32 +321,12 @@ export default {
 				})
 				if (requestId !== this.activityRequestId) return
 				this.recentActivity = Array.isArray(res?.results) ? res.results : []
-				this.loadReferencedUsers(this.recentActivity)
 			} catch (error) {
 				if (requestId !== this.activityRequestId) return
 				console.error('Failed to load recent video activity', error)
 				this.activityError = true
 			} finally {
 				if (requestId === this.activityRequestId) this.activityLoading = false
-			}
-		},
-		async loadReferencedUsers(entries) {
-			// Resolve display names of users targeted by user/moderation actions.
-			// Best effort: on failure the Reference column just shows a dash.
-			const ids = [...new Set(entries
-				.filter(entry => USER_REFERENCE_TYPES.has(entry.type) && entry.data?.object != null)
-				.map(entry => String(entry.data.object)))]
-			if (!ids.length) return
-			try {
-				const users = await api.call('user.fetch', { ids })
-				const names = {}
-				for (const [id, user] of Object.entries(users || {})) {
-					const name = user?.profile?.display_name
-					if (typeof name === 'string' && name.trim()) names[String(id)] = name.trim()
-				}
-				this.referencedUserNames = names
-			} catch (error) {
-				console.warn('Could not resolve users referenced in recent activity', error)
 			}
 		},
 		getRoomTypeLabel(room) {
@@ -552,19 +483,19 @@ export default {
 				margin: 0
 				min-width: 0
 
-			.section-link
-				display: inline-flex
-				align-items: center
-				gap: 4px
-				font-size: 13px
-				font-weight: 600
-				color: #0284c7
-				text-decoration: none
-				white-space: nowrap
+		.section-link
+			display: inline-flex
+			align-items: center
+			gap: 4px
+			font-size: 13px
+			font-weight: 600
+			color: #0284c7
+			text-decoration: none
+			white-space: nowrap
 
-				&:hover
-					color: #0369a1
-					text-decoration: underline
+			&:hover
+				color: #0369a1
+				text-decoration: underline
 
 		.quick-actions-grid
 			display: grid
@@ -647,103 +578,19 @@ export default {
 		border: 1px solid #e7e7e7
 		overflow: hidden
 
-	.table-responsive
-		overflow-x: auto
-		-webkit-overflow-scrolling: touch
-		min-width: 0
-
 	.overview-table
-		width: 100%
-		border-collapse: collapse
-		text-align: left
-
-		th
-			padding: 0 16px
-			height: 44px
-			font-size: 14px
-			font-weight: 700
-			text-transform: none
-			letter-spacing: normal
-			color: #333333
-			background-color: #ffffff
-			border-bottom: 2px solid #e7e7e7
-
-		td
-			padding: 0 16px
-			height: 48px
-			font-size: 14px
-			color: #333333
-			border-bottom: 1px solid #e7e7e7
-			vertical-align: middle
-
-		tbody tr:hover td
-			background-color: #f5f5f5
-
 		.room-title
 			font-weight: 400
 			color: #333333
 			overflow-wrap: anywhere
 
-		.actions-col
-			text-align: right
-			white-space: nowrap
-
 		+below('s')
-			display: block
-			width: 100%
-
-			thead
-				display: none
-
-			tbody
-				display: flex
-				flex-direction: column
-				gap: 12px
-
-			tr
-				display: block
-				margin: 0
-				padding: 0
-				border: 1px solid #e7e7e7
-				border-radius: 4px
-				background-color: #ffffff
-				overflow: hidden
-
-			td
-				display: flex
-				align-items: center
-				justify-content: flex-end
-				flex-wrap: wrap
-				gap: 8px
-				height: auto
-				min-height: 40px
-				padding: 10px 12px
-				border-bottom: 1px solid #eeeeee
-				text-align: right
-
-				&:last-child
-					border-bottom: none
-
-				&::before
-					content: attr(data-label)
-					flex: 0 0 auto
-					max-width: 45%
-					margin-right: auto
-					text-align: left
-					font-size: 13px
-					font-weight: 600
-					color: #6c757d
-
 			.room-name-cell
 				.room-title
 					font-weight: 600
 					text-align: right
 
 			.actions-col
-				white-space: normal
-				justify-content: flex-end
-				gap: 6px
-
 				.btn-table-action
 					margin-left: 0
 					flex: none
@@ -753,32 +600,6 @@ export default {
 
 					.mdi
 						font-size: 14px
-
-	.btn-table-action
-		display: inline-flex
-		align-items: center
-		justify-content: center
-		gap: 4px
-		margin-left: 8px
-		height: 32px
-		padding: 0 10px
-		border: 1px solid var(--color-primary, #2185d0)
-		border-radius: 4px
-		background-color: #ffffff
-		box-sizing: border-box
-		font-size: 13px
-		font-weight: 600
-		line-height: 1
-		text-decoration: none
-		color: var(--color-primary, #2185d0)
-		white-space: nowrap
-
-		.mdi
-			font-size: 16px
-
-		&:hover
-			background-color: var(--color-primary, #2185d0)
-			color: #ffffff
 
 	.section-header .btn-table-action
 		margin-left: 0
@@ -858,94 +679,6 @@ export default {
 			.mdi
 				color: #64748b
 				font-size: 18px
-
-		.activity-card
-			background-color: #ffffff
-			min-width: 0
-
-		.activity-state
-			display: flex
-			flex-direction: column
-			align-items: center
-			gap: 10px
-			padding: 24px 16px
-			color: #64748b
-			font-size: 13.5px
-
-			p
-				margin: 0
-
-			&.error-state
-				color: var(--clr-danger, #b23e65)
-
-			.btn-table-action
-				margin-left: 0
-				cursor: pointer
-
-		.activity-table
-			td
-				font-size: 13px
-				height: auto
-				padding-top: 10px
-				padding-bottom: 10px
-
-			.activity-when
-				white-space: nowrap
-				color: #475569
-
-			.activity-ref
-				color: var(--color-primary, #2185d0)
-				font-weight: 500
-				overflow-wrap: anywhere
-
-			.activity-msg
-				overflow-wrap: anywhere
-
-			.muted
-				color: #94a3b8
-				font-weight: 400
-
-			+above('s')
-				min-width: 640px
-
-		.activity-badge
-			display: inline-flex
-			align-items: center
-			gap: 4px
-			padding: 2px 8px
-			border-radius: 12px
-			font-size: 11px
-			font-weight: 600
-			white-space: nowrap
-			background-color: #f3f4f6
-			color: #64748b
-
-			.mdi
-				font-size: 13px
-
-			&.type-room
-				background-color: #e0f2fe
-				color: #0369a1
-
-			&.type-event
-				background-color: #ede9fe
-				color: #6d28d9
-
-			&.type-access
-				background-color: #fef3c7
-				color: #b45309
-
-			&.type-user
-				background-color: #dcfce7
-				color: #15803d
-
-			&.type-moderation
-				background-color: #fee2e2
-				color: #b91c1c
-
-			&.type-chat
-				background-color: #e0e7ff
-				color: #4338ca
 
 		.view-all-activity
 			margin-top: 12px

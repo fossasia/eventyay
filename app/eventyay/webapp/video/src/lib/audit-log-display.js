@@ -1,15 +1,3 @@
-// Human-readable presentation of video AuditLog entries (see base/models/audit.py).
-//
-// Every audit type handled here is created by the backend services:
-//   base/services/room.py   event.room.updated, event.room.deleted, event.room.reorder
-//   base/services/event.py  event.room.added, event.tokens.generate, event.updated
-//   base/services/user.py   auth.user.{traits,profile,pretalx_id}.changed,
-//                           auth.user.{banned,deleted,silenced,reactivated,blocked,unblocked}
-//   base/services/chat.py   chat.event.updated
-//
-// The payloads may contain full configuration snapshots, so this module only ever
-// reports names and *which* settings changed, never raw values or JSON.
-
 export const ACTIVITY_CATEGORIES = {
 	room: { icon: 'mdi-door-open' },
 	event: { icon: 'mdi-cog-outline' },
@@ -19,6 +7,18 @@ export const ACTIVITY_CATEGORIES = {
 	chat: { icon: 'mdi-chat-outline' },
 	other: { icon: 'mdi-circle-small' }
 }
+
+export const USER_REFERENCE_TYPES = new Set([
+	'auth.user.traits.changed',
+	'auth.user.profile.changed',
+	'auth.user.pretalx_id.changed',
+	'auth.user.banned',
+	'auth.user.deleted',
+	'auth.user.silenced',
+	'auth.user.reactivated',
+	'auth.user.blocked',
+	'auth.user.unblocked'
+])
 
 const MODERATION_TYPES = {
 	'auth.user.banned': 'banned',
@@ -42,22 +42,27 @@ function defaultLocalize(value) {
 	return ''
 }
 
-function stableStringify(value) {
-	try {
-		return JSON.stringify(value === undefined ? null : value)
-	} catch (e) {
-		return String(value)
+function deepEqual(a, b, depth = 0) {
+	if (Object.is(a, b)) return true
+	if (a == null || b == null) return (a ?? null) === (b ?? null)
+	if (typeof a !== 'object' || typeof b !== 'object' || depth > 20) return false
+	if (Array.isArray(a) !== Array.isArray(b)) return false
+	if (Array.isArray(a)) {
+		if (a.length !== b.length) return false
+		return a.every((item, idx) => deepEqual(item, b[idx], depth + 1))
 	}
+	const aKeys = Object.keys(a)
+	const bKeys = Object.keys(b)
+	if (aKeys.length !== bKeys.length) return false
+	return aKeys.every(key => Object.prototype.hasOwnProperty.call(b, key) && deepEqual(a[key], b[key], depth + 1))
 }
 
-/** Top-level keys whose value differs between two config snapshots. */
 export function changedKeys(oldData, newData) {
 	if (!isPlainObject(oldData) || !isPlainObject(newData)) return []
 	const keys = new Set([...Object.keys(oldData), ...Object.keys(newData)])
-	return [...keys].filter(key => stableStringify(oldData[key]) !== stableStringify(newData[key]))
+	return [...keys].filter(key => !deepEqual(oldData[key], newData[key]))
 }
 
-/** Turns an unknown type such as "event.foo_bar.updated" into "Foo bar updated". */
 export function humanizeType(type) {
 	if (typeof type !== 'string' || !type.trim()) return ''
 	const parts = type.split('.').filter(Boolean)
@@ -106,34 +111,23 @@ function eventFieldLabels(t) {
 	}
 }
 
-/**
- * Lists the labels of changed settings. Settings without a known label are only
- * counted, so internal keys never reach the UI.
- */
 function summarizeChanges(keys, labels, t) {
-	// Follow the label map's order so the summary does not depend on payload key order.
 	const named = []
 	for (const [key, label] of Object.entries(labels)) {
 		if (keys.includes(key) && !named.includes(label)) named.push(label)
 	}
 	const unnamed = keys.filter(key => !labels[key]).length
-	if (unnamed) named.push(t('{{count}} other settings', { count: unnamed }))
+	if (unnamed) {
+		named.push(
+			unnamed === 1
+				? t('1 other setting')
+				: t('{{count}} other settings', { count: unnamed })
+		)
+	}
 	return named.join(', ')
 }
 
-/**
- * Describe one audit log entry as returned by `event.auditlog.list`.
- *
- * @param {object} entry  {id, timestamp, user, type, data}
- * @param {object} options
- * @param {function} options.t          translation function (i18next-style interpolation)
- * @param {function} [options.localize] resolves i18n dicts such as room names
- * @param {object}   [options.roomNames] map of room id -> current room name
- * @param {object}   [options.userNames] map of user id -> display name
- * @returns {{category: string, icon: string, categoryLabel: string, reference: string, message: string}}
- */
 export function describeAuditEntry(entry, { t: translate, localize = defaultLocalize, roomNames = {}, userNames = {} } = {}) {
-	// Values are rendered as text by Vue, so i18next must not HTML-escape them again.
 	const t = (key, params) => translate(key, params ? { ...params, interpolation: { escapeValue: false } } : undefined)
 	const type = typeof entry?.type === 'string' ? entry.type : ''
 	const data = isPlainObject(entry?.data) ? entry.data : {}
@@ -199,7 +193,9 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 			category = 'room'
 			const ids = Array.isArray(data.id_list) ? data.id_list.map(String) : []
 			const names = ids.map(id => roomNames[id]).filter(Boolean)
-			reference = ids.length ? t('{{count}} rooms', { count: ids.length }) : ''
+			reference = ids.length
+				? (ids.length === 1 ? t('1 room') : t('{{count}} rooms', { count: ids.length }))
+				: ''
 			message = names.length === ids.length && names.length
 				? t('Changed the room order: {{rooms}}', { rooms: names.join(' → ') })
 				: t('Changed the room order')
@@ -220,7 +216,15 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 			const number = Number(data.number)
 			const days = Number(data.days)
 			if (Number.isFinite(number) && number > 0 && Number.isFinite(days) && days > 0) {
-				message = t('Generated {{count}} access tokens valid for {{days}} days', { count: number, days })
+				if (number === 1 && days === 1) {
+					message = t('Generated 1 access token valid for 1 day')
+				} else if (number === 1) {
+					message = t('Generated 1 access token valid for {{days}} days', { days })
+				} else if (days === 1) {
+					message = t('Generated {{count}} access tokens valid for 1 day', { count: number })
+				} else {
+					message = t('Generated {{count}} access tokens valid for {{days}} days', { count: number, days })
+				}
 			} else {
 				message = t('Generated access tokens')
 			}
@@ -247,7 +251,12 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		case 'chat.event.updated': {
 			category = 'chat'
 			reference = t('Chat message')
-			message = data.by_same_user === false ? t('Moderated a chat message') : t('Edited a chat message')
+			const actorId = entry?.user?.id != null ? String(entry.user.id) : null
+			const senderId = data.new?.sender ?? data.old?.sender ?? null
+			const isSameUser = actorId && senderId != null
+				? actorId === String(senderId)
+				: data.by_same_user !== false
+			message = isSameUser ? t('Edited a chat message') : t('Moderated a chat message')
 			break
 		}
 		default: {
@@ -280,7 +289,19 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 	}
 }
 
-/** User column text: display name, else a generic fallback (never a raw id). */
+export function auditEntryActor(entry) {
+	if (!entry?.user) return null
+	if (
+		entry.type === 'auth.user.traits.changed' &&
+		entry.user.id != null &&
+		entry.data?.object != null &&
+		String(entry.user.id) === String(entry.data.object)
+	) {
+		return null
+	}
+	return entry.user
+}
+
 export function auditUserLabel(user, t) {
 	if (!user) return t('System')
 	const name = user.profile?.display_name
@@ -288,7 +309,63 @@ export function auditUserLabel(user, t) {
 	return t('Unnamed user')
 }
 
-/** Returns the newest `limit` entries, newest first (ties broken by id). */
+export function extractReferencedUserIds(entries) {
+	if (!Array.isArray(entries)) return []
+	const ids = new Set()
+	for (const entry of entries) {
+		if (!USER_REFERENCE_TYPES.has(entry?.type)) continue
+		const raw = entry?.data?.object
+		if (raw == null) continue
+		const id = String(raw).trim()
+		if (id) ids.add(id)
+	}
+	return [...ids]
+}
+
+export function buildRoomNamesMap(rooms, localize = defaultLocalize) {
+	const names = {}
+	if (!Array.isArray(rooms)) return names
+	for (const room of rooms) {
+		if (!room || room.id == null) continue
+		const name = (typeof room.name === 'string' ? room.name : localize(room.name) || '').trim()
+		if (name) names[String(room.id)] = name
+	}
+	return names
+}
+
+export function formatAuditRows(
+	entries,
+	{
+		t,
+		localize = defaultLocalize,
+		roomNames = {},
+		userNames = {},
+		formatWhen = ts => (ts ? String(ts) : '–'),
+		formatFullWhen = ts => (ts ? String(ts) : '')
+	} = {}
+) {
+	if (!Array.isArray(entries)) return []
+	return entries.map(entry => {
+		const actor = auditEntryActor(entry)
+		const description = describeAuditEntry(entry, {
+			t,
+			localize,
+			roomNames,
+			userNames
+		})
+		return {
+			id: entry.id,
+			entry,
+			when: formatWhen(entry.timestamp),
+			fullTimestamp: formatFullWhen(entry.timestamp),
+			userObj: actor,
+			user: auditUserLabel(actor, t),
+			hasUser: Boolean(actor),
+			...description
+		}
+	})
+}
+
 export function latestEntries(entries, limit = 10) {
 	if (!Array.isArray(entries)) return []
 	return [...entries]

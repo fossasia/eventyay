@@ -181,7 +181,7 @@ aside.c-organiser-sidebar(
 						span.fa.mdi.mdi-file-chart-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Reports') }}
 
-				//- 9. Settings (Video activity is reached from the dashboard's "View all activity" link)
+				//- 9. Settings
 				li(v-if="hasPermission('world:update') || hasPermission('world:rooms.create.stage') || hasPermission('world:rooms.create.bbb') || isAdminMode")
 					router-link.nav-link(:to="{name: 'admin:config'}", :class="{active: isConfigActive}", @click="onNavClick")
 						span.fa.mdi.mdi-cog-outline(aria-hidden="true")
