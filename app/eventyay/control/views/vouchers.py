@@ -280,6 +280,29 @@ class VoucherDelete(EventPermissionRequiredMixin, DeleteView):
         )
 
 
+def _validate_voucher_group_budget(objects, form, changed_fields):
+    for obj in objects:
+        Voucher.clean_value_and_budget(
+            {
+                'value': form.cleaned_data['value'] if 'value' in changed_fields else obj.value,
+                'price_mode': (
+                    form.cleaned_data['price_mode'] if 'price_mode' in changed_fields else obj.price_mode
+                ),
+                'budget': form.cleaned_data['budget'] if 'budget' in changed_fields else obj.budget,
+                'all_addons_included': (
+                    form.cleaned_data['all_addons_included']
+                    if 'all_addons_included' in changed_fields
+                    else obj.all_addons_included
+                ),
+                'all_bundles_included': (
+                    form.cleaned_data['all_bundles_included']
+                    if 'all_bundles_included' in changed_fields
+                    else obj.all_bundles_included
+                ),
+            }
+        )
+
+
 def voucher_group_queryset(event, tags=None, ids=None):
     if not tags and not ids:
         return event.vouchers.none()
@@ -574,28 +597,6 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
                         )
                     )
 
-    def validate_value_and_budget(self, objects, form, changed_fields):
-        for obj in objects:
-            Voucher.clean_value_and_budget(
-                {
-                    'value': form.cleaned_data['value'] if 'value' in changed_fields else obj.value,
-                    'price_mode': (
-                        form.cleaned_data['price_mode'] if 'price_mode' in changed_fields else obj.price_mode
-                    ),
-                    'budget': form.cleaned_data['budget'] if 'budget' in changed_fields else obj.budget,
-                    'all_addons_included': (
-                        form.cleaned_data['all_addons_included']
-                        if 'all_addons_included' in changed_fields
-                        else obj.all_addons_included
-                    ),
-                    'all_bundles_included': (
-                        form.cleaned_data['all_bundles_included']
-                        if 'all_bundles_included' in changed_fields
-                        else obj.all_bundles_included
-                    ),
-                }
-            )
-
     def preview_context(self, form):
         objects = list(self.get_objects().select_related('seat').prefetch_related('limit_products', 'limit_variations'))
         changed_fields = self.get_changed_fields(objects, form)
@@ -633,7 +634,7 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
             eligible_objects = [obj for obj in objects if obj.pk not in skipped_ids]
             try:
                 self.validate_quota_delta(eligible_objects, form, changed_fields)
-                self.validate_value_and_budget(eligible_objects, form, changed_fields)
+                _validate_voucher_group_budget(eligible_objects, form, changed_fields)
             except ValidationError as exc:
                 msg = exc.messages[0] if hasattr(exc, 'messages') else str(exc)
                 return JsonResponse({'success': False, 'error': msg}, status=400)
@@ -735,7 +736,7 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
         if self.request.POST.get('confirm') != '1':
             try:
                 self.validate_quota_delta(eligible_objects, form, changed_fields)
-                self.validate_value_and_budget(eligible_objects, form, changed_fields)
+                _validate_voucher_group_budget(eligible_objects, form, changed_fields)
             except ValidationError as exc:
                 form.add_error(None, exc)
                 return self.form_invalid(form)
@@ -745,7 +746,7 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
             return redirect(self.get_success_url())
         try:
             self.validate_quota_delta(eligible_objects, form, changed_fields)
-            self.validate_value_and_budget(eligible_objects, form, changed_fields)
+            _validate_voucher_group_budget(eligible_objects, form, changed_fields)
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.form_invalid(form)
