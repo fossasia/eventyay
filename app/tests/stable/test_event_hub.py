@@ -182,6 +182,16 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
         page = BeautifulSoup(response.content, 'html.parser')
         assert page.select_one('#nav-tab-info')['href'] == event.urls.base
         assert page.select_one('#event-hub [aria-current]')['href'] == url
+        if url == event.urls.user_mails:
+            assert any('common/js/collapse.js' in (s.get('src') or '') for s in page.select('script[src]'))
+            toggle = page.select_one('.mail-card button[data-toggle="collapse"]')
+            assert toggle is not None
+            assert toggle.get('aria-expanded') == 'false'
+            target_id = toggle['data-target'].lstrip('#')
+            assert toggle.get('aria-controls') == target_id
+            panel = page.select_one(f'#{target_id}')
+            assert panel is not None
+            assert panel.get('aria-labelledby') == page.select_one('.mail-card .card-header')['id']
 
     assert 'Your event email' in page.get_text()
     assert 'Unsent event email' not in page.get_text()

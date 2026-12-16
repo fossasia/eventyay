@@ -4,6 +4,7 @@
 {% block title %}{% translate "Your Emails" %} - {% endblock title %}
 
 {% block scripts %}
+    {{ block.super }}
     <script defer src="{% static 'common/js/collapse.js' %}"></script>
 {% endblock scripts %}
 
