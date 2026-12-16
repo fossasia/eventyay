@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models, transaction
+from django.db.models import prefetch_related_objects
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
@@ -90,6 +91,8 @@ def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[P
         'availabilities': profile.availabilities.all(),
         'social_links': profile.social_links.all(),
     }
+    question_fields = [field for name, field in form.fields.items() if name.startswith('question_')]
+    prefetch_related_objects([field.answer for field in question_fields if field.answer], 'options')
     overview_fields = []
     for name, field in form.fields.items():
         label = field.label

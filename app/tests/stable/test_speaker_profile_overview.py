@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from bs4 import BeautifulSoup
 from django.core.files.base import ContentFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django_scopes import scope
 
@@ -18,6 +20,8 @@ from eventyay.base.models import (
     TalkQuestionVariant,
 )
 from eventyay.base.models.profile import SpeakerSocialLink
+from eventyay.cfp.views.user import get_profile_overview_fields
+from eventyay.person.forms import SpeakerProfileForm
 
 
 @pytest.fixture(autouse=True)
@@ -275,3 +279,31 @@ def test_availabilities_use_the_timezone_of_the_edit_calendar(authenticated_clie
 
     assert '9 a.m.' in shown or '09:00' in shown
     assert '2:30' not in shown and '14:30' not in shown
+
+
+@pytest.mark.django_db
+def test_choice_answers_load_their_options_in_one_query(user, event, profile):
+    for number in range(3):
+        question = create_question(event, f'Choice {number}', TalkQuestionVariant.CHOICES)
+        answer = answer_question(question, user, 'Yes')
+        with scope(event=event):
+            answer.options.add(AnswerOption.objects.create(question=question, answer='Yes'))
+
+    with scope(event=event):
+        form = SpeakerProfileForm(user=user, event=event, read_only=True, with_email=False)
+        with CaptureQueriesContext(connection) as queries:
+            fields = get_profile_overview_fields(form, 'en')
+
+    assert [field.value for field in fields if field.name.startswith('question_')] == ['Yes'] * 3
+    assert len([query for query in queries if AnswerOption._meta.db_table in query['sql']]) == 1
+
+
+@pytest.mark.django_db
+def test_first_visit_without_a_profile_shows_the_account_name(authenticated_client, user, event):
+    event.talks_published = True
+    event.save(update_fields=['talks_published'])
+
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+
+    assert fields['fullname'][0].get_text(strip=True) == user.fullname
+    assert fields['biography'][0].get_text(strip=True) == 'Not provided'
