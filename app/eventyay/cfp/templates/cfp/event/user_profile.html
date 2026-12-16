@@ -1,9 +1,12 @@
+
 {% extends "cfp/event/base.html" %}
 {% load html_signal %}
 {% load i18n %}
 {% load rich_text %}
 
-{% block title %}{% translate "Your Speaker Profile" %} - {% endblock title %}
+{% translate "Your Speaker Profile" as speaker_profile_title %}
+
+{% block title %}{{ speaker_profile_title }} - {% endblock title %}
 
 {% block cfp_header %}
     {% include "cfp/includes/forms_header.html" %}
@@ -12,7 +15,7 @@
 {% block content %}
     {% html_signal "eventyay.cfp.signals.html_above_profile_page" sender=request.event request=request %}
 
-    <h2>{% translate "Your Speaker Profile" %}</h2>
+    <h2>{{ speaker_profile_title }}</h2>
     <p>
         {% translate "Information marked as public will be displayed publicly if your proposal is accepted. Information marked as not public is only visible to you and the event team." %}
     </p>
@@ -32,6 +35,7 @@
                         </span>
                     {% endif %}
                 </strong>
+
                 {% if not entry.value %}
                     <div class="submission-detail-value text-muted">{% translate "Not provided" %}</div>
                 {% elif entry.kind == "photo" %}
