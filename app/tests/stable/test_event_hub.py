@@ -186,7 +186,9 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
         assert page.select_one('#nav-tab-info')['href'] == event.urls.base
         assert page.select_one('#event-hub [aria-current]')['href'] == url
         if url == event.urls.user_mails:
-            assert any('common/js/collapse.js' in (s.get('src') or '') for s in page.select('script[src]'))
+            assert any(
+                'common/js/collapse.js' in (s.get('src') or '') for s in page.select('script[type="module"][src]')
+            )
             toggle = page.select_one('.mail-card button[data-toggle="collapse"]')
             assert toggle is not None
             assert toggle.get('aria-expanded') == 'false'
