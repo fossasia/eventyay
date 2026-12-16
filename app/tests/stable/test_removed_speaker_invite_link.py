@@ -2,8 +2,7 @@ import pytest
 from django.core import mail as djmail
 from django_scopes import scope
 
-from eventyay.base.models import SpeakerInvitationStates, Submission, SubmissionStates, SubmissionType
-from eventyay.base.models import User
+from eventyay.base.models import SpeakerInvitationStates, Submission, SubmissionStates, SubmissionType, User
 
 
 @pytest.fixture

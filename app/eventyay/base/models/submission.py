@@ -1279,6 +1279,11 @@ class Submission(GenerateCode, PretalxModel):
                 pk__in=invitations.values('mail'), sent__isnull=True
             ).delete()
             invitations.delete()
+            # The invite link is shared by everyone on the proposal, so the
+            # removed speaker may still have it. Replace it; people with a
+            # pending invitation can still accept with the old one.
+            self.invitation_token = generate_invite_code()
+            self.save(update_fields=['invitation_token'])
             from eventyay.agenda.views.utils import (
                 clear_featured_speakers_without_active_submissions,
                 clear_schedule_caches,
