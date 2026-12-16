@@ -31,6 +31,10 @@
 
     {{ form.target.as_field_group }}
     {{ form.variant.as_field_group }}
+    <div class="other-choice-settings">
+        {{ form.allow_other.as_field_group }}
+        {{ form.other_label.as_field_group }}
+    </div>
     {{ form.question.as_field_group }}
     {{ form.help_text.as_field_group }}
     {{ form.is_public.as_field_group }}
