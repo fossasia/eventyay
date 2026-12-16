@@ -115,7 +115,7 @@ def build_event_action_card(
     events_by_id: Mapping[int, Event],
     url_builder: Callable[[Event], str],
     item_label_builder: Callable[[int], str],
-    single_cta: str,
+    cta: str,
     multi_cta: str | None = None,
     multi_url: str | None = None,
 ) -> ActionRequiredCard | None:
@@ -146,13 +146,13 @@ def build_event_action_card(
 
     if len(affected_events) == 1:
         card_url = affected_events[0]['url']
-        card_cta = single_cta
+        card_cta = cta
     elif multi_url and multi_cta:
         card_url = multi_url
         card_cta = multi_cta
     else:
         card_url = affected_events[0]['url']
-        card_cta = _('Review next event')
+        card_cta = cta
 
     return {
         'title': title,
@@ -411,7 +411,7 @@ def build_action_required_cards(
                 '%(count)d pending order', '%(count)d pending orders', c
             )
             % {'count': c},
-            single_cta=_('Review orders'),
+            cta=_('Review Orders'),
         )
     )
 
@@ -431,7 +431,7 @@ def build_action_required_cards(
                 '%(count)d pending refund', '%(count)d pending refunds', c
             )
             % {'count': c},
-            single_cta=_('Review refunds'),
+            cta=_('Process Refunds'),
         )
     )
 
@@ -448,7 +448,7 @@ def build_action_required_cards(
                 '%(count)d request', '%(count)d requests', c
             )
             % {'count': c},
-            single_cta=_('Review requests'),
+            cta=_('Review Requests'),
         )
     )
 
@@ -465,7 +465,7 @@ def build_action_required_cards(
                 '%(count)d overpaid order', '%(count)d overpaid orders', c
             )
             % {'count': c},
-            single_cta=_('Review overpaid'),
+            cta=_('Review Overpaid'),
         )
     )
 
@@ -482,7 +482,7 @@ def build_action_required_cards(
                 '%(count)d order', '%(count)d orders', c
             )
             % {'count': c},
-            single_cta=_('Review orders'),
+            cta=_('Review Orders'),
         )
     )
 
@@ -503,7 +503,7 @@ def build_action_required_cards(
                 '%(count)d proposal', '%(count)d proposals', c
             )
             % {'count': c},
-            single_cta=_('Review proposals'),
+            cta=_('Review Proposals'),
         )
     )
 
@@ -520,7 +520,7 @@ def build_action_required_cards(
                 '%(count)d unconfirmed', '%(count)d unconfirmed', c
             )
             % {'count': c},
-            single_cta=_('Review sessions'),
+            cta=_('Confirm Speakers'),
         )
     )
 
@@ -537,7 +537,7 @@ def build_action_required_cards(
                 '%(count)d unscheduled', '%(count)d unscheduled', c
             )
             % {'count': c},
-            single_cta=_('Open schedule'),
+            cta=_('Schedule Sessions'),
         )
     )
 
@@ -554,7 +554,7 @@ def build_action_required_cards(
                 '%(count)d queued email', '%(count)d queued emails', c
             )
             % {'count': c},
-            single_cta=_('Open outbox'),
+            cta=_('Review & Send Emails'),
         )
     )
 
@@ -571,8 +571,8 @@ def build_action_required_cards(
                 kwargs={'organizer': slug, 'event': e.slug},
             ),
             item_label_builder=lambda _c: _('Draft'),
-            single_cta=_('Open draft event'),
-            multi_cta=_('Review drafts'),
+            cta=_('Open Draft Event'),
+            multi_cta=_('Review Drafts'),
             multi_url=f'{events_url}?status=draft',
         )
     )
@@ -581,14 +581,14 @@ def build_action_required_cards(
     if device_count == 0 and can_settings:
         integration_links.append(
             {
-                'label': _('Register check-in devices'),
+                'label': _('Register Check-in Devices'),
                 'url': devices_url,
             }
         )
     if team_member_count <= 1 and can_teams:
         integration_links.append(
             {
-                'label': _('Invite team members'),
+                'label': _('Invite Team Members'),
                 'url': teams_url,
             }
         )
@@ -604,7 +604,7 @@ def build_action_required_cards(
                 'cta': (
                     integration_links[0]['label']
                     if len(integration_links) == 1
-                    else _('Manage integrations')
+                    else _('Manage Integrations')
                 ),
                 'action_links': integration_links if len(integration_links) > 1 else [],
             }

@@ -293,7 +293,7 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     )
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_text'] == 'Review next event>'
+    assert approval_card['cta_text'] == 'Review Orders>'
     assert approval_card['cta_url'] == expected_top_orders_pa
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
