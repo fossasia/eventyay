@@ -51,7 +51,8 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         title_el = article.select_one('.od-action-title')
         count_el = article.select_one('.od-action-count')
         btn_el = article.select_one('.od-action-btn')
-        assert title_el and count_el and btn_el
+        hint_el = article.select_one('.od-action-hint')
+        assert title_el and count_el and (btn_el or hint_el)
         events = [
             {
                 'name': li.select_one('.od-action-event-link').get_text(strip=True),
@@ -67,8 +68,9 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         ]
         cards[title_el.get_text(strip=True)] = {
             'count': int(count_el.get_text(strip=True)),
-            'cta_text': btn_el.get_text(strip=True),
-            'cta_url': btn_el['href'],
+            'cta_text': btn_el.get_text(strip=True) if btn_el else None,
+            'cta_url': btn_el['href'] if btn_el else None,
+            'hint_text': hint_el.get_text(strip=True) if hint_el else None,
             'events': events,
             'more': article.select_one('.od-action-more > summary'),
         }
@@ -289,7 +291,8 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
 
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_url'] != events_url
+    assert approval_card['cta_url'] is None
+    assert approval_card['hint_text'] == 'Select an event above'
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -480,3 +483,91 @@ def test_action_card_caps_visible_events_with_compact_overflow(organizer_client,
     assert len(overflow_items) == 2
     assert more_summary is not None
     assert '+2 more events' in more_summary.get_text(strip=True)
+    visible_names = [li.select_one('.od-action-event-link').get_text(strip=True) for li in visible_items]
+    overflow_names = [li.select_one('.od-action-event-link').get_text(strip=True) for li in overflow_items]
+    all_names = visible_names + overflow_names
+    assert len(all_names) == 6
+    assert set(all_names) == {ev.name for ev in events}
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_review(
+    organizer_client, organizer, event, team
+):
+    with scopes_disabled():
+        event.name = 'Edge Case Event'
+        event.live = True
+        event.build_initial_data()
+        event.save()
+        # Submission manager is NOT a reviewer, even though review phase is active.
+        team.can_change_orders = True
+        team.can_change_submissions = True
+        team.is_reviewer = False
+        team.save()
+
+        now = timezone.now()
+        paid_order = Order.objects.create(
+            event=event,
+            code='TRANSIT1',
+            status=Order.STATUS_PAID,
+            datetime=now,
+            total=Decimal('30.00'),
+            locale='en',
+        )
+        payment = OrderPayment.objects.create(
+            order=paid_order,
+            local_id=1,
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=Decimal('30.00'),
+            provider='manual',
+            payment_date=now,
+        )
+        OrderRefund.objects.create(
+            order=paid_order,
+            payment=payment,
+            local_id=1,
+            state=OrderRefund.REFUND_STATE_TRANSIT,
+            source=OrderRefund.REFUND_SOURCE_ADMIN,
+            amount=Decimal('30.00'),
+            provider='manual',
+        )
+
+        with scope(organizer=organizer, event=event):
+            phase = event.review_phases.first() or ReviewPhase.objects.create(event=event, name='Review')
+            phase.is_active = True
+            phase.save()
+            sub_type = event.cfp.default_type
+            Submission.objects.create(
+                event=event,
+                title='Active Phase Submitted Proposal',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=sub_type,
+                content_locale='en',
+            )
+            # Confirmed submission with NO TalkSlot row at all on wip_schedule.
+            Submission.objects.create(
+                event=event,
+                title='Unslotted Confirmed Session',
+                state=SubmissionStates.CONFIRMED,
+                submission_type=sub_type,
+                content_locale='en',
+            )
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    response = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert response.status_code == 200
+    cards = _cards_by_title(response.content.decode())
+
+    assert cards['Pending refunds']['count'] == 1
+    assert cards['Unscheduled sessions']['count'] == 1
+    assert cards['Proposals requiring review']['count'] == 1
+    assert cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.reviews}?state=submitted'
+
+    # Deactivate review phase -> fallback links directly to submissions workflow.
+    with scopes_disabled():
+        ReviewPhase.objects.filter(event=event).update(is_active=False)
+    fallback_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert fallback_resp.status_code == 200
+    fallback_cards = _cards_by_title(fallback_resp.content.decode())
+    assert fallback_cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.submissions}?state=submitted'

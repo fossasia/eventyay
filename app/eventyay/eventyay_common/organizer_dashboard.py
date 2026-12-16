@@ -13,7 +13,7 @@ from django.utils.formats import date_format
 from django.utils.timesince import timesince
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import (
     Device,
@@ -35,7 +35,6 @@ from eventyay.common.permissions import is_admin_mode_active
 from eventyay.eventyay_common.navigation import get_organizer_navigation
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.talk_rules.submission import get_missing_reviews
-from eventyay.talk_rules.tracks import get_allowed_tracks
 
 
 MAX_VISIBLE_ACTION_EVENTS = 4
@@ -54,8 +53,9 @@ class ActionRequiredCard(TypedDict, total=False):
     description: str
     icon: str
     tone: str
-    url: str
-    cta: str
+    url: str | None
+    cta: str | None
+    hint: str | None
     affected_events: list[ActionEventItem]
     visible_events: list[ActionEventItem]
     overflow_events: list[ActionEventItem]
@@ -106,15 +106,6 @@ def _plugin_tool_urls(request) -> tuple[str | None, str | None]:
     return hubspot_url, social_url
 
 
-def group_counts_by_event(queryset, event_field: str = 'event_id') -> dict[int, int]:
-    """Return a mapping of event_id -> row count for a filtered queryset."""
-    return {
-        row[event_field]: row['total']
-        for row in queryset.values(event_field).annotate(total=Count('pk'))
-        if row['total'] > 0
-    }
-
-
 def build_event_action_card(
     *,
     title: str,
@@ -154,6 +145,9 @@ def build_event_action_card(
     visible_events = affected_events[:MAX_VISIBLE_ACTION_EVENTS]
     overflow_events = affected_events[MAX_VISIBLE_ACTION_EVENTS:]
 
+    card_url: str | None = None
+    card_cta: str | None = None
+    card_hint: str | None = None
     if len(affected_events) == 1:
         card_url = affected_events[0]['url']
         card_cta = single_cta
@@ -161,8 +155,7 @@ def build_event_action_card(
         card_url = multi_url
         card_cta = multi_cta
     else:
-        card_url = affected_events[0]['url']
-        card_cta = _('Review %(event)s') % {'event': affected_events[0]['name']}
+        card_hint = _('Select an event above')
 
     return {
         'title': title,
@@ -172,6 +165,7 @@ def build_event_action_card(
         'tone': tone,
         'url': card_url,
         'cta': card_cta,
+        'hint': card_hint,
         'affected_events': affected_events,
         'visible_events': visible_events,
         'overflow_events': overflow_events,
@@ -179,10 +173,36 @@ def build_event_action_card(
     }
 
 
+def _team_allowed_track_ids(
+    *,
+    event_id: int,
+    team_limits: list[tuple[Team, set[int], list[Any]]],
+    reviewers_only: bool,
+) -> set[int] | None:
+    """Return allowed track IDs for an event from prefetched teams, or None if unlimited."""
+    applicable = [
+        (team, tracks)
+        for team, limit_event_ids, tracks in team_limits
+        if (team.all_events or event_id in limit_event_ids)
+        and (team.is_reviewer if reviewers_only else (team.is_reviewer or team.can_change_submissions))
+    ]
+    if not applicable:
+        return None
+    if any(not tracks for _, tracks in applicable):
+        return None
+    return {
+        track.pk
+        for _, tracks in applicable
+        for track in tracks
+        if track.event_id == event_id
+    }
+
+
 def build_action_required_cards(
     *,
     request,
     organizer,
+    full_events: list[Event],
     events_by_id: Mapping[int, Event],
     events_url: str,
     devices_url: str,
@@ -199,7 +219,32 @@ def build_action_required_cards(
 ) -> list[ActionRequiredCard]:
     """Build permission-filtered actionable cards with per-event breakdowns."""
     slug = organizer.slug
+    admin_mode = is_admin_mode_active(request)
     cards: list[ActionRequiredCard] = []
+
+    change_order_id_set = set(change_order_event_ids)
+    settings_id_set = set(settings_event_ids)
+    proposal_id_set = set(proposal_event_ids)
+    reviewer_id_set = set(reviewer_event_ids)
+
+    with scopes_disabled():
+        user_teams = (
+            list(
+                Team.objects.filter(organizer=organizer, members=request.user).prefetch_related(
+                    'limit_events', 'limit_tracks'
+                )
+            )
+            if not admin_mode and (proposal_id_set or reviewer_id_set)
+            else []
+        )
+        team_limits = [
+            (
+                team,
+                {ev.pk for ev in team.limit_events.all()},
+                list(team.limit_tracks.all()),
+            )
+            for team in user_teams
+        ]
 
     def append_if_present(card: ActionRequiredCard | None) -> None:
         if card is not None:
@@ -212,350 +257,329 @@ def build_action_required_cards(
         )
         return f'{base_url}?status={status_filter}'
 
-    if change_order_event_ids:
-        approval_counts = group_counts_by_event(
-            Order.objects.filter(
-                event_id__in=change_order_event_ids,
-                status=Order.STATUS_PENDING,
-                require_approval=True,
-            )
-        )
-        append_if_present(
-            build_event_action_card(
-                title=_('Orders need approval'),
-                description=_('Approve or deny pending ticket orders.'),
-                icon='shopping-cart',
-                tone='warning',
-                counts_by_event=approval_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: orders_url(e, 'pa'),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d pending order', '%(count)d pending orders', c
-                )
-                % {'count': c},
-                single_cta=_('Review orders'),
-            )
-        )
+    approval_counts: dict[int, int] = {}
+    refund_counts: dict[int, int] = {}
+    cancellation_counts: dict[int, int] = {}
+    overpaid_counts: dict[int, int] = {}
+    pending_paid_counts: dict[int, int] = {}
+    review_counts: dict[int, int] = {}
+    active_review_event_ids: set[int] = set()
+    unconfirmed_counts: dict[int, int] = {}
+    unscheduled_counts: dict[int, int] = {}
+    pending_mail_counts: dict[int, int] = {}
+    draft_counts: dict[int, int] = {}
 
-        refund_counts = group_counts_by_event(
-            OrderRefund.objects.filter(
-                order__event_id__in=change_order_event_ids,
-                state__in=(
-                    OrderRefund.REFUND_STATE_CREATED,
-                    OrderRefund.REFUND_STATE_EXTERNAL,
-                ),
-            ),
-            event_field='order__event_id',
-        )
-        append_if_present(
-            build_event_action_card(
-                title=_('Pending refunds'),
-                description=_('Process or complete open order refunds.'),
-                icon='undo',
-                tone='danger',
-                counts_by_event=refund_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: reverse(
-                    'control:event.orders.refunds',
-                    kwargs={'organizer': slug, 'event': e.slug},
-                ),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d pending refund', '%(count)d pending refunds', c
-                )
-                % {'count': c},
-                single_cta=_('Review refunds'),
-            )
-        )
+    for event in full_events:
+        event_id = event.pk
+        can_change_orders = event_id in change_order_id_set
+        can_change_settings = event_id in settings_id_set
+        can_change_proposals = event_id in proposal_id_set
+        is_reviewer = event_id in reviewer_id_set
 
-        cancellation_counts = group_counts_by_event(
-            CancellationRequest.objects.filter(order__event_id__in=change_order_event_ids),
-            event_field='order__event_id',
-        )
-        append_if_present(
-            build_event_action_card(
-                title=_('Cancellation requests'),
-                description=_('Review attendee requests to cancel orders.'),
-                icon='ban',
-                tone='warning',
-                counts_by_event=cancellation_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: orders_url(e, 'rc'),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d request', '%(count)d requests', c
-                )
-                % {'count': c},
-                single_cta=_('Review requests'),
-            )
-        )
+        if can_change_settings and not event.live:
+            draft_counts[event_id] = 1
 
-        overpaid_counts = group_counts_by_event(
-            Order.annotate_overpayments(
-                Order.objects.filter(event_id__in=change_order_event_ids)
-            ).filter(
-                Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
-                | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
-            )
-        )
-        append_if_present(
-            build_event_action_card(
-                title=_('Overpaid orders'),
-                description=_('Review overpaid orders and issue refunds if needed.'),
-                icon='credit-card',
-                tone='warning',
-                counts_by_event=overpaid_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: orders_url(e, 'overpaid'),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d overpaid order', '%(count)d overpaid orders', c
-                )
-                % {'count': c},
-                single_cta=_('Review overpaid'),
-            )
-        )
+        if not (can_change_orders or can_change_proposals or is_reviewer):
+            continue
 
-        pending_paid_counts = group_counts_by_event(
-            Order.annotate_overpayments(
-                Order.objects.filter(event_id__in=change_order_event_ids)
-            ).filter(
-                status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
-                pending_sum_t__lte=0,
-                require_approval=False,
-            )
-        )
-        append_if_present(
-            build_event_action_card(
-                title=_('Fully paid pending orders'),
-                description=_('Orders paid in full but not marked paid (check quota).'),
-                icon='exclamation-circle',
-                tone='danger',
-                counts_by_event=pending_paid_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: orders_url(e, 'pendingpaid'),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d order', '%(count)d orders', c
-                )
-                % {'count': c},
-                single_cta=_('Review orders'),
-            )
-        )
+        with scope(event=event):
+            if can_change_orders:
+                if count := event.orders.filter(
+                    status=Order.STATUS_PENDING,
+                    require_approval=True,
+                ).count():
+                    approval_counts[event_id] = count
 
-    has_track_limits = (
-        bool(proposal_event_ids or reviewer_event_ids)
-        and not is_admin_mode_active(request)
-        and Team.objects.filter(
-            organizer=organizer,
-            members=request.user,
-            limit_tracks__isnull=False,
-        ).exists()
-    )
-    proposal_event_id_set = set(proposal_event_ids)
-    reviewer_event_id_set = set(reviewer_event_ids)
-    review_candidate_ids = sorted(proposal_event_id_set | reviewer_event_id_set)
+                if count := OrderRefund.objects.filter(
+                    order__event=event,
+                    state__in=(
+                        OrderRefund.REFUND_STATE_CREATED,
+                        OrderRefund.REFUND_STATE_TRANSIT,
+                        OrderRefund.REFUND_STATE_EXTERNAL,
+                    ),
+                ).count():
+                    refund_counts[event_id] = count
 
-    if review_candidate_ids:
-        submitted_event_ids = list(
-            Submission.objects.filter(
-                event_id__in=review_candidate_ids,
-                state=SubmissionStates.SUBMITTED,
-            )
-            .values_list('event_id', flat=True)
-            .distinct()
-        )
-        active_review_event_ids = set(
-            ReviewPhase.objects.filter(
-                event_id__in=submitted_event_ids,
-                is_active=True,
-            ).values_list('event_id', flat=True)
-        )
-        review_counts: dict[int, int] = {}
-        fallback_submitted_ids: list[int] = []
+                if count := CancellationRequest.objects.filter(order__event=event).count():
+                    cancellation_counts[event_id] = count
 
-        for event_id in submitted_event_ids:
-            event = events_by_id.get(event_id)
-            if event is None:
-                continue
-            if event_id in reviewer_event_id_set and event_id in active_review_event_ids:
-                missing_count = get_missing_reviews(event, request.user).count()
-                if missing_count:
-                    review_counts[event_id] = missing_count
-            elif event_id in proposal_event_id_set and event_id not in active_review_event_ids:
-                fallback_submitted_ids.append(event_id)
+                annotated_orders = Order.annotate_overpayments(event.orders)
+                if count := annotated_orders.filter(
+                    Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
+                    | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
+                ).count():
+                    overpaid_counts[event_id] = count
 
-        if fallback_submitted_ids:
-            if has_track_limits:
-                for event_id in fallback_submitted_ids:
-                    event = events_by_id.get(event_id)
-                    if event is None:
-                        continue
-                    qs = Submission.objects.filter(
+                if count := annotated_orders.filter(
+                    status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
+                    pending_sum_t__lte=0,
+                    require_approval=False,
+                ).count():
+                    pending_paid_counts[event_id] = count
+
+            if can_change_proposals or is_reviewer:
+                allowed_tracks = (
+                    None
+                    if admin_mode
+                    else _team_allowed_track_ids(
                         event_id=event_id,
+                        team_limits=team_limits,
+                        reviewers_only=not can_change_proposals,
+                    )
+                )
+                has_active_review = ReviewPhase.objects.filter(event=event, is_active=True).exists()
+                if has_active_review:
+                    active_review_event_ids.add(event_id)
+
+                can_list_reviews = admin_mode or request.user.has_perm('base.list_review', event)
+                if is_reviewer and has_active_review and can_list_reviews:
+                    if count := get_missing_reviews(event, request.user).count():
+                        review_counts[event_id] = count
+                elif can_change_proposals:
+                    submitted_qs = event.submissions.filter(
                         state=SubmissionStates.SUBMITTED,
                         reviews__isnull=True,
                     )
-                    allowed_tracks = get_allowed_tracks(event, request.user)
                     if allowed_tracks is not None:
-                        qs = qs.filter(track__in=allowed_tracks) if allowed_tracks else qs.none()
-                    count = qs.count()
-                    if count:
-                        review_counts[event_id] = count
-            else:
-                review_counts.update(
-                    group_counts_by_event(
-                        Submission.objects.filter(
-                            event_id__in=fallback_submitted_ids,
-                            state=SubmissionStates.SUBMITTED,
-                            reviews__isnull=True,
+                        submitted_qs = (
+                            submitted_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else submitted_qs.none()
                         )
+                    if count := submitted_qs.count():
+                        review_counts[event_id] = count
+
+            if can_change_proposals:
+                allowed_tracks = (
+                    None
+                    if admin_mode
+                    else _team_allowed_track_ids(
+                        event_id=event_id,
+                        team_limits=team_limits,
+                        reviewers_only=False,
                     )
                 )
 
-        append_if_present(
-            build_event_action_card(
-                title=_('Proposals requiring review'),
-                description=_('Review submitted proposals awaiting evaluation.'),
-                icon='star-half-o',
-                tone='info',
-                counts_by_event=review_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: f'{e.orga_urls.reviews}?state=submitted',
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d proposal', '%(count)d proposals', c
-                )
-                % {'count': c},
-                single_cta=_('Review proposals'),
-            )
-        )
+                if admin_mode or request.user.has_perm('base.orga_update_submission', event):
+                    acc_qs = event.submissions.filter(state=SubmissionStates.ACCEPTED)
+                    if allowed_tracks is not None:
+                        acc_qs = (
+                            acc_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else acc_qs.none()
+                        )
+                    if count := acc_qs.count():
+                        unconfirmed_counts[event_id] = count
 
-    if proposal_event_ids:
-        if has_track_limits:
-            unconfirmed_counts: dict[int, int] = {}
-            unscheduled_counts: dict[int, int] = {}
-            for event_id in proposal_event_ids:
-                event = events_by_id.get(event_id)
-                if event is None:
-                    continue
-                allowed_tracks = get_allowed_tracks(event, request.user)
-                acc_qs = Submission.objects.filter(
-                    event_id=event_id,
-                    state=SubmissionStates.ACCEPTED,
-                )
-                sched_qs = TalkSlot.objects.filter(
-                    schedule__event_id=event_id,
-                    schedule__version__isnull=True,
-                    is_visible=True,
-                    submission__state=SubmissionStates.CONFIRMED,
-                ).filter(Q(start__isnull=True) | Q(room__isnull=True))
-                if allowed_tracks is not None:
-                    if allowed_tracks:
-                        acc_qs = acc_qs.filter(track__in=allowed_tracks)
-                        sched_qs = sched_qs.filter(submission__track__in=allowed_tracks)
-                    else:
-                        acc_qs = acc_qs.none()
-                        sched_qs = sched_qs.none()
-                if acc_count := acc_qs.count():
-                    unconfirmed_counts[event_id] = acc_count
-                if sched_count := sched_qs.count():
-                    unscheduled_counts[event_id] = sched_count
-        else:
-            unconfirmed_counts = group_counts_by_event(
-                Submission.objects.filter(
-                    event_id__in=proposal_event_ids,
-                    state=SubmissionStates.ACCEPTED,
-                )
-            )
-            unscheduled_counts = group_counts_by_event(
-                TalkSlot.objects.filter(
-                    schedule__event_id__in=proposal_event_ids,
-                    schedule__version__isnull=True,
-                    is_visible=True,
-                    submission__state=SubmissionStates.CONFIRMED,
-                ).filter(Q(start__isnull=True) | Q(room__isnull=True)),
-                event_field='schedule__event_id',
-            )
+                if admin_mode or request.user.has_perm('base.release_schedule', event):
+                    scheduled_submission_ids = TalkSlot.objects.filter(
+                        schedule__event=event,
+                        schedule__version__isnull=True,
+                        is_visible=True,
+                        start__isnull=False,
+                        room__isnull=False,
+                    ).values('submission_id')
+                    unscheduled_qs = event.submissions.filter(
+                        state=SubmissionStates.CONFIRMED
+                    ).exclude(id__in=scheduled_submission_ids)
+                    if allowed_tracks is not None:
+                        unscheduled_qs = (
+                            unscheduled_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else unscheduled_qs.none()
+                        )
+                    if count := unscheduled_qs.count():
+                        unscheduled_counts[event_id] = count
 
-        append_if_present(
-            build_event_action_card(
-                title=_('Sessions requiring confirmation'),
-                description=_('Follow up on accepted sessions awaiting speaker confirmation.'),
-                icon='exclamation-triangle',
-                tone='danger',
-                counts_by_event=unconfirmed_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: f'{e.orga_urls.submissions}?state=accepted',
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d unconfirmed', '%(count)d unconfirmed', c
-                )
-                % {'count': c},
-                single_cta=_('Review sessions'),
-            )
-        )
+                if admin_mode or (
+                    request.user.has_perm('base.list_queuedmail', event)
+                    and request.user.has_perm('base.send_queuedmail', event)
+                ):
+                    if count := event.queued_mails.filter(
+                        sent__isnull=True,
+                        is_draft=False,
+                        is_system_notice=False,
+                    ).count():
+                        pending_mail_counts[event_id] = count
 
-        append_if_present(
-            build_event_action_card(
-                title=_('Unscheduled sessions'),
-                description=_('Assign confirmed sessions to a room and time slot.'),
-                icon='calendar-times-o',
-                tone='warning',
-                counts_by_event=unscheduled_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: str(e.orga_urls.schedule),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d unscheduled', '%(count)d unscheduled', c
-                )
-                % {'count': c},
-                single_cta=_('Open schedule'),
+    append_if_present(
+        build_event_action_card(
+            title=_('Orders need approval'),
+            description=_('Approve or deny pending ticket orders.'),
+            icon='shopping-cart',
+            tone='warning',
+            counts_by_event=approval_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: orders_url(e, 'pa'),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d pending order', '%(count)d pending orders', c
             )
+            % {'count': c},
+            single_cta=_('Review orders'),
         )
+    )
 
-        pending_mail_counts = group_counts_by_event(
-            QueuedMail.objects.filter(
-                event_id__in=proposal_event_ids,
-                sent__isnull=True,
-                is_draft=False,
-                is_system_notice=False,
+    append_if_present(
+        build_event_action_card(
+            title=_('Pending refunds'),
+            description=_('Process or complete open order refunds.'),
+            icon='undo',
+            tone='danger',
+            counts_by_event=refund_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: reverse(
+                'control:event.orders.refunds',
+                kwargs={'organizer': slug, 'event': e.slug},
+            ),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d pending refund', '%(count)d pending refunds', c
             )
+            % {'count': c},
+            single_cta=_('Review refunds'),
         )
-        append_if_present(
-            build_event_action_card(
-                title=_('Pending emails'),
-                description=_('Review and send queued emails in your event outbox.'),
-                icon='envelope-o',
-                tone='info',
-                counts_by_event=pending_mail_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: str(e.orga_urls.outbox),
-                item_label_builder=lambda c: ngettext(
-                    '%(count)d queued email', '%(count)d queued emails', c
-                )
-                % {'count': c},
-                single_cta=_('Open outbox'),
-            )
-        )
+    )
 
-    if settings_event_ids:
-        draft_counts = {
-            event_id: 1
-            for event_id in settings_event_ids
-            if event_id in events_by_id and not events_by_id[event_id].live
-        }
-        append_if_present(
-            build_event_action_card(
-                title=_('Draft events incomplete'),
-                description=_('Finish setup and publish when you are ready.'),
-                icon='file-text-o',
-                tone='caution',
-                counts_by_event=draft_counts,
-                events_by_id=events_by_id,
-                url_builder=lambda e: reverse(
-                    'eventyay_common:event.index',
-                    kwargs={'organizer': slug, 'event': e.slug},
-                ),
-                item_label_builder=lambda _c: _('Draft'),
-                single_cta=_('Open draft event'),
-                multi_cta=_('Review drafts'),
-                multi_url=f'{events_url}?status=draft',
+    append_if_present(
+        build_event_action_card(
+            title=_('Cancellation requests'),
+            description=_('Review attendee requests to cancel orders.'),
+            icon='ban',
+            tone='warning',
+            counts_by_event=cancellation_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: orders_url(e, 'rc'),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d request', '%(count)d requests', c
             )
+            % {'count': c},
+            single_cta=_('Review requests'),
         )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Overpaid orders'),
+            description=_('Review overpaid orders and issue refunds if needed.'),
+            icon='credit-card',
+            tone='warning',
+            counts_by_event=overpaid_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: orders_url(e, 'overpaid'),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d overpaid order', '%(count)d overpaid orders', c
+            )
+            % {'count': c},
+            single_cta=_('Review overpaid'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Fully paid pending orders'),
+            description=_('Orders paid in full but not marked paid (check quota).'),
+            icon='exclamation-circle',
+            tone='danger',
+            counts_by_event=pending_paid_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: orders_url(e, 'pendingpaid'),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d order', '%(count)d orders', c
+            )
+            % {'count': c},
+            single_cta=_('Review orders'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Proposals requiring review'),
+            description=_('Review submitted proposals awaiting evaluation.'),
+            icon='star-half-o',
+            tone='info',
+            counts_by_event=review_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: (
+                f'{e.orga_urls.reviews}?state=submitted'
+                if e.pk in active_review_event_ids
+                else f'{e.orga_urls.submissions}?state=submitted'
+            ),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d proposal', '%(count)d proposals', c
+            )
+            % {'count': c},
+            single_cta=_('Review proposals'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Sessions requiring confirmation'),
+            description=_('Follow up on accepted sessions awaiting speaker confirmation.'),
+            icon='exclamation-triangle',
+            tone='danger',
+            counts_by_event=unconfirmed_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: f'{e.orga_urls.submissions}?state=accepted',
+            item_label_builder=lambda c: ngettext(
+                '%(count)d unconfirmed', '%(count)d unconfirmed', c
+            )
+            % {'count': c},
+            single_cta=_('Review sessions'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Unscheduled sessions'),
+            description=_('Assign confirmed sessions to a room and time slot.'),
+            icon='calendar-times-o',
+            tone='warning',
+            counts_by_event=unscheduled_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: str(e.orga_urls.schedule),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d unscheduled', '%(count)d unscheduled', c
+            )
+            % {'count': c},
+            single_cta=_('Open schedule'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Pending emails'),
+            description=_('Review and send queued emails in your event outbox.'),
+            icon='envelope-o',
+            tone='info',
+            counts_by_event=pending_mail_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: str(e.orga_urls.outbox),
+            item_label_builder=lambda c: ngettext(
+                '%(count)d queued email', '%(count)d queued emails', c
+            )
+            % {'count': c},
+            single_cta=_('Open outbox'),
+        )
+    )
+
+    append_if_present(
+        build_event_action_card(
+            title=_('Draft events incomplete'),
+            description=_('Finish setup and publish when you are ready.'),
+            icon='file-text-o',
+            tone='caution',
+            counts_by_event=draft_counts,
+            events_by_id=events_by_id,
+            url_builder=lambda e: reverse(
+                'eventyay_common:event.index',
+                kwargs={'organizer': slug, 'event': e.slug},
+            ),
+            item_label_builder=lambda _c: _('Draft'),
+            single_cta=_('Open draft event'),
+            multi_cta=_('Review drafts'),
+            multi_url=f'{events_url}?status=draft',
+        )
+    )
 
     integration_links: list[dict[str, str]] = []
     if device_count == 0 and can_settings:
@@ -581,10 +605,13 @@ def build_action_required_cards(
                 'icon': 'puzzle-piece',
                 'tone': 'info',
                 'url': integration_links[0]['url'] if len(integration_links) == 1 else settings_url,
-                'cta': integration_links[0]['label']
-                if len(integration_links) == 1
-                else _('Manage integrations'),
-                'action_links': integration_links,
+                'cta': (
+                    integration_links[0]['label']
+                    if len(integration_links) == 1
+                    else _('Manage integrations')
+                ),
+                'hint': None,
+                'action_links': integration_links if len(integration_links) > 1 else [],
             }
         )
 
@@ -957,24 +984,24 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
     action_required: list[ActionRequiredCard] = []
     if not is_onboarding:
-        with scopes_disabled():
-            action_required = build_action_required_cards(
-                request=request,
-                organizer=organizer,
-                events_by_id=events_by_id,
-                events_url=events_url,
-                devices_url=devices_url,
-                teams_url=teams_url,
-                settings_url=settings_url,
-                device_count=device_count,
-                team_member_count=team_member_count,
-                can_settings=can_settings,
-                can_teams=can_teams,
-                change_order_event_ids=change_order_event_ids,
-                settings_event_ids=settings_event_ids,
-                proposal_event_ids=proposal_event_ids,
-                reviewer_event_ids=reviewer_event_ids,
-            )
+        action_required = build_action_required_cards(
+            request=request,
+            organizer=organizer,
+            full_events=full_events,
+            events_by_id=events_by_id,
+            events_url=events_url,
+            devices_url=devices_url,
+            teams_url=teams_url,
+            settings_url=settings_url,
+            device_count=device_count,
+            team_member_count=team_member_count,
+            can_settings=can_settings,
+            can_teams=can_teams,
+            change_order_event_ids=change_order_event_ids,
+            settings_event_ids=settings_event_ids,
+            proposal_event_ids=proposal_event_ids,
+            reviewer_event_ids=reviewer_event_ids,
+        )
 
     organizer_tools = [
         {
