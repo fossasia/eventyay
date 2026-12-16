@@ -464,9 +464,18 @@ article .pretalx-session .pretalx-session-info .abstract {
   }
 }
 
+html.schedule-is-fullscreen .presale-sticky-tabs-wrap,
+html.schedule-is-fullscreen .site-notice-top,
+html.schedule-is-fullscreen .site-notice-bottom,
+html.schedule-is-fullscreen #event-nonpublic,
+html.schedule-is-fullscreen #event-testmode {
+  display: none;
+}
+
 @media print {
   header,
-  footer {
+  footer,
+  .presale-sticky-tabs-wrap {
     display: none;
   }
   .container {
@@ -492,6 +501,28 @@ article .pretalx-session .pretalx-session-info .abstract {
   }
   #main-card main {
     padding: 0;
+  }
+  #fahrplan a[href]::after {
+    content: "";
+  }
+  html.schedule-print-fullscreen .presale-sticky-tabs-wrap,
+  html.schedule-print-fullscreen .site-notice-top,
+  html.schedule-print-fullscreen .site-notice-bottom,
+  html.schedule-print-fullscreen #event-nonpublic,
+  html.schedule-print-fullscreen #event-testmode {
+    display: none;
+  }
+  html.schedule-print-fullscreen #main-container,
+  html.schedule-print-fullscreen #main-container.main-schedule,
+  html.schedule-print-fullscreen #main-card,
+  html.schedule-print-fullscreen #main-card main,
+  html.schedule-print-fullscreen #fahrplan {
+    margin: 0;
+    padding: 0;
+    max-width: 100%;
+    width: 100%;
+    border: none;
+    box-shadow: none;
   }
 }
 
