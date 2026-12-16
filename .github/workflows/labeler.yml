@@ -1,9 +1,6 @@
 name: Pull Request Labeler
 
 on:
-  workflow_run:
-    workflows: ["Pull Request Labeler trigger"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       pr-number:

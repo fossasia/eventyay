@@ -280,15 +280,18 @@ def test_allocate_and_send_assigns_unique_vouchers(
 ):
     with scope(event=event):
         profile = speaker.event_profile(event)
+        profile.display_name = 'Jane at this event'
+        profile.save(update_fields=['display_name'])
         result = allocate_and_send_vouchers(event, speaker_voucher_settings, [profile])
         assert result['sent'] == 1
         assert result['aborted_insufficient'] is False
         assignment = SpeakerVoucher.objects.get(speaker_profile=profile)
         assert assignment.status == SpeakerVoucherStatus.SENT
         assert assignment.voucher.tag == 'speakers'
-        assert QueuedMail.objects.filter(
+        mail = QueuedMail.objects.get(
             event=event, template__role=MailTemplateRoles.SPEAKER_VOUCHER, sent__isnull=False
-        ).count() == 1
+        )
+        assert 'Hi Jane at this event,' in mail.text
 
 
 @pytest.mark.django_db

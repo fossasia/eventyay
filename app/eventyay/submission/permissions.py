@@ -2,7 +2,7 @@ import rules
 
 from eventyay.base.models import SubmissionStates
 from eventyay.person.permissions import can_change_submissions, is_reviewer
-from eventyay.talk_rules.submission import has_reviewer_access
+from eventyay.talk_rules.submission import can_be_withdrawn, has_reviewer_access
 
 
 @rules.predicate
@@ -15,13 +15,6 @@ def has_submissions(user, obj):
 def is_speaker(user, obj):
     obj = getattr(obj, "submission", obj)
     return obj and user in obj.speakers.all()
-
-
-@rules.predicate
-def can_be_withdrawn(user, obj):
-    return obj and SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(
-        obj.state, []
-    )
 
 
 @rules.predicate
