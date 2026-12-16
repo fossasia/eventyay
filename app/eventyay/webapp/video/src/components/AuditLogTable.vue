@@ -2,67 +2,57 @@
 .c-audit-log-table(:class="{'is-scrollable': scrollable}")
 	.activity-state.error-state(v-if="error")
 		p {{ errorText || $t('Failed to load recent activity') }}
-		button.btn-table-action(type="button", @click="$emit('retry')") {{ $t('Retry') }}
+		button.btn-table-action(type="button", @click="emit('retry')") {{ $t('Retry') }}
 	.activity-state(v-else-if="entries !== null && rows.length === 0")
 		p {{ emptyText || $t('No video activity yet.') }}
-	template(v-else-if="rows.length > 0")
-		.mobile-sort-bar(v-if="sortable")
-			button.sort-header.mobile-sort-button(
-				type="button",
-				:title="$t('Sort by timestamp')",
-				:aria-label="order === 'desc' ? $t('Sort ascending') : $t('Sort descending')",
-				@click="emit('toggle-sort')"
-			)
-				span {{ $t('When') }}
-				span.sort-indicator {{ order === 'desc' ? '▼' : '▲' }}
-		.table-responsive
-			table.overview-table.audit-activity-table
-				thead
-					tr
-						th.col-when
-							button.sort-header(
-								v-if="sortable",
-								type="button",
-								:title="$t('Sort by timestamp')",
-								:aria-label="order === 'desc' ? $t('Sort ascending') : $t('Sort descending')",
-								@click="emit('toggle-sort')"
+	.table-responsive(v-else-if="rows.length > 0")
+		table.audit-activity-table
+			thead
+				tr
+					th.col-when
+						button.sort-header(
+							v-if="sortable",
+							type="button",
+							:title="$t('Sort by timestamp')",
+							:aria-label="order === 'desc' ? $t('Sort ascending') : $t('Sort descending')",
+							@click="emit('toggle-sort')"
+						)
+							span {{ $t('When') }}
+							span.sort-indicator {{ order === 'desc' ? '▼' : '▲' }}
+						span(v-else) {{ $t('When') }}
+					th.col-user {{ $t('User') }}
+					th.col-type {{ $t('Type') }}
+					th.col-ref {{ $t('Reference') }}
+					th.col-msg {{ $t('Message') }}
+			tbody
+				tr(
+					v-for="row in rows",
+					:key="row.id",
+					:class="{'is-interactive': interactive}",
+					:tabindex="interactive ? 0 : undefined",
+					:role="interactive ? 'button' : undefined",
+					:aria-label="interactive ? `${row.entry.type}: ${row.message}` : undefined",
+					@click="onRowActivate(row)",
+					@keydown.enter.self.prevent="onRowActivate(row)",
+					@keydown.space.self.prevent="onRowActivate(row)"
+				)
+					td.activity-when(:title="row.fullTimestamp") {{ row.when }}
+					td.activity-user(:class="{muted: !row.hasUser}")
+						.activity-user-cell
+							avatar.avatar(
+								v-if="row.userObj?.profile && (row.userObj.profile.display_name || row.userObj.profile.avatar)",
+								:user="row.userObj",
+								:size="22"
 							)
-								span {{ $t('When') }}
-								span.sort-indicator {{ order === 'desc' ? '▼' : '▲' }}
-							span(v-else) {{ $t('When') }}
-						th.col-user {{ $t('User') }}
-						th.col-type {{ $t('Type') }}
-						th.col-ref {{ $t('Reference') }}
-						th.col-msg {{ $t('Message') }}
-				tbody
-					tr(
-						v-for="row in rows",
-						:key="row.id",
-						:class="{'is-interactive': interactive}",
-						:tabindex="interactive ? 0 : undefined",
-						:role="interactive ? 'button' : undefined",
-						:aria-label="interactive ? `${row.entry.type}: ${row.message}` : undefined",
-						@click="onRowActivate(row)",
-						@keydown.enter.self.prevent="onRowActivate(row)",
-						@keydown.space.self.prevent="onRowActivate(row)"
-					)
-						td.activity-when(:data-label="$t('When')", :title="row.fullTimestamp") {{ row.when }}
-						td.activity-user(:data-label="$t('User')", :class="{muted: !row.hasUser}")
-							.activity-user-cell
-								avatar.avatar(
-									v-if="row.userObj?.profile && (row.userObj.profile.display_name || row.userObj.profile.avatar)",
-									:user="row.userObj",
-									:size="22"
-								)
-								span {{ row.user }}
-						td.activity-type(:data-label="$t('Type')")
-							span.activity-type-label
-								i.mdi(:class="row.icon", aria-hidden="true")
-								span {{ row.categoryLabel }}
-						td.activity-ref(:data-label="$t('Reference')", :class="{muted: !row.reference}")
-							router-link.activity-ref-link(v-if="row.reference && canOpenReference(row.referenceRoute)", :to="row.referenceRoute", @click.stop) {{ row.reference }}
-							span(v-else) {{ row.reference || '–' }}
-						td.activity-msg(:data-label="$t('Message')") {{ row.message }}
+							span {{ row.user }}
+					td.activity-type
+						span.activity-type-label
+							i.mdi(:class="row.icon", aria-hidden="true")
+							span {{ row.categoryLabel }}
+					td.activity-ref(:class="{muted: !row.reference}")
+						router-link.activity-ref-link(v-if="row.reference && canOpenReference(row.referenceRoute)", :to="row.referenceRoute", @click.stop) {{ row.reference }}
+						span(v-else) {{ row.reference || '–' }}
+					td.activity-msg {{ row.message }}
 </template>
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -223,6 +213,9 @@ onBeforeUnmount(() => {
 	background-color: #ffffff
 	min-width: 0
 
+	.table-responsive
+		width: 100%
+
 	&.is-scrollable
 		display: flex
 		flex-direction: column
@@ -260,13 +253,6 @@ onBeforeUnmount(() => {
 		.btn-table-action
 			margin-left: 0
 
-	.mobile-sort-bar
-		display: none
-		+below('s')
-			display: flex
-			justify-content: flex-end
-			padding: 8px 12px 4px
-
 	.sort-header
 		display: inline-flex
 		align-items: center
@@ -287,24 +273,18 @@ onBeforeUnmount(() => {
 			outline: 2px solid var(--color-primary, #2185d0)
 			outline-offset: 2px
 
-		&.mobile-sort-button
-			padding: 4px 10px
-			border: 1px solid #d1d5db
-			border-radius: 6px
-			background: #ffffff
-			font-size: 12px
-			font-weight: 600
-			color: #475569
-
-			&:hover
-				border-color: var(--color-primary, #2185d0)
-
 		.sort-indicator
 			font-size: 10px
 			opacity: 0.8
 
 	.audit-activity-table
+		width: 100%
+		min-width: 560px
+		border-collapse: collapse
+		text-align: left
+
 		th
+			background-color: #ffffff
 			text-transform: uppercase
 			color: #64748b
 			font-weight: 600
@@ -312,14 +292,15 @@ onBeforeUnmount(() => {
 			height: auto
 			padding: 10px 14px
 			border-bottom: 1px solid #e5e7eb
+			white-space: nowrap
 
 		td
 			font-size: 13px
 			color: #222222
 			height: auto
+			padding: 12px 14px
 			border-bottom: 1px solid #f3f4f6
-			+above('s')
-				padding: 12px 14px
+			vertical-align: middle
 
 		tbody tr:last-child td
 			border-bottom: none
@@ -381,7 +362,4 @@ onBeforeUnmount(() => {
 		.muted
 			color: #94a3b8
 			font-weight: 400
-
-		+above('s')
-			min-width: 640px
 </style>
