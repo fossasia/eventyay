@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0111_order_refund_batch.py'),
+        ('base', '0111_order_refund_batch'),
     ]
 
     operations = [
