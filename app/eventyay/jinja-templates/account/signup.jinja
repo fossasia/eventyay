@@ -5,6 +5,10 @@
   {{ _('Sign Up') }}
 {% endblock head_title %}
 
+{% block extra_head %}
+  <script type='module' src="{{ static_url('common/js/password_rules.js') }}"></script>
+{% endblock extra_head %}
+
 {% block content %}
   <div class='signup-container'>
     <h1>{{ _('Create Account') }}</h1>
@@ -42,7 +46,7 @@
           </div>
         {% endif %}
         {% if form.password1.help_text %}
-          <div class='field-help'>{{ form.password1.help_text|safe }}</div>
+          <div class='field-help js-password-rules'>{{ form.password1.help_text|safe }}</div>
         {% endif %}
       </div>
 

@@ -155,6 +155,16 @@
   color: #7f8c8d;
 }
 
+.field-help li.is-satisfied {
+  color: #27ae60;
+}
+
+.field-help li.is-satisfied:before {
+  content: "✓";
+  color: #27ae60;
+  font-weight: 700;
+}
+
 /* Description and message text */
 .description,
 .password-reset-done-container p,
