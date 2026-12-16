@@ -444,6 +444,14 @@ class MailTemplate(PretalxModel):
                 None,
                 'https://eventyay.example.com/democon/invitation/123abc/',
             )
+        elif self.role == MailTemplateRoles.NEW_SUBMISSION:
+            placeholders['full_submission_content'] = SimpleFunctionalMailTextPlaceholder(
+                'full_submission_content',
+                ['submission'],
+                None,
+                _('**Title**: This Is a Proposal Title\n\n**Abstract**: An abstract of the proposal'),
+                _('The full content of the proposal (title, fields, and custom field answers)'),
+            )
         elif self.role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
             placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
                 'orga_url',

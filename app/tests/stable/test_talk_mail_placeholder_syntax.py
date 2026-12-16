@@ -6,7 +6,15 @@ from django_scopes import scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
 from eventyay.api.serializers.mail import MailTemplateSerializer
-from eventyay.base.models import MailTemplate, SpeakerProfile, Submission, SubmissionType, Team
+from eventyay.base.models import (
+    MailTemplate,
+    MailTemplateRoles,
+    QueuedMail,
+    SpeakerProfile,
+    Submission,
+    SubmissionType,
+    Team,
+)
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
     get_mail_context,
@@ -263,3 +271,86 @@ def test_mail_template_api_accepts_braces_but_not_mistyped_placeholders(event, v
         assert not is_valid
         assert set(serializer.errors) == {'subject', 'text'}
         assert error in str(serializer.errors['subject'][0])
+
+
+@pytest.mark.django_db
+def test_new_submission_template_allows_full_submission_content_placeholder(orga_client, event):
+    with scope(event=event):
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        assert 'full_submission_content' in template.valid_placeholders
+        placeholder = template.valid_placeholders['full_submission_content']
+        assert placeholder.explanation
+        assert placeholder.render_sample(event)
+
+        other_template = event.get_mail_template(MailTemplateRoles.SUBMISSION_ACCEPT)
+        assert 'full_submission_content' not in other_template.valid_placeholders
+
+        serializer = MailTemplateSerializer(
+            template,
+            data={'text': 'Thanks!\n\n{full_submission_content}'},
+            partial=True,
+            context={'request': SimpleNamespace(event=event)},
+        )
+        assert serializer.is_valid(), serializer.errors
+
+        other_serializer = MailTemplateSerializer(
+            other_template,
+            data={'text': 'Invalid {full_submission_content}'},
+            partial=True,
+            context={'request': SimpleNamespace(event=event)},
+        )
+        assert not other_serializer.is_valid()
+        assert 'Unknown placeholder' in str(other_serializer.errors['text'][0])
+
+    response = orga_client.post(
+        template.urls.edit,
+        {
+            'subject_0': 'Thanks for submitting',
+            'text_0': 'Here is your submission:\n\n{full_submission_content}',
+        },
+        follow=True,
+        secure=True,
+    )
+    assert response.status_code == 200
+    assert 'Unknown placeholder!' not in response.content.decode()
+    with scope(event=event):
+        template.refresh_from_db()
+        assert '{full_submission_content}' in str(template.text)
+
+
+@pytest.mark.django_db
+def test_send_initial_mails_renders_explicit_and_fallback_full_submission_content(event, user):
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='My Great Talk',
+            abstract='A detailed abstract.',
+        )
+        submission.speakers.add(user)
+
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.text = LazyI18nString({'en': 'Custom header\n\n{full_submission_content}\n\nCustom footer'})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        explicit_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert explicit_mail is not None
+        assert 'Custom header' in explicit_mail.text
+        assert 'My Great Talk' in explicit_mail.text
+        assert 'Custom footer' in explicit_mail.text
+        assert 'Full proposal content:' not in explicit_mail.text
+
+        fallback_body = 'Default acknowledgment without content placeholder.'
+        template.text = LazyI18nString({'en': fallback_body})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        fallback_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert fallback_mail is not None
+        assert fallback_body in fallback_mail.text
+        assert 'Full proposal content:' in fallback_mail.text
+        assert 'My Great Talk' in fallback_mail.text
+        template.refresh_from_db()
+        assert str(template.text) == fallback_body
