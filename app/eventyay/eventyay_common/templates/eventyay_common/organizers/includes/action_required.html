@@ -15,19 +15,14 @@
           <span class='od-action-title'>{{ card.title }}</span>
         </div>
         <div class='od-action-count'>{{ card.count }}</div>
-        <p class='od-action-desc'>{{ card.description }}</p>
-        <div class='od-action-actions'>
+        <div class='od-action-desc'>
+          <p class='od-action-summary'>{{ card.description }}</p>
           {% if card.visible_events %}
             <ul class='od-action-events'>
               {% for item in card.visible_events %}
                 <li class='od-action-event-item'>
-                  <a class='od-action-event-link' href='{{ item.url }}'>
-                    <span class='od-action-event-name'>{{ item.name }}</span>
-                    <span class='od-action-event-meta'>
-                      {{ item.count_label }}
-                      <span aria-hidden='true'>&gt;</span>
-                    </span>
-                  </a>
+                  <a class='od-action-event-link' href='{{ item.url }}'>{{ item.name }}</a>
+                  <span class='od-action-event-meta'>{{ item.count_label }}</span>
                 </li>
               {% endfor %}
             </ul>
@@ -43,37 +38,27 @@
                 <ul class='od-action-events'>
                   {% for item in card.overflow_events %}
                     <li class='od-action-event-item'>
-                      <a class='od-action-event-link' href='{{ item.url }}'>
-                        <span class='od-action-event-name'>{{ item.name }}</span>
-                        <span class='od-action-event-meta'>
-                          {{ item.count_label }}
-                          <span aria-hidden='true'>&gt;</span>
-                        </span>
-                      </a>
+                      <a class='od-action-event-link' href='{{ item.url }}'>{{ item.name }}</a>
+                      <span class='od-action-event-meta'>{{ item.count_label }}</span>
                     </li>
                   {% endfor %}
                 </ul>
               </details>
             {% endif %}
-            {% if card.multi_url and card.multi_cta %}
-              <a class='od-action-btn' href='{{ card.multi_url }}'>
-                {{ card.multi_cta }}
-                <span aria-hidden='true'>&gt;</span>
-              </a>
-            {% endif %}
           {% elif card.action_links %}
             <ul class='od-action-events'>
               {% for link in card.action_links %}
                 <li class='od-action-event-item'>
-                  <a class='od-action-event-link' href='{{ link.url }}'>
-                    <span class='od-action-event-name'>{{ link.label }}</span>
-                    <span class='od-action-event-meta' aria-hidden='true'>&gt;</span>
-                  </a>
+                  <a class='od-action-event-link' href='{{ link.url }}'>{{ link.label }}</a>
                 </li>
               {% endfor %}
             </ul>
           {% endif %}
         </div>
+        <a class='od-action-btn' href='{{ card.url }}'>
+          {{ card.cta }}
+          <span aria-hidden='true'>&gt;</span>
+        </a>
       </article>
     {% endfor %}
   </div>

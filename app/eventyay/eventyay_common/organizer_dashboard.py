@@ -60,8 +60,110 @@ class ActionRequiredCard(TypedDict, total=False):
     overflow_events: list[ActionEventItem]
     overflow_events_count: int
     action_links: list[dict[str, str]]
-    multi_url: str | None
-    multi_cta: str | None
+
+
+class ActionQueueRow(TypedDict):
+    event_name: str
+    event_slug: str
+    event_url: str
+    title: str
+    subtitle: str
+    status_label: str
+    timestamp: Any
+    action_url: str
+    action_label: str
+
+
+class ActionQueueEventFilter(TypedDict):
+    name: str
+    slug: str
+    count: int
+    native_url: str
+
+
+ACTION_ITEM_SPECS: dict[str, dict[str, str]] = {
+    'orders-approval': {
+        'title': _('Orders need approval'),
+        'description': _('Approve or deny pending ticket orders across your events.'),
+        'icon': 'shopping-cart',
+        'tone': 'warning',
+        'column_item': _('Order'),
+        'column_details': _('Buyer & total'),
+        'column_status': _('Ordered'),
+    },
+    'pending-refunds': {
+        'title': _('Pending refunds'),
+        'description': _('Process or complete open order refunds across your events.'),
+        'icon': 'undo',
+        'tone': 'danger',
+        'column_item': _('Order / Refund'),
+        'column_details': _('Amount & provider'),
+        'column_status': _('State'),
+    },
+    'cancellation-requests': {
+        'title': _('Cancellation requests'),
+        'description': _('Review attendee requests to cancel orders across your events.'),
+        'icon': 'ban',
+        'tone': 'warning',
+        'column_item': _('Order'),
+        'column_details': _('Buyer & cancellation fee'),
+        'column_status': _('Requested'),
+    },
+    'overpaid-orders': {
+        'title': _('Overpaid orders'),
+        'description': _('Review overpaid orders and issue refunds if needed.'),
+        'icon': 'credit-card',
+        'tone': 'warning',
+        'column_item': _('Order'),
+        'column_details': _('Buyer & total'),
+        'column_status': _('Status'),
+    },
+    'pending-paid-orders': {
+        'title': _('Fully paid pending orders'),
+        'description': _('Orders paid in full but not marked paid (check quota).'),
+        'icon': 'exclamation-circle',
+        'tone': 'danger',
+        'column_item': _('Order'),
+        'column_details': _('Buyer & total'),
+        'column_status': _('Status'),
+    },
+    'proposals-review': {
+        'title': _('Proposals requiring review'),
+        'description': _('Review submitted proposals awaiting evaluation across your events.'),
+        'icon': 'star-half-o',
+        'tone': 'info',
+        'column_item': _('Proposal'),
+        'column_details': _('Track & speakers'),
+        'column_status': _('State'),
+    },
+    'unconfirmed-sessions': {
+        'title': _('Sessions requiring confirmation'),
+        'description': _('Follow up on accepted sessions awaiting speaker confirmation across your events.'),
+        'icon': 'exclamation-triangle',
+        'tone': 'danger',
+        'column_item': _('Session'),
+        'column_details': _('Track & speakers'),
+        'column_status': _('State'),
+    },
+    'unscheduled-sessions': {
+        'title': _('Unscheduled sessions'),
+        'description': _('Assign confirmed sessions to a room and time slot across your events.'),
+        'icon': 'calendar-times-o',
+        'tone': 'warning',
+        'column_item': _('Session'),
+        'column_details': _('Track & speakers'),
+        'column_status': _('State'),
+    },
+    'pending-emails': {
+        'title': _('Pending emails'),
+        'description': _('Review and send queued emails across your event outboxes.'),
+        'icon': 'envelope-o',
+        'tone': 'info',
+        'column_item': _('Subject'),
+        'column_details': _('Recipients'),
+        'column_status': _('Status'),
+    },
+}
 
 
 def _is_hubspot_nav_item(item: dict) -> bool:
@@ -149,9 +251,9 @@ def build_event_action_card(
     if len(affected_events) == 1:
         card_url = affected_events[0]['url']
         card_cta = cta
-    elif multi_url and multi_cta:
+    elif multi_url:
         card_url = multi_url
-        card_cta = multi_cta
+        card_cta = multi_cta or cta
     else:
         card_url = affected_events[0]['url']
         card_cta = cta
@@ -168,9 +270,48 @@ def build_event_action_card(
         'visible_events': visible_events,
         'overflow_events': overflow_events,
         'overflow_events_count': len(overflow_events),
-        'multi_url': multi_url if len(affected_events) > 1 else None,
-        'multi_cta': multi_cta if len(affected_events) > 1 else None,
     }
+
+
+def _action_items_url(slug: str, action_type: str) -> str:
+    return reverse(
+        'eventyay_common:organizer.action_items',
+        kwargs={'organizer': slug, 'action_type': action_type},
+    )
+
+
+def _prefetched_team_limits(request, organizer, has_talk_access: bool) -> list[tuple[Team, set[int], list[Any]]]:
+    if is_admin_mode_active(request) or not has_talk_access:
+        return []
+    with scopes_disabled():
+        user_teams = list(
+            Team.objects.filter(organizer=organizer, members=request.user).prefetch_related(
+                'limit_events', 'limit_tracks'
+            )
+        )
+        return [
+            (
+                team,
+                {ev.pk for ev in team.limit_events.all()},
+                list(team.limit_tracks.all()),
+            )
+            for team in user_teams
+        ]
+
+
+def _unscheduled_submissions_qs(event: Event):
+    has_visible_slot = TalkSlot.objects.filter(
+        schedule__event=event,
+        schedule__version__isnull=True,
+        is_visible=True,
+        submission_id=OuterRef('pk'),
+    )
+    has_unplaced_slot = has_visible_slot.filter(
+        Q(start__isnull=True) | Q(room__isnull=True)
+    )
+    return event.submissions.filter(state=SubmissionStates.CONFIRMED).filter(
+        Exists(has_unplaced_slot) | ~Exists(has_visible_slot)
+    )
 
 
 def _team_allowed_track_ids(
@@ -227,24 +368,9 @@ def build_action_required_cards(
     proposal_id_set = set(proposal_event_ids)
     reviewer_id_set = set(reviewer_event_ids)
 
-    with scopes_disabled():
-        user_teams = (
-            list(
-                Team.objects.filter(organizer=organizer, members=request.user).prefetch_related(
-                    'limit_events', 'limit_tracks'
-                )
-            )
-            if not admin_mode and (proposal_id_set or reviewer_id_set)
-            else []
-        )
-        team_limits = [
-            (
-                team,
-                {ev.pk for ev in team.limit_events.all()},
-                list(team.limit_tracks.all()),
-            )
-            for team in user_teams
-        ]
+    team_limits = _prefetched_team_limits(
+        request, organizer, bool(proposal_id_set or reviewer_id_set)
+    )
 
     def append_if_present(card: ActionRequiredCard | None) -> None:
         if card is not None:
@@ -394,18 +520,7 @@ def build_action_required_cards(
                         unconfirmed_counts[event_id] = count
 
                 if admin_mode or request.user.has_perm('base.release_schedule', event):
-                    has_visible_slot = TalkSlot.objects.filter(
-                        schedule__event=event,
-                        schedule__version__isnull=True,
-                        is_visible=True,
-                        submission_id=OuterRef('pk'),
-                    )
-                    has_unplaced_slot = has_visible_slot.filter(
-                        Q(start__isnull=True) | Q(room__isnull=True)
-                    )
-                    unscheduled_qs = event.submissions.filter(
-                        state=SubmissionStates.CONFIRMED
-                    ).filter(Exists(has_unplaced_slot) | ~Exists(has_visible_slot))
+                    unscheduled_qs = _unscheduled_submissions_qs(event)
                     if allowed_tracks is not None:
                         unscheduled_qs = (
                             unscheduled_qs.filter(track_id__in=allowed_tracks)
@@ -440,6 +555,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review Orders'),
+            multi_url=_action_items_url(slug, 'orders-approval'),
         )
     )
 
@@ -460,6 +576,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Process Refunds'),
+            multi_url=_action_items_url(slug, 'pending-refunds'),
         )
     )
 
@@ -477,6 +594,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review Requests'),
+            multi_url=_action_items_url(slug, 'cancellation-requests'),
         )
     )
 
@@ -494,6 +612,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review Overpaid'),
+            multi_url=_action_items_url(slug, 'overpaid-orders'),
         )
     )
 
@@ -511,6 +630,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review Orders'),
+            multi_url=_action_items_url(slug, 'pending-paid-orders'),
         )
     )
 
@@ -528,6 +648,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review Proposals'),
+            multi_url=_action_items_url(slug, 'proposals-review'),
         )
     )
 
@@ -545,6 +666,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Confirm Speakers'),
+            multi_url=_action_items_url(slug, 'unconfirmed-sessions'),
         )
     )
 
@@ -562,6 +684,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Schedule Sessions'),
+            multi_url=_action_items_url(slug, 'unscheduled-sessions'),
         )
     )
 
@@ -579,6 +702,7 @@ def build_action_required_cards(
             )
             % {'count': c},
             cta=_('Review & Send Emails'),
+            multi_url=_action_items_url(slug, 'pending-emails'),
         )
     )
 
@@ -634,11 +758,421 @@ def build_action_required_cards(
                     if len(integration_links) == 1
                     else _('Manage Integrations')
                 ),
-                'action_links': integration_links,
+                'action_links': integration_links if len(integration_links) > 1 else [],
             }
         )
 
     return cards
+
+
+def build_organizer_action_items(
+    request,
+    action_type: str,
+    event_slug: str = '',
+) -> dict[str, Any] | None:
+    """Build cross-event actionable queue rows for a single organizer action type."""
+    spec = ACTION_ITEM_SPECS.get(action_type)
+    if spec is None:
+        return None
+
+    organizer = request.organizer
+    slug = organizer.slug
+    admin_mode = is_admin_mode_active(request)
+
+    events_qs = (
+        request.user.get_events_with_any_permission(request)
+        .filter(organizer=organizer)
+        .order_by('-date_from', 'name')
+    )
+    all_event_ids = list(events_qs.values_list('pk', flat=True))
+
+    with scopes_disabled():
+        full_events = list(
+            Event.objects.filter(pk__in=all_event_ids)
+            .select_related('organizer')
+            .only('pk', 'name', 'slug', 'live', 'date_from', 'date_to', 'currency', 'organizer__slug')
+            .order_by('-date_from', 'name')
+        )
+        change_order_id_set = set(
+            request.user.get_events_with_permission('can_change_orders', request=request)
+            .filter(organizer=organizer)
+            .values_list('pk', flat=True)
+        )
+        proposal_id_set = set(
+            request.user.get_events_with_permission('can_change_submissions', request=request)
+            .filter(organizer=organizer)
+            .values_list('pk', flat=True)
+        )
+        reviewer_id_set = set(
+            request.user.get_events_with_permission('is_reviewer', request=request)
+            .filter(organizer=organizer)
+            .values_list('pk', flat=True)
+        )
+
+    team_limits = _prefetched_team_limits(
+        request, organizer, bool(proposal_id_set or reviewer_id_set)
+    )
+
+    items: list[ActionQueueRow] = []
+    event_filters: list[ActionQueueEventFilter] = []
+    total_count = 0
+
+    def order_detail_url(event: Event, code: str) -> str:
+        return reverse(
+            'control:event.order',
+            kwargs={'organizer': slug, 'event': event.slug, 'code': code},
+        )
+
+    def orders_list_url(event: Event, status_filter: str) -> str:
+        base_url = reverse(
+            'control:event.orders',
+            kwargs={'organizer': slug, 'event': event.slug},
+        )
+        return f'{base_url}?status={status_filter}'
+
+    def speaker_names(submission: Submission) -> str:
+        names = [
+            speaker.get_display_name()
+            for speaker in submission.speakers.all()
+        ]
+        return ', '.join(names) if names else _('No speaker assigned')
+
+    for event in full_events:
+        event_id = event.pk
+        can_change_orders = event_id in change_order_id_set
+        can_change_proposals = event_id in proposal_id_set
+        is_reviewer = event_id in reviewer_id_set
+        event_rows: list[ActionQueueRow] = []
+        native_url = ''
+
+        with scope(event=event):
+            if action_type == 'orders-approval' and can_change_orders:
+                native_url = orders_list_url(event, 'pa')
+                for order in event.orders.filter(
+                    status=Order.STATUS_PENDING,
+                    require_approval=True,
+                ).order_by('-datetime', '-pk'):
+                    buyer = order.email or _('No email')
+                    total_display = str(money_filter(order.total, event.currency))
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': order.code,
+                            'subtitle': f'{buyer} · {total_display}',
+                            'status_label': order.get_status_display(),
+                            'timestamp': order.datetime,
+                            'action_url': order_detail_url(event, order.code),
+                            'action_label': _('Review Order'),
+                        }
+                    )
+
+            elif action_type == 'pending-refunds' and can_change_orders:
+                native_url = reverse(
+                    'control:event.orders.refunds',
+                    kwargs={'organizer': slug, 'event': event.slug},
+                )
+                refunds = (
+                    OrderRefund.objects.filter(
+                        order__event=event,
+                        state__in=(
+                            OrderRefund.REFUND_STATE_CREATED,
+                            OrderRefund.REFUND_STATE_TRANSIT,
+                            OrderRefund.REFUND_STATE_EXTERNAL,
+                        ),
+                    )
+                    .select_related('order')
+                    .order_by('-created', '-pk')
+                )
+                for refund in refunds:
+                    amount_display = str(money_filter(refund.amount, event.currency))
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': f'{refund.order.code} (#{refund.local_id})',
+                            'subtitle': f'{amount_display} · {refund.provider}',
+                            'status_label': refund.get_state_display(),
+                            'timestamp': refund.created,
+                            'action_url': order_detail_url(event, refund.order.code),
+                            'action_label': _('Process Refund'),
+                        }
+                    )
+
+            elif action_type == 'cancellation-requests' and can_change_orders:
+                native_url = orders_list_url(event, 'rc')
+                reqs = (
+                    CancellationRequest.objects.filter(order__event=event)
+                    .select_related('order')
+                    .order_by('-created', '-pk')
+                )
+                for req_obj in reqs:
+                    buyer = req_obj.order.email or _('No email')
+                    fee_display = str(money_filter(req_obj.cancellation_fee, event.currency))
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': req_obj.order.code,
+                            'subtitle': f'{buyer} · ' + _('Fee: %(fee)s') % {'fee': fee_display},
+                            'status_label': req_obj.order.get_status_display(),
+                            'timestamp': req_obj.created,
+                            'action_url': order_detail_url(event, req_obj.order.code),
+                            'action_label': _('Review Request'),
+                        }
+                    )
+
+            elif action_type == 'overpaid-orders' and can_change_orders:
+                native_url = orders_list_url(event, 'overpaid')
+                orders = Order.annotate_overpayments(event.orders).filter(
+                    Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
+                    | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
+                ).order_by('-datetime', '-pk')
+                for order in orders:
+                    buyer = order.email or _('No email')
+                    total_display = str(money_filter(order.total, event.currency))
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': order.code,
+                            'subtitle': f'{buyer} · {total_display}',
+                            'status_label': order.get_status_display(),
+                            'timestamp': order.datetime,
+                            'action_url': order_detail_url(event, order.code),
+                            'action_label': _('Review Order'),
+                        }
+                    )
+
+            elif action_type == 'pending-paid-orders' and can_change_orders:
+                native_url = orders_list_url(event, 'pendingpaid')
+                orders = Order.annotate_overpayments(event.orders).filter(
+                    status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
+                    pending_sum_t__lte=0,
+                    require_approval=False,
+                ).order_by('-datetime', '-pk')
+                for order in orders:
+                    buyer = order.email or _('No email')
+                    total_display = str(money_filter(order.total, event.currency))
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': order.code,
+                            'subtitle': f'{buyer} · {total_display}',
+                            'status_label': order.get_status_display(),
+                            'timestamp': order.datetime,
+                            'action_url': order_detail_url(event, order.code),
+                            'action_label': _('Review Order'),
+                        }
+                    )
+
+            elif action_type == 'proposals-review' and (can_change_proposals or is_reviewer):
+                allowed_tracks = (
+                    None
+                    if admin_mode
+                    else _team_allowed_track_ids(
+                        event_id=event_id,
+                        team_limits=team_limits,
+                        reviewers_only=not can_change_proposals,
+                    )
+                )
+                has_open_review = ReviewPhase.objects.filter(
+                    event=event, is_active=True, can_review=True
+                ).exists()
+                can_list_reviews = admin_mode or request.user.has_perm('base.list_review', event)
+
+                submissions_qs = event.submissions.none()
+                use_review_url = False
+                if is_reviewer and has_open_review and can_list_reviews:
+                    submissions_qs = get_missing_reviews(event, request.user).select_related(
+                        'track', 'event', 'event__organizer'
+                    ).prefetch_related('speakers')
+                    native_url = f'{event.orga_urls.reviews}?state=submitted'
+                    use_review_url = True
+                elif can_change_proposals:
+                    submissions_qs = (
+                        event.submissions.filter(
+                            state=SubmissionStates.SUBMITTED,
+                            reviews__isnull=True,
+                        )
+                        .select_related('track', 'event', 'event__organizer')
+                        .prefetch_related('speakers')
+                        .order_by('-created', '-pk')
+                    )
+                    if allowed_tracks is not None:
+                        submissions_qs = (
+                            submissions_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else submissions_qs.none()
+                        )
+                    if can_list_reviews and ReviewPhase.objects.filter(event=event, is_active=True).exists():
+                        native_url = f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
+                        use_review_url = True
+                    else:
+                        native_url = f'{event.orga_urls.submissions}?state=submitted'
+
+                for sub in submissions_qs:
+                    track_label = str(sub.track.name) if sub.track_id else _('No track')
+                    event_rows.append(
+                        {
+                            'event_name': str(event.name),
+                            'event_slug': event.slug,
+                            'event_url': native_url,
+                            'title': f'{sub.code} · {sub.title}',
+                            'subtitle': f'{track_label} · {speaker_names(sub)}',
+                            'status_label': sub.get_state_display(),
+                            'timestamp': sub.created,
+                            'action_url': str(sub.orga_urls.reviews if use_review_url else sub.orga_urls.base),
+                            'action_label': _('Review Proposal'),
+                        }
+                    )
+
+            elif action_type == 'unconfirmed-sessions' and can_change_proposals:
+                if admin_mode or request.user.has_perm('base.orga_update_submission', event):
+                    native_url = f'{event.orga_urls.submissions}?state=accepted'
+                    allowed_tracks = (
+                        None
+                        if admin_mode
+                        else _team_allowed_track_ids(
+                            event_id=event_id,
+                            team_limits=team_limits,
+                            reviewers_only=False,
+                        )
+                    )
+                    subs_qs = (
+                        event.submissions.filter(state=SubmissionStates.ACCEPTED)
+                        .select_related('track', 'event', 'event__organizer')
+                        .prefetch_related('speakers')
+                        .order_by('-created', '-pk')
+                    )
+                    if allowed_tracks is not None:
+                        subs_qs = (
+                            subs_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else subs_qs.none()
+                        )
+                    for sub in subs_qs:
+                        track_label = str(sub.track.name) if sub.track_id else _('No track')
+                        event_rows.append(
+                            {
+                                'event_name': str(event.name),
+                                'event_slug': event.slug,
+                                'event_url': native_url,
+                                'title': f'{sub.code} · {sub.title}',
+                                'subtitle': f'{track_label} · {speaker_names(sub)}',
+                                'status_label': sub.get_state_display(),
+                                'timestamp': sub.created,
+                                'action_url': str(sub.orga_urls.base),
+                                'action_label': _('Confirm Session'),
+                            }
+                        )
+
+            elif action_type == 'unscheduled-sessions' and can_change_proposals:
+                if admin_mode or request.user.has_perm('base.release_schedule', event):
+                    native_url = str(event.orga_urls.schedule)
+                    allowed_tracks = (
+                        None
+                        if admin_mode
+                        else _team_allowed_track_ids(
+                            event_id=event_id,
+                            team_limits=team_limits,
+                            reviewers_only=False,
+                        )
+                    )
+                    subs_qs = (
+                        _unscheduled_submissions_qs(event)
+                        .select_related('track', 'event', 'event__organizer')
+                        .prefetch_related('speakers')
+                        .order_by('-created', '-pk')
+                    )
+                    if allowed_tracks is not None:
+                        subs_qs = (
+                            subs_qs.filter(track_id__in=allowed_tracks)
+                            if allowed_tracks
+                            else subs_qs.none()
+                        )
+                    for sub in subs_qs:
+                        track_label = str(sub.track.name) if sub.track_id else _('No track')
+                        event_rows.append(
+                            {
+                                'event_name': str(event.name),
+                                'event_slug': event.slug,
+                                'event_url': native_url,
+                                'title': f'{sub.code} · {sub.title}',
+                                'subtitle': f'{track_label} · {speaker_names(sub)}',
+                                'status_label': sub.get_state_display(),
+                                'timestamp': sub.created,
+                                'action_url': native_url,
+                                'action_label': _('Open Schedule'),
+                            }
+                        )
+
+            elif action_type == 'pending-emails' and can_change_proposals:
+                if admin_mode or (
+                    request.user.has_perm('base.list_queuedmail', event)
+                    and request.user.has_perm('base.send_queuedmail', event)
+                ):
+                    native_url = str(event.orga_urls.outbox)
+                    mails_qs = (
+                        event.queued_mails.filter(
+                            sent__isnull=True,
+                            is_draft=False,
+                            is_system_notice=False,
+                        )
+                        .select_related('event', 'event__organizer')
+                        .prefetch_related('to_users')
+                        .order_by('-pk')
+                    )
+                    for mail in mails_qs:
+                        recipients = [u.email for u in mail.to_users.all() if u.email]
+                        if mail.to:
+                            recipients.append(mail.to)
+                        event_rows.append(
+                            {
+                                'event_name': str(event.name),
+                                'event_slug': event.slug,
+                                'event_url': native_url,
+                                'title': mail.subject or _('(No subject)'),
+                                'subtitle': ', '.join(recipients) or _('No recipients'),
+                                'status_label': _('Queued'),
+                                'timestamp': mail.scheduled_at,
+                                'action_url': str(mail.urls.base),
+                                'action_label': _('Open Email'),
+                            }
+                        )
+
+        if event_rows:
+            total_count += len(event_rows)
+            event_filters.append(
+                {
+                    'name': str(event.name),
+                    'slug': event.slug,
+                    'count': len(event_rows),
+                    'native_url': native_url,
+                }
+            )
+            if not event_slug or event.slug == event_slug:
+                items.extend(event_rows)
+
+    selected_event = next((ef for ef in event_filters if ef['slug'] == event_slug), None)
+    return {
+        'action_type': action_type,
+        'spec': spec,
+        'items': items,
+        'total_count': total_count,
+        'filtered_count': len(items),
+        'event_filters': event_filters,
+        'selected_event_slug': selected_event['slug'] if selected_event else '',
+        'selected_event': selected_event,
+        'dashboard_url': reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': slug}),
+        'base_action_url': _action_items_url(slug, action_type),
+    }
 
 
 def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) -> dict[str, Any]:

@@ -1,0 +1,95 @@
+{% extends 'eventyay_common/organizers/base.html' %}
+{% load i18n %}
+{% load static %}
+{% load compress %}
+
+{% block title %}{{ spec.title }} — {{ request.organizer.name }}{% endblock %}
+
+{% block custom_header %}
+  {% compress css %}
+    <link rel='stylesheet' href='{% static "eventyay-common/css/common_dashboard.css" %}'>
+  {% endcompress %}
+{% endblock %}
+
+{% block inner %}
+  <div class='od-dashboard'>
+    <header class='od-header'>
+      <div>
+        <h1 class='od-header-title'>
+          {{ spec.title }} ({{ total_count }})
+        </h1>
+        <p class='od-header-subtitle'>{{ spec.description }}</p>
+      </div>
+      <div class='od-header-actions'>
+        <a class='od-btn' href='{{ dashboard_url }}'>
+          <span class='fa fa-arrow-left' aria-hidden='true'></span>
+          {% trans 'Back to dashboard' %}
+        </a>
+        {% if selected_event %}
+          <a class='od-btn od-btn-primary' href='{{ selected_event.native_url }}'>
+            {% blocktrans with event_name=selected_event.name %}Open in {{ event_name }}{% endblocktrans %}
+            <span aria-hidden='true'>&gt;</span>
+          </a>
+        {% endif %}
+      </div>
+    </header>
+
+    {% if event_filters %}
+      <nav class='od-action-filter-bar' aria-label='{% trans "Filter by event" %}'>
+        <a class='od-btn {% if not selected_event_slug %}od-btn-primary{% endif %}' href='{{ base_action_url }}'>
+          {% trans 'All events' %} ({{ total_count }})
+        </a>
+        {% for ef in event_filters %}
+          <a class='od-btn {% if selected_event_slug == ef.slug %}od-btn-primary{% endif %}' href='{{ base_action_url }}?event={{ ef.slug }}'>
+            {{ ef.name }} ({{ ef.count }})
+          </a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+
+    {% if items %}
+      <section class='od-panel'>
+        <div class='od-table-wrap'>
+          <table class='od-table table'>
+            <thead>
+              <tr>
+                <th>{% trans 'Event' %}</th>
+                <th>{{ spec.column_item }}</th>
+                <th>{{ spec.column_details }}</th>
+                <th>{{ spec.column_status }}</th>
+                <th class='text-right'>{% trans 'Action' %}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in items %}
+                <tr>
+                  <td>
+                    <a href='{{ row.event_url }}'>{{ row.event_name }}</a>
+                  </td>
+                  <td>
+                    <a href='{{ row.action_url }}'><strong>{{ row.title }}</strong></a>
+                  </td>
+                  <td>{{ row.subtitle }}</td>
+                  <td>{{ row.status_label }}</td>
+                  <td class='text-right'>
+                    <a class='od-btn' href='{{ row.action_url }}'>
+                      {{ row.action_label }}
+                      <span aria-hidden='true'>&gt;</span>
+                    </a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {% else %}
+      <section class='od-panel od-action-empty'>
+        <p class='od-action-summary'>{% trans 'No pending items remain for this action.' %}</p>
+        <a class='od-btn od-btn-primary' href='{{ dashboard_url }}'>
+          {% trans 'Return to dashboard' %}
+        </a>
+      </section>
+    {% endif %}
+  </div>
+{% endblock %}
