@@ -6,6 +6,7 @@ from eventyay.base.pdf import (
     _flow_textarea_vertical_span,
     _textarea_extent_mm,
     apply_layout_flow,
+    assign_implicit_flow_groups,
     drop_line_emptied_by_placeholder,
 )
 from eventyay.plugins.badges.exporters import BadgeRenderer
@@ -225,49 +226,82 @@ def test_tightening_leaves_barcode_at_designed_slot():
 
 
 def test_tightening_avoids_locked_barcode_span():
-    layout = [
-        _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
-        {
-            'type': 'barcodearea',
-            'left': '20',
-            'bottom': '50',
-            'size': '30',
-            'content': 'secret',
-            'flow_group': 'attendee-text',
-            'flow_direction': 'down',
-            'flow_lock': True,
-            'flow_adopt_slot_style': False,
-        },
-        _textarea(content='wiki', bottom='40', fontsize='10.0', flow_adopt_slot_style=False),
-        _textarea(content='home', bottom='30', fontsize='10.0', flow_adopt_slot_style=False),
+    base_layout = [
+        _textarea(content='title', bottom='90', fontsize='10.0', downward=True, flow_adopt_slot_style=False),
+        _textarea(content='spacer', bottom='86', fontsize='20.0', downward=True, flow_adopt_slot_style=False),
+        _textarea(content='wiki', bottom='75', fontsize='10.0', downward=True, flow_adopt_slot_style=False),
+        _textarea(content='home', bottom='60', fontsize='10.0', downward=True, flow_adopt_slot_style=False),
     ]
-    packed = _pack(layout, ['home'])
-    barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
-    wiki = next(obj for obj in packed if obj.get('content') == 'wiki')
-    assert barcode['bottom'] == '50'
-    assert _flow_float(wiki['bottom']) == pytest.approx(40.0)
+    barcode = {
+        'type': 'barcodearea',
+        'left': '20',
+        'bottom': '76',
+        'size': '6',
+        'content': 'secret',
+        'flow_group': 'attendee-text',
+        'flow_direction': 'down',
+        'flow_lock': True,
+        'flow_adopt_slot_style': False,
+    }
+    unblocked = _pack(base_layout, ['spacer'])
+    unblocked_home = next(obj for obj in unblocked if obj.get('content') == 'home')
+    assert _flow_float(unblocked_home['bottom']) == pytest.approx(78.53, abs=0.05)
+
+    packed = _pack(base_layout[:3] + [barcode] + base_layout[3:], ['spacer'])
+    packed_barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
+    packed_wiki = next(obj for obj in packed if obj.get('content') == 'wiki')
+    packed_home = next(obj for obj in packed if obj.get('content') == 'home')
+    assert packed_barcode['bottom'] == '76'
+    assert _flow_float(packed_wiki['bottom']) == pytest.approx(86.0)
+    assert _flow_float(packed_home['bottom']) == pytest.approx(75.0)
 
 
 def test_tightening_avoids_locked_barcode_with_upward_rendered_text():
-    layout = [
-        _textarea(content='title', bottom='100', fontsize='40.0', flow_adopt_slot_style=False),
-        {
-            'type': 'barcodearea',
-            'left': '20',
-            'bottom': '88',
-            'size': '10',
-            'content': 'secret',
-            'flow_group': 'attendee-text',
-            'flow_direction': 'down',
-            'flow_lock': True,
-            'flow_adopt_slot_style': False,
-        },
-        _textarea(content='subtitle', bottom='40', fontsize='20.0', flow_adopt_slot_style=False),
-        _textarea(content='footer', bottom='30', fontsize='10.0', flow_adopt_slot_style=False),
-    ]
-    packed = _pack(layout, ['footer'])
-    subtitle = next(obj for obj in packed if obj.get('content') == 'subtitle')
-    assert _flow_float(subtitle['bottom']) == pytest.approx(40.0)
+    title = _textarea(content='title', bottom='105', fontsize='10.0', downward=False, flow_adopt_slot_style=False)
+    empty_slot = _textarea(
+        content='empty_slot',
+        bottom='96',
+        fontsize='10.0',
+        downward=False,
+        flow_adopt_slot_style=False,
+    )
+    large_subtitle = _textarea(
+        content='subtitle',
+        bottom='70',
+        fontsize='28.35',
+        downward=False,
+        flow_adopt_slot_style=False,
+    )
+    barcode_tight = {
+        'type': 'barcodearea',
+        'left': '20',
+        'bottom': '99',
+        'size': '4',
+        'content': 'secret',
+        'flow_group': 'attendee-text',
+        'flow_direction': 'down',
+        'flow_lock': True,
+        'flow_adopt_slot_style': False,
+    }
+    packed_tight = _pack([title, empty_slot, barcode_tight, large_subtitle], ['empty_slot'])
+    subtitle_tight = next(obj for obj in packed_tight if obj.get('content') == 'subtitle')
+    assert _flow_float(subtitle_tight['bottom']) == pytest.approx(70.0)
+
+    barcode_high = dict(barcode_tight, bottom='100')
+    packed_large = _pack([title, empty_slot, barcode_high, large_subtitle], ['empty_slot'])
+    large_out = next(obj for obj in packed_large if obj.get('content') == 'subtitle')
+    assert _flow_float(large_out['bottom']) == pytest.approx(89.53, abs=0.05)
+
+    small_subtitle = _textarea(
+        content='subtitle',
+        bottom='70',
+        fontsize='10.0',
+        downward=False,
+        flow_adopt_slot_style=False,
+    )
+    small_packed = _pack([title, empty_slot, barcode_high, small_subtitle], ['empty_slot'])
+    small_out = next(obj for obj in small_packed if obj.get('content') == 'subtitle')
+    assert _flow_float(small_out['bottom']) == pytest.approx(96.0)
 
 
 def test_tightening_respects_locked_text_boundary():
@@ -275,17 +309,22 @@ def test_tightening_respects_locked_text_boundary():
         _textarea(content='attendee_name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
         _textarea(
             content='job',
-            bottom='81.47',
+            bottom='75',
             fontsize='10.0',
             flow_adopt_slot_style=False,
             flow_lock=True,
         ),
-        _textarea(content='wiki', bottom='70', fontsize='10.0', flow_adopt_slot_style=False),
-        _textarea(content='home', bottom='60', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(content='wiki', bottom='60', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(content='empty_lower', bottom='52', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(content='home', bottom='44', fontsize='10.0', flow_adopt_slot_style=False),
     ]
-    packed = _pack(layout, ['home'])
+    packed = _pack(layout, ['attendee_name', 'empty_lower'])
+    job = next(obj for obj in packed if obj.get('content') == 'job')
     wiki = next(obj for obj in packed if obj.get('content') == 'wiki')
-    assert _flow_float(wiki['bottom']) == pytest.approx(70.0)
+    home = next(obj for obj in packed if obj.get('content') == 'home')
+    assert _flow_float(job['bottom']) == pytest.approx(75.0)
+    assert _flow_float(wiki['bottom']) == pytest.approx(60.0)
+    assert _flow_float(home['bottom']) == pytest.approx(52.0)
 
 
 def test_locked_object_does_not_move():
@@ -372,13 +411,13 @@ def test_resolve_layout_text_placeholders_drops_empty_line_keeps_spacing():
             'canonical_key': 'attendee_name',
         },
         'home_wiki': {
-            'evaluate': lambda op, order, ev: '',
+            'evaluate': lambda op, order, ev: 'ExampleWiki',
             'canonical_key': 'home_wiki',
         },
     }
     text = '{attendee_name}\n\n{home_wiki}\nFooter'
     result = renderer._resolve_layout_text_placeholders(text, None, None, None)
-    assert result == 'Ada Lovelace\n\nFooter'
+    assert result == 'Ada Lovelace\n\nExampleWiki\nFooter'
 
     hidden = renderer._resolve_layout_text_placeholders(
         text,
@@ -486,3 +525,140 @@ def test_downward_flow_preserves_consistent_inter_slot_spacing():
         return [round(prev[0] - cur[1], 2) for prev, cur in zip(spans, spans[1:])]
 
     assert gaps(full)[:2] == gaps(missing_job) == gaps(missing_name)
+
+
+def test_same_row_ungrouped_fields_are_not_implicitly_stacked():
+    layout = [
+        _textarea(content='first_col', flow_group='', left='10', bottom='80', width='6'),
+        _textarea(content='second_col', flow_group='', left='17', bottom='80', width='6'),
+    ]
+    grouped = assign_implicit_flow_groups(layout)
+    assert [obj.get('flow_group') for obj in grouped] == ['', '']
+
+    packed = _pack(layout, ['first_col'])
+    assert len(packed) == 2
+    assert packed[1]['left'] == '17'
+    assert packed[1]['bottom'] == '80'
+
+
+def test_implicit_flow_group_ids_avoid_existing_saved_names():
+    layout = [
+        _textarea(content='saved_a', flow_group='implicit-stack-1', left='0', bottom='90'),
+        _textarea(content='saved_b', flow_group='implicit-stack-1', left='0', bottom='80'),
+        _textarea(content='auto_a', flow_group='', left='0', bottom='60'),
+        _textarea(content='auto_b', flow_group='', left='0', bottom='52'),
+    ]
+    grouped = assign_implicit_flow_groups(layout)
+    assert grouped[0]['flow_group'] == 'implicit-stack-1'
+    assert grouped[1]['flow_group'] == 'implicit-stack-1'
+    assert grouped[2]['flow_group'] == 'implicit-stack-2'
+    assert grouped[3]['flow_group'] == 'implicit-stack-2'
+
+
+def test_non_string_flow_group_values_are_ignored_safely():
+    layout = [
+        _textarea(content='top', flow_group=['bad'], bottom='85'),
+        _textarea(content='bottom', flow_group={'bad': 1}, bottom='77'),
+    ]
+    packed = _pack(layout, ['top'], implicit_groups=True)
+    assert len(packed) == 1
+    assert packed[0]['bottom'] == '85'
+
+
+def test_visible_locked_text_preserves_reading_order_across_boundary():
+    layout = [
+        _textarea(content='name', bottom='85', fontsize='10.0', flow_adopt_slot_style=False),
+        _textarea(
+            content='locked_label',
+            bottom='75',
+            fontsize='10.0',
+            flow_lock=True,
+            flow_adopt_slot_style=False,
+        ),
+        _textarea(content='company', bottom='65', fontsize='10.0', flow_adopt_slot_style=False),
+    ]
+    packed = _pack(layout, ['name'])
+    assert [(obj['content'], _flow_float(obj['bottom'])) for obj in packed] == [
+        ('locked_label', pytest.approx(75.0)),
+        ('company', pytest.approx(65.0)),
+    ]
+
+
+def test_barcode_not_promoted_when_destination_clips_page():
+    layout = [
+        _textarea(content='empty_header', bottom='104', fontsize='10.0', downward=True, flow_adopt_slot_style=False),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '30',
+            'size': '30',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+            'flow_adopt_slot_style': False,
+        },
+    ]
+    packed_clip = apply_layout_flow(
+        layout,
+        _empty_contents(['empty_header']),
+        page_size_mm=(148.0, 105.0),
+    )
+    assert len(packed_clip) == 1
+    assert packed_clip[0]['bottom'] == '30'
+
+    layout_fitting = [
+        _textarea(content='empty_header', bottom='70', fontsize='10.0', downward=True, flow_adopt_slot_style=False),
+        layout[1],
+    ]
+    packed_fit = apply_layout_flow(
+        layout_fitting,
+        _empty_contents(['empty_header']),
+        page_size_mm=(148.0, 105.0),
+    )
+    assert len(packed_fit) == 1
+    assert packed_fit[0]['bottom'] == '70'
+
+
+def test_single_promoted_textarea_avoids_locked_barcode_overlap():
+    layout = [
+        _textarea(
+            content='empty_top',
+            bottom='85',
+            fontsize='10.0',
+            downward=True,
+            flow_adopt_slot_style=False,
+        ),
+        {
+            'type': 'barcodearea',
+            'left': '20',
+            'bottom': '75',
+            'size': '7',
+            'content': 'secret',
+            'flow_group': 'attendee-text',
+            'flow_direction': 'down',
+            'flow_lock': True,
+            'flow_adopt_slot_style': False,
+        },
+        _textarea(
+            content='long_company',
+            bottom='50',
+            fontsize='28.35',
+            downward=True,
+            flow_adopt_slot_style=False,
+        ),
+    ]
+    packed = _pack(layout, ['empty_top'])
+    company = next(obj for obj in packed if obj.get('content') == 'long_company')
+    assert _flow_float(company['bottom']) == pytest.approx(50.0)
+
+
+def test_ticket_renderer_preserves_multiline_placeholder():
+    renderer = Renderer.__new__(Renderer)
+    renderer.variables = {
+        'attendee_name': {
+            'evaluate': lambda op, order, ev: 'Ada Lovelace',
+            'canonical_key': 'attendee_name',
+        },
+    }
+    text = '{attendee_name\n}Footer'
+    assert renderer._resolve_layout_text_placeholders(text, None, None, None) == 'Ada LovelaceFooter'

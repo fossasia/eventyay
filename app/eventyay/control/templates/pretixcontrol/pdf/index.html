@@ -329,6 +329,7 @@
                             <div class="btn-group btn-group-justified" id="toolbox-flow-direction" role="group" aria-label="{% trans 'Movement direction' %}">
                                 <div class="btn-group" role="group">
                                     <button type="button" class="btn btn-default active" data-flow-direction="down"
+                                            aria-pressed="true"
                                             title="{% trans 'Pack from the top downward' %}">
                                         <span class="fa fa-arrow-down" aria-hidden="true"></span>
                                         <span class="sr-only">{% trans "Down" %}</span>
@@ -336,6 +337,7 @@
                                 </div>
                                 <div class="btn-group" role="group">
                                     <button type="button" class="btn btn-default" data-flow-direction="up"
+                                            aria-pressed="false"
                                             title="{% trans 'Pack from the bottom upward' %}">
                                         <span class="fa fa-arrow-up" aria-hidden="true"></span>
                                         <span class="sr-only">{% trans "Up" %}</span>
@@ -343,6 +345,7 @@
                                 </div>
                                 <div class="btn-group" role="group">
                                     <button type="button" class="btn btn-default" data-flow-direction="left"
+                                            aria-pressed="false"
                                             title="{% trans 'Pack from the left' %}">
                                         <span class="fa fa-arrow-left" aria-hidden="true"></span>
                                         <span class="sr-only">{% trans "Left" %}</span>
@@ -350,6 +353,7 @@
                                 </div>
                                 <div class="btn-group" role="group">
                                     <button type="button" class="btn btn-default" data-flow-direction="right"
+                                            aria-pressed="false"
                                             title="{% trans 'Pack from the right' %}">
                                         <span class="fa fa-arrow-right" aria-hidden="true"></span>
                                         <span class="sr-only">{% trans "Right" %}</span>

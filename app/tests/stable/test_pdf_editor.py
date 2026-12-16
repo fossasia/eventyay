@@ -266,3 +266,238 @@ thirdSave.cb({ status: 'ok' });
 assert.strictEqual(editor.dirty, true);
 """
     subprocess.run([node, '-e', node_script, str(js_path)], check=True)
+
+
+@pytest.mark.django_db
+def test_pdf_editors_reject_non_string_flow_group(organizer_client, organizer, event, settings):
+    settings.SITE_URL = 'https://testserver'
+    _enable_pdf_plugins(event)
+    with scope(organizer=organizer):
+        layout = BadgeLayout.objects.create(event=event, name='Layout 1', default=True)
+        url = reverse(
+            'plugins:badges:edit',
+            kwargs={'organizer': organizer.slug, 'event': event.slug, 'layout': layout.pk},
+        )
+
+    bad_layout = _sample_layout()
+    bad_layout[0]['flow_group'] = ['invalid-list']
+
+    save_resp = organizer_client.post(
+        url,
+        {'data': json.dumps(bad_layout)},
+        HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        follow=True,
+    )
+    assert save_resp.status_code == 400
+    assert save_resp.json().get('status') == 'error'
+
+    preview_resp = organizer_client.post(
+        url,
+        {'preview': '1', 'data': json.dumps(bad_layout)},
+        follow=True,
+    )
+    assert preview_resp.status_code == 400
+
+
+def test_pdf_editor_js_flow_group_toolbox_and_serialization():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node binary not available')
+    js_path = (
+        Path(__file__).resolve().parents[2]
+        / 'eventyay'
+        / 'static'
+        / 'pretixcontrol'
+        / 'js'
+        / 'ui'
+        / 'editor.js'
+    )
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const elements = {};
+const vals = { '#toolbox-content': 'event_name', '#pdf-info-locale': 'en', '#toolbox-fontsize': '16.0' };
+const makeJq = (sel) => {
+    if (typeof sel === 'function') return {};
+    const key = typeof sel === 'object' ? '__obj' : sel;
+    if (elements[key]) return elements[key];
+    const jq = {
+        length: 1,
+        val: (v) => {
+            if (v !== undefined) { vals[key] = v; return jq; }
+            return key === '#toolbox-content option' ? 'event_name' : vals[key] || '';
+        },
+        data: (k, v) => (v !== undefined ? ((jq['_' + k] = v), jq) : jq['_' + k]),
+        text: (v) => (v !== undefined ? ((jq._t = v), jq) : jq._t || 'Save'),
+        attr: (k) => (key === '#toolbox-content option' && k === 'data-sample' ? 'Sample Event' : ''),
+        prop: (k, v) => (v === undefined ? false : jq),
+        is: () => false, hasClass: () => false,
+        filter: (fn) => { if (fn) fn.call(jq); return jq; },
+        first: () => jq, find: () => jq, closest: () => jq, prepend: () => jq,
+        html: () => jq, css: () => jq, toggleClass: () => jq, toggle: () => jq,
+        hide: () => jq, show: () => jq,
+        append: () => jq, remove: () => jq, bind: () => jq,
+    };
+    return (elements[key] = jq);
+};
+makeJq.trim = (s) => (s || '').trim();
+
+const makeDirBtn = (dir) => {
+    const classes = new Set(dir === 'down' ? ['active'] : []);
+    const attrs = { 'data-flow-direction': dir, 'aria-pressed': dir === 'down' ? 'true' : 'false' };
+    return {
+        getAttribute: (k) => attrs[k] || null,
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        classList: {
+            contains: (c) => classes.has(c),
+            toggle: (c, force) => {
+                if (force) classes.add(c);
+                else classes.delete(c);
+            },
+        },
+    };
+};
+const dirBtns = ['down', 'up', 'left', 'right'].map(makeDirBtn);
+const flowDirContainer = {
+    querySelector: (sel) => {
+        if (sel === 'button.active[data-flow-direction]') {
+            return dirBtns.find((b) => b.classList.contains('active')) || null;
+        }
+        return null;
+    },
+    querySelectorAll: () => dirBtns,
+};
+const lockRow = { style: {} };
+const lockEl = { checked: false, closest: () => lockRow };
+const adoptEl = { checked: true };
+const toolboxEl = {
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    classList: { toggle() {}, remove() {}, add() {} },
+};
+const joinBtn = { style: {} };
+const leaveBtn = { style: {} };
+
+let canvasObjects = [];
+const noop = () => {};
+function MockTextarea(text, opts) {
+    Object.assign(this, opts || {}, {
+        type: 'textarea',
+        text: text || '',
+        height: 20,
+        scaleX: 1,
+        scaleY: 1,
+        fill: 'rgb(0,0,0)',
+        fontSize: 16,
+        maxFontPt: 16,
+        angle: 0,
+        textAlign: 'left',
+    });
+}
+MockTextarea.prototype.set = function (k, v) { this[k] = v; };
+MockTextarea.prototype.setCoords = noop;
+MockTextarea.prototype.setControlsVisibility = noop;
+MockTextarea.prototype.setControlVisible = noop;
+MockTextarea.prototype.rotate = function (r) { this.angle = r; };
+MockTextarea.prototype.initDimensions = noop;
+MockTextarea.prototype._clearCache = noop;
+
+const sandbox = {
+    $: makeJq, jQuery: makeJq, gettext: (s) => s, PDFJS: {}, alert: noop, setTimeout: noop, console,
+    window: { location: { href: 'http://testserver/editor' }, setTimeout: noop },
+    document: {
+        activeElement: null, querySelectorAll: () => [], addEventListener: noop,
+        getElementById: (id) => ({
+            'toolbox': toolboxEl,
+            'toolbox-flow-direction': flowDirContainer,
+            'toolbox-flow-lock': lockEl,
+            'toolbox-flow-adopt': adoptEl,
+            'toolbox-flow-join': joinBtn,
+            'toolbox-flow-leave': leaveBtn,
+        }[id] || null),
+        createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 10 }) }) }),
+    },
+    fabric: {
+        util: {
+            createClass: (_p, def) => Object.assign(function () {}, { prototype: def }),
+            object: { extend: Object.assign },
+        },
+        Image: noop, Rect: noop, Textbox: noop, Textarea: MockTextarea, Object: { _fromObject: noop },
+        Color: function () { return { _source: [0, 0, 0, 1] }; },
+    },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+sandbox.fabric.Textarea = MockTextarea;
+
+const editor = sandbox.editor;
+const makeItem = (content, top, lock) => new MockTextarea('Sample', {
+    left: 10, top, width: 100, content, downward: true,
+    flow_group: 'group-a', flow_lock: lock, flow_direction: 'down', flow_adopt_slot_style: true,
+});
+const memberA = makeItem('attendee_name', 20, true);
+const memberB = makeItem('job_title', 50, false);
+canvasObjects = [memberA, memberB];
+
+editor.pdf_page = { userUnit: 1 };
+editor.pdf_scale = 1;
+editor.pdf_viewport = { width: 595, height: 842 };
+editor.fabric = {
+    getObjects: () => canvasObjects,
+    getActiveObject: () => memberB,
+    getActiveObjects: () => [memberB],
+    clear: () => { canvasObjects = []; },
+    add: (o) => { canvasObjects.push(o); },
+    setActiveObject: noop,
+    renderAll: noop,
+};
+editor.history = [editor.dump()];
+
+// Sync aria-pressed when switching direction to 'right' and applying across group.
+dirBtns.forEach((b) => {
+    const active = b.getAttribute('data-flow-direction') === 'right';
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+});
+editor._apply_flow_toolbox_to_objects('direction');
+assert.strictEqual(memberA.flow_direction, 'right');
+assert.strictEqual(memberB.flow_direction, 'right');
+assert.strictEqual(memberA.flow_lock, true);
+assert.strictEqual(memberB.flow_lock, false);
+
+// Disable style adoption across all group members without altering locks.
+adoptEl.checked = false;
+editor._apply_flow_toolbox_to_objects('adopt');
+assert.strictEqual(memberA.flow_adopt_slot_style, false);
+assert.strictEqual(memberB.flow_adopt_slot_style, false);
+assert.strictEqual(memberA.flow_lock, true);
+
+// _update_flow_toolbox must sync aria-pressed on direction buttons and lock checkbox state.
+editor._update_flow_toolbox([memberA]);
+const rightBtn = dirBtns.find((b) => b.getAttribute('data-flow-direction') === 'right');
+const downBtn = dirBtns.find((b) => b.getAttribute('data-flow-direction') === 'down');
+assert.strictEqual(rightBtn.getAttribute('aria-pressed'), 'true');
+assert.strictEqual(downBtn.getAttribute('aria-pressed'), 'false');
+assert.strictEqual(lockEl.checked, true);
+
+// Serialization round-trip via dump() -> load() must preserve all flow properties.
+const dumped = editor.dump();
+assert.strictEqual(dumped[0].flow_group, 'group-a');
+assert.strictEqual(dumped[0].flow_lock, true);
+assert.strictEqual(dumped[0].flow_direction, 'right');
+assert.strictEqual(dumped[0].flow_adopt_slot_style, false);
+
+editor.load(dumped);
+assert.strictEqual(canvasObjects.length, 2);
+assert.strictEqual(canvasObjects[0].flow_group, 'group-a');
+assert.strictEqual(canvasObjects[0].flow_lock, true);
+assert.strictEqual(canvasObjects[0].flow_direction, 'right');
+assert.strictEqual(canvasObjects[0].flow_adopt_slot_style, false);
+assert.strictEqual(canvasObjects[1].flow_lock, false);
+assert.strictEqual(canvasObjects[1].flow_direction, 'right');
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True)

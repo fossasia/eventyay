@@ -328,7 +328,9 @@ var editor = {
             var dirContainer = document.getElementById('toolbox-flow-direction');
             if (dirContainer) {
                 dirContainer.querySelectorAll('button[data-flow-direction]').forEach(function (btn) {
-                    btn.classList.toggle('active', btn.getAttribute('data-flow-direction') === direction);
+                    var isActive = btn.getAttribute('data-flow-direction') === direction;
+                    btn.classList.toggle('active', isActive);
+                    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
                 });
             }
             var adopt = objs.every(function (o) {
@@ -2318,7 +2320,9 @@ var editor = {
                     return;
                 }
                 flowDirContainer.querySelectorAll('button[data-flow-direction]').forEach(function (b) {
-                    b.classList.toggle('active', b === btn);
+                    var isActive = b === btn;
+                    b.classList.toggle('active', isActive);
+                    b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
                 });
                 editor._apply_flow_toolbox_to_objects('direction');
             });

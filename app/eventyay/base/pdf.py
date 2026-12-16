@@ -970,6 +970,20 @@ def _cluster_textarea_indices_by_left(indices, copies):
     return clusters
 
 
+def _valid_flow_group(value):
+    return value if isinstance(value, str) and value else None
+
+
+def _horizontal_spans_overlap(obj_a, obj_b):
+    width_a = _flow_float(obj_a.get('width'))
+    width_b = _flow_float(obj_b.get('width'))
+    if width_a <= 0 or width_b <= 0:
+        return True
+    left_a = _flow_float(obj_a.get('left'))
+    left_b = _flow_float(obj_b.get('left'))
+    return left_a < left_b + width_b and left_b < left_a + width_a
+
+
 def _split_vertical_stacks(indices, copies):
     if not indices:
         return []
@@ -980,7 +994,7 @@ def _split_vertical_stacks(indices, copies):
         gap = _flow_float(copies[previous].get('bottom')) - _flow_float(copies[index].get('bottom'))
         extent = max(_textarea_extent_mm(copies[previous]), _textarea_extent_mm(copies[index]))
         limit = min(IMPLICIT_MAX_GAP_MM, max(12.0, extent * IMPLICIT_GAP_FONT_FACTOR))
-        if 0 <= gap <= limit:
+        if 0 < gap <= limit and _horizontal_spans_overlap(copies[previous], copies[index]):
             current.append(index)
         else:
             stacks.append(current)
@@ -996,10 +1010,17 @@ def assign_implicit_flow_groups(layout):
     position only and do not adopt another field's style.
     """
     copies = [copy.deepcopy(obj) for obj in layout or []]
+    existing_groups = {
+        group_id
+        for obj in copies
+        if (group_id := _valid_flow_group(obj.get('flow_group'))) is not None
+    }
     candidates = [
         index
         for index, obj in enumerate(copies)
-        if obj.get('type') == 'textarea' and not obj.get('flow_group') and not obj.get('flow_lock')
+        if obj.get('type') == 'textarea'
+        and not _valid_flow_group(obj.get('flow_group'))
+        and not obj.get('flow_lock')
     ]
     group_number = 0
     for column in _cluster_textarea_indices_by_left(candidates, copies):
@@ -1008,6 +1029,10 @@ def assign_implicit_flow_groups(layout):
                 continue
             group_number += 1
             group_id = f'implicit-stack-{group_number}'
+            while group_id in existing_groups:
+                group_number += 1
+                group_id = f'implicit-stack-{group_number}'
+            existing_groups.add(group_id)
             for index in stack:
                 copies[index]['flow_group'] = group_id
                 copies[index]['flow_direction'] = copies[index].get('flow_direction') or 'down'
@@ -1104,7 +1129,55 @@ def _tighten_downward_flow_spacing(packed, locked_members=None, slot_gaps=None):
     return adjusted
 
 
-def apply_layout_flow(layout, is_empty, implicit_groups=False):
+def _flow_object_bounds(obj):
+    left = _flow_float(obj.get('left'))
+    bottom = _flow_float(obj.get('bottom'))
+    obj_type = obj.get('type')
+    if obj_type == 'textarea':
+        low, high = _flow_textarea_vertical_span(obj, bottom)
+        width = max(0.0, _flow_float(obj.get('width')))
+        return left, left + width, low, high
+    if obj_type == 'imagearea':
+        width = max(0.0, _flow_float(obj.get('width')))
+        height = max(0.0, _flow_float(obj.get('height')))
+        return left, left + width, bottom, bottom + height
+    size = max(0.0, _flow_float(obj.get('size', obj.get('height', obj.get('width', 0)))))
+    return left, left + size, bottom, bottom + size
+
+
+def _fits_within_page(obj, page_size_mm):
+    if page_size_mm is None:
+        return True
+    page_w, page_h = page_size_mm
+    x0, x1, y0, y1 = _flow_object_bounds(obj)
+    return x0 >= -0.01 and y0 >= -0.01 and x1 <= page_w + 0.01 and y1 <= page_h + 0.01
+
+
+def _overlaps_locked_members(obj, locked_members):
+    if not locked_members:
+        return False
+    span = _flow_member_vertical_span(obj)
+    return any(_vertical_spans_overlap(span, _flow_member_vertical_span(lock)) for lock in locked_members)
+
+
+def _split_segments_by_locked_text(ordered_indices, copies, is_empty):
+    segments = []
+    current = []
+    for index in ordered_indices:
+        obj = copies[index]
+        if obj.get('flow_lock'):
+            if obj.get('type') == 'textarea' and not is_empty(obj):
+                if current:
+                    segments.append(current)
+                    current = []
+            continue
+        current.append(index)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def apply_layout_flow(layout, is_empty, implicit_groups=False, page_size_mm=None):
     """Pack flow-group members into remaining designed slots.
 
     Unlocked empty/hidden members are skipped. Remaining visible members map onto
@@ -1119,7 +1192,7 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
         copies = [copy.deepcopy(obj) for obj in layout or []]
     groups = OrderedDict()
     for index, obj in enumerate(copies):
-        group_id = obj.get('flow_group')
+        group_id = _valid_flow_group(obj.get('flow_group'))
         if group_id:
             groups.setdefault(group_id, []).append(index)
 
@@ -1133,32 +1206,56 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False):
         members = [copies[i] for i in indices]
         direction = _flow_direction(members)
         adopt = _flow_adopt_slot_style(members)
-        unlocked_indices = sorted(
-            [index for index in indices if not copies[index].get('flow_lock')],
-            key=lambda index: _flow_sort_key(copies[index], direction),
-        )
+        ordered_indices = sorted(indices, key=lambda index: _flow_sort_key(copies[index], direction))
         locked_members = [copies[index] for index in indices if copies[index].get('flow_lock')]
-        unlocked = [copies[index] for index in unlocked_indices]
-        visible = [member for member in unlocked if not is_empty(member)]
-        skipped_slots = len(visible) < len(unlocked_indices)
-        packed = []
-        for vis, slot_idx in zip(visible, unlocked_indices):
-            slot = copies[slot_idx]
-            drawn = copy.deepcopy(vis)
-            drawn['left'] = slot.get('left', drawn.get('left'))
-            drawn['bottom'] = slot.get('bottom', drawn.get('bottom'))
-            if adopt:
-                _copy_slot_style(drawn, slot)
-            packed.append(drawn)
+        segments = _split_segments_by_locked_text(ordered_indices, copies, is_empty)
 
-        if direction == 'down' and skipped_slots:
-            slot_gaps = _downward_slot_gaps(unlocked)
-            packed = _tighten_downward_flow_spacing(packed, locked_members, slot_gaps)
+        for seg_indices in segments:
+            unlocked = [copies[index] for index in seg_indices]
+            visible_pairs = [
+                (slot_pos, copies[index])
+                for slot_pos, index in enumerate(seg_indices)
+                if not is_empty(copies[index])
+            ]
+            skipped_slots = len(visible_pairs) < len(seg_indices)
+            packed = []
+            placed_slot_indices = []
+            slot_cursor = 0
 
-        for slot_idx in unlocked_indices:
-            skip_indices.add(slot_idx)
-        for drawn, slot_idx in zip(packed, unlocked_indices[: len(packed)]):
-            replacements[slot_idx] = [drawn]
+            for orig_pos, vis in visible_pairs:
+                chosen_pos = None
+                chosen_drawn = None
+                for candidate_pos in range(slot_cursor, orig_pos + 1):
+                    slot = copies[seg_indices[candidate_pos]]
+                    candidate = copy.deepcopy(vis)
+                    candidate['left'] = slot.get('left', candidate.get('left'))
+                    candidate['bottom'] = slot.get('bottom', candidate.get('bottom'))
+                    if adopt:
+                        _copy_slot_style(candidate, slot)
+                    if candidate.get('type') != 'textarea' and not _fits_within_page(candidate, page_size_mm):
+                        continue
+                    if _overlaps_locked_members(candidate, locked_members):
+                        continue
+                    chosen_pos = candidate_pos
+                    chosen_drawn = candidate
+                    break
+
+                if chosen_drawn is None:
+                    chosen_pos = orig_pos
+                    chosen_drawn = copy.deepcopy(vis)
+
+                packed.append(chosen_drawn)
+                placed_slot_indices.append(seg_indices[chosen_pos])
+                slot_cursor = chosen_pos + 1
+
+            if direction == 'down' and skipped_slots:
+                slot_gaps = _downward_slot_gaps(unlocked)
+                packed = _tighten_downward_flow_spacing(packed, locked_members, slot_gaps)
+
+            for slot_idx in seg_indices:
+                skip_indices.add(slot_idx)
+            for drawn, slot_idx in zip(packed, placed_slot_indices):
+                replacements.setdefault(slot_idx, []).append(drawn)
 
     result = []
     for index, obj in enumerate(copies):
@@ -1354,6 +1451,15 @@ class Renderer:
             return text
 
         hidden_fields = hidden_fields or set()
+        if not self.drop_emptied_placeholder_lines:
+            def replace(match):
+                key = match.group(1).strip()
+                if self._canonical_layout_variable_key(key) in hidden_fields:
+                    return ''
+                return self._evaluate_layout_variable(key, op, order, ev)
+
+            return LAYOUT_TEXT_PLACEHOLDER_RE.sub(replace, text)
+
         resolved_lines = []
 
         for original_line in text.splitlines():
@@ -1619,11 +1725,23 @@ class Renderer:
             return False
         return not str(self._cached_text_content(op, order, obj)).strip()
 
+    def _page_size_mm(self):
+        bg_pdf = getattr(self, 'bg_pdf', None)
+        if not bg_pdf:
+            return None
+        bg_page = bg_pdf.pages[0]
+        width_pt = float(bg_page.mediabox[2] - bg_page.mediabox[0])
+        height_pt = float(bg_page.mediabox[3] - bg_page.mediabox[1])
+        if bg_page.get('/Rotate') in (90, 270):
+            width_pt, height_pt = height_pt, width_pt
+        return width_pt / mm, height_pt / mm
+
     def layout_for_page(self, order: Order, op: OrderPosition):
         return apply_layout_flow(
             self.layout,
             lambda obj: self.layout_object_is_empty(op, order, obj),
             implicit_groups=self.implicit_flow_groups,
+            page_size_mm=self._page_size_mm(),
         )
 
     def draw_page(self, canvas: Canvas, order: Order, op: OrderPosition, show_page=True):
