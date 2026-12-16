@@ -32,6 +32,7 @@ from eventyay.base.models import (
     SpeakerProfile,
     Submission,
     SubmissionStates,
+    TalkQuestionVariant,
 )
 from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.cfp.flow import get_flow_field_texts
@@ -52,6 +53,8 @@ from eventyay.talk_rules.person import can_view_information
 
 
 logger = logging.getLogger(__name__)
+
+CHOICE_VARIANTS = (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT)
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,10 @@ def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[P
             if not value and field.question.dependency_question_id:
                 # The edit page hides follow-up questions that do not apply to the speaker.
                 continue
+            if value and field.question.variant in CHOICE_VARIANTS:
+                # The answer text is a copy from when it was saved, the options carry the current labels.
+                value = value.answer_string
+                is_answer = False
             is_public = field.question.is_public
         else:
             if name == 'social_links':

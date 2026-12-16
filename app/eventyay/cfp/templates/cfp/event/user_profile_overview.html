@@ -5,6 +5,7 @@
 {% load i18n %}
 {% load rich_text %}
 {% load static %}
+{% load tz %}
 
 {% block title %}{% translate 'Your Speaker Profile' %} - {% endblock title %}
 
@@ -59,11 +60,14 @@
               {% endfor %}
             </ul>
           {% elif field.name == 'availabilities' %}
-            <ul class="submission-detail-value">
-              {% for availability in field.value %}
-                <li>{{ availability.start|date:'DATE_FORMAT' }}, {{ availability.start|time:'TIME_FORMAT' }} – {{ availability.end|date:'DATE_FORMAT' }}, {{ availability.end|time:'TIME_FORMAT' }}</li>
-              {% endfor %}
-            </ul>
+            {# The availability calendar on the edit page uses this timezone as well. #}
+            {% timezone request.event.timezone %}
+              <ul class="submission-detail-value">
+                {% for availability in field.value %}
+                  <li>{{ availability.start|date:'DATE_FORMAT' }}, {{ availability.start|time:'TIME_FORMAT' }} – {{ availability.end|date:'DATE_FORMAT' }}, {{ availability.end|time:'TIME_FORMAT' }}</li>
+                {% endfor %}
+              </ul>
+            {% endtimezone %}
           {% else %}
             {{ field.value|linebreaksbr }}
           {% endif %}

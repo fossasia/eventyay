@@ -1,6 +1,6 @@
 """Read-only speaker profile overview and its separate edit page (#8401)."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from bs4 import BeautifulSoup
@@ -10,6 +10,7 @@ from django_scopes import scope
 
 from eventyay.base.models import (
     Answer,
+    AnswerOption,
     Availability,
     SpeakerProfile,
     TalkQuestion,
@@ -240,3 +241,37 @@ def test_overview_only_shows_the_speakers_own_answers(authenticated_client, staf
 
     assert get_fields(page)[f'question_{question.pk}'][0].get_text(strip=True) == 'Not provided'
     assert 'other speaker secret' not in page.get_text()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'variant', [TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT]
+)
+def test_choice_answers_show_the_current_option_label(authenticated_client, user, event, profile, variant):
+    question = create_question(event, 'Diet', variant)
+    answer = answer_question(question, user, 'Vegan')
+    with scope(event=event):
+        option = AnswerOption.objects.create(question=question, answer='Vegan')
+        answer.options.add(option)
+        option.answer = 'Vegetarian'
+        option.save()
+
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+
+    assert fields[f'question_{question.pk}'][0].get_text(strip=True) == 'Vegetarian'
+
+
+@pytest.mark.django_db
+def test_availabilities_use_the_timezone_of_the_edit_calendar(authenticated_client, event, profile):
+    configure_fields(event, availabilities={'visibility': 'optional'})
+    event.timezone = 'UTC'
+    event.save()
+    event.settings.timezone = 'Asia/Kolkata'
+    start = datetime(2030, 5, 1, 9, 0, tzinfo=UTC)
+    with scope(event=event):
+        Availability.objects.create(event=event, person=profile, start=start, end=start + timedelta(hours=2))
+
+    shown = get_fields(get_page(authenticated_client, event.urls.user))['availabilities'][0].get_text()
+
+    assert '9 a.m.' in shown or '09:00' in shown
+    assert '2:30' not in shown and '14:30' not in shown
