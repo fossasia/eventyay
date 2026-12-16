@@ -250,16 +250,23 @@ def test_event_overview_statuses_consistent_across_all_four_views(
         assert 'Presale over' in html
         assert 'Tickets on sale' not in html
 
-    # 4. Draft event across all four views
+    # 4. Draft event across all four views (My Events defaults to Live tab, so request ?status=draft)
     with scopes_disabled():
         event.live = False
         event.save()
 
-    for idx, url in enumerate(urls):
+    draft_urls = [
+        reverse('eventyay_common:organizer.events', kwargs={'organizer': organizer.slug}) + '?status=draft',
+        reverse('eventyay_common:events') + '?status=draft',
+        reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug}) + '?refresh=1',
+        reverse('eventyay_admin:admin.events') + '?status=draft',
+    ]
+    for idx, url in enumerate(draft_urls):
         active_client = admin_client if idx == 3 else organizer_client
         response = active_client.get(url)
         assert response.status_code == 200
         html = response.content.decode()
+        assert str(event.name) in html
         assert 'Draft' in html
         assert 'Published' not in html
         assert 'Tickets on sale' not in html

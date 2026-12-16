@@ -9,6 +9,7 @@ from collections import OrderedDict, defaultdict
 from contextlib import suppress
 from datetime import datetime, time, timedelta
 from operator import attrgetter
+from typing import TypedDict
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
@@ -97,6 +98,13 @@ from .systemlog import SystemLog
 
 
 logger = logging.getLogger(__name__)
+
+
+class OverviewStatusBadge(TypedDict):
+    key: str
+    label: str
+    class_name: str
+    od_class: str
 
 
 def event_css_path(instance, filename):
@@ -2554,34 +2562,25 @@ class Event(
         return bool(self.testmode or self.talks_testmode)
 
     @staticmethod
-    def _open_quota_with_available_product_qs(event_ref=None):
-        from .product import Product, ProductVariation, Quota
-
-        available_products = Product.objects.filter_available(channel='web')
-        sq_active_product = available_products.filter(
-            variations__isnull=True,
-            quotas__pk=OuterRef('pk'),
-        ).values('pk')
-        sq_active_variation = ProductVariation.objects.filter(
-            active=True,
-            product__in=available_products,
-            quotas__pk=OuterRef('pk'),
-        ).values('pk')
-        qs = Quota.objects.filter(closed=False).filter(Q(size__isnull=True) | Q(size__gt=0))
-        if event_ref is not None:
-            qs = qs.filter(event=event_ref)
-        return qs.filter(Exists(sq_active_product) | Exists(sq_active_variation))
+    def _make_overview_status(key: str, label: str, class_name: str) -> 'OverviewStatusBadge':
+        od_class_map = {'danger': 'draft', 'warning': 'muted'}
+        return {
+            'key': key,
+            'label': str(label),
+            'class_name': class_name,
+            'od_class': od_class_map.get(class_name, class_name),
+        }
 
     @classmethod
     def with_overview_status_annotations(cls, qs, now_dt=None):
-        """Annotate boolean component-activity flags for overview status rendering."""
+        """Annotate component-activity flags for overview status rendering."""
+        # Local imports avoid circular dependencies with models that import Event.
         from .cfp import CfP
         from .schedule import Schedule
         from .type import SubmissionType
 
         now_dt = now_dt or now()
         with scopes_disabled():
-            open_quotas_qs = cls._open_quota_with_available_product_qs().select_related('event')
             open_cfp = CfP.objects.filter(event=OuterRef('pk')).filter(
                 Q(deadline__isnull=True)
                 | Q(deadline__gte=now_dt)
@@ -2591,85 +2590,175 @@ class Event(
                 event=OuterRef('pk'),
                 published__isnull=False,
             )
+            any_active_subevent = SubEvent.objects.filter(event=OuterRef('pk'), active=True)
+            open_active_subevent = any_active_subevent.filter(
+                Q(presale_end__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__isnull=True, date_from__gte=now_dt)
+            )
+            started_open_active_subevent = open_active_subevent.filter(
+                Q(presale_start__isnull=True) | Q(presale_start__lte=now_dt)
+            )
             return qs.annotate(
                 _has_open_cfp=Exists(open_cfp),
                 _has_published_schedule=Exists(published_schedule),
-            ).prefetch_related(
-                Prefetch('quotas', queryset=open_quotas_qs, to_attr='_overview_available_quotas')
+                _has_any_active_subevent=Exists(any_active_subevent),
+                _has_active_open_subevent=Exists(open_active_subevent),
+                _has_started_open_active_subevent=Exists(started_open_active_subevent),
             )
 
     @staticmethod
-    def attach_overview_ticket_availability(events, now_dt=None):
-        """Batch-compute quota availability across a page of annotated events."""
+    def _evaluate_ticket_availability_for_events(events, now_dt=None):
+        """Evaluate product/variation availability and quota intersections in bulk."""
+        # Local imports avoid circular dependencies with Product/Quota/QuotaAvailability.
         from ..services.quotas import QuotaAvailability
-        from .product import Quota
+        from .product import Product, Quota
 
-        events = list(events)
-        bounded_quotas = []
+        now_dt = now_dt or now()
+        results = {}
+        events_by_id = {}
         for event in events:
-            quotas = getattr(event, '_overview_available_quotas', None)
-            if quotas is None:
-                continue
-            if any(q.size is None for q in quotas):
-                event._has_available_ticket_sales = True
-            elif not quotas:
-                event._has_available_ticket_sales = False
+            if event.pk and event.live and event.tickets_published:
+                events_by_id[event.pk] = event
             else:
-                bounded_quotas.extend(quotas)
+                results[event.pk] = False
 
-        if bounded_quotas:
+        if not events_by_id:
+            return results
+
+        products = list(
+            Product.objects.filter_available(channel='web', now_dt=now_dt)
+            .filter(event_id__in=events_by_id.keys())
+            .select_related('event')
+            .prefetch_related('quotas__subevent', 'variations__quotas__subevent')
+        )
+
+        products_by_event = defaultdict(list)
+        all_quotas = []
+        for product in products:
+            products_by_event[product.event_id].append(product)
+            variations = list(product.variations.all())
+            if not variations:
+                all_quotas.extend(product.quotas.all())
+            else:
+                for variation in variations:
+                    all_quotas.extend(variation.quotas.all())
+
+        quota_cache = {}
+        if all_quotas:
             qa = QuotaAvailability(early_out=True)
-            qa.queue(*bounded_quotas)
-            with scopes_disabled():
-                qa.compute(now_dt=now_dt, allow_cache=True)
-            for event in events:
-                if hasattr(event, '_has_available_ticket_sales'):
-                    continue
-                quotas = getattr(event, '_overview_available_quotas', ())
-                event._has_available_ticket_sales = any(
-                    qa.results.get(q, (Quota.AVAILABILITY_GONE, 0))[0] == Quota.AVAILABILITY_OK
-                    for q in quotas
-                )
+            qa.queue(*all_quotas)
+            qa.compute(now_dt=now_dt, allow_cache=True)
+            quota_cache = qa.results
+
+        def _quotas_ok_for_item(quotas_iter, event_obj):
+            by_subevent = defaultdict(list)
+            for q in quotas_iter:
+                if q.subevent_id is not None:
+                    if not event_obj.has_subevents or not q.subevent.active:
+                        continue
+                by_subevent[q.subevent_id].append(q)
+            if not by_subevent:
+                return []
+            ok_subevents = []
+            for subevent_id, sub_quotas in by_subevent.items():
+                if all(
+                    not q.closed
+                    and (q.size is None or (q.size > 0 and quota_cache.get(q, (Quota.AVAILABILITY_GONE, 0))[0] == Quota.AVAILABILITY_OK))
+                    for q in sub_quotas
+                ):
+                    sub_obj = sub_quotas[0].subevent if subevent_id is not None else None
+                    ok_subevents.append(sub_obj)
+            return ok_subevents
+
+        for event_id, event_obj in events_by_id.items():
+            has_sales = False
+            for product in products_by_event.get(event_id, ()):
+                variations = list(product.variations.all())
+                if not variations:
+                    if _quotas_ok_for_item(product.quotas.all(), event_obj):
+                        has_sales = True
+                        break
+                else:
+                    for variation in variations:
+                        if not variation.active:
+                            continue
+                        ok_subevents = _quotas_ok_for_item(variation.quotas.all(), event_obj)
+                        if not ok_subevents:
+                            continue
+                        for sub_obj in ok_subevents:
+                            if variation.is_available(now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_cache):
+                                has_sales = True
+                                break
+                        if has_sales:
+                            break
+                if has_sales:
+                    break
+            results[event_id] = has_sales
+        return results
+
+    @classmethod
+    def attach_overview_ticket_availability(cls, events, now_dt=None):
+        """Batch-compute ticket and quota availability across a page of events."""
+        events = list(events)
+        with scopes_disabled():
+            results = cls._evaluate_ticket_availability_for_events(events, now_dt=now_dt)
+        for event in events:
+            event._has_available_ticket_sales = results.get(event.pk, False)
         return events
 
     def _has_active_ticket_sales_setup(self, now_dt=None) -> bool:
         if hasattr(self, '_has_available_ticket_sales'):
             return bool(self._has_available_ticket_sales)
-        from .product import Quota
-
-        with scopes_disabled():
-            if hasattr(self, '_overview_available_quotas'):
-                quotas = self._overview_available_quotas
-            else:
-                quotas = list(self._open_quota_with_available_product_qs(self))
-            if any(q.size is None for q in quotas):
-                return True
-            return any(q.availability(now_dt=now_dt, allow_cache=True)[0] == Quota.AVAILABILITY_OK for q in quotas)
+        with scope(organizer=self.organizer, event=self):
+            return self._evaluate_ticket_availability_for_events([self], now_dt=now_dt).get(self.pk, False)
 
     def _ticket_presale_has_ended(self, now_dt) -> bool:
         if not self.has_subevents:
-            return bool(self.presale_has_ended)
+            if self.effective_presale_end:
+                return now_dt > self.effective_presale_end
+            if self.date_to:
+                return now_dt > self.date_to
+            return now_dt.astimezone(self.timezone).date() > self.date_from.astimezone(self.timezone).date()
         if self.presale_end:
             return now_dt > self.presale_end
-        end = getattr(self, 'max_fromto', None) or getattr(self, 'max_to', None) or getattr(self, 'max_from', None)
-        if end is not None:
-            return now_dt > end
-        with scopes_disabled():
+        if hasattr(self, '_has_any_active_subevent') and hasattr(self, '_has_active_open_subevent'):
+            return bool(self._has_any_active_subevent) and not bool(self._has_active_open_subevent)
+        with scope(organizer=self.organizer, event=self):
             active_subevents = self.subevents.filter(active=True)
             return active_subevents.exists() and not active_subevents.filter(
-                Q(date_to__gte=now_dt) | Q(date_to__isnull=True, date_from__gte=now_dt)
+                Q(presale_end__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__isnull=True, date_from__gte=now_dt)
             ).exists()
 
-    def _ticket_overview_status(self, now_dt) -> dict[str, str] | None:
+    def _ticket_presale_has_not_started(self, now_dt) -> bool:
+        if self.effective_presale_start and now_dt < self.effective_presale_start:
+            return True
+        if not self.has_subevents:
+            return False
+        if hasattr(self, '_has_active_open_subevent') and hasattr(self, '_has_started_open_active_subevent'):
+            return bool(self._has_active_open_subevent) and not bool(self._has_started_open_active_subevent)
+        with scope(organizer=self.organizer, event=self):
+            open_active = self.subevents.filter(active=True).filter(
+                Q(presale_end__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__gte=now_dt)
+                | Q(presale_end__isnull=True, date_to__isnull=True, date_from__gte=now_dt)
+            )
+            return open_active.exists() and not open_active.filter(
+                Q(presale_start__isnull=True) | Q(presale_start__lte=now_dt)
+            ).exists()
+
+    def _ticket_overview_status(self, now_dt) -> 'OverviewStatusBadge | None':
         if not self.live or not self.tickets_published:
             return None
         if not self._has_active_ticket_sales_setup(now_dt=now_dt):
             return None
         if self._ticket_presale_has_ended(now_dt):
-            return {'key': 'presale_over', 'label': _('Presale over'), 'class': 'warning'}
-        if self.effective_presale_start and now_dt < self.effective_presale_start:
-            return {'key': 'presale_not_started', 'label': _('Presale not started'), 'class': 'warning'}
-        return {'key': 'on_sale', 'label': _('Tickets on sale'), 'class': 'success'}
+            return self._make_overview_status('presale_over', _('Presale over'), 'warning')
+        if self._ticket_presale_has_not_started(now_dt):
+            return self._make_overview_status('presale_not_started', _('Presale not started'), 'warning')
+        return self._make_overview_status('on_sale', _('Tickets on sale'), 'success')
 
     def _talks_component_enabled(self) -> bool:
         from eventyay.eventyay_common.utils import EventCreatedFor
@@ -2679,7 +2768,7 @@ class Event(
             or self.settings.get('talk_schedule_public') is not None
         )
 
-    def _cfp_overview_status(self) -> dict[str, str] | None:
+    def _cfp_overview_status(self, now_dt) -> 'OverviewStatusBadge | None':
         if (
             not self.live
             or not self._talks_component_enabled()
@@ -2691,16 +2780,21 @@ class Event(
         else:
             from .cfp import CfP
 
-            with scopes_disabled():
+            with scope(organizer=self.organizer, event=self):
                 try:
-                    is_open = bool(self.cfp.is_open)
+                    cfp = self.cfp
+                    is_open = (
+                        cfp.deadline is None
+                        or cfp.deadline >= now_dt
+                        or self.submission_types.filter(deadline__gte=now_dt).exists()
+                    )
                 except CfP.DoesNotExist:
                     is_open = False
         if not is_open:
             return None
-        return {'key': 'cfp_open', 'label': _('Call for proposals open'), 'class': 'info'}
+        return self._make_overview_status('cfp_open', _('Call for proposals open'), 'info')
 
-    def _schedule_overview_status(self) -> dict[str, str] | None:
+    def _schedule_overview_status(self) -> 'OverviewStatusBadge | None':
         if (
             not self.live
             or not self._talks_component_enabled()
@@ -2711,35 +2805,35 @@ class Event(
         if hasattr(self, '_has_published_schedule'):
             has_schedule = bool(self._has_published_schedule)
         else:
-            with scopes_disabled():
+            with scope(organizer=self.organizer, event=self):
                 has_schedule = self.schedules.filter(published__isnull=False).exists()
         if not has_schedule:
             return None
-        return {'key': 'schedule_published', 'label': _('Schedule published'), 'class': 'success'}
+        return self._make_overview_status('schedule_published', _('Schedule published'), 'success')
 
-    def _video_overview_status(self) -> dict[str, str] | None:
+    def _video_overview_status(self) -> 'OverviewStatusBadge | None':
         if not self.live:
             return None
         if is_video_enabled(self) and self.settings.get('venueless_show_public_link', False):
-            return {'key': 'video_available', 'label': _('Online event available'), 'class': 'success'}
+            return self._make_overview_status('video_available', _('Online event available'), 'success')
         return None
 
-    def get_overview_statuses(self, now_dt=None) -> list[dict[str, str]]:
+    def get_overview_statuses(self, now_dt=None) -> list['OverviewStatusBadge']:
         """Return all applicable publication, test-mode, and active component statuses."""
         now_dt = now_dt or now()
         if not self.live:
-            statuses = [{'key': 'draft', 'label': _('Draft'), 'class': 'danger'}]
+            statuses = [self._make_overview_status('draft', _('Draft'), 'danger')]
             if self.has_component_testmode or self.private_testmode:
-                statuses.append({'key': 'testmode', 'label': _('Test mode'), 'class': 'warning'})
+                statuses.append(self._make_overview_status('testmode', _('Test mode'), 'warning'))
             return statuses
 
-        statuses = [{'key': 'published', 'label': _('Published'), 'class': 'success'}]
+        statuses = [self._make_overview_status('published', _('Published'), 'success')]
         if self.has_component_testmode or self.private_testmode:
-            statuses.append({'key': 'testmode', 'label': _('Test mode'), 'class': 'warning'})
+            statuses.append(self._make_overview_status('testmode', _('Test mode'), 'warning'))
 
         for component_status in (
             self._ticket_overview_status(now_dt),
-            self._cfp_overview_status(),
+            self._cfp_overview_status(now_dt),
             self._schedule_overview_status(),
             self._video_overview_status(),
         ):
@@ -2748,7 +2842,7 @@ class Event(
         return statuses
 
     @property
-    def overview_statuses(self) -> list[dict[str, str]]:
+    def overview_statuses(self) -> list['OverviewStatusBadge']:
         return self.get_overview_statuses()
 
     @staticmethod
