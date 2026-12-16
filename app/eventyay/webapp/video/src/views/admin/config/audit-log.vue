@@ -44,7 +44,8 @@
 			@toggle-sort="toggleSort",
 			@retry="fetchEntries",
 			@select="detailsPrompt = $event",
-			@user-names="resolvedUserNames = $event"
+			@user-names="resolvedUserNames = $event",
+			@kiosk-names="resolvedKioskNames = $event"
 		)
 	.pagination-bar(v-if="entries !== null && !error")
 		nav.pagination-container
@@ -135,7 +136,8 @@ export default {
 			debouncedSearch: null,
 			currentRequestId: 0,
 			lastFetchedSearch: '',
-			resolvedUserNames: {}
+			resolvedUserNames: {},
+			resolvedKioskNames: {}
 		}
 	},
 	computed: {
@@ -155,7 +157,8 @@ export default {
 				t,
 				localize: value => this.$localize(value),
 				roomNames: this.activityRoomNames,
-				userNames: this.resolvedUserNames
+				userNames: this.resolvedUserNames,
+				kioskNames: this.resolvedKioskNames
 			}).message
 		},
 		displayedEntries() {
@@ -169,7 +172,8 @@ export default {
 						t,
 						localize: value => this.$localize(value),
 						roomNames: this.activityRoomNames,
-						userNames: this.resolvedUserNames
+						userNames: this.resolvedUserNames,
+						kioskNames: this.resolvedKioskNames
 					})
 					return (
 						actor?.profile?.display_name?.toLowerCase()?.includes(q) ||

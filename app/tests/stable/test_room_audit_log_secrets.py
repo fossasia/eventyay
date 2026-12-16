@@ -164,6 +164,29 @@ async def test_auth_module_admin_update_passes_by_user():
     assert mock_update.call_args.kwargs['by_user'] is admin
 
 
+@pytest.mark.asyncio
+async def test_auth_module_kiosk_update_passes_by_user():
+    admin = MagicMock(pk=uuid.uuid4())
+    target = MagicMock(pk=uuid.uuid4(), type=User.UserType.KIOSK)
+    target.serialize_public.return_value = {'id': str(target.pk)}
+    consumer = MagicMock(
+        user=admin,
+        event=MagicMock(id='ev-1', pk='ev-1', config={'live_features': {'kiosks': True}}),
+        socket_id='sock-1',
+    )
+    consumer.event.has_permission_async = AsyncMock(return_value=True)
+    consumer.send_success = AsyncMock()
+
+    with (
+        patch('eventyay.features.live.modules.auth.get_user_by_id', return_value=target),
+        patch('eventyay.features.live.modules.auth.update_user', return_value=target) as mock_update,
+        patch('eventyay.features.live.modules.auth.user_broadcast', new=AsyncMock()),
+    ):
+        await AuthModule(consumer).kiosk_update({'id': str(target.pk), 'profile': {'display_name': 'Lobby Kiosk'}})
+
+    assert mock_update.call_args.kwargs['by_user'] is admin
+
+
 def test_chat_update_event_sets_by_same_user_accurately():
     sender_id = uuid.uuid4()
     sender = MagicMock(id=sender_id)

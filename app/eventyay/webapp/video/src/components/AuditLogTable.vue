@@ -82,6 +82,10 @@ const props = defineProps({
 		type: Object,
 		default: () => ({})
 	},
+	kioskNames: {
+		type: Object,
+		default: () => ({})
+	},
 	sortable: {
 		type: Boolean,
 		default: false
@@ -108,15 +112,23 @@ const props = defineProps({
 	}
 })
 
-const emit = defineEmits(['retry', 'toggle-sort', 'select', 'user-names'])
+const emit = defineEmits(['retry', 'toggle-sort', 'select', 'user-names', 'kiosk-names'])
 
 const store = useStore()
 const fetchedUserNames = ref({})
+const fetchedKioskNames = ref({})
+const attemptedUserIds = new Set()
+const attemptedKioskIds = new Set()
+let kioskListLoaded = false
 let userFetchRequestId = 0
 let isUnmounted = false
 
 const isConnected = computed(() => Boolean(store?.state?.connected))
+const liveFeatures = computed(() =>
+	store?.state?.world?.live_features || (typeof window !== 'undefined' && window.eventyay?.liveFeatures) || {}
+)
 const mergedUserNames = computed(() => ({ ...fetchedUserNames.value, ...props.userNames }))
+const mergedKioskNames = computed(() => ({ ...fetchedKioskNames.value, ...props.kioskNames }))
 
 const rows = computed(() => {
 	if (!Array.isArray(props.entries)) return []
@@ -125,6 +137,7 @@ const rows = computed(() => {
 		localize,
 		roomNames: props.roomNames,
 		userNames: mergedUserNames.value,
+		kioskNames: mergedKioskNames.value,
 		formatWhen: ts => {
 			const m = moment(ts)
 			return m.isValid() ? m.format('MMM D, HH:mm') : '–'
@@ -138,8 +151,12 @@ const rows = computed(() => {
 
 function canOpenReference(route) {
 	if (!route) return false
-	if (store?.getters?.isAdminMode) return true
+	const isAdmin = Boolean(store?.getters?.isAdminMode)
 	const hasPerm = store?.getters?.hasPermission
+	if (route.name === 'admin:kiosks:item') {
+		return Boolean(liveFeatures.value?.kiosks && (isAdmin || (typeof hasPerm === 'function' && hasPerm('world:kiosks.manage'))))
+	}
+	if (isAdmin) return true
 	if (typeof hasPerm !== 'function') return false
 	if (route.name === 'admin:rooms:item') return hasPerm('room:update')
 	if (route.name === 'admin:user' || route.name === 'admin:users') return hasPerm('world:users.list')
@@ -152,6 +169,55 @@ function onRowActivate(row) {
 	emit('select', row.entry)
 }
 
+async function resolveReferencedKiosks(candidateIds, requestId) {
+	if (!candidateIds.length || !liveFeatures.value?.kiosks) return
+	const isAdmin = Boolean(store?.getters?.isAdminMode)
+	const hasPerm = store?.getters?.hasPermission
+	const canListKiosks = isAdmin || (typeof hasPerm === 'function' && hasPerm('world:users.list'))
+	const canFetchKiosks = isAdmin || (typeof hasPerm === 'function' && hasPerm('world:kiosks.manage'))
+	if (!canListKiosks && !canFetchKiosks) return
+
+	const resolvedKiosks = {}
+	try {
+		if (canListKiosks && !kioskListLoaded) {
+			const res = await api.call('user.list', { type: 'kiosk' })
+			if (isUnmounted || requestId !== userFetchRequestId) return
+			kioskListLoaded = true
+			for (const kiosk of res?.results || []) {
+				const name = kiosk?.profile?.display_name
+				if (kiosk?.id != null && typeof name === 'string' && name.trim()) {
+					resolvedKiosks[String(kiosk.id)] = name.trim()
+				}
+			}
+			for (const id of candidateIds) attemptedKioskIds.add(id)
+		} else if (canFetchKiosks) {
+			for (const id of candidateIds) {
+				attemptedKioskIds.add(id)
+				try {
+					const kiosk = await api.call('user.kiosk.fetch', { id })
+					if (isUnmounted || requestId !== userFetchRequestId) return
+					const name = kiosk?.profile?.display_name
+					if (typeof name === 'string' && name.trim()) {
+						resolvedKiosks[id] = name.trim()
+					}
+				} catch {
+					// Deleted kiosk or non-kiosk record
+				}
+			}
+		}
+	} catch (error) {
+		if (requestId === userFetchRequestId) {
+			console.warn('Could not resolve kiosks referenced in video activity', error)
+		}
+		return
+	}
+
+	if (isUnmounted || requestId !== userFetchRequestId || !Object.keys(resolvedKiosks).length) return
+	const next = { ...fetchedKioskNames.value, ...resolvedKiosks }
+	fetchedKioskNames.value = next
+	emit('kiosk-names', next)
+}
+
 async function resolveReferencedUsers(entries) {
 	if (!isConnected.value || !Array.isArray(entries) || !entries.length) return
 	const profileChangedIds = new Set(
@@ -161,31 +227,51 @@ async function resolveReferencedUsers(entries) {
 	)
 	const idsToFetch = extractReferencedUserIds(entries).filter(id =>
 		!Object.prototype.hasOwnProperty.call(props.userNames, id) &&
-		(profileChangedIds.has(id) || !Object.prototype.hasOwnProperty.call(fetchedUserNames.value, id))
+		!Object.prototype.hasOwnProperty.call(props.kioskNames, id) &&
+		!Object.prototype.hasOwnProperty.call(fetchedUserNames.value, id) &&
+		!Object.prototype.hasOwnProperty.call(fetchedKioskNames.value, id) &&
+		!attemptedUserIds.has(id)
 	)
 	if (!idsToFetch.length) return
 
 	const requestId = ++userFetchRequestId
 	const resolved = {}
+	const returnedIds = new Set()
 	try {
 		for (let i = 0; i < idsToFetch.length; i += USER_FETCH_BATCH_SIZE) {
 			const batch = idsToFetch.slice(i, i + USER_FETCH_BATCH_SIZE)
 			const users = await api.call('user.fetch', { ids: batch })
 			if (isUnmounted || requestId !== userFetchRequestId) return
 			for (const [id, user] of Object.entries(users || {})) {
+				const normalizedId = String(id)
+				returnedIds.add(normalizedId)
 				const name = user?.profile?.display_name
 				if (typeof name === 'string' && name.trim()) {
-					resolved[String(id)] = name.trim()
+					resolved[normalizedId] = name.trim()
 				}
 			}
 		}
 		if (isUnmounted || requestId !== userFetchRequestId) return
-		const next = { ...fetchedUserNames.value }
+		for (const id of idsToFetch) attemptedUserIds.add(id)
+		const nextUsers = { ...fetchedUserNames.value }
+		let usersChanged = false
 		for (const id of idsToFetch) {
-			next[id] = resolved[id] || ''
+			if (returnedIds.has(id)) {
+				const nextName = resolved[id] || ''
+				if (nextUsers[id] !== nextName) {
+					nextUsers[id] = nextName
+					usersChanged = true
+				}
+			}
 		}
-		fetchedUserNames.value = next
-		emit('user-names', next)
+		if (usersChanged) {
+			fetchedUserNames.value = nextUsers
+			emit('user-names', nextUsers)
+		}
+		const missingKioskCandidateIds = idsToFetch.filter(
+			id => !returnedIds.has(id) && profileChangedIds.has(id) && !attemptedKioskIds.has(id)
+		)
+		await resolveReferencedKiosks(missingKioskCandidateIds, requestId)
 	} catch (error) {
 		if (requestId === userFetchRequestId) {
 			console.warn('Could not resolve users referenced in video activity', error)

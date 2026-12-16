@@ -135,7 +135,20 @@ function resolveLocalizedString(value, localize = defaultLocalize) {
 	return typeof fallback === 'string' ? fallback.trim() : ''
 }
 
-export function describeAuditEntry(entry, { t: translate, localize = defaultLocalize, roomNames = {}, userNames = {} } = {}) {
+function snapshotDisplayName(...snapshots) {
+	for (const snapshot of snapshots) {
+		if (!isPlainObject(snapshot)) continue
+		const name = snapshot.display_name
+		if (typeof name === 'string' && name.trim()) return name.trim()
+	}
+	return ''
+}
+
+function isKioskSnapshot(snapshot) {
+	return isPlainObject(snapshot) && ('slides' in snapshot || 'room_id' in snapshot || 'show_reactions' in snapshot)
+}
+
+export function describeAuditEntry(entry, { t: translate, localize = defaultLocalize, roomNames = {}, userNames = {}, kioskNames = {} } = {}) {
 	const t = (key, params) => translate(key, params ? { ...params, interpolation: { escapeValue: false } } : undefined)
 	const type = typeof entry?.type === 'string' ? entry.type : ''
 	const data = isPlainObject(entry?.data) ? entry.data : {}
@@ -255,9 +268,17 @@ export function describeAuditEntry(entry, { t: translate, localize = defaultLoca
 		}
 		case 'auth.user.profile.changed': {
 			category = 'user'
-			reference = userName()
-			if (objectId) referenceRoute = { name: 'admin:user', params: { userId: objectId } }
-			message = data.is_admin ? t('Updated a user profile as an administrator') : t('Updated user profile')
+			const isAvailableKiosk = Boolean(objectId && Object.prototype.hasOwnProperty.call(kioskNames, objectId))
+			const isKiosk = isAvailableKiosk || isKioskSnapshot(data.new) || isKioskSnapshot(data.old)
+			if (isKiosk) {
+				reference = (isAvailableKiosk && kioskNames[objectId]) || snapshotDisplayName(data.new, data.old)
+				if (isAvailableKiosk) referenceRoute = { name: 'admin:kiosks:item', params: { kioskId: objectId } }
+				message = t('Updated kiosk profile')
+			} else {
+				reference = userName() || snapshotDisplayName(data.new, data.old)
+				if (objectId) referenceRoute = { name: 'admin:user', params: { userId: objectId } }
+				message = data.is_admin ? t('Updated a user profile as an administrator') : t('Updated user profile')
+			}
 			break
 		}
 		case 'auth.user.pretalx_id.changed': {
@@ -363,6 +384,7 @@ export function formatAuditRows(
 		localize = defaultLocalize,
 		roomNames = {},
 		userNames = {},
+		kioskNames = {},
 		formatWhen = ts => (ts ? String(ts) : '–'),
 		formatFullWhen = ts => (ts ? String(ts) : '')
 	} = {}
@@ -374,7 +396,8 @@ export function formatAuditRows(
 			t,
 			localize,
 			roomNames,
-			userNames
+			userNames,
+			kioskNames
 		})
 		return {
 			id: entry.id,
