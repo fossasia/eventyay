@@ -501,3 +501,181 @@ assert.strictEqual(canvasObjects[1].flow_lock, false);
 assert.strictEqual(canvasObjects[1].flow_direction, 'right');
 """
     subprocess.run([node, '-e', node_script, str(js_path)], check=True)
+
+
+def test_pdf_editor_js_paste_rotates_flow_group_while_load_and_undo_preserve_ids():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node binary not available')
+    js_path = (
+        Path(__file__).resolve().parents[2]
+        / 'eventyay'
+        / 'static'
+        / 'pretixcontrol'
+        / 'js'
+        / 'ui'
+        / 'editor.js'
+    )
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const elements = {};
+const vals = { '#toolbox-content': 'event_name', '#pdf-info-locale': 'en', '#toolbox-fontsize': '16.0' };
+const makeJq = (sel) => {
+    if (typeof sel === 'function') return {};
+    const key = typeof sel === 'object' ? '__obj' : sel;
+    if (elements[key]) return elements[key];
+    const jq = {
+        length: 1,
+        val: (v) => {
+            if (v !== undefined) { vals[key] = v; return jq; }
+            return key === '#toolbox-content option' ? 'event_name' : vals[key] || '';
+        },
+        data: (k, v) => (v !== undefined ? ((jq['_' + k] = v), jq) : jq['_' + k]),
+        text: (v) => (v !== undefined ? ((jq._t = v), jq) : jq._t || 'Save'),
+        attr: (k) => (key === '#toolbox-content option' && k === 'data-sample' ? 'Sample Event' : ''),
+        prop: (k, v) => (v === undefined ? false : jq),
+        is: () => false, hasClass: () => false,
+        filter: (fn) => { if (fn) fn.call(jq); return jq; },
+        first: () => jq, find: () => jq, closest: () => jq, prepend: () => jq,
+        html: () => jq, css: () => jq, toggleClass: () => jq, toggle: () => jq,
+        hide: () => jq, show: () => jq,
+        append: () => jq, remove: () => jq, bind: () => jq,
+    };
+    return (elements[key] = jq);
+};
+makeJq.trim = (s) => (s || '').trim();
+
+let canvasObjects = [];
+let activeObject = null;
+const noop = () => {};
+function MockTextarea(text, opts) {
+    Object.assign(this, opts || {}, {
+        type: 'textarea',
+        text: text || '',
+        height: 20,
+        scaleX: 1,
+        scaleY: 1,
+        fill: 'rgb(0,0,0)',
+        fontSize: 16,
+        maxFontPt: 16,
+        angle: 0,
+        textAlign: 'left',
+    });
+}
+MockTextarea.prototype.set = function (k, v) { this[k] = v; };
+MockTextarea.prototype.setCoords = noop;
+MockTextarea.prototype.setControlsVisibility = noop;
+MockTextarea.prototype.rotate = function (r) { this.angle = r; };
+MockTextarea.prototype.initDimensions = noop;
+MockTextarea.prototype._clearCache = noop;
+MockTextarea.prototype.getBoundingRect = function () {
+    return { left: this.left || 0, top: this.top || 0, width: this.width || 0, height: this.height || 0 };
+};
+
+function MockActiveSelection(objs) {
+    this.type = 'activeSelection';
+    this._objs = objs;
+}
+MockActiveSelection.prototype.getObjects = function () { return this._objs; };
+MockActiveSelection.prototype.setCoords = noop;
+MockActiveSelection.prototype.getBoundingRect = function () {
+    return { left: 0, top: 0, width: 100, height: 100 };
+};
+
+const sandbox = {
+    $: makeJq, jQuery: makeJq, gettext: (s) => s, PDFJS: {}, alert: noop, setTimeout: noop, console,
+    window: { location: { href: 'http://testserver/editor' }, setTimeout: noop },
+    document: {
+        activeElement: null, querySelector: () => null, querySelectorAll: () => [], addEventListener: noop,
+        getElementById: () => null,
+        createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 10 }) }) }),
+    },
+    fabric: {
+        util: {
+            createClass: (_p, def) => Object.assign(function () {}, { prototype: def }),
+            object: { extend: Object.assign },
+        },
+        Image: noop, Rect: noop, Textbox: noop, ActiveSelection: MockActiveSelection,
+        Object: { _fromObject: noop },
+        Color: function () { return { _source: [0, 0, 0, 1] }; },
+    },
+};
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+sandbox.fabric.Textarea = MockTextarea;
+
+const editor = sandbox.editor;
+const makeItem = (content, top, group, lock) => new MockTextarea('Sample', {
+    left: 10, top, width: 100, content, downward: true,
+    flow_group: group || '', flow_lock: !!lock,
+    flow_direction: group ? 'down' : '', flow_adopt_slot_style: !!group,
+});
+const memberA = makeItem('attendee_name', 20, 'group-a', true);
+const memberB = makeItem('job_title', 50, 'group-a', false);
+const ungrouped = makeItem('event_name', 80, '', false);
+canvasObjects = [memberA, memberB, ungrouped];
+
+editor.pdf_page = { userUnit: 1 };
+editor.pdf_scale = 1;
+editor.pdf_viewport = { width: 595, height: 842 };
+editor.fabric = {
+    getObjects: () => canvasObjects,
+    getActiveObject: () => activeObject,
+    getActiveObjects: () => (
+        activeObject && activeObject.type === 'activeSelection'
+            ? activeObject.getObjects()
+            : (activeObject ? [activeObject] : [])
+    ),
+    clear: () => { canvasObjects = []; activeObject = null; },
+    add: (o) => { canvasObjects.push(o); },
+    setActiveObject: (o) => { activeObject = o; },
+    discardActiveObject: () => { activeObject = null; },
+    renderAll: noop,
+};
+editor.history = [editor.dump()];
+editor._history_pos = 0;
+
+// Copy and paste a flow group twice: each paste gets its own fresh shared flow_group id.
+activeObject = new MockActiveSelection([memberA, memberB]);
+editor._copy();
+editor._paste();
+assert.strictEqual(canvasObjects.length, 5);
+const paste1Group = canvasObjects[3].flow_group;
+assert.ok(paste1Group && paste1Group !== 'group-a');
+assert.strictEqual(canvasObjects[4].flow_group, paste1Group);
+assert.strictEqual(canvasObjects[3].flow_lock, true);
+assert.strictEqual(canvasObjects[4].flow_lock, false);
+assert.strictEqual(canvasObjects[0].flow_group, 'group-a');
+
+editor._paste();
+assert.strictEqual(canvasObjects.length, 7);
+const paste2Group = canvasObjects[5].flow_group;
+assert.ok(paste2Group && paste2Group !== 'group-a' && paste2Group !== paste1Group);
+assert.strictEqual(canvasObjects[6].flow_group, paste2Group);
+
+// Copying and pasting an ungrouped item leaves it without a flow_group.
+activeObject = ungrouped;
+editor._copy();
+editor._paste();
+assert.strictEqual(canvasObjects.length, 8);
+assert.strictEqual(canvasObjects[7].flow_group, '');
+assert.strictEqual(editor.dump()[7].flow_group, undefined);
+
+// Undo and load leave saved/history flow_group ids intact.
+editor._undo();
+assert.strictEqual(canvasObjects.length, 7);
+assert.strictEqual(canvasObjects[0].flow_group, 'group-a');
+assert.strictEqual(canvasObjects[3].flow_group, paste1Group);
+assert.strictEqual(canvasObjects[5].flow_group, paste2Group);
+
+editor.load(editor.history[0]);
+assert.strictEqual(canvasObjects.length, 3);
+assert.strictEqual(canvasObjects[0].flow_group, 'group-a');
+assert.strictEqual(canvasObjects[1].flow_group, 'group-a');
+assert.strictEqual(canvasObjects[2].flow_group, '');
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True)

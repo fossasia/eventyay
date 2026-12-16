@@ -1835,8 +1835,16 @@ var editor = {
         }
         editor._history_modification_in_progress = true;
         var objs = [];
-        for (var i in editor.clipboard) {
-            objs.push(editor._add_from_data(Object.assign({}, editor.clipboard[i], {pinned: false})));
+        var pastedGroups = {};
+        for (var i = 0; i < editor.clipboard.length; i++) {
+            var item = Object.assign({}, editor.clipboard[i], {pinned: false});
+            if (typeof item.flow_group === 'string' && item.flow_group) {
+                if (!Object.prototype.hasOwnProperty.call(pastedGroups, item.flow_group)) {
+                    pastedGroups[item.flow_group] = editor._new_flow_group_id();
+                }
+                item.flow_group = pastedGroups[item.flow_group];
+            }
+            objs.push(editor._add_from_data(item));
         }
         editor._set_selection(objs);
         editor._history_modification_in_progress = false;
