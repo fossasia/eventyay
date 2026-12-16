@@ -342,7 +342,6 @@ body:has(.td-dashboard) #page-content {
   flex-direction: column;
   flex: 0 1 220px;
   gap: 8px;
-  height: 100%;
   min-height: var(--td-action-min-height);
   min-width: 200px;
   box-sizing: border-box
