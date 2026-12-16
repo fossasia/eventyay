@@ -177,7 +177,10 @@
 					@editSession="caps.canEdit ? editorStart($event) : null",
 					@deleteSession="caps.canDelete ? deleteSessionDirect($event) : null",
 					@assignMembers="caps.canAssignMembers ? openAssignModal($event) : null",
-					@unscheduleSession="caps.canDrag ? unscheduleSession($event) : null")
+					@unscheduleSession="caps.canDrag ? unscheduleSession($event) : null",
+					@stretchBreakRooms="caps.canEdit && caps.canCreateBreak ? stretchBreakRooms($event) : null",
+					@resizeBreakDuration="caps.canEdit && caps.canCreateBreak ? resizeBreakDuration($event) : null",
+					@actionError="showScheduleActionError($event)")
 			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel")
 				form#session-editor(@click.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
 					h3.session-editor-title(v-if="editorSession.code")
@@ -209,8 +212,8 @@
 							label.data-label.col-form-label.col-md-3 {{ $t('Session type') }}
 							.col-md-9.data-value {{ getLocalizedString(editorSession.session_type || editorSession.submission_type) }}
 						.data-row(v-if="editorSession.room").form-group.row
-							label.data-label.col-form-label.col-md-3 {{ $t('Room') }}
-							.col-md-9.data-value {{ getLocalizedString(editorSession.room.name) }}
+							label.data-label.col-form-label.col-md-3 {{ editorSessionGroupRooms.length > 1 ? $t('Rooms') : $t('Room') }}
+							.col-md-9.data-value {{ editorRoomSummary }}
 						.data-row.form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Duration') }}
 							.col-md-9.number.input-group
@@ -310,7 +313,7 @@ import ConfirmDialog from '~/teamshifts-adapter/ConfirmDialog.vue'
 import api from '~/api'
 import { resolveMode, getCapabilities } from '~/teamshifts-adapter'
 import type { Capabilities } from '~/teamshifts-adapter/types'
-import { getLocalizedString } from '~/utils'
+import { getLocalizedString, findRoomIndex } from '~/utils'
 import {translate as $t} from '~/lib/i18n'
 import type { AvailabilityEntry, RoleAssignment, ScheduleRole } from '~/schemas';
 
@@ -335,7 +338,7 @@ interface Warning {
 
 interface Talk {
   id: number
-  code: string
+  code?: string
   title: Record<string, string>
   abstract?: string
   speakers?: string[]
@@ -383,6 +386,8 @@ interface SessionData {
   capacity?: number
   session_type?: string | Record<string, string>
   submission_type?: string | Record<string, string>
+  groupIds?: (number | string)[]
+  groupRooms?: Room[]
 }
 
 interface SortMethod {
@@ -449,10 +454,21 @@ const breakConfirmLead = ref('')
 const breakConfirmError = ref('')
 const breakConfirmBusy = ref(false)
 let breakConfirmResolve: ((value: boolean) => void) | null = null
-let breakDeleteId: number | string | null = null
+let breakDeleteIds: (number | string)[] = []
 const pendingBreakCreations = new Map<string, { dismissed: boolean }>()
 const pendingBreakDeletions = new Set<string>()
 const deletedBreakIds = new Set<string>()
+let activeGroupOps = 0
+
+const editorSessionGroupRooms = computed<Room[]>(() => {
+  if (!editorSession.value) return []
+  if (editorSession.value.groupRooms?.length) return editorSession.value.groupRooms
+  return editorSession.value.room ? [editorSession.value.room] : []
+})
+
+const editorRoomSummary = computed<string>(() =>
+  editorSessionGroupRooms.value.map((room) => getLocalizedString(room.name)).join(', ')
+)
 
 const scheduleActionError = ref<string>('')
 let scheduleActionErrorTimer: ReturnType<typeof setTimeout> | null = null
@@ -466,10 +482,15 @@ function showScheduleActionError(msg: string) {
   }, 6000)
 }
 
-function showBreakConfirmDialog(id: number | string): Promise<boolean> {
-  breakDeleteId = id
+function showBreakConfirmDialog(ids: (number | string)[], roomNames?: string[]): Promise<boolean> {
+  breakDeleteIds = [...ids]
   breakConfirmTitle.value = $t('Delete break')
-  breakConfirmLead.value = $t('Are you sure you want to delete this break?')
+  breakConfirmLead.value = ids.length > 1 && roomNames?.length
+    ? $t('Are you sure you want to delete this break across all {{count}} rooms ({{rooms}})?', {
+        count: ids.length,
+        rooms: roomNames.join(', '),
+      })
+    : $t('Are you sure you want to delete this break?')
   breakConfirmError.value = ''
   breakConfirmBusy.value = false
   return new Promise((resolve) => {
@@ -478,39 +499,154 @@ function showBreakConfirmDialog(id: number | string): Promise<boolean> {
   })
 }
 
-async function confirmBreakDelete() {
-  if (breakDeleteId == null) return
-  const idToDelete = breakDeleteId
-  const strId = String(idToDelete)
-  const numericId = Number(idToDelete)
+function toScheduleTalk(
+  created: Awaited<ReturnType<typeof api.createTalk>>,
+  fallback: Partial<Talk> & { room?: string | number; start?: string | null; end?: string | null }
+): Talk {
+  const rawRoom = created.room as unknown
+  const createdRoom = rawRoom && typeof rawRoom === 'object' && 'id' in rawRoom
+    ? (rawRoom as { id: string | number }).id
+    : (created.room ?? fallback.room)
+  return {
+    id: created.id,
+    code: created.code || fallback.code || undefined,
+    title: created.title ?? fallback.title ?? {},
+    abstract: created.abstract ?? fallback.abstract,
+    speakers: created.speakers ?? fallback.speakers ?? [],
+    track: created.track ?? fallback.track ?? undefined,
+    room: createdRoom,
+    duration: created.duration ?? fallback.duration ?? 0,
+    start: created.start ?? fallback.start ?? null,
+    end: created.end ?? fallback.end ?? null,
+    state: created.state ?? fallback.state,
+    updated: created.updated ?? fallback.updated,
+    availabilities: created.availabilities ?? fallback.availabilities,
+    do_not_record: created.do_not_record ?? fallback.do_not_record,
+  }
+}
 
-  if (pendingBreakCreations.has(strId)) {
-    pendingBreakCreations.get(strId)!.dismissed = true
+async function deleteBreakIdsAtomically(ids: (number | string)[]): Promise<{ ok: boolean; remainingIds: (number | string)[]; rollbackFailed: boolean }> {
+  const uniqueIds = [...new Set(ids.map((id) => String(id)))]
+  const deletedRecords: { snapshot: Talk; originalIndex: number }[] = []
+  const trackedPendingIds: string[] = []
+
+  const snapshotMap = new Map<string, { talk: Talk; index: number }>()
+  if (schedule.value) {
+    schedule.value.talks.forEach((talk, index) => {
+      if (uniqueIds.includes(String(talk.id))) {
+        snapshotMap.set(String(talk.id), {
+          talk: {
+            ...talk,
+            title: typeof talk.title === 'object' && talk.title !== null ? { ...talk.title } : talk.title,
+          },
+          index,
+        })
+      }
+    })
   }
 
+  for (const strId of uniqueIds) {
+    if (pendingBreakCreations.has(strId)) {
+      pendingBreakCreations.get(strId)!.dismissed = true
+    }
+    pendingBreakDeletions.add(strId)
+    trackedPendingIds.push(strId)
+  }
+
+  const remainingMap = new Map<string, Talk>()
+  for (const [strId, snap] of snapshotMap.entries()) {
+    remainingMap.set(strId, snap.talk)
+  }
+
+  activeGroupOps += 1
+  if (schedule.value) {
+    const deletingSet = new Set(uniqueIds)
+    schedule.value.talks = schedule.value.talks.filter((s) => !deletingSet.has(String(s.id)))
+  }
+
+  try {
+    for (const strId of uniqueIds) {
+      const numericId = Number(strId)
+      if (!numericId || isNaN(numericId)) continue
+      await api.deleteTalk({ id: numericId })
+      deletedBreakIds.add(strId)
+      deletedBreakIds.add(String(numericId))
+      const snap = snapshotMap.get(strId)
+      if (snap) {
+        deletedRecords.push({ snapshot: snap.talk, originalIndex: snap.index })
+        remainingMap.delete(strId)
+      }
+    }
+
+    return { ok: true, remainingIds: [], rollbackFailed: false }
+  } catch (error) {
+    console.error('Failed to delete break group', { ids: uniqueIds, error })
+    let rollbackFailed = false
+    const recreatedByOldId = new Map<string, Talk>()
+    for (let i = deletedRecords.length - 1; i >= 0; i--) {
+      const { snapshot } = deletedRecords[i]
+      try {
+        const recreated = await api.createTalk({
+          title: snapshot.title,
+          description: snapshot.abstract,
+          room: snapshot.room,
+          start: snapshot.start ?? undefined,
+          end: snapshot.end ?? undefined,
+          duration: snapshot.duration,
+        })
+        recreatedByOldId.set(String(snapshot.id), toScheduleTalk(recreated, snapshot))
+      } catch (rollbackErr) {
+        rollbackFailed = true
+        console.error('Failed to roll back deleted break slot', { id: snapshot.id, error: rollbackErr })
+      }
+    }
+
+    if (schedule.value) {
+      const existingIds = new Set(schedule.value.talks.map((t) => String(t.id)))
+      const restored = [...schedule.value.talks]
+      for (const talk of [...remainingMap.values(), ...recreatedByOldId.values()]) {
+        if (!existingIds.has(String(talk.id))) {
+          restored.push(talk)
+          existingIds.add(String(talk.id))
+        }
+      }
+      schedule.value.talks = restored
+    }
+
+    const remainingIds = uniqueIds
+      .map((oldId) => recreatedByOldId.get(oldId)?.id ?? (remainingMap.has(oldId) ? oldId : null))
+      .filter((id): id is number | string => id !== null)
+    return { ok: false, remainingIds, rollbackFailed }
+  } finally {
+    activeGroupOps = Math.max(0, activeGroupOps - 1)
+    for (const strId of trackedPendingIds) {
+      pendingBreakDeletions.delete(strId)
+    }
+  }
+}
+
+async function confirmBreakDelete() {
+  if (!breakDeleteIds.length) return
   breakConfirmBusy.value = true
   breakConfirmError.value = ''
 
   try {
-    if (numericId && !isNaN(numericId)) {
-      await api.deleteTalk({ id: numericId })
-      deletedBreakIds.add(strId)
-      deletedBreakIds.add(String(numericId))
+    const result = await deleteBreakIdsAtomically(breakDeleteIds)
+    if (result.ok) {
+      breakConfirmDialogEl.value?.close()
+      breakConfirmResolve?.(true)
+      breakConfirmResolve = null
+      breakDeleteIds = []
+    } else {
+      breakDeleteIds = result.remainingIds
+      if (editorSession.value && result.remainingIds.length) {
+        editorSession.value.groupIds = [...result.remainingIds]
+        editorSession.value.id = Number(result.remainingIds[0]) || editorSession.value.id
+      }
+      breakConfirmError.value = result.rollbackFailed
+        ? $t('Partial delete could not be rolled back. Please refresh the schedule.')
+        : $t('Failed to delete break. Please try again.')
     }
-    if (schedule.value) {
-      schedule.value.talks = schedule.value.talks.filter(
-        (s) => String(s.id) !== strId && (isNaN(numericId) || Number(s.id) !== numericId)
-      )
-    }
-    breakConfirmDialogEl.value?.close()
-    breakConfirmResolve?.(true)
-    breakConfirmResolve = null
-    breakDeleteId = null
-  } catch (error) {
-    console.error('Failed to delete break', { id: numericId, error })
-    breakConfirmError.value = $t('Failed to delete break. Please try again.')
-    breakConfirmResolve?.(false)
-    breakConfirmResolve = null
   } finally {
     breakConfirmBusy.value = false
   }
@@ -520,7 +656,7 @@ function cancelBreakDelete() {
   breakConfirmDialogEl.value?.close()
   breakConfirmResolve?.(false)
   breakConfirmResolve = null
-  breakDeleteId = null
+  breakDeleteIds = []
 }
 
 function onBreakDialogBackdrop(event: MouseEvent) {
@@ -1119,47 +1255,386 @@ watch(currentDay, (newDay) => {
   })
 })
 
-async function saveTalk(session: Talk): Promise<void> {
+async function saveTalk(session: Talk, { commitLocal = true }: { commitLocal?: boolean } = {}): Promise<any> {
   const response: any = await api.saveTalk(session as any)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
       writeWarning(session.code, response.warnings)
     }
-    const talk = schedule.value.talks.find((s) => String(s.id) === String(session.id))
-    if (talk) {
-      Object.assign(talk, {
-        start: response.start,
-        end: response.end,
-        room: response.room,
-        updated: response.updated,
-      })
+    if (commitLocal) {
+      const talk = schedule.value.talks.find((s) => String(s.id) === String(session.id))
+      if (talk) {
+        Object.assign(talk, {
+          start: response.start,
+          end: response.end,
+          room: response.room,
+          duration: response.duration ?? talk.duration,
+          title: response.title ?? talk.title,
+          updated: response.updated,
+        })
+        schedule.value.talks = [...schedule.value.talks]
+      }
+    }
+  }
+  return response
+}
+
+interface GroupedTalkUpdate {
+  talk: Talk
+  payload: Talk
+  fromRoomIndex: number
+  toRoomIndex: number
+}
+
+async function applyGroupedTalkSaves(
+  updates: GroupedTalkUpdate[],
+  orderByMove = false
+): Promise<{ ok: boolean; rollbackFailed: boolean; error?: unknown }> {
+  if (!updates.length) return { ok: true, rollbackFailed: false }
+  const snapshots = new Map<string, Talk>()
+  for (const item of updates) {
+    snapshots.set(String(item.talk.id), {
+      ...item.talk,
+      title: typeof item.talk.title === 'object' && item.talk.title !== null ? { ...item.talk.title } : item.talk.title,
+    })
+    Object.assign(item.talk, {
+      start: item.payload.start,
+      end: item.payload.end,
+      room: item.payload.room,
+      duration: item.payload.duration ?? item.talk.duration,
+      title: item.payload.title ?? item.talk.title,
+    })
+  }
+  if (schedule.value) {
+    schedule.value.talks = [...schedule.value.talks]
+  }
+
+  const shiftingRight = updates.some((m) => m.toRoomIndex > m.fromRoomIndex)
+  const ordered = updates.length <= 1
+    ? updates
+    : [...updates].sort((a, b) =>
+        shiftingRight ? (b.fromRoomIndex - a.fromRoomIndex) : (a.fromRoomIndex - b.fromRoomIndex)
+      )
+  const succeeded: { item: GroupedTalkUpdate; response: any }[] = []
+  activeGroupOps += 1
+
+  try {
+    for (const item of ordered) {
+      const response = await saveTalk(item.payload, { commitLocal: false })
+      succeeded.push({ item, response })
+    }
+    for (const { item, response } of succeeded) {
+      if (response) {
+        Object.assign(item.talk, {
+          start: response.start,
+          end: response.end,
+          room: response.room,
+          duration: response.duration ?? item.talk.duration,
+          title: response.title ?? item.talk.title,
+          updated: response.updated,
+        })
+      }
+    }
+    if (schedule.value) {
       schedule.value.talks = [...schedule.value.talks]
     }
+    return { ok: true, rollbackFailed: false }
+  } catch (error) {
+    let rollbackFailed = false
+    for (let i = succeeded.length - 1; i >= 0; i--) {
+      const { item } = succeeded[i]
+      const snap = snapshots.get(String(item.talk.id))
+      if (!snap) continue
+      try {
+        await saveTalk(snap, { commitLocal: false })
+      } catch (rollbackErr) {
+        rollbackFailed = true
+        console.error('Failed to roll back talk save', { id: item.talk.id, error: rollbackErr })
+      }
+    }
+    for (const item of updates) {
+      const snap = snapshots.get(String(item.talk.id))
+      if (snap) Object.assign(item.talk, snap)
+    }
+    if (schedule.value) {
+      schedule.value.talks = [...schedule.value.talks]
+    }
+    return { ok: false, rollbackFailed, error }
+  } finally {
+    activeGroupOps = Math.max(0, activeGroupOps - 1)
   }
 }
 
 interface RescheduleEvent {
   session: SessionData
+  groupSessions?: SessionData[]
+  targetRooms?: Room[]
   start: string | Moment
   end: string | Moment
   room: Room
 }
 
+const isTempBreakId = (id: number | string) => String(id).startsWith('temp-') || Number(id) < 0
+
 async function rescheduleSession(e: RescheduleEvent): Promise<void> {
   if (!schedule.value) return
-  const movedSession = schedule.value.talks.find((s) => String(s.id) === String(e.session.id) || (Number(s.id) && Number(s.id) === Number(e.session.id)))
   stopDragging()
+  const fullRooms = schedule.value.rooms
+  const startStr = typeof e.start === 'string' ? e.start : e.start.format()
+  const endStr = typeof e.end === 'string' ? e.end : e.end.format()
+
+  if (e.groupSessions && e.targetRooms && e.groupSessions.length > 1 && e.groupSessions.length === e.targetRooms.length) {
+    if (e.groupSessions.some((s) => isTempBreakId(s.id))) return
+    const updates: GroupedTalkUpdate[] = []
+    for (let i = 0; i < e.groupSessions.length; i++) {
+      const src = e.groupSessions[i]
+      const talk = schedule.value.talks.find((s) => String(s.id) === String(src.id))
+      if (!talk) return
+      const targetRoomId = e.targetRooms[i].id
+      updates.push({
+        talk,
+        payload: {
+          ...talk,
+          start: startStr,
+          end: endStr,
+          room: targetRoomId,
+        },
+        fromRoomIndex: findRoomIndex(talk.room, fullRooms),
+        toRoomIndex: findRoomIndex(targetRoomId, fullRooms),
+      })
+    }
+    const result = await applyGroupedTalkSaves(updates, true)
+    if (!result.ok) {
+      showScheduleActionError(
+        result.rollbackFailed
+          ? $t('Partial update could not be rolled back. Please refresh the schedule.')
+          : $t('Failed to save. Please try again.')
+      )
+    }
+    return
+  }
+
+  const movedSession = schedule.value.talks.find((s) => String(s.id) === String(e.session.id) || (Number(s.id) && Number(s.id) === Number(e.session.id)))
   if (!movedSession) return
-  movedSession.start = e.start as string
-  movedSession.end = e.end as string
-  movedSession.room = e.room.id
-  await saveTalk(movedSession)
+  const result = await applyGroupedTalkSaves([
+    {
+      talk: movedSession,
+      payload: {
+        ...movedSession,
+        start: startStr,
+        end: endStr,
+        room: e.room.id,
+      },
+      fromRoomIndex: 0,
+      toRoomIndex: 0,
+    },
+  ])
+  if (!result.ok) {
+    showScheduleActionError($t('Failed to save. Please try again.'))
+    return
+  }
   if (movedSession.code) {
     api.fetchWarnings()
       .then((w) => replaceWarnings(w))
       .catch((error) => {
         console.error('Failed to refresh schedule warnings after reschedule', { sessionId: movedSession.id, error })
       })
+  }
+}
+
+interface ResizeBreakDurationEvent {
+  groupSessions: SessionData[]
+  start: string
+  end: string
+}
+
+async function resizeBreakDuration(e: ResizeBreakDurationEvent): Promise<void> {
+  if (!schedule.value || !e.groupSessions.length) return
+  if (e.groupSessions.some((s) => isTempBreakId(s.id))) return
+  const duration = Math.max(1, moment(e.end).diff(moment(e.start), 'minutes'))
+  const updates: GroupedTalkUpdate[] = []
+  for (const member of e.groupSessions) {
+    const talk = schedule.value.talks.find((t) => String(t.id) === String(member.id))
+    if (!talk) return
+    updates.push({
+      talk,
+      payload: {
+        ...talk,
+        start: e.start,
+        end: e.end,
+        duration,
+      },
+      fromRoomIndex: 0,
+      toRoomIndex: 0,
+    })
+  }
+  const result = await applyGroupedTalkSaves(updates)
+  if (!result.ok) {
+    showScheduleActionError(
+      result.rollbackFailed
+        ? $t('Partial update could not be rolled back. Please refresh the schedule.')
+        : $t('Failed to save. Please try again.')
+    )
+  }
+}
+
+interface StretchBreakRoomsEvent {
+  groupSessions: SessionData[]
+  currentRooms: Room[]
+  targetRooms: Room[]
+  start: string
+  end: string
+  title?: Record<string, string> | string
+  description?: string
+}
+
+async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
+  if (!schedule.value || !e.targetRooms.length) return
+  if (e.groupSessions.some((s) => isTempBreakId(s.id))) return
+
+  const currentByRoomId = new Map<string, Talk>()
+  for (const member of e.groupSessions) {
+    const talk = schedule.value.talks.find((t) => String(t.id) === String(member.id))
+    if (talk && talk.room != null) {
+      currentByRoomId.set(String(talk.room), talk)
+    }
+  }
+  const targetRoomIds = new Set(e.targetRooms.map((r) => String(r.id)))
+  const roomsToAdd = e.targetRooms.filter((r) => !currentByRoomId.has(String(r.id)))
+  const talksToRemove = [...currentByRoomId.entries()]
+    .filter(([roomId]) => !targetRoomIds.has(roomId))
+    .map(([, talk]) => talk)
+
+  if (!roomsToAdd.length && !talksToRemove.length) return
+
+  const refTalk = currentByRoomId.values().next().value
+  const normalizedTitle = typeof e.title === 'string' ? { en: e.title } : (e.title ?? refTalk?.title ?? {})
+  const duration = Math.max(1, moment(e.end).diff(moment(e.start), 'minutes'))
+  const createdTalks: Talk[] = []
+  const deletedSnapshots: Talk[] = []
+  const trackedPendingIds: string[] = []
+  const optimisticTempIds: string[] = []
+  const removedIds = new Set(talksToRemove.map((t) => String(t.id)))
+  const optimisticPlaceholders: Talk[] = roomsToAdd.map((room, idx) => {
+    const tempId = -(Date.now() + idx)
+    optimisticTempIds.push(String(tempId))
+    return {
+      id: tempId,
+      title: normalizedTitle,
+      abstract: e.description ?? refTalk?.abstract,
+      room: room.id,
+      start: e.start,
+      end: e.end,
+      duration,
+      speakers: [],
+    }
+  })
+
+  if (schedule.value) {
+    schedule.value.talks = [
+      ...schedule.value.talks.filter((t) => !removedIds.has(String(t.id))),
+      ...optimisticPlaceholders,
+    ]
+  }
+
+  for (const talk of talksToRemove) {
+    const strId = String(talk.id)
+    pendingBreakDeletions.add(strId)
+    trackedPendingIds.push(strId)
+  }
+
+  activeGroupOps += 1
+  try {
+    for (const room of roomsToAdd) {
+      const created = await api.createTalk({
+        title: normalizedTitle,
+        description: e.description ?? refTalk?.abstract,
+        room: room.id,
+        start: e.start,
+        end: e.end,
+        duration,
+      })
+      createdTalks.push(toScheduleTalk(created, {
+        title: normalizedTitle,
+        abstract: e.description ?? refTalk?.abstract,
+        room: room.id,
+        start: e.start,
+        end: e.end,
+        duration,
+      }))
+    }
+
+    for (const talk of talksToRemove) {
+      const strId = String(talk.id)
+      const numericId = Number(talk.id)
+      await api.deleteTalk({ id: numericId })
+      deletedBreakIds.add(strId)
+      deletedBreakIds.add(String(numericId))
+      deletedSnapshots.push({ ...talk })
+    }
+
+    if (schedule.value) {
+      const tempSet = new Set(optimisticTempIds)
+      schedule.value.talks = [
+        ...schedule.value.talks.filter((t) => !tempSet.has(String(t.id)) && !removedIds.has(String(t.id))),
+        ...createdTalks,
+      ]
+    }
+  } catch (error) {
+    console.error('Failed to resize break across rooms', error)
+    let rollbackFailed = false
+
+    for (let i = createdTalks.length - 1; i >= 0; i--) {
+      const created = createdTalks[i]
+      try {
+        await api.deleteTalk({ id: created.id })
+        deletedBreakIds.add(String(created.id))
+      } catch (rollbackErr) {
+        rollbackFailed = true
+        console.error('Failed to roll back added break room', { id: created.id, error: rollbackErr })
+      }
+    }
+
+    const restoredDeleted: Talk[] = []
+    for (let i = deletedSnapshots.length - 1; i >= 0; i--) {
+      const snap = deletedSnapshots[i]
+      try {
+        const recreated = await api.createTalk({
+          title: snap.title,
+          description: snap.abstract,
+          room: snap.room,
+          start: snap.start ?? undefined,
+          end: snap.end ?? undefined,
+          duration: snap.duration,
+        })
+        restoredDeleted.push(toScheduleTalk(recreated, snap))
+      } catch (rollbackErr) {
+        rollbackFailed = true
+        console.error('Failed to restore removed break room', { id: snap.id, error: rollbackErr })
+      }
+    }
+
+    if (schedule.value) {
+      const tempSet = new Set(optimisticTempIds)
+      const recreatedIds = new Set(deletedSnapshots.map((t) => String(t.id)))
+      const unremovedTalks = talksToRemove.filter((t) => !recreatedIds.has(String(t.id)))
+      schedule.value.talks = [
+        ...schedule.value.talks.filter((t) => !tempSet.has(String(t.id))),
+        ...unremovedTalks,
+        ...restoredDeleted,
+      ]
+    }
+
+    showScheduleActionError(
+      rollbackFailed
+        ? $t('Partial update could not be rolled back. Please refresh the schedule.')
+        : $t('Failed to save. Please try again.')
+    )
+  } finally {
+    activeGroupOps = Math.max(0, activeGroupOps - 1)
+    for (const strId of trackedPendingIds) {
+      pendingBreakDeletions.delete(strId)
+    }
   }
 }
 
@@ -1345,6 +1820,50 @@ async function editorSave(): Promise<void> {
     talk.roles = editorSession.value.roles?.filter((r) => r.id !== undefined)
   }
 
+  const isBreakGroup = !editorSession.value.code && mode === 'talks' && (editorSession.value.groupIds?.length ?? 0) > 1
+  if (isBreakGroup && schedule.value) {
+    const duration = Number(editorSession.value.duration ?? 0)
+    const normalizedTitle = typeof editorSession.value.title === 'string'
+      ? { en: editorSession.value.title }
+      : { ...editorSession.value.title }
+    const updates: GroupedTalkUpdate[] = []
+    for (const id of editorSession.value.groupIds ?? []) {
+      const targetTalk = schedule.value.talks.find((s) => String(s.id) === String(id))
+      if (!targetTalk || !targetTalk.start) continue
+      const nextEnd = moment(targetTalk.start).clone().add(duration, 'minutes').toISOString()
+      updates.push({
+        talk: targetTalk,
+        payload: {
+          ...targetTalk,
+          title: normalizedTitle,
+          duration,
+          end: nextEnd,
+        },
+        fromRoomIndex: 0,
+        toRoomIndex: 0,
+      })
+    }
+
+    try {
+      const result = await applyGroupedTalkSaves(updates)
+      if (!result.ok) {
+        editorSessionError.value = result.rollbackFailed
+          ? $t('Partial update could not be rolled back. Please refresh the schedule.')
+          : $t('Failed to save. Please try again.')
+        return
+      }
+      editorSession.value = null
+      try {
+        await fetchAdditionalScheduleData()
+      } catch {
+        // fetchSchedule already records schedule.fetch via api.http
+      }
+    } finally {
+      editorSessionWaiting.value = false
+    }
+    return
+  }
+
   try {
     await saveTalk(talk)
 
@@ -1353,6 +1872,7 @@ async function editorSave(): Promise<void> {
       sessionInSchedule.end = typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString()
       if (!('submission' in sessionInSchedule)) {
         sessionInSchedule.title = editorSession.value.title as Record<string, string>
+        sessionInSchedule.duration = Number(editorSession.value.duration ?? sessionInSchedule.duration)
       }
     }
     editorSession.value = null
@@ -1384,7 +1904,9 @@ async function editorDelete(): Promise<void> {
     deleted = await deleteShiftById(editorSession.value.id)
   } else {
     if (editorSession.value.code) return
-    deleted = await deleteTalkBreakById(editorSession.value.id)
+    const ids = editorSession.value.groupIds?.length ? editorSession.value.groupIds : [editorSession.value.id]
+    const roomNames = editorSessionGroupRooms.value.map((r) => getLocalizedString(r.name))
+    deleted = await deleteTalkBreakByIds(ids, roomNames)
   }
   if (deleted) {
     editorSession.value = null
@@ -1396,7 +1918,11 @@ async function deleteSessionDirect(session: SessionData | Talk): Promise<void> {
     await deleteShiftById(session.id)
   } else {
     if (session.code) return
-    await deleteTalkBreakById(session.id)
+    const ids = 'groupIds' in session && session.groupIds?.length ? session.groupIds : [session.id]
+    const roomNames = 'groupRooms' in session && session.groupRooms?.length
+      ? session.groupRooms.map((r) => getLocalizedString(r.name))
+      : undefined
+    await deleteTalkBreakByIds(ids, roomNames)
   }
 }
 
@@ -1416,8 +1942,8 @@ async function deleteShiftById(id: number): Promise<boolean> {
   })
 }
 
-async function deleteTalkBreakById(id: number | string): Promise<boolean> {
-  return showBreakConfirmDialog(id)
+async function deleteTalkBreakByIds(ids: (number | string)[], roomNames?: string[]): Promise<boolean> {
+  return showBreakConfirmDialog(ids, roomNames)
 }
 
 async function openAssignModal(session: SessionData | Talk): Promise<void> {
@@ -1672,53 +2198,16 @@ async function stopDragging(event?: PointerEvent): Promise<void> {
             })
         }
       } else {
-        const breakId = session.id
-        const strId = String(breakId)
-        if (pendingBreakCreations.has(strId)) {
-          pendingBreakCreations.get(strId)!.dismissed = true
-        }
-        const existingBreak = schedule.value?.talks.find((s) => String(s.id) === strId || (Number(s.id) && Number(s.id) === Number(breakId)))
-        if (existingBreak) {
-          const numericId = Number(existingBreak.id)
-          const removedBreak = existingBreak
-          if (schedule.value) {
-            schedule.value.talks = schedule.value.talks.filter((s) => String(s.id) !== strId && (isNaN(numericId) || Number(s.id) !== numericId))
+        const idsToDelete = session.groupIds?.length ? session.groupIds : [session.id]
+        deleteBreakIdsAtomically(idsToDelete).then((result) => {
+          if (!result.ok) {
+            showScheduleActionError(
+              result.rollbackFailed
+                ? $t('Partial delete could not be rolled back. Please refresh the schedule.')
+                : $t('Failed to delete break. Please try again.')
+            )
           }
-          pendingBreakDeletions.add(strId)
-          if (!isNaN(numericId)) {
-            pendingBreakDeletions.add(String(numericId))
-          }
-          if (numericId && !isNaN(numericId)) {
-            api.deleteTalk({ id: numericId })
-              .then(() => {
-                deletedBreakIds.add(strId)
-                if (!isNaN(numericId)) {
-                  deletedBreakIds.add(String(numericId))
-                }
-                if (schedule.value) {
-                  schedule.value.talks = schedule.value.talks.filter((s) => String(s.id) !== strId && Number(s.id) !== numericId)
-                }
-              })
-              .catch((error) => {
-                console.error('Failed to delete break on unassign', { breakId, error })
-                if (schedule.value) {
-                  const currentIds = new Set(schedule.value.talks.map((s) => String(s.id)))
-                  if (!currentIds.has(String(removedBreak.id))) {
-                    schedule.value.talks = [...schedule.value.talks, removedBreak]
-                  }
-                }
-                showScheduleActionError($t('Failed to delete break. Please try again.'))
-              })
-              .finally(() => {
-                pendingBreakDeletions.delete(strId)
-                if (!isNaN(numericId)) {
-                  pendingBreakDeletions.delete(String(numericId))
-                }
-              })
-          } else {
-            pendingBreakDeletions.delete(strId)
-          }
-        }
+        })
       }
     }
   } finally {
@@ -1759,7 +2248,7 @@ async function pollUpdates() {
     clearTimeout(pollTimeoutId)
     pollTimeoutId = null
   }
-  if (isUnmounted || !schedule.value || draggedSession.value || isPolling) {
+  if (isUnmounted || !schedule.value || draggedSession.value || isPolling || activeGroupOps > 0) {
     if (!isUnmounted) {
       pollTimeoutId = window.setTimeout(pollUpdates, 5000)
     }
