@@ -1,11 +1,11 @@
-{% load i18n presale_locale %}
+{% load event_tags i18n presale_locale %}
 <nav id="event-nav" class="header-nav">
     <div class="navigation">
         <div class="navigation-title">
-            {% if header_subtitle or header_subtitle_detail %}
+            {% if header_subtitle or header_subtitle_detail or header_event_subtitle and request.event %}
                 <h2 class="dashboard-header-title">{{ header_title }}{% if header_title_extra %} {{ header_title_extra|safe }}{% endif %}</h2>
                 <div class="text-muted dashboard-header-extra">
-                    {% if header_subtitle %}{{ header_subtitle }}{% else %}{{ request.event.name|event_localize }} &middot; {{ header_subtitle_detail }}{% endif %}
+                    {% if header_subtitle %}{{ header_subtitle }}{% elif header_subtitle_detail %}{{ request.event.name|event_localize }} &middot; {{ header_subtitle_detail }}{% else %}{% is_meetup as header_is_meetup %}{{ request.event.name|event_localize }} &middot; {% if header_is_meetup %}{% trans 'Meetup' %}{% elif request.event.has_subevents %}{% trans 'Event series' %}{% else %}{{ request.event.get_date_range_display }}{% endif %}{% endif %}
                 </div>
             {% else %}
                 <h2{% if header_title_sync %} data-ajax-sync="{{ header_title_sync }}"{% endif %}>{{ header_title }}{% if header_title_extra %} {{ header_title_extra|safe }}{% endif %}</h2>

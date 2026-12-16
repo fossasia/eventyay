@@ -1,9 +1,7 @@
 {% extends "orga/base.html" %}
 
 {% load compress %}
-{% load event_tags %}
 {% load i18n %}
-{% load presale_locale %}
 {% load staff_session %}
 {% load rules %}
 {% load static %}
@@ -43,16 +41,7 @@
     {% endif %}
     <div class="modern-dashboard">
         {% trans 'Talks dashboard' as dashboard_title %}
-        {% is_meetup as is_meetup_event %}
-        {% if is_meetup_event %}
-            {% trans 'Meetup' as dashboard_date_text %}
-            {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=dashboard_date_text header_component_link='orga/event/component_link.html' %}
-        {% elif request.event.has_subevents %}
-            {% trans 'Event series' as dashboard_date_text %}
-            {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=dashboard_date_text header_component_link='orga/event/component_link.html' %}
-        {% else %}
-            {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=request.event.get_date_range_display header_component_link='orga/event/component_link.html' %}
-        {% endif %}
+        {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_event_subtitle=True header_component_link='orga/event/component_link.html' %}
 
         {% include "orga/includes/dashboard_timeline.html" with timeline_data=timeline %}
     </div>

@@ -12,15 +12,7 @@
 {% block body_class %}dashboard-print{% endblock %}
 {% block content %}
     {% trans 'Tickets dashboard' as dashboard_title %}
-    {% if is_meetup_event %}
-        {% trans 'Meetup' as dashboard_date_text %}
-        {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=dashboard_date_text header_component_link='pretixcontrol/event/component_link.html' %}
-    {% elif request.event.has_subevents %}
-        {% trans 'Event series' as dashboard_date_text %}
-        {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=dashboard_date_text header_component_link='pretixcontrol/event/component_link.html' %}
-    {% else %}
-        {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_subtitle_detail=request.event.get_date_range_display header_component_link='pretixcontrol/event/component_link.html' %}
-    {% endif %}
+    {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_event_subtitle=True header_component_link='pretixcontrol/event/component_link.html' %}
     {% if has_overpaid_orders %}
         <div class="alert alert-warning">
             {% blocktrans trimmed %}
