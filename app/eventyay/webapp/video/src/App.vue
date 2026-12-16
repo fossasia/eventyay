@@ -31,24 +31,10 @@
 			media-source(v-if="call", ref="channelCallSource", :call="call", :background="call.channel !== $route.params.channelId", :key="call.id", @close="$store.dispatch('chat/leaveCall')")
 			#media-source-iframes
 			notifications(:hasBackgroundMedia="isStreamInBackground")
-			.disconnected-warning(v-if="!connected && !dismissedDisconnectedWarning")
-				.warning-content
-					.mdi.mdi-sync.mdi-spin.warning-icon
-					.warning-text
-						span.title {{ $t('Connection lost!') }}
-						span.subtitle {{ $t('Attempting to reconnect…') }}
-				.warning-actions
-					bunt-button.btn-retry(@click="reconnectNow") {{ $t('Retry Now') }}
-					button.btn-dismiss(type="button", @click="dismissedDisconnectedWarning = true", :title="$t('Dismiss')")
-						.mdi.mdi-close
 			transition(name="prompt")
 				greeting-prompt(v-if="showGreetingPrompt", @close="dismissGreetingPrompt")
 		organiser-sidebar(v-if="isAdminRoute", :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
-	.connecting(v-else-if="!currentFatalError", :class="{'is-organizer': isAdminRoute || isOrganizerArea}")
-		bunt-progress-circular(v-if="!isAdminRoute && !isOrganizerArea", size="huge")
-		.details(v-if="socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
-		.details(v-if="socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
 </template>
 <script>
@@ -152,7 +138,6 @@ export default {
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
 			greetingDismissed: false,
-			dismissedDisconnectedWarning: false,
 		}
 	},
 	computed: {
@@ -320,11 +305,6 @@ export default {
 		this.previousRouteName = this.$route?.name ?? null
 	},
 	watch: {
-		connected(val) {
-			if (val) {
-				this.dismissedDisconnectedWarning = false
-			}
-		},
 		'$route': {
 			handler(to, from) {
 				this.previousRouteName = from?.name ?? null
@@ -373,10 +353,6 @@ export default {
 		window.removeEventListener('keydown', this.onKeydown, true)
 	},
 	methods: {
-		reconnectNow() {
-			this.dismissedDisconnectedWarning = false
-			this.$store.dispatch('reconnect')
-		},
 		dismissGreetingPrompt() {
 			this.greetingDismissed = true
 			const worldKey = this.world?.id || this.world?.slug
