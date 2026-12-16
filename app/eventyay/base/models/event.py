@@ -902,6 +902,12 @@ class Event(
         verbose_name_plural = _('Events')
         ordering = ('date_from', 'name')
         unique_together = (('organizer', 'slug'),)
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(geo_zoom__isnull=True) | models.Q(geo_zoom__lte=GEO_ZOOM_MAX),
+                name='event_geo_zoom_lte_max',
+            ),
+        ]
 
         # Note: The views which use these permissions need to revisit the permission names.
         # The permission names change when we move the code to a different app.

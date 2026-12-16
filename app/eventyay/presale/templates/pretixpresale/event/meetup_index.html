@@ -31,6 +31,7 @@
     {% if venue_map_location %}
         {% compress css %}
             <link rel="stylesheet" type="text/css" href="{% static 'leaflet/leaflet.css' %}" />
+            <link rel="stylesheet" type="text/css" href="{% static 'common/css/_geo_map.css' %}" />
         {% endcompress %}
         <script type="text/javascript" src="{% static 'leaflet/leaflet.js' %}"></script>
         <script type="module" src="{% static 'pretixpresale/js/ui/public_geo.js' %}"></script>
@@ -127,7 +128,7 @@
                         </div>
                     {% endif %}
                     {% if venue_map_location %}
-                        <div class="public-geodata-group meetup-location-map"
+                        <div class="public-geodata-group meetup-location-map geo-map-frame"
                              data-lat="{{ venue_map_location.lat }}"
                              data-lon="{{ venue_map_location.lon }}"
                              data-zoom="{{ venue_map_zoom }}"

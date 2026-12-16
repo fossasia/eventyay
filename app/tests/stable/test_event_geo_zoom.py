@@ -1,11 +1,15 @@
+import re
 import time
 
 import pytest
 from bs4 import BeautifulSoup
+from django.contrib.staticfiles import finders
+from django.db import IntegrityError, transaction
 from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scope
 
+from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import Event
 from eventyay.consts import GEO_ZOOM_DEFAULT, GEO_ZOOM_MAX
 from eventyay.eventyay_common.forms.event import EventUpdateForm
@@ -54,6 +58,39 @@ def test_event_update_form_keeps_geo_zoom_empty_when_not_set(event):
         form.save()
     event.refresh_from_db()
     assert event.geo_zoom is None
+
+
+@pytest.mark.django_db
+def test_event_update_form_keeps_geo_zoom_when_field_is_not_submitted(event):
+    event.geo_zoom = 7
+    event.save(update_fields=['geo_zoom'])
+    data = build_form_data(event)
+    del data['geo_zoom']
+    with scope(event=event):
+        form = EventUpdateForm(data=data, instance=event, locales=['en'])
+        assert form.is_valid(), form.errors
+        form.save()
+    event.refresh_from_db()
+    assert event.geo_zoom == 7
+
+
+@pytest.mark.django_db
+def test_database_rejects_out_of_range_geo_zoom(event):
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Event.objects.filter(pk=event.pk).update(geo_zoom=GEO_ZOOM_MAX + 1)
+
+
+def test_shared_map_frame_dimensions():
+    css_path = finders.find('common/css/_geo_map.css')
+    assert css_path is not None
+    with open(css_path, encoding='utf-8') as css_file:
+        css = re.sub(r'\s+', ' ', css_file.read())
+    # 650 x 400 px on wide screens, the same taller box for both maps on phones.
+    assert re.search(r'\.geo-map-frame \{[^}]*max-width: 650px;[^}]*aspect-ratio: 13 / 8;', css)
+    assert re.search(
+        r'@media \(max-width: 767px\) \{ \.geo-map-frame \{ aspect-ratio: 4 / 5; \} \}',
+        css,
+    )
 
 
 @pytest.mark.django_db
@@ -108,3 +145,22 @@ def test_public_page_map_uses_saved_geo_zoom(client, organizer, event, geo_zoom,
     map_target = map_group.select_one('.public-geodata-map')
     assert not map_target.has_attr('aria-hidden')
     assert map_target['aria-label']
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, event):
+    event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
+    event.location = 'Heidelberg, Germany'
+    event.geo_lat = 49.39875
+    event.geo_lon = 8.672434
+    event.geo_zoom = 8
+    event.save()
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+    map_group = doc.select_one('.public-geodata-group.meetup-location-map')
+    assert map_group is not None
+    assert 'geo-map-frame' in map_group['class']
+    assert map_group['data-zoom'] == '8'
+    assert 'common/css/_geo_map.css' in str(doc.select_one('head'))
