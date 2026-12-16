@@ -82,7 +82,7 @@ def get_profile_overview(form):
             entry['value'] = list(profile.social_links.all()) if profile.pk else []
         elif name == 'availabilities':
             entry['kind'] = 'availabilities'
-            entry['value'] = list(profile.availabilities.all()) if profile.pk else []
+            entry['value'] = list(profile.availabilities.order_by('start')) if profile.pk else []
         elif getattr(field, 'question', None) is not None:
             entry['kind'] = 'answer'
             answer = field.answer
