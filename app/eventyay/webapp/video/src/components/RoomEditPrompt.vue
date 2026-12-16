@@ -3,8 +3,7 @@ prompt.c-room-edit-prompt(:scrollable="false", @close="$emit('close')")
 	.content
 		.prompt-header
 			h2 {{ promptTitle }}
-		bunt-progress-circular(v-if="loading", size="large")
-		.error(v-else-if="error")
+		.error(v-if="!loading && error")
 			p {{ error }}
 			bunt-button(@click="fetchConfig") {{ $t('Retry') }}
 		template(v-else-if="config")
@@ -72,6 +71,7 @@ prompt.c-room-edit-prompt(:scrollable="false", @close="$emit('close')")
 								bunt-button.btn-cancel(@click="cancelDelete") {{ $t('Cancel') }}
 								bunt-button.btn-delete-room(icon="delete", :disabled="deletingRoomName !== localizedRoomName", @click="deleteRoom", :loading="deleting", :error-message="deleteError") {{ mode === 'chat' ? $t('Delete this channel') : $t('Delete this room') }}
 			.edit-actions
+				.errors(v-if="saveError") {{ saveError }}
 				bunt-button.btn-cancel(@click="$emit('close')") {{ $t('Cancel') }}
 				bunt-button.btn-save(@click="save", :loading="saving", :error-message="saveError") {{ $t('Save') }}
 </template>
@@ -139,6 +139,7 @@ export default {
 				usePluginStreams: false,
 				languageStreams: [],
 				loaded: false,
+				unsupported: false,
 				streamsLoadFailed: false,
 			},
 			typeComponents: markRaw({
@@ -240,6 +241,11 @@ export default {
 					this.$store,
 					this.config.id
 				)
+				if (data && data.unsupported) {
+					this.interpretationAdmin.unsupported = true
+					return
+				}
+				this.interpretationAdmin.unsupported = false
 				this.interpretationAdmin.usePluginStreams = Boolean(
 					data.use_plugin_language_streams
 				)
@@ -481,11 +487,20 @@ export default {
 	.edit-actions
 		display: flex
 		justify-content: flex-end
+		align-items: center
 		gap: 8px
 		padding: 12px 16px
 		border-top: border-separator()
+		.errors
+			margin-right: auto
+			color: $clr-danger
+			font-weight: 600
+			font-size: 13px
 		.btn-cancel
 			themed-button-secondary()
 		.btn-save
 			themed-button-primary()
+			border: none
+			border-radius: 4px
+			box-shadow: none
 </style>

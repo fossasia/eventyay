@@ -3,6 +3,7 @@
 {% load compress %}
 {% load staff_session %}
 {% load i18n %}
+{% load orga_sort %}
 {% load review_score %}
 {% load rules %}
 {% load static %}
@@ -87,11 +88,11 @@
                             <th class="col-score-avg numeric">
                                 {% if request.event.review_settings.aggregate_method == "median" %}
                                     {% translate "Median" %}
+                                    {% sort_links 'score' _('median score') 'number' up_key='-score' down_key='score' %}
                                 {% else %}
                                     {% translate "Average" %}
+                                    {% sort_links 'score' _('average score') 'number' up_key='-score' down_key='score' %}
                                 {% endif %}
-                                <a href="{% querystring sort="score" %}"><i class="fa fa-caret-down" title="{% translate "Sort (high-low)" %}"></i></a>
-                                <a href="{% querystring sort="-score" %}"><i class="fa fa-caret-up" title="{% translate "Sort (low-high)" %}"></i></a>
                             </th>
                             {% for category in independent_categories %}
                                 <th class="col-score-avg numeric"> {{ category.name }}</th>
@@ -109,8 +110,7 @@
                         {% endif %}
                         <th class="col-review-count numeric">
                             {% translate "Reviews" %}
-                            <a href="{% querystring sort="count" %}"><i class="fa fa-caret-down" title="{% translate "Sort (high-low)" %}"></i></a>
-                            <a href="{% querystring sort="-count" %}"><i class="fa fa-caret-up" title="{% translate "Sort (low-high)" %}"></i></a>
+                            {% sort_links 'count' _('reviews') 'number' up_key='-count' down_key='count' %}
                         </th>
                         <th>{% translate "Title" %}</th>
                         {% if can_view_speakers %}<th class="col-speakers">{{ phrases.schedule.speakers }}</th>{% endif %}
@@ -148,6 +148,7 @@
                                     <td class="col-score-avg numeric"> {% if score is None %}-{% else %}{{ score }}{% endif %}</td>
                                 {% endfor %}
                             {% endif %}
+                            {% if can_review or submissions_reviewed %}
                             {% for category, user_score_id in submission.dashboard_scores %}
                             <td class="text-center col-score-user col-score-category numeric">
                                 {% if category.pk in submission.score_category_ids and submission.can_update_score %}
@@ -178,6 +179,7 @@
                                     {% for score in submission.independent_scores %}
                                         <td class="col-score-user numeric"> {% if score is None %}-{% else %}{{ score }}{% endif %}</td>
                                     {% endfor %}
+                            {% endif %}
                             {% endif %}
                             <td class="text-center col-review-count numeric review-count">
                                 <span class="review-count-value">{{ submission.review_nonnull_count|default:"-" }}</span>

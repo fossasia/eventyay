@@ -2,15 +2,16 @@
 .c-stream-schedule
 	h2 {{ $t('Stream Schedules') }}
 	.error(v-if="error") {{ error }}
-	.loading(v-if="loading")
-		bunt-progress-circular(size="large")
-	template(v-else)
+	template(v-if="!loading")
 		.interpretation-plugin-language-streams(v-if="roomId && showPluginLanguageStreams")
 			LanguageAudioSourceList(
 				:title="$t('Interpretation channels')"
 				:entries="pluginLanguageStreamEntries"
 				:roomId="roomId"
-				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
+				:fallbackEntries="pluginLanguageStreamEntries"
+				:interpreter="currentInterpreter"
+				:autoPopulateWhep="currentInterpreter === 'voxbento'"
 			)
 			p.plugin-language-streams-hint {{ $t('Room-level plugin streams used when “Use plugin language streams” is enabled on the Interpretation overview.') }}
 		.stream-schedules-list(v-scrollbar.y="", v-if="streamSchedules && streamSchedules.length > 0")
@@ -51,6 +52,9 @@
 							:subtitle="$t('Add multi-language audio or video interpretation channels specifically for this stream.')"
 							:entries="formData.config.language_streams"
 							:roomId="roomId"
+							:fallbackEntries="pluginLanguageStreamEntries"
+							:interpreter="currentInterpreter"
+							:autoPopulateWhep="currentInterpreter === 'voxbento'"
 						)
 						p.schedule-interpretation-hint {{ $t('Channels configured here apply specifically to this stream schedule. If empty, room-level channels will be used as fallback.') }}
 					.form-error(v-if="saveError")
@@ -119,6 +123,9 @@ export default {
 		};
 	},
 	computed: {
+		currentInterpreter() {
+			return this.interpretationAdmin?.interpreter || this.config?.interpretation_interpreter || ''
+		},
 		showPluginLanguageStreams() {
 			return Boolean(this.config?.interpretation_use_plugin_streams)
 		},
@@ -561,13 +568,13 @@ export default {
 		line-height: 18px
 		color: $clr-secondary-text-light
 
-.c-stream-schedule-prompt
-	.content
+.c-prompt.c-stream-schedule-prompt
+	.prompt-wrapper > .content
 		display: flex
 		flex-direction: column
 		padding: 32px
 		position: relative
-		overflow-y: auto !important
+		overflow-y: auto
 		h1
 			margin: 0 0 24px 0
 			font-size: 20px

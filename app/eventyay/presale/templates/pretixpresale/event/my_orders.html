@@ -1,0 +1,16 @@
+{% extends 'pretixpresale/event/base.html' %}
+{% load i18n %}
+
+{% block pagetitle %}{% translate 'Event orders' %}{% endblock %}
+
+{% block page_content %}
+  <h2>{% translate 'Event orders' %}</h2>
+  {% if order_list %}
+    {% include 'eventyay_common/orders/fragment_order_table.html' with event_orders_only=True %}
+    {% if is_paginated %}
+      {% include 'pretixcontrol/pagination.html' %}
+    {% endif %}
+  {% else %}
+    <p>{% translate 'You have no orders for this event yet.' %}</p>
+  {% endif %}
+{% endblock %}

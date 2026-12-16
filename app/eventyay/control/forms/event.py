@@ -88,7 +88,6 @@ from eventyay.helpers.countries import CachedCountries
 from eventyay.helpers.timezone import format_timezone_name
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.orga.forms.widgets import HeaderSelect
-from eventyay.plugins.banktransfer.payment import BankTransfer
 
 
 # Shared constants for require_registered_account_for_tickets field
@@ -106,6 +105,20 @@ ORGANIZER_EMAIL_PLACEHOLDER = _('name@example.org')
 
 def apply_organizer_email_placeholder(field):
     field.widget.attrs['placeholder'] = ORGANIZER_EMAIL_PLACEHOLDER
+
+
+def apply_searchable_select_attrs(field):
+    existing_classes = field.widget.attrs.get('class', '').split()
+    if 'form-control' not in existing_classes:
+        existing_classes.append('form-control')
+    field.widget.attrs.update(
+        {
+            'class': ' '.join(existing_classes),
+            'data-searchable-select': '',
+            'data-search-placeholder': _('Search'),
+            'data-empty-text': _('No results'),
+        }
+    )
 
 
 def get_default_organizer_email() -> str:
@@ -283,6 +296,15 @@ class EventWizardBasicsForm(I18nModelForm):
         self.fields['geo_lon'].widget.attrs['placeholder'] = _('Longitude, e.g. -74.0060')
         self.fields['slug'].widget.prefix = build_absolute_uri(self.organizer, 'presale:organizer.index')
         self.fields['slug'].widget.attrs.setdefault('class', 'form-control')
+        existing_tz_classes = self.fields['timezone'].widget.attrs.get('class', '').split()
+        if 'form-control' not in existing_tz_classes:
+            existing_tz_classes.append('form-control')
+        self.fields['timezone'].widget.attrs.update({
+            'class': ' '.join(existing_tz_classes),
+            'data-searchable-select': '',
+            'data-search-placeholder': _('Search'),
+            'data-empty-text': _('No results'),
+        })
 
         # Generate a unique slug if none provided
         if not self.initial.get('slug'):
@@ -571,6 +593,8 @@ class EventUpdateForm(I18nModelForm):
             choices=((c.identifier, c.verbose_name) for c in get_all_sales_channels().values()),
             widget=forms.CheckboxSelectMultiple,
         )
+        if 'currency' in self.fields:
+            apply_searchable_select_attrs(self.fields['currency'])
 
     def save(self, commit=True):
         instance = super().save(commit)
@@ -1032,6 +1056,18 @@ class OrderFormDefaultFieldSettingsForm(forms.Form):
 
 
 class CancelSettingsForm(SettingsForm):
+    refund_original_method = forms.BooleanField(
+        label=_('Enable refunds through the original payment method'),
+        help_text=_('Applies to every payment provider, including those not listed below.'),
+        required=False,
+    )
+    refund_specific_methods = forms.BooleanField(label=_('Enable refunds through specific payment methods'), required=False)
+    refund_methods = forms.MultipleChoiceField(
+        label=_('Permitted methods'), required=False, widget=forms.CheckboxSelectMultiple,
+        choices=[('stripe', _('Stripe')), ('giftcard', _('Gift card')), ('manual', _('Manual refund'))],
+        help_text=_('Stripe can refund only the original Stripe payment.'),
+    )
+
     auto_fields = [
         'cancel_allow_user',
         'cancel_allow_user_until',
@@ -1217,6 +1253,8 @@ class InvoiceSettingsForm(SettingsForm):
         self.fields['invoice_generate_sales_channels'].choices = (
             (c.identifier, c.verbose_name) for c in get_all_sales_channels().values()
         )
+        if 'invoice_address_from_country' in self.fields:
+            apply_searchable_select_attrs(self.fields['invoice_address_from_country'])
 
     def clean(self):
         data = super().clean()
@@ -1791,14 +1829,6 @@ class QuickSetupForm(I18nForm):
         ),
         required=False,
     )
-    payment_banktransfer__enabled = forms.BooleanField(
-        label=_('Payment by bank transfer'),
-        help_text=_(
-            'Your customers will be instructed to wire the money to your account. You can then import your '
-            'bank statements to process the payments within eventyay, or mark them as paid manually.'
-        ),
-        required=False,
-    )
     payment_manualpayment__enabled = forms.BooleanField(
         label=_('Manual payment'),
         help_text=_(
@@ -1811,13 +1841,6 @@ class QuickSetupForm(I18nForm):
         help_text=REQUIRE_REGISTERED_ACCOUNT_HELP_TEXT,
         required=False,
     )
-    btf = BankTransfer.form_fields()
-    payment_banktransfer_bank_details_type = btf['bank_details_type']
-    payment_banktransfer_bank_details_sepa_name = btf['bank_details_sepa_name']
-    payment_banktransfer_bank_details_sepa_iban = btf['bank_details_sepa_iban']
-    payment_banktransfer_bank_details_sepa_bic = btf['bank_details_sepa_bic']
-    payment_banktransfer_bank_details_sepa_bank = btf['bank_details_sepa_bank']
-    payment_banktransfer_bank_details = btf['bank_details']
 
     def __init__(self, *args, **kwargs):
         from eventyay.base.plugins import get_all_plugins
@@ -1826,7 +1849,9 @@ class QuickSetupForm(I18nForm):
         self.locales = self.obj.settings.get('locales') if self.obj else kwargs.pop('locales', None)
         kwargs['locales'] = self.locales
         super().__init__(*args, **kwargs)
-        
+        if 'currency' in self.fields:
+            apply_searchable_select_attrs(self.fields['currency'])
+
         plugins_available = {
             p.module for p in get_all_plugins(self.obj)
             if getattr(p, 'visible', True) and not p.name.startswith('.')
@@ -1837,18 +1862,6 @@ class QuickSetupForm(I18nForm):
         if 'eventyay.plugins.paypal' not in plugins_available:
             del self.fields['payment_paypal__enabled']
             
-        if 'eventyay.plugins.banktransfer' not in plugins_available:
-            del self.fields['payment_banktransfer__enabled']
-            del self.fields['payment_banktransfer_bank_details_type']
-            del self.fields['payment_banktransfer_bank_details_sepa_name']
-            del self.fields['payment_banktransfer_bank_details_sepa_iban']
-            del self.fields['payment_banktransfer_bank_details_sepa_bic']
-            del self.fields['payment_banktransfer_bank_details_sepa_bank']
-            del self.fields['payment_banktransfer_bank_details']
-        else:
-            self.fields['payment_banktransfer_bank_details'].required = False
-            self.fields['payment_banktransfer_bank_details_type'].required = False
-
         if 'eventyay.plugins.manualpayment' not in plugins_available:
             del self.fields['payment_manualpayment__enabled']
 
@@ -1859,13 +1872,6 @@ class QuickSetupForm(I18nForm):
     def clean(self):
         cleaned_data = super().clean()
         is_draft = getattr(self, 'data', None) and self.data.get('action') == 'draft'
-        if cleaned_data.get('payment_banktransfer__enabled') and not is_draft:
-            if not cleaned_data.get('payment_banktransfer_bank_details_type'):
-                self.add_error('payment_banktransfer_bank_details_type', _('This field is required.'))
-            else:
-                provider = BankTransfer(self.obj)
-                cleaned_data = provider.settings_form_clean(cleaned_data)
-
         tax_name = cleaned_data.get('tax_name')
         tax_rate = cleaned_data.get('tax_rate')
         if not is_draft:
@@ -2174,3 +2180,34 @@ class MeetupEventWizardBasicsForm(EventWizardBasicsForm):
         cleaned_data['privacy_type'] = cleaned_data.get('privacy_type') or PRIVACY_PUBLIC
 
         return cleaned_data
+
+
+class AnonymizationExportForm(forms.Form):
+    categories = forms.MultipleChoiceField(
+        label=_('Data to download'),
+        widget=forms.CheckboxSelectMultiple,
+        choices=(
+            ('contacts', _('Order and attendee contact details')),
+            ('billing', _('Billing addresses')),
+            ('invoice_pdfs', _('Invoice PDFs')),
+            ('invoice_spreadsheet', _('Invoice spreadsheet')),
+            ('waiting_list', _('Waiting list')),
+        ),
+        error_messages={'required': _('Select at least one category to download.')},
+    )
+
+
+def can_change_run_keep_trash(run) -> bool:
+    return (
+        run.last_order_id == 0
+        and not run.counts
+        and not run.pending_file_deletions
+        and not run.eventanonymizationsnapshotpart_set.exists()
+    )
+
+
+class EventAnonymizeForm(EventDeleteForm):
+    invoices_downloaded = forms.BooleanField(
+        label=_('I have downloaded the invoices I need'),
+        error_messages={'required': _('Please confirm that you have downloaded the invoices you need.')},
+    )

@@ -1,3 +1,4 @@
+import copy
 import http
 import json
 import logging
@@ -9,7 +10,7 @@ from django.db import models, transaction
 from django.db.models import Count, Q
 from django.db.models.deletion import ProtectedError
 from django.forms.models import inlineformset_factory
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -19,7 +20,9 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import FormView, TemplateView, UpdateView, View
 from django_context_decorator import context
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.base.models import (
+    BUILTIN_FIELD_KEYS,
     AnswerOption,
     Availability,
     CfP,
@@ -31,11 +34,27 @@ from eventyay.base.models import (
     TalkQuestion,
     TalkQuestionRequired,
     TalkQuestionTarget,
+    TalkQuestionVariant,
     Track,
+    normalize_field_order,
 )
-from eventyay.cfp.flow import CfPFlow
+from eventyay.base.models.cfp import default_fields
+from eventyay.cfp.flow import (
+    FIELD_STEP_MAP,
+    STEP_INTRO_DEFAULTS,
+    CfPFlow,
+    get_field_default,
+    get_flow_field_entry,
+    get_flow_step_entry,
+    get_flow_step_texts,
+    get_overview_field_texts,
+)
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
+from eventyay.common.session_video import (
+    exclude_session_video_from_cfp_questions,
+    sync_session_video_question_texts,
+)
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.serialize import I18nStrJSONEncoder
 from eventyay.common.views.generic import OrgaCRUDView
@@ -50,29 +69,14 @@ from eventyay.orga.forms import CfPForm, SubmissionTypeForm, TalkQuestionForm, T
 from eventyay.orga.forms.cfp import (
     AccessCodeSendForm,
     AnswerOptionForm,
+    CfPBuiltinFieldSettingsForm,
     CfPGeneralSettingsForm,
     CfPSettingsForm,
+    CfPStepIntroSettingsForm,
     QuestionFilterForm,
     ReminderFilterForm,
     SubmitterAccessCodeForm,
-    CfPGeneralSettingsForm,
 )
-from eventyay.base.models import (
-    AnswerOption,
-    BUILTIN_FIELD_KEYS,
-    CfP,
-    normalize_field_order,
-    TalkQuestion,
-    TalkQuestionRequired,
-    TalkQuestionTarget,
-    TalkQuestionVariant,
-    SubmissionType,
-    SubmitterAccessCode,
-    Track,
-    SpeakerProfile,
-    Availability,
-)
-from eventyay.common.session_video import exclude_session_video_from_cfp_questions
 from eventyay.talk_rules.submission import questions_for_user
 
 
@@ -202,6 +206,8 @@ class CfPForms(EventPermissionRequired, TemplateView):
         )
         sform = self.sform
 
+        field_labels, field_help_texts = get_overview_field_texts(self.request.event, self.request.LANGUAGE_CODE)
+
         def get_field_data(targets, config_key):
             questions = exclude_session_video_from_cfp_questions(
                 TalkQuestion.all_objects.filter(
@@ -229,7 +235,13 @@ class CfPForms(EventPermissionRequired, TemplateView):
 
             data = []
             for q in ordered_questions:
-                data.append({'question': q, 'field': sform[f'question_{q.pk}']})
+                key = f'question_{q.pk}'
+                data.append({
+                    'question': q,
+                    'field': sform[key],
+                    'label': field_labels.get(key, q.question),
+                    'help_text': field_help_texts.get(key, q.help_text),
+                })
             return data
 
         context['custom_session_fields'] = get_field_data([TalkQuestionTarget.SUBMISSION], 'session')
@@ -278,43 +290,14 @@ class CfPForms(EventPermissionRequired, TemplateView):
             'social_links': social_links_count,
         }
 
-        question_texts = {
-            'title': str(_('Proposal title')),
-            'submission_type': str(_('Session type')),
-            'track': str(_('Track')),
-            'content_locale': str(_('Language')),
-            'abstract': str(_('Abstract')),
-            'description': str(_('Description')),
-            'notes': str(_('Notes')),
-            'slot_count': str(_('Slot Count')),
-            'do_not_record': str(_('Don’t record this session.')),
-            'image': str(_('Session image')),
-            'slides': str(_('Slides')),
-            'duration': str(_('Duration')),
-            'biography': str(_('Biography')),
-            'job_title': str(_('What is your official job title?')),
-            'organization': str(_('What organization or company do you represent?')),
-            'availabilities': str(_('Availability')),
-            'additional_speaker': str(_('Additional Speaker')),
-            'fullname': str(_('Full name')),
-            'avatar': str(_('Speaker photo')),
-            'avatar_source': str(_('Speaker photo source')),
-            'avatar_license': str(_('Speaker photo license')),
+        context['field_labels'] = field_labels
+        context['question_texts'] = field_labels
+        context['field_help_texts'] = field_help_texts
+        preview_locale = self.request.LANGUAGE_CODE if self.request.LANGUAGE_CODE in event.locales else event.locale
+        context['step_intros'] = {
+            step_id: dict(zip(('title', 'text'), get_flow_step_texts(event, step_id, preview_locale)))
+            for step_id in STEP_INTRO_DEFAULTS
         }
-
-        try:
-            if event.cfp_flow:
-                config = event.cfp_flow.config
-                if isinstance(config, dict) and 'steps' in config:
-                    for step_data in config['steps'].values():
-                        if isinstance(step_data, dict) and 'fields' in step_data:
-                            for field_key, field_data in step_data['fields'].items():
-                                if isinstance(field_data, dict) and 'label' in field_data:
-                                    question_texts[field_key] = str(field_data['label'])
-        except Exception as e:
-            logger.warning('Failed to parse cfp_flow config for event %s: %s', event.id, e)
-
-        context['question_texts'] = question_texts
 
         return context
 
@@ -330,7 +313,7 @@ class CfPForms(EventPermissionRequired, TemplateView):
         if self.sform.is_valid():
             self.sform.save()
             messages.success(request, phrases.base.saved)
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
         messages.error(request, phrases.base.error_saving_changes)
         return self.get(request, *args, **kwargs)
 
@@ -805,6 +788,7 @@ class CfPQuestionRemind(EventPermissionRequired, FormView):
 
 
 class SubmissionTypeView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = SubmissionType
     form_class = SubmissionTypeForm
     template_namespace = 'orga/cfp'
@@ -826,6 +810,8 @@ class SubmissionTypeView(Sortable, OrderActionMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_detail'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
@@ -876,6 +862,7 @@ class SubmissionTypeDefault(PermissionRequired, View):
 
 
 class TrackView(Sortable, OrderActionMixin, OrgaCRUDView):
+    reorder_visible_page = True
     model = Track
     form_class = TrackForm
     template_namespace = 'orga/cfp'
@@ -897,6 +884,8 @@ class TrackView(Sortable, OrderActionMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_view'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
@@ -928,7 +917,11 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
     path_converter = 'str'
 
     def get_queryset(self):
-        return self.request.event.submitter_access_codes.all().order_by('valid_until')
+        return (
+            self.request.event.submitter_access_codes.all()
+            .prefetch_related('tracks', 'submission_types')
+            .order_by('valid_until')
+        )
 
     def get_generic_title(self, instance=None):
         if instance:
@@ -942,7 +935,7 @@ class AccessCodeView(OrderActionMixin, OrgaCRUDView):
         if track := self.request.GET.get('track'):
             if track := self.request.event.tracks.filter(pk=track).first():
                 kwargs['initial'] = kwargs.get('initial', {})
-                kwargs['initial']['track'] = track
+                kwargs['initial']['tracks'] = [track]
         return kwargs
 
     def delete_handler(self, request, *args, **kwargs):
@@ -1025,3 +1018,188 @@ class CfPFlowEditor(EventPermissionRequired, TemplateView):
             logger.debug('Saving new CfP flow configuration: %s', data)
             flow.save_config(data)
         return JsonResponse({'success': True})
+
+
+class CfPBuiltinFieldSettings(EventPermissionRequired, FormView):
+    template_name = 'orga/cfp/builtin_field_settings.html'
+    permission_required = 'base.update_event'
+
+    def dispatch(self, request, *args, **kwargs):
+        field_key = self.kwargs.get('field')
+        if field_key not in FIELD_STEP_MAP:
+            raise Http404(_('The requested field does not exist.'))
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_class(self):
+        return CfPBuiltinFieldSettingsForm
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['event'] = self.request.event
+        kwargs['field_key'] = self.kwargs.get('field')
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        field_key = self.kwargs['field']
+        event = self.request.event
+        default_label = get_field_default(field_key, 'label', self.request.LANGUAGE_CODE)
+        context['field_key'] = field_key
+        context['field_label'] = default_label or field_key.replace('_', ' ').capitalize()
+        context['page_title'] = _('Field settings: {field}').format(field=context['field_label'])
+        context['back_url'] = reverse(
+            'orga:cfp.questions.view',
+            kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+        )
+        return context
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get('action') == 'reset':
+            return self.reset_to_default(request)
+        return super().post(request, *args, **kwargs)
+
+    def reset_to_default(self, request):
+        field_key = self.kwargs['field']
+        event = request.event
+
+        with transaction.atomic():
+            if event.cfp.pk:
+                locked_cfp = type(event.cfp).objects.select_for_update().get(pk=event.cfp.pk)
+                event.cfp.settings = locked_cfp.settings
+                event.cfp.fields = locked_cfp.fields
+            config, field_entry = get_flow_field_entry(event, field_key, create=False)
+            if field_entry:
+                field_entry.pop('label', None)
+                field_entry.pop('help_text', None)
+                field_entry.pop('required', None)
+                field_entry.pop('request', None)
+
+            update_fields = ['settings']
+            if field_key != 'session_videos' and field_key in default_fields():
+                if event.cfp.fields is None:
+                    event.cfp.fields = default_fields()
+                event.cfp.fields[field_key] = copy.deepcopy(default_fields()[field_key])
+                update_fields.append('fields')
+            event.cfp.settings['flow'] = config
+            event.cfp.save(update_fields=update_fields)
+            event.__dict__.pop('cfp_flow', None)
+            if field_key == 'session_videos':
+                sync_session_video_question_texts(event)
+
+        self.request.event.cfp.log_action(
+            'eventyay.cfp.update',
+            person=request.user,
+            orga=True,
+            data={'field': field_key, 'action': 'reset'},
+        )
+
+        messages.success(request, _('Reset to default values.'))
+        return redirect_to_local_url(request.path)
+
+    def form_valid(self, form):
+        form.save()
+        self.request.event.cfp.log_action(
+            'eventyay.cfp.update',
+            person=self.request.user,
+            orga=True,
+            data={'field': self.kwargs['field']},
+        )
+        messages.success(self.request, phrases.base.saved)
+        return redirect_to_local_url(self.request.path)
+
+
+class CfPStepIntroSettings(EventPermissionRequired, FormView):
+    template_name = 'orga/cfp/builtin_field_settings.html'
+    permission_required = 'base.update_event'
+    STEP_LABELS = {
+        'info': _('Proposal information'),
+        'profile': _('Speaker information'),
+    }
+
+    def has_permission(self):
+        request = getattr(self, 'request', None)
+        if (
+            request
+            and hasattr(request, 'user')
+            and hasattr(request.user, 'has_active_staff_session')
+            and request.user.has_active_staff_session(request.session.session_key)
+        ):
+            return True
+        return bool(request and request.user.has_perm(self.permission_required, self.get_permission_object()))
+
+    def dispatch(self, request, *args, **kwargs):
+        step_id = self.kwargs.get('step')
+        if step_id not in STEP_INTRO_DEFAULTS:
+            raise Http404(_('The requested section does not exist.'))
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_class(self):
+        return CfPStepIntroSettingsForm
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['event'] = self.request.event
+        kwargs['step_id'] = self.kwargs.get('step')
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        step_id = self.kwargs['step']
+        event = self.request.event
+        section_label = self.STEP_LABELS.get(step_id, step_id)
+        context['page_title'] = _('Introductory text: {section}').format(section=section_label)
+        context['back_url'] = reverse(
+            'orga:cfp.questions.view',
+            kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+        )
+        return context
+
+    def post(self, request, *args, **kwargs):
+        if request.POST.get('action') == 'reset':
+            return self.reset_to_default(request)
+        return super().post(request, *args, **kwargs)
+
+    def get_success_url(self):
+        return reverse(
+            'orga:cfp.step.settings',
+            kwargs={
+                'organizer': self.request.event.organizer.slug,
+                'event': self.request.event.slug,
+                'step': self.kwargs['step'],
+            },
+        )
+
+    def reset_to_default(self, request):
+        step_id = self.kwargs['step']
+        event = request.event
+
+        with transaction.atomic():
+            locked_cfp = event.cfp.__class__.objects.select_for_update().get(pk=event.cfp.pk)
+            event.cfp = locked_cfp
+            config, step_data = get_flow_step_entry(event, step_id)
+            step_data.pop('title', None)
+            step_data.pop('text', None)
+            locked_cfp.settings['flow'] = config
+            locked_cfp.save(update_fields=['settings'])
+            event.__dict__.pop('cfp_flow', None)
+            locked_cfp.log_action(
+                'eventyay.cfp.update',
+                person=request.user,
+                orga=True,
+                data={'step': step_id, 'action': 'reset'},
+            )
+        messages.success(request, _('Reset to default values.'))
+        return redirect(self.get_success_url())
+
+    def form_valid(self, form):
+        with transaction.atomic():
+            form.save()
+            self.request.event.cfp.log_action(
+                'eventyay.cfp.update',
+                person=self.request.user,
+                orga=True,
+                data={'step': self.kwargs['step']},
+            )
+        messages.success(self.request, phrases.base.saved)
+        return redirect(self.get_success_url())
+

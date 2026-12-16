@@ -1,5 +1,4 @@
 import logging
-import textwrap
 import urllib
 
 from django.contrib import messages
@@ -9,10 +8,8 @@ from django.db import models, transaction
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
-from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 from django.views.generic import (
     DetailView,
     FormView,
@@ -33,14 +30,17 @@ from eventyay.base.models import (
     Submission,
     SubmissionStates,
 )
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
+from eventyay.cfp.views.wizard import proposal_limit_message
 from eventyay.common.forms.fields import SizeFileInput
-from eventyay.common.image import gravatar_csp
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.person.forms import SpeakerProfileForm
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
@@ -50,7 +50,6 @@ from eventyay.talk_rules.person import can_view_information
 logger = logging.getLogger(__name__)
 
 
-@method_decorator(gravatar_csp(), name='dispatch')
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     template_name = 'cfp/event/user_profile.html'
 
@@ -76,7 +75,7 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
             event=self.request.event,
             read_only=False,
             with_email=False,
-            enforce_account_name_match=True,
+            allow_save_as_default=True,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
@@ -105,19 +104,34 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         return context
 
     def post(self, request, *args, **kwargs):
-        if self.profile_form.is_bound:
-            if self.profile_form.is_valid() and self.social_media_formset_is_valid():
+        if is_form_bound(request, 'profile'):
+            form = None
+            committed = False
+            try:
                 with transaction.atomic():
-                    self.profile_form.save()
-                    profile = self.request.user.profiles.get_or_create(event=self.request.event)[0]
+                    form = self.profile_form
+                    if not form.is_valid() or not self.social_media_formset_is_valid():
+                        return super().get(request, *args, **kwargs)
+                    profile = form.save()
                     self.save_social_media_formset(profile)
                     profile.log_action('eventyay.user.profile.update', person=request.user)
-                if self.profile_form.has_changed() or (
-                    self.social_media_formset and self.social_media_formset.has_changed()
-                ):
-                    self.request.event.cache.set('rebuild_schedule_export', True, None)
-            else:
+                committed = True
+            except RequiredSpeakerPhotoCopyError as exc:
+                form.add_error('use_default_profile_photo', exc)
                 return super().get(request, *args, **kwargs)
+            finally:
+                if not committed and form is not None:
+                    form.rollback_default_photo()
+            if form.has_changed() or (self.social_media_formset and self.social_media_formset.has_changed()):
+                self.request.event.cache.set('rebuild_schedule_export', True, None)
+            if form.warning_messages:
+                for warning in form.warning_messages:
+                    messages.warning(self.request, warning)
+                return redirect(
+                    'cfp:event.user.view',
+                    organizer=self.request.event.organizer.slug,
+                    event=self.request.event.slug,
+                )
         elif self.questions_form.is_bound and self.questions_form.is_valid():
             self.questions_form.save()
             if self.questions_form.has_changed():
@@ -192,35 +206,86 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def get_permission_object(self):
         return self.get_object()
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        submission = self.object
+        other_speakers = [s for s in submission.speakers.all() if s.pk != self.request.user.pk]
+        ctx['other_speaker_names'] = ', '.join(
+            name for speaker in other_speakers if (name := submission.speaker_event_name(speaker))
+        )
+        return ctx
+
+    def _queue_withdraw_orga_mails(self, locked, *, remaining_speaker_names=''):
+        extra_context = build_withdraw_orga_extra_context(
+            locked.event,
+            locked,
+            self.request.user,
+            remaining_speaker_names=remaining_speaker_names,
+        )
+        return locked.event.create_orga_notice_mails(
+            MailTemplateRoles.SUBMISSION_WITHDRAWN,
+            context_kwargs={'user': self.request.user, 'submission': locked},
+            submission=locked,
+            extra_context=extra_context,
+        )
+
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            if obj.state == SubmissionStates.ACCEPTED and hasattr(obj.event, 'send_orga_mail'):
-                with override(obj.event.locale):
-                    template = _(
-                        textwrap.dedent(
-                            """
-                Hi,
-
-                this is your content system at {event_dashboard}.
-                Your accepted talk “{title}” by {speakers} was just withdrawn by {user}.
-                You can find details at {url}.
-
-                Best regards,
-                eventyay
-                """
-                        )
+            # Lock, persist any notices with the withdraw, then deliver after
+            # commit so a broker failure cannot drop a notice or leave stale state.
+            pending_mails = []
+            removed_only_self = False
+            with scope(event=request.event), transaction.atomic():
+                locked = (
+                    Submission.objects.select_for_update(of=('self',))
+                    .select_related('event')
+                    .prefetch_related('speakers')
+                    .filter(pk=obj.pk)
+                    .first()
+                )
+                is_confirmed = locked is not None and locked.state == SubmissionStates.CONFIRMED
+                speakers = list(locked.speakers.all()) if locked is not None else []
+                is_current_speaker = any(s.pk == request.user.pk for s in speakers)
+                can_withdraw_locked = (
+                    locked is not None
+                    and is_current_speaker
+                    and (
+                        is_confirmed
+                        or SubmissionStates.WITHDRAWN
+                        in SubmissionStates.valid_next_states.get(locked.state, ())
                     )
-                    obj.event.send_orga_mail(
-                        template,
-                        title=obj.title,
-                        speakers=obj.display_speaker_names,
-                        user=request.user.get_display_name(),
-                        event_dashboard=request.event.orga_urls.base.full(),
-                        url=obj.orga_urls.edit.full(),
+                )
+                if not can_withdraw_locked:
+                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
+                    return redirect(
+                        'cfp:event.user.submissions',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
                     )
-            obj.withdraw(person=request.user)
-            messages.success(self.request, phrases.cfp.submission_withdrawn)
+                if is_confirmed:
+                    remaining_speakers = [s for s in speakers if s.pk != request.user.pk]
+                    remaining_names = ', '.join(
+                        name for s in remaining_speakers if (name := locked.speaker_event_name(s))
+                    )
+                    pending_mails = self._queue_withdraw_orga_mails(locked, remaining_speaker_names=remaining_names)
+                    if remaining_speakers:
+                        locked.remove_speaker(request.user, orga=False, user=request.user)
+                        removed_only_self = True
+                    else:
+                        locked.withdraw(person=request.user, force=True)
+                else:
+                    if locked.state in (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED):
+                        pending_mails = self._queue_withdraw_orga_mails(locked)
+                    locked.withdraw(person=request.user)
+                obj = locked
+
+            if pending_mails:
+                obj.event.deliver_orga_mails(pending_mails)
+            if removed_only_self:
+                messages.success(self.request, _('You have been removed from this session.'))
+            else:
+                messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
         return redirect(
@@ -421,8 +486,25 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
         kwargs['draft_save'] = self.is_draft_action()
         return kwargs
 
+    @transaction.atomic
     def form_valid(self, form):
+        """Save speaker edits and their derived schedule timings in one transaction."""
         if self.can_edit:
+            with scope(event=self.request.event):
+                if self.request.POST.get('action') == 'dedraft':
+                    self.request.event.cfp.lock_speaker_for_limit(self.request.user)
+                if (
+                    {'duration', 'submission_type', 'slot_count'}.intersection(form.changed_data)
+                    or self.request.POST.get('action') == 'dedraft'
+                ):
+                    type(self.request.event).objects.select_for_update(no_key=True).get(pk=self.request.event.pk)
+                default_values = getattr(form, 'default_values', {})
+                previous_defaults = {key: getattr(form.instance, key, None) for key in default_values}
+                form.instance.refresh_for_update(form.changed_data)
+                for key, previous in previous_defaults.items():
+                    current = getattr(form.instance, key, None)
+                    if current != previous:
+                        default_values[key] = current
             # Validate formset before saving form to prevent partial persistence
             result = self.save_formset(form.instance)
             if not result:
@@ -430,7 +512,10 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
             # Save form only after formset validation succeeds
             form.save()
             if form.has_changed():
-                if form.instance.pk and 'duration' in form.changed_data:
+                if form.instance.pk and (
+                    'duration' in form.changed_data
+                    or ('submission_type' in form.changed_data and form.instance.duration is None)
+                ):
                     form.instance.update_duration()
                 if form.instance.pk and 'track' in form.changed_data:
                     form.instance.update_review_scores()
@@ -441,6 +526,12 @@ class SubmissionsEditView(LoggedInEventPageMixin, SubmissionViewMixin, UpdateVie
                 and self.request.method == 'POST'
                 and self.request.POST.get('action', 'submit') == 'dedraft'
             ):
+                if self.request.event.cfp.proposal_limit_reached(self.request.user):
+                    messages.error(
+                        self.request,
+                        proposal_limit_message(self.request.event.cfp, self.request.user),
+                    )
+                    return redirect(self.object.urls.user_base)
                 form.instance.make_submitted(person=self.request.user)
                 form.instance.log_action('eventyay.submission.create', person=self.request.user)
                 messages.success(self.request, _('Your proposal has been submitted.'))
@@ -704,4 +795,6 @@ class MailListView(LoggedInEventPageMixin, TemplateView):
 
     @context
     def mails(self):
-        return self.request.user.mails.filter(sent__isnull=False).order_by('-sent')
+        event = self.request.event
+        with scope(event=event):
+            return list(self.request.user.mails.filter(event=event, sent__isnull=False).order_by('-sent'))

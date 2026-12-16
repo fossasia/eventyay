@@ -13,7 +13,7 @@ from django.utils.formats import date_format
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import ngettext, pgettext_lazy
 from django_scopes import ScopeError, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
@@ -586,6 +586,13 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'An email with a link to the order detail page has been resent to the user.'
         ),
         'eventyay.event.order.anonymized': _('The order ticketing data has been anonymized.'),
+        'eventyay.event.ticketing_data.anonymization.requested': _(
+            'Anonymization of the ticketing data of this event has been requested.'
+        ),
+        'eventyay.event.ticketing_data.retention.changed': _('The ticketing data retention policy was changed.'),
+        'eventyay.event.ticketing_data.retention.postponed': _('Ticketing anonymization was postponed.'),
+        'eventyay.event.ticketing_data.anonymized': _('The event ticketing data has been anonymized.'),
+        'eventyay.event.ticketing_data.restored': _('The original event ticketing data has been restored.'),
         'eventyay.event.order.payment.confirmed': _('Payment {local_id} has been confirmed.'),
         'eventyay.event.order.payment.canceled': _('Payment {local_id} has been canceled.'),
         'eventyay.event.order.payment.canceled.failed': _('Canceling payment {local_id} has failed.'),
@@ -593,6 +600,7 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
         'eventyay.event.order.payment.failed': _('Payment {local_id} has failed.'),
         'eventyay.event.order.quotaexceeded': _('The order could not be marked as paid: {message}'),
         'eventyay.event.order.overpaid': _('The order has been overpaid.'),
+        'eventyay.event.order.refund.note': _('Internal refund note: {note}'),
         'eventyay.event.order.refund.created': _('Refund {local_id} has been created.'),
         'eventyay.event.order.refund.created.externally': _(
             'Refund {local_id} has been created by an external entity.'
@@ -739,6 +747,16 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
         else:
             data['value'] = LazyI18nString(data['value'])
 
+    if action_type == 'eventyay.event.orders.bulk_refund.started':
+        order_count = data.get('order_count') if isinstance(data, dict) else None
+        if isinstance(order_count, int) and not isinstance(order_count, bool):
+            return ngettext(
+                'A bulk refund batch was started for %(count)d order.',
+                'A bulk refund batch was started for %(count)d orders.',
+                order_count,
+            ) % {'count': order_count}
+        return _('A bulk refund batch was started.')
+
     if action_type in plains:
         data = defaultdict(lambda: '?', data)
         return plains[action_type].format_map(data)
@@ -805,6 +823,9 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
 
     if action_type == 'eventyay.team.invite.resent':
         return _('Invite for {user} has been resent.').format(user=data.get('email'))
+
+    if action_type == 'eventyay.team.invite.declined':
+        return _('{user} has declined the invitation to the team.').format(user=data.get('email'))
 
     if action_type == 'eventyay.team.invite.deleted':
         return _('The invite for {user} has been revoked.').format(user=data.get('email'))

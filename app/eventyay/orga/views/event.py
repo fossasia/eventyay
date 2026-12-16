@@ -2,7 +2,6 @@ from datetime import timedelta
 
 from csp.decorators import csp_update
 from django.contrib import messages
-from django.contrib.auth import login
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.forms.models import inlineformset_factory
@@ -16,8 +15,9 @@ from django.views.generic import FormView, ListView, TemplateView, UpdateView, V
 from django_context_decorator import context
 from django_scopes import scope
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.agenda.views.utils import get_schedule_exporters
-from eventyay.base.models import Event, LogEntry, ReviewPhase, ReviewScoreCategory, TeamInvite, User
+from eventyay.base.models import Event, LogEntry, ReviewPhase, ReviewScoreCategory
 from eventyay.base.models.base import CachedFile
 from eventyay.common.forms import I18nEventFormSet, I18nFormSet
 from eventyay.common.text.phrases import phrases
@@ -29,11 +29,11 @@ from eventyay.common.views.mixins import (
 )
 from eventyay.orga.forms import EventForm
 from eventyay.orga.forms.event import (
+    FeedbackSettingsForm,
     MailSettingsForm,
     ReviewPhaseForm,
     ReviewScoreCategoryForm,
     ReviewSettingsForm,
-    FeedbackSettingsForm,
     ScheduleHtmlExportForm,
     WidgetGenerationForm,
     WidgetSettingsForm,
@@ -43,7 +43,6 @@ from eventyay.orga.forms.importers import CSVImportForm
 from eventyay.orga.forms.review import ReviewExportForm
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
-from eventyay.person.forms import UserForm
 from eventyay.submission.tasks import recalculate_all_review_scores
 
 from .speaker import SpeakerImportProcessView
@@ -337,47 +336,11 @@ class EventMailSettings(EventSettingsPermission, ActionFromUrl, FormView):
         return super().form_valid(form)
 
 
-class InvitationView(FormView):
-    template_name = 'orga/invitation.html'
-    form_class = UserForm
+class InvitationView(View):
+    """Legacy talk invitation links now open the unified team invitation page."""
 
-    @context
-    @cached_property
-    def invitation(self):
-        return get_object_or_404(TeamInvite, token__iexact=self.kwargs.get('code'))
-
-    @context
-    def password_reset_link(self):
-        return reverse('orga:auth.reset')
-
-    def post(self, *args, **kwargs):
-        if not self.request.user.is_anonymous:
-            self.accept_invite(self.request.user)
-            return redirect(reverse('eventyay_common:dashboard'))
-        return super().post(*args, **kwargs)
-
-    def form_valid(self, form):
-        form.save()
-        user = User.objects.filter(pk=form.cleaned_data.get('user_id')).first()
-        if not user:
-            messages.error(
-                self.request,
-                _('There was a problem with your authentication. Please contact the organizer for further help.'),
-            )
-            return redirect(self.request.event.urls.base)
-
-        self.accept_invite(user)
-        login(self.request, user, backend='django.contrib.auth.backends.ModelBackend')
-        return redirect(reverse('eventyay_common:dashboard'))
-
-    @transaction.atomic()
-    def accept_invite(self, user):
-        invite = self.invitation
-        invite.team.members.add(user)
-        invite.team.save()
-        invite.team.organizer.log_action('eventyay.invite.orga.accept', person=user, orga=True)
-        messages.info(self.request, _('You are now part of the team!'))
-        invite.delete()
+    def get(self, request, *args, **kwargs):
+        return redirect(reverse('eventyay_common:auth.invite', kwargs={'token': self.kwargs.get('code')}))
 
 
 class EventDelete(PermissionRequired, ActionConfirmMixin, TemplateView):
@@ -406,7 +369,7 @@ class EventDelete(PermissionRequired, ActionConfirmMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         if request.POST.get('event_name_confirm') != str(self.get_object().name):
             messages.error(self.request, _('The event name you entered was incorrect.'))
-            return redirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
         self.get_object().shred(person=self.request.user)
         messages.success(self.request, _('The event has been deleted.'))
         return redirect(reverse('eventyay_common:dashboard'))
@@ -438,7 +401,7 @@ class EventDeleteTalkData(PermissionRequired, ActionConfirmMixin, TemplateView):
     def post(self, request, *args, **kwargs):
         if request.POST.get('event_name_confirm') != str(self.get_object().name):
             messages.error(self.request, _('The event name you entered was incorrect.'))
-            return redirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
         self.get_object().delete_talk_data()
         self.get_object().log_action('eventyay.event.talk_data.deleted', person=self.request.user, orga=True)
         messages.success(self.request, _('Talk data has been successfully deleted.'))
@@ -580,7 +543,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
         if action == 'save_schedule_html_export':
             return self.handle_save_schedule_html_export()
         messages.error(request, _('Unknown action. Please try again.'))
-        return redirect(request.path)
+        return redirect_to_local_url(request.path)
 
     def handle_import(self):
         import_target = self.request.POST.get('import_target', TargetChoice.SPEAKER)
@@ -602,7 +565,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
             session.save()
         if not session.session_key:
             messages.error(self.request, _('Could not establish a session for file upload. Please try again.'))
-            return redirect(f'{self.request.path}#tab-import')
+            return redirect_to_local_url(f'{self.request.path}#tab-import')
 
         target_config = self.import_targets[target]
         import_filename = target_config['filename']
@@ -672,7 +635,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
 
         if not result:
             messages.warning(self.request, _('No data to be exported'))
-            return redirect(f'{self.request.path}?export_target={target.value}#tab-export')
+            return redirect_to_local_url(f'{self.request.path}?export_target={target.value}#tab-export')
         return result
 
     def handle_save_schedule_html_export(self):
@@ -683,7 +646,7 @@ class ImportExportSettings(EventSettingsPermission, TemplateView):
                 'eventyay.event.update', person=self.request.user, orga=True
             )
             messages.success(self.request, phrases.base.saved)
-            return redirect(f'{self.request.path}#tab-schedule_html_export')
+            return redirect_to_local_url(f'{self.request.path}#tab-schedule_html_export')
         context = self.get_context_data(
             schedule_html_export_form=form,
             active_tab='schedule_html_export',

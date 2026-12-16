@@ -1,17 +1,18 @@
 /* global ENV_DEVELOPMENT */
 import i18next from 'i18next'
 import config from 'config'
-import {createVueGettextRuntime} from '../../i18n/vue-runtime.js'
+import {createVueI18nRuntime} from '../../i18n/vue-runtime.js'
 import {notifyLocaleChange, toDjangoLanguage} from '../../i18n/index.js'
+import {applyTextDirection, directionLanguage} from 'lib/header-locale'
 
 export default i18next
 export {notifyLocaleChange}
 
 export const LANGUAGE_COOKIE_NAME = 'eventyay_language'
-const runtime = createVueGettextRuntime({
+const runtime = createVueI18nRuntime({
 	domain: 'video',
 	i18next,
-	localeLoaders: import.meta.glob('../../../locale/*/LC_MESSAGES/video.po'),
+	localeLoaders: import.meta.glob('../../locales/*.json'),
 	debug: ENV_DEVELOPMENT,
 	warnOnMissing: Boolean(ENV_DEVELOPMENT),
 	extraPlugins: [
@@ -30,7 +31,24 @@ const runtime = createVueGettextRuntime({
 
 export const translate = runtime.translate
 export const localize = runtime.localize
-export const changeLanguage = runtime.changeLanguage
+
+let requestedLanguage = ''
+
+export function getRequestedLanguage() {
+	return requestedLanguage || getInitialLanguage()
+}
+
+function rememberRequestedLanguage(language) {
+	requestedLanguage = toDjangoLanguage(language) || requestedLanguage
+}
+
+export async function changeLanguage(language) {
+	rememberRequestedLanguage(language)
+	const requested = getRequestedLanguage()
+	const active = await runtime.changeLanguage(requested)
+	applyTextDirection(directionLanguage(active, requested), config.rtlLocales)
+	return active
+}
 
 function getStoredLanguage() {
 	try {
@@ -137,10 +155,12 @@ function getInitialLanguage() {
 }
 
 export async function init(app) {
+	rememberRequestedLanguage(getInitialLanguage())
 	try {
-		await runtime.init({lng: getInitialLanguage()})
+		await runtime.init({lng: getRequestedLanguage()})
 	} catch (error) {
 		console.error('Failed to initialize Video translations', error)
 	}
 	runtime.install(app)
+	applyTextDirection(getRequestedLanguage(), config.rtlLocales)
 }

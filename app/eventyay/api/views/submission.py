@@ -30,7 +30,12 @@ from rest_framework.views import APIView
 
 from eventyay.api.auth.permission import EventPermission
 from eventyay.api.documentation import build_expand_docs, build_search_docs
-from eventyay.api.mixins import CachedCatalogListMixin, PretalxViewSetMixin, prefetch_submission_relations
+from eventyay.api.mixins import (
+    CachedCatalogListMixin,
+    PretalxViewSetMixin,
+    WriteRulesMixin,
+    prefetch_submission_relations,
+)
 from eventyay.api.serializers.legacy import (
     LegacySubmissionOrgaSerializer,
     LegacySubmissionReviewerSerializer,
@@ -61,6 +66,8 @@ from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.talk_rules.submission import (
+    can_list_submissions,
+    get_request_team,
     questions_for_user,
     speaker_profiles_for_user,
     submissions_for_user,
@@ -256,13 +263,21 @@ with scopes_disabled():
         responses={200: SubmissionOrgaSerializer},
     ),
 )
-class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
+class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
     serializer_class = SubmissionSerializer
     queryset = Submission.objects.none()
     lookup_field = 'code__iexact'
     search_fields = ('title', 'speakers__fullname')
     filterset_class = SubmissionFilter
     allow_public_read = True
+    write_permission = ('can_change_submissions', 'is_reviewer')
+    rules_bypass_permission = 'can_change_submissions'
+    # Reviewers may change proposal states when the active review phase allows it.
+    write_rules = {
+        'accept': 'accept',
+        'reject': 'reject',
+        'make_submitted': 'state_change',
+    }
     permission_map = {
         'make_submitted': 'submission.state_change_submission',
         'add_speaker': 'submission.update_submission',
@@ -272,6 +287,9 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
 
     def get_legacy_queryset(self):  # pragma: no cover
         base_qs = self.event.submissions.all().prefetch_related('resources').order_by('code')
+        if get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
+            # Team tokens are anonymous users, so go through the track-limit aware queryset.
+            return self._visible_submissions().prefetch_related('resources').order_by('code')
         if not self.request.user.has_perm('base.orga_list_submission', self.event):
             if not self.request.user.has_perm('base.list_schedule', self.event) or not self.event.current_schedule:
                 return Submission.objects.none()
@@ -282,6 +300,8 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
 
     def get_legacy_serializer_class(self):  # pragma: no cover
         if self.request.user.has_perm('base.orga_update_submission', self.event):
+            return LegacySubmissionOrgaSerializer
+        if get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
             return LegacySubmissionOrgaSerializer
         if self.request.user.has_perm('base.orga_list_submission', self.event):
             return LegacySubmissionReviewerSerializer
@@ -299,6 +319,9 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             or not can_view_speaker_names(self.request.user, self.event)
         ):
             can_view_speakers = False
+        elif get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
+            # The serializer applies the team's force_hide_speaker_* policy.
+            can_view_speakers = True
         if self.request.query_params.get('anon'):
             can_view_speakers = False
         return super().get_serializer(
@@ -337,6 +360,9 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     def speaker_profiles_for_user(self):
         if not self.event:
             return
+        if get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
+            # Team API tokens authenticate as AnonymousUser, so derive speakers from what the token can list.
+            return speaker_profiles_for_user(self.event, self.request.user, submissions=self._visible_submissions())
         return speaker_profiles_for_user(self.event, self.request.user)
 
     def get_serializer_context(self):
@@ -349,13 +375,22 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
         context["public_slots"] = not self.has_perm("delete")
         return context
 
+    def _visible_submissions(self):
+        """Submissions visible to the caller; team tokens act through their team's permissions."""
+        return submissions_for_user(
+            self.event,
+            self.request.user,
+            getattr(self.request, 'eventpermset', None),
+            get_request_team(self.request),
+        )
+
     def get_queryset(self):
         if self.api_version == LEGACY:  # pragma: no cover
             return self.get_legacy_queryset()
         if not self.event:
             # This is just during api doc creation
             return self.queryset
-        queryset = submissions_for_user(self.event, self.request.user).order_by('code')
+        queryset = self._visible_submissions().order_by('code')
         expanded_fields = list(
             self.check_expanded_fields(
                 'speakers.user',
@@ -372,60 +407,40 @@ class SubmissionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
 
+    def update_submission_status(self, request, transition: str) -> Response:
+        submission = self.get_object()
+        try:
+            getattr(submission, transition)(person=request.user, orga=True)
+            return Response(SubmissionOrgaSerializer(submission).data)
+        except SubmissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            # Preserve the status actions' JSON response for unexpected failures.
+            logger.exception('Submission status update failed for transition %s', transition)
+            return Response(
+                {'detail': 'Could not update submission status.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
     @action(detail=True, methods=['POST'])
     def accept(self, request, **kwargs):
-        try:
-            submission = self.get_object()
-            submission.accept(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'accept')
 
     @action(detail=True, methods=['POST'])
     def reject(self, request, **kwargs):
-        try:
-            submission = self.get_object()
-            submission.reject(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'reject')
 
     @action(detail=True, methods=['POST'])
     def confirm(self, request, **kwargs):
-        try:
-            submission = self.get_object()
-            submission.confirm(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'confirm')
 
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        try:
-            submission = self.get_object()
-            submission.cancel(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'cancel')
 
     @action(detail=True, methods=['POST'], url_path='make-submitted')
     def make_submitted(self, request, **kwargs):
-        try:
-            submission = self.get_object()
-            submission.make_submitted(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'make_submitted')
 
     @action(detail=True, methods=['POST'], url_path='add-speaker')
     def add_speaker(self, request, **kwargs):
@@ -565,12 +580,21 @@ def favourites_merge_view(request, event):
     partial_update=extend_schema(summary='Update Tags (Partial Update)'),
     destroy=extend_schema(summary='Delete Tags'),
 )
-class TagViewSet(CachedCatalogListMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
+class TagViewSet(WriteRulesMixin, CachedCatalogListMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
     serializer_class = TagSerializer
     queryset = Tag.objects.none()
     endpoint = 'tags'
     search_fields = ('tag',)
     allow_public_read = True
+    write_permission = ('can_change_submissions', 'is_reviewer')
+    rules_bypass_permission = 'can_change_submissions'
+    # Reviewers may create or change tags when the active review phase allows it.
+    write_rules = {
+        'create': 'create',
+        'update': 'update',
+        'partial_update': 'update',
+        'destroy': 'delete',
+    }
     catalog_name = 'tags'
     catalog_max_age = 3600
 
@@ -611,10 +635,10 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             # As user not have any favourite talk yet
             return JsonResponse([], safe=False)
-        except Exception as e:
-            logger.error('unexpected error happened: %s', e)
+        except Exception:
+            logger.exception('Could not retrieve favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -655,13 +679,13 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             logger.info("User not login yet, so can't add favourite talks.")
             return JsonResponse('user_not_logged_in', safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except IntegrityError as e:
-            logger.error('Integrity error: %s', e)
-            return JsonResponse({'error': str(e)}, safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logger.error('Unexpected error: %s', e)
+        except IntegrityError:
+            logger.exception('Could not save favourite submissions')
+            return JsonResponse({'error': 'Could not save favourite submissions.'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Could not save favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -717,6 +741,7 @@ class SubmissionTypeViewSet(CachedCatalogListMixin, PretalxViewSetMixin, viewset
     endpoint = 'submission-types'
     search_fields = ('name',)
     allow_public_read = True
+    write_permission = 'can_change_event_settings'
     catalog_name = 'submission-types'
     catalog_max_age = 3600
 

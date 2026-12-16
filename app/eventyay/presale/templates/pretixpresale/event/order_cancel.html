@@ -85,7 +85,7 @@
         {% endif %}
 
         {% if refund_amount %}
-            {% if request.event.settings.cancel_allow_user_paid_refund_as_giftcard == "force" %}
+            {% if order.cancellation_gift_card_mode == "force" %}
                 <strong>
                     {% trans "The refund will be issued in form of a gift card that you can use for further purchases." %}
                 </strong>
@@ -96,7 +96,7 @@
                         {% endblocktrans %}
                     </p>
                 {% endif %}
-            {% elif request.event.settings.cancel_allow_user_paid_refund_as_giftcard == "option" %}
+            {% elif order.cancellation_gift_card_mode == "option" %}
                 <div class="radio">
                     <label>
                         <input type="radio" name="giftcard" value="true" checked id="id_giftcard">

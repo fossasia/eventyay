@@ -6,8 +6,10 @@ import re
 from urllib.parse import urlparse
 
 import pytest
+from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
+from django_scopes import scope
 
 
 @pytest.mark.django_db
@@ -84,6 +86,35 @@ class TestEventManagement:
                 redirect_path.startswith('/login')
                 or redirect_path.startswith('/orga/login')
             )
+
+
+@pytest.mark.django_db
+@override_settings(
+    SITE_URL='https://testserver', SITE_NETLOC='testserver', COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False
+)
+def test_checkin_list_copy_preserves_popup_fields(organizer_client, event):
+    """Keep the source list's selected pop-up fields when saving a copy."""
+    selected = ['company', 'attendee_email']
+    with scope(organizer=event.organizer, event=event):
+        source = event.checkin_lists.create(name='Main entrance', display_popup_fields=selected)
+
+    event_kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    add_url = reverse('control:event.orders.checkinlists.add', kwargs=event_kwargs)
+    copy_url = f'{add_url}?copy_from={source.pk}'
+    response = organizer_client.get(copy_url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, 'html.parser')
+    checked = [field['value'] for field in page.select('input[name="display_popup_fields"][checked]')]
+    assert checked == selected
+
+    response = organizer_client.post(
+        copy_url, {'name': 'Main entrance copy', 'all_products': 'on', 'display_popup_fields': checked}
+    )
+    assert response.status_code == 302
+    with scope(organizer=event.organizer, event=event):
+        copied = event.checkin_lists.get(name='Main entrance copy')
+        source.refresh_from_db()
+        assert copied.display_popup_fields == source.display_popup_fields == selected
 
 
 @pytest.mark.django_db
@@ -175,7 +206,7 @@ class TestGlobalSettingsEmail:
         assert response.status_code == 302
         assert response['Location'].endswith('#tab-email')
 
-    def test_test_email_smtp_unreachable(self, admin_client, monkeypatch):
+    def test_test_email_smtp_unreachable(self, admin_client, monkeypatch, caplog):
         from django.urls import reverse
 
         from eventyay.base.settings import GlobalSettingsObject
@@ -194,6 +225,14 @@ class TestGlobalSettingsEmail:
         response = admin_client.post(url, {'test_email': 'test@example.com'})
         assert response.status_code == 302
         assert response['Location'].endswith('#tab-email')
+
+        response = admin_client.post(url, {'test_email': 'test@example.com'}, HTTP_ACCEPT='application/json')
+        entry = next(record for record in caplog.records if record.getMessage() == 'Admin SMTP test failed')
+        assert entry.exc_info[0] is OSError
+        assert response.json() == {
+            'status': 'error',
+            'message': 'Test email failed to connect or send.',
+        }
 
 
 @pytest.mark.django_db

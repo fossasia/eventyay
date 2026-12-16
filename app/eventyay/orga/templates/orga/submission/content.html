@@ -241,7 +241,7 @@
 
         {% if session_videos_enabled and session_video_links %}
             <div class="form-group row">
-                <label class="col-md-3 col-form-label">{% translate "Session videos" %}</label>
+                <label class="col-md-3 col-form-label">{{ session_videos_label }}</label>
                 <div class="col-md-9 session-video-urls">
                     <ul class="list-unstyled submission-detail-value mb-0">
                         {% for link in session_video_links %}
@@ -309,7 +309,7 @@
         <div class="submit-group panel">
             <span></span>
             <span>
-                {% if can_edit_submission %}
+                {% if can_edit_submission and not submission.is_deleted %}
                     <a class="btn btn-info btn-lg" href="{{ submission.orga_urls.edit }}">
                         <i class="fa fa-edit"></i>
                         {% translate "Edit" %}

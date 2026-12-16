@@ -54,6 +54,7 @@ class QuestionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     filterset_fields = ("is_public", "is_visible_to_reviewers", "target", "variant")
     search_fields = ("question",)
     endpoint = "questions"
+    write_permission = "can_change_event_settings"
 
     def get_queryset(self):
         queryset = questions_for_user(self.request, self.event, self.request.user).select_related(
@@ -114,6 +115,7 @@ class AnswerOptionViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     filterset_fields = ("question",)
     search_fields = ("answer",)
     endpoint = "question-options"
+    write_permission = "can_change_event_settings"
 
     def get_queryset(self):
         questions = questions_for_user(self.request, self.event, self.request.user)
@@ -200,6 +202,7 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     filterset_class = AnswerFilterSet
     search_fields = ("answer",)
     endpoint = "answers"
+    write_permission = "can_change_event_settings"
     permission_map = {
         "list": "submission.api_answer",
         "retrieve": "submission.api_answer",
@@ -227,6 +230,8 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
                     queryset=profile_qs
                 )
             )
+        if self.action in ("update", "partial_update"):
+            queryset = queryset.select_for_update(of=("self",))
         question_fields = self.check_expanded_fields(
             "question.tracks", "question.submissions"
         )
@@ -242,9 +247,16 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             return AnswerCreateSerializer
         return self.serializer_class
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
     def perform_create(self, serializer):
         # We don't want duplicate answers
         defaults = {"answer": serializer.validated_data["answer"]}
+        if "other_answer" in serializer.validated_data:
+            defaults["other_answer"] = serializer.validated_data["other_answer"]
         if "answer_file" in serializer.validated_data:
             defaults["answer_file"] = serializer.validated_data["answer_file"]
         answer, _ = Answer.objects.update_or_create(

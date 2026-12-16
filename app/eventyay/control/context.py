@@ -166,8 +166,6 @@ def _default_context(request):
             else StaffSession.objects.none()
         )
 
-    ctx['talk_hostname'] = settings.TALK_HOSTNAME
-
     ctx['show_link_in_header_for_all_pages'] = Page.objects.filter(link_in_system=True, link_in_header=True)
     ctx['show_link_in_footer_for_all_pages'] = Page.objects.filter(link_in_system=True, link_in_footer=True)
 

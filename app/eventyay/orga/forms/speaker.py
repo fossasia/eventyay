@@ -5,16 +5,47 @@ import logging
 from django import forms
 from django.db.models import Prefetch
 from django.utils.functional import cached_property
-from django_scopes import scope
+from django_scopes import scope, scopes_disabled
 from django.utils.translation import gettext_lazy as _
 
-from eventyay.base.models import SubmissionStates, User
+from eventyay.base.models import SubmissionStates, User, Voucher
 from eventyay.common.social_links import format_social_links_for_csv
 from eventyay.common.text.phrases import phrases
 from eventyay.orga.forms.export import ExportForm
 
 
 logger = logging.getLogger(__name__)
+
+
+class SpeakerVoucherSettingsForm(forms.Form):
+    voucher_tag = forms.ChoiceField(
+        required=False,
+        label=_('Voucher batch'),
+        help_text=_(
+            'Select a voucher batch (tag) created in Tickets → Vouchers. '
+            'Selecting a batch turns speaker vouchers on for this event.'
+        ),
+        widget=forms.Select(attrs={'class': 'form-control'}),
+    )
+
+    def __init__(self, *args, event=None, **kwargs):
+        self.event = event
+        super().__init__(*args, **kwargs)
+
+        tag_choices = [('', _('— Select voucher batch —'))]
+        if event is not None:
+            with scopes_disabled():
+                tags = (
+                    Voucher.objects.filter(event=event)
+                    .exclude(tag='')
+                    .values_list('tag', flat=True)
+                    .distinct()
+                    .order_by('tag')
+                )
+                tag_choices += [(tag, tag) for tag in tags]
+        self.fields['voucher_tag'].choices = tag_choices
+
+
 
 
 class SpeakerExportForm(ExportForm):
@@ -144,8 +175,17 @@ class SpeakerExportForm(ExportForm):
                 Prefetch('submissions', queryset=self.event.submissions.all(), to_attr='event_submissions')
             ).order_by('code')
 
+    def _get_fullname_value(self, obj):
+        return obj._profile.get_display_name()
+
     def _get_avatar_value(self, obj):
-        return obj.get_avatar_url(event=self.event)
+        return obj._profile.get_photo_url()
+
+    def _get_avatar_source_value(self, obj):
+        return obj._profile.photo_source if obj._profile.has_photo else ''
+
+    def _get_avatar_license_value(self, obj):
+        return obj._profile.photo_license if obj._profile.has_photo else ''
 
     def _get_biography_value(self, obj):
         return obj._profile.biography

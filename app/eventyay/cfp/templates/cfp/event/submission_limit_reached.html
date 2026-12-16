@@ -1,0 +1,20 @@
+{% extends 'cfp/event/base.html' %}
+
+{% load i18n %}
+
+{% block title %}{% translate 'Call for Proposals' %} - {% endblock title %}
+
+{% block header_tabs %}
+  {% include 'common/fragment_nav.html' %}
+{% endblock header_tabs %}
+
+{% block content %}
+  <div class="alert alert-warning">
+    {{ message }}
+  </div>
+  <div class="url-links">
+    <a class="btn btn-info btn-lg btn-block" href="{{ request.event.urls.user_submissions }}">
+      {{ phrases.agenda.view_own_submissions }}
+    </a>
+  </div>
+{% endblock content %}

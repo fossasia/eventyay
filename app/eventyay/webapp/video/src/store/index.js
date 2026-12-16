@@ -3,15 +3,16 @@ import { persistLanguage, changeLanguage } from 'i18n'
 import { jwtDecode } from 'jwt-decode'
 import api, { initApi } from 'lib/api'
 import { logOperational } from 'lib/operationalLog'
-import { doesTraitsMatchGrants } from 'lib/traitGrants'
 import announcement from './announcement'
 import chat from './chat'
 import question from './question'
 import poll from './poll'
 import schedule from './schedule'
 import notifications from './notifications'
+import offlineInput from './offlineInput'
 import moment from 'lib/timetravelMoment'
 import { normalizeIframeConsentDomain } from 'lib/iframeConsentDomain'
+import { interpretationRouting } from 'lib/interpretation-api'
 import {
 	STREAM_POLL_BASE_DELAY,
 	isPermanentStreamPollError,
@@ -43,11 +44,22 @@ function parseCaptionTextSize(raw) {
 	return Math.min(CAPTION_SIZE_MAX, Math.max(CAPTION_SIZE_MIN, n))
 }
 
+function markSocketConnected(state) {
+	state.connected = true
+	state.reconnecting = false
+	if (api && api.resumeAutoReconnect) api.resumeAutoReconnect()
+}
+
+function markSocketDisconnected(state) {
+	state.connected = false
+}
+
 export default new Vuex.Store({
 	state: {
 		token: null,
 		clientId: null,
 		connected: false,
+		reconnecting: false,
 		socketCloseCode: null,
 		fatalConnectionError: null,
 		fatalError: null,
@@ -63,7 +75,6 @@ export default new Vuex.Store({
 		mediaSourcePlaceholderRect: null,
 		userLocale: null, // only used to force UI render
 		userTimezone: null,
-		autoplayUserSetting: !localStorage.disableAutoplay ? null : localStorage.disableAutoplay !== 'true',
 		stageStreamCollapsed: false,
 		streamPollInterval: null,
 		streamBoundaryTimer: null,
@@ -104,12 +115,6 @@ export default new Vuex.Store({
 				return false
 			}
 		},
-		autoplay(state) {
-			if (state.autoplayUserSetting !== null) return state.autoplayUserSetting
-			if (!state.token) return true
-			const token = jwtDecode(state.token)
-			return !doesTraitsMatchGrants(token.traits, state.world.onsite_traits)
-		},
 		roomsLookup(state) {
 			return state.rooms?.reduce((lookup, room) => {
 				lookup[room.id] = room
@@ -117,23 +122,23 @@ export default new Vuex.Store({
 			}, {})
 		},
 		eventRouting(state) {
-			const organizer = state.world?.organizer_slug
-			const event = state.world?.slug || state.world?.id
-			if (organizer && organizer !== 'default' && event) {
-				return { organizer, event }
-			}
-			if (typeof window !== 'undefined') {
-				const pathParts = window.location.pathname.split('/').filter(Boolean)
-				if (pathParts.length >= 2) {
-					return { organizer: pathParts[0], event: pathParts[1] }
-				}
-			}
-			return { organizer: null, event: null }
+			return interpretationRouting(state)
 		},
-		isInterpretationEnabled() {
-			const hasPlugin = window.eventyay?.plugins?.some(p => p.includes('interpretation')) || false
-			const hasValidUrl = window.eventyay?.interpretationUrl && window.eventyay.interpretationUrl !== '/missing-url-registration/'
-			return Boolean(hasPlugin && hasValidUrl)
+		isInterpretationEnabled(state) {
+			if (typeof window !== 'undefined') {
+				if (Array.isArray(window.eventyay?.plugins)) {
+					const hasPlugin = window.eventyay.plugins.some(p => p.includes('interpretation'))
+					if (!hasPlugin) return false
+				}
+				if (!window.eventyay?.interpretationUrl || window.eventyay?.interpretationUrl === '/missing-url-registration/') {
+					return false
+				}
+				if (window.eventyay?.interpretation?.isEnabled !== undefined) {
+					return Boolean(window.eventyay.interpretation.isEnabled)
+				}
+				return true
+			}
+			return Boolean(state.world?.interpretation?.isEnabled)
 		},
 	},
 	mutations: {
@@ -289,7 +294,7 @@ export default new Vuex.Store({
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
 			api.on('joined', async(serverState) => {
-				state.connected = true
+				markSocketConnected(state)
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
 				state.fatalError = null
@@ -308,10 +313,12 @@ export default new Vuex.Store({
 				// 	// TODO return after profile update?
 				// }
 				dispatch('schedule/fetch', {root: true})
+				dispatch('offlineInput/flush')
 				dispatch('refreshStreamPolling')
 			})
 			api.on('closed', (code) => {
-				state.connected = false
+				state.reconnecting = false
+				markSocketDisconnected(state)
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
@@ -345,10 +352,9 @@ export default new Vuex.Store({
 				// TODO handle generic fatal error?
 			})
 		},
-		reconnect() {
-			if (api) {
-				api.reconnect()
-			}
+		reconnect({state}) {
+			if (!api || state.reconnecting) return
+			state.reconnecting = api.reconnect() !== false
 		},
 		async updateUser({state, dispatch}, update) {
 			await api.call('user.update', update)
@@ -616,11 +622,6 @@ export default new Vuex.Store({
 			state.userTimezone = timezone
 			localStorage.userTimezone = timezone // TODO this bakes the auto-detected timezone into localStorage on first load, do we really want this?
 		},
-		setAutoplay({state, getters}, autoplay) {
-			if (getters.autoplay === autoplay) return
-			state.autoplayUserSetting = autoplay
-			localStorage.disableAutoplay = !autoplay
-		},
 		unblockIframeDomain({state, commit}, domain) {
 			commit('addUnblockedIframeDomain', domain)
 			localStorage.unblockedIframeDomains = JSON.stringify(Array.from(state.unblockedIframeDomains))
@@ -758,6 +759,7 @@ export default new Vuex.Store({
 		question,
 		poll,
 		schedule,
-		notifications
+		notifications,
+		offlineInput,
 	}
 })

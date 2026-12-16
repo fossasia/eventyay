@@ -1,13 +1,18 @@
 <template lang="pug">
 .c-channel(:class="{'has-call': hasCall}")
 	.ui-page-header
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
-		h2
-			span.user(v-for="(u, key) in otherUsers", :class="{deleted: u.deleted}")
-				span(v-if="key !== 0") {{ ', ' }}
-				.online-status(v-if="!u.deleted", :class="onlineStatus[u.id] ? 'online' : (onlineStatus[u.id] === false ? 'offline' : 'unknown')", v-tooltip="onlineStatus[u.id] ? $t('Online') : (onlineStatus[u.id] === false ? $t('Offline') : '')")
-				span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
-		bunt-icon-button(@click="startCall", :tooltip="$t('start video call')", tooltipPlacement="left") phone_outline
+		.title-with-call
+			h2
+				span.user(v-for="(u, key) in otherUsers", :class="{deleted: u.deleted}")
+					span(v-if="key !== 0") {{ ', ' }}
+					.online-status(
+						v-if="!u.deleted",
+						:class="onlineStatus[u.id] ? 'online' : (onlineStatus[u.id] === false ? 'offline' : 'unknown')",
+						:aria-label="onlineStatus[u.id] ? $t('Online') : (onlineStatus[u.id] === false ? $t('Offline') : '')"
+					)
+					span {{ u.deleted ? $t('Deleted User') : u.profile.display_name }}
+			bunt-icon-button.btn-call(v-if="bbbCallEnabled", @click="startCall", :aria-label="$t('start video call')") video_outline
+		organiser-module-nav(v-if="isOrganizerArea")
 	.main
 		media-source-placeholder.channel-call(v-if="hasCall")
 		chat(:mode="hasCall ? 'compact' : 'standalone'", :module="{channel_id: channelId}", :showUserlist="false")
@@ -15,11 +20,13 @@
 <script>
 import { mapState } from 'vuex'
 import api from 'lib/api'
+import { isVideoProviderDisabled } from 'lib/video-providers'
 import Chat from 'components/Chat'
 import MediaSourcePlaceholder from 'components/MediaSourcePlaceholder'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
-	components: { Chat, MediaSourcePlaceholder },
+	components: { Chat, MediaSourcePlaceholder, OrganiserModuleNav },
 	props: {
 		channelId: String
 	},
@@ -34,6 +41,13 @@ export default {
 		...mapState('chat', ['joinedChannels', 'call']),
 		hasCall() {
 			return this.call && this.call.channel === this.channelId
+		},
+		isOrganizerArea() {
+			return Boolean(window.eventyay?.isOrganizerArea)
+		},
+		bbbCallEnabled() {
+			const config = this.$store.state.world?.video_providers || window.eventyay?.video_providers
+			return !isVideoProviderDisabled('bbb', config)
 		},
 		channel() {
 			return this.joinedChannels?.find(channel => channel.id === this.channelId)
@@ -58,15 +72,6 @@ export default {
 		async pollOnlineStatus() {
 			this.onlineStatus = (await api.call('user.online_status', {ids: this.otherUsers.map(u => u.id)}))
 			this.pollOnlineStatusStatusTimeout = window.setTimeout(this.pollOnlineStatus, 20000)
-		},
-		onBack() {
-			if (window.history.state && window.history.state.back) {
-				this.$router.back()
-			} else if (window.eventyay?.isOrganizerArea) {
-				this.$router.replace({ name: 'organizer' })
-			} else {
-				this.$router.replace({ name: 'about' })
-			}
 		}
 	}
 }
@@ -80,9 +85,20 @@ export default {
 	min-height: 0
 	.ui-page-header
 		padding: 8px 16px
-		justify-content: space-between
-		h2
-			margin: 0
+		justify-content: flex-start
+		gap: 8px
+		.title-with-call
+			display: flex
+			align-items: center
+			gap: 4px
+			flex: 1 1 auto
+			min-width: 0
+			h2
+				flex: 0 1 auto
+				min-width: 0
+				margin: 0
+			.btn-call
+				flex: none
 			.user.deleted
 				color: $clr-disabled-text-light
 				text-decoration: line-through

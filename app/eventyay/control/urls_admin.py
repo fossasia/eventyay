@@ -6,6 +6,7 @@ from django.views.generic.base import RedirectView
 from eventyay.control.views import (
     admin,
     admin_messages,
+    anonymization,
     gmail_oauth,
     global_settings,
     organizer_request_forms,
@@ -20,11 +21,15 @@ from eventyay.control.views import (
 app_name = 'eventyay_admin'
 
 urlpatterns = [
-    path('organizer-requests/', organizer_requests.OrganizerRequestList.as_view(), name='admin.organizer_requests'),
+    path(
+        'organizer-requests/',
+        admin.OrganizerList.as_view(initial_organizer_tab='tab-organizer-requests'),
+        name='admin.organizer_requests',
+    ),
     path('organizer-requests/<int:pk>/', organizer_requests.OrganizerRequestDetail.as_view(), name='admin.organizer_requests.detail'),
     path(
         'organizer-forms/',
-        organizer_request_forms.OrganizerRequestQuestionList.as_view(),
+        admin.OrganizerList.as_view(initial_organizer_tab='tab-organizer-forms'),
         name='admin.organizer_forms',
     ),
     path(
@@ -65,6 +70,16 @@ urlpatterns = [
     url(r'^$', admin.AdminDashboard.as_view(), name='admin.dashboard'),
     url(r'^organizers/$', admin.OrganizerList.as_view(), name='admin.organizers'),
     url(r'^events/$', admin.AdminEventList.as_view(), name='admin.events'),
+    path(
+        'events/anonymization/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.events.anonymization',
+    ),
+    path(
+        'events/anonymization/<int:pk>/restore/',
+        anonymization.AnonymizationRunRestore.as_view(),
+        name='admin.events.anonymization.restore',
+    ),
     path('events/startpage-toggle/', admin.AdminEventStartpageToggle.as_view(), name='admin.events.startpage.toggle'),
     path('attendees/', admin.AttendeeListView.as_view(), name='admin.attendees'),
     path('submissions/', admin.SubmissionListView.as_view(), name='admin.submissions'),
@@ -90,6 +105,11 @@ urlpatterns = [
     url(r'^users/(?P<id>\d+)/anonymize', users.UserAnonymizeView.as_view(), name='admin.users.anonymize'),
     url(r'^global/settings/$', global_settings.GlobalSettingsView.as_view(), name='admin.global.settings'),
     path('global/business-legacy/', global_settings.LegacyBusinessSettingsRedirectView.as_view(), name='admin.global.business'),
+    path(
+        'global/ticketing/retention/',
+        global_settings.TicketingRetentionRedirectView.as_view(),
+        name='admin.global.ticketing.retention',
+    ),
     path('global/ticketing/', global_settings.GlobalTicketingSettingsView.as_view(), name='admin.global.ticketing'),
     path('global/settings/preview/', global_settings.GlobalSettingsPagePreviewView.as_view(), name='admin.global.settings.preview'),
     path('global/settings/test-email/', global_settings.GlobalSettingsTestEmailView.as_view(), name='admin.global.settings.test_email'),

@@ -10,7 +10,7 @@
 			.room-name-wrapper(v-else-if="call")
 				span.room-title {{ $t('Private call') }}
 		.header-right
-			.connection-status(:class="connectionStatus")
+			.connection-status(v-if="connectionStatus === 'connecting' || connectionStatus === 'error'", :class="connectionStatus")
 				span.status-dot
 				span.status-label {{ statusLabel }}
 			button.chrome-action-btn(
@@ -79,10 +79,14 @@
 			@hangup="onHangup",
 			@error="onError"
 		)
-		.unknown-call-error(v-else-if="providerId === 'unknown'")
-			.mdi.mdi-alert-circle-outline.state-icon--error
-			p.error-title {{ $t('Unsupported video call provider.') }}
-			p.error-detail {{ $t('The requested room provider is not supported or not configured.') }}
+		call-connection-state(
+			v-else-if="providerId === 'unknown'",
+			mode="error",
+			:title="$t('Unsupported video call provider.')",
+			:detail="$t('The requested room provider is not supported or not configured.')",
+			:size="size",
+			:show-retry="false"
+		)
 
 	//- Google Meet Style Overlay Header Bar (shown only in miniplayer mode on hover)
 	.gmeet-pip-topbar(v-if="size === 'tiny'")
@@ -142,10 +146,12 @@ import JanusChannelCall from 'components/JanusChannelCall'
 import JitsiCallFrame from 'components/JitsiCallFrame'
 import BBBCallFrame from 'components/BBBCallFrame'
 import IframeCallFrame from 'components/IframeCallFrame'
+import CallConnectionState from 'components/CallConnectionState'
 
 export default {
 	name: 'VideoCallFrame',
 	components: {
+		CallConnectionState,
 		JanusCall,
 		JanusChannelCall,
 		JitsiCallFrame,
@@ -199,14 +205,10 @@ export default {
 			return 'unknown'
 		},
 		statusLabel() {
-			switch (this.connectionStatus) {
-				case 'connected':
-					return this.$t('Connected')
-				case 'error':
-					return this.$t('Disconnected')
-				default:
-					return this.$t('Connecting…')
+			if (this.connectionStatus === 'error') {
+				return this.$t('Stream connection failed')
 			}
+			return this.$t('Connecting…')
 		}
 	},
 	mounted() {
@@ -423,31 +425,6 @@ export default {
 		overflow: hidden
 		background-color: #111827
 
-		.unknown-call-error
-			flex: auto
-			display: flex
-			flex-direction: column
-			align-items: center
-			justify-content: center
-			color: #f1f5f9
-			gap: 16px
-			padding: 24px
-
-			.state-icon--error
-				font-size: 48px
-				color: #ef4444
-
-			.error-title
-				font-size: 18px
-				font-weight: 600
-				color: #f8fafc
-				margin: 0
-
-			.error-detail
-				font-size: 14px
-				color: #94a3b8
-				margin: 0
-
 	&.size-tiny
 		position: fixed
 		bottom: 24px
@@ -456,7 +433,7 @@ export default {
 		height: 236px
 		border-radius: 16px
 		box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1)
-		z-index: 9999
+		z-index: 200
 		overflow: hidden
 		background-color: #202124
 		transition: transform 0.2s ease, box-shadow 0.2s ease

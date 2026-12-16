@@ -1,11 +1,11 @@
 name: PR Process Reminder
 
-# pull_request_target is required so fork PRs get a write-capable GITHUB_TOKEN.
-# Do not checkout the PR head ref or run untrusted code from the fork.
+# Uses workflow_run triggered by "PR Process Reminder trigger" so fork PRs get a
+# write-capable GITHUB_TOKEN without running pull_request_target.
 on:
-  pull_request_target:
-    types: [opened, ready_for_review, synchronize, reopened, edited, review_requested]
-    branches: [dev, main]
+  workflow_run:
+    workflows: ["PR Process Reminder trigger"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -13,15 +13,79 @@ on:
         required: true
         type: number
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
-  post-reminder:
+  resolve:
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.state == 'open' &&
-       (github.event.pull_request.base.ref == 'dev' || github.event.pull_request.base.ref == 'main'))
+      (github.event.workflow_run.conclusion != 'skipped' &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    outputs:
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download PR number artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: pr-number
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: .pr
+
+      - id: resolve
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { resolveWorkflowRunPr } = await import(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/workflow-run-pr.mjs`
+            );
+
+            let pr;
+            if (context.eventName === 'workflow_dispatch') {
+              const prNumber = Number(context.payload.inputs.pr_number);
+              if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+                core.setFailed('pr_number must be a positive integer.');
+                return;
+              }
+              const { data } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: prNumber,
+              });
+              pr = data;
+            } else {
+              const resolved = await resolveWorkflowRunPr({ github, context, core });
+              if (resolved.status === 'skipped') return;
+              if (resolved.status !== 'resolved') {
+                core.setFailed('Could not resolve pull request for workflow_run.');
+                return;
+              }
+              pr = resolved.pr;
+            }
+
+            if (pr.state !== 'open' || pr.merged_at || !['dev', 'main'].includes(pr.base.ref)) {
+              core.info('Skipping reminder: only open, unmerged PRs targeting dev or main are eligible.');
+              return;
+            }
+
+            core.setOutput('pr_number', String(pr.number));
+
+  post-reminder:
+    needs: resolve
+    if: needs.resolve.outputs.pr_number != ''
+    runs-on: ubuntu-latest
     concurrency:
-      group: pr-process-reminder-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+      group: pr-process-reminder-${{ needs.resolve.outputs.pr_number }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -29,24 +93,18 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
       - uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            if (context.eventName === 'workflow_dispatch') {
-              const prNumber = Number(context.payload.inputs.pr_number);
-              const { data } = await github.rest.pulls.get({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: prNumber,
-              });
-              context.payload.pull_request = {
-                number: prNumber,
-                state: data.state,
-                base: { ref: data.base.ref },
-              };
-            }
+            const prNumber = Number(process.env.PR_NUMBER);
+            context.payload.pull_request = { number: prNumber };
 
             const { runPrProcessReminder } = await import(
               `${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-process-reminder-lib.mjs`

@@ -1,10 +1,10 @@
 import importlib
 
 from django.apps import apps
-from django.http import HttpResponsePermanentRedirect
 from django.urls import include, path
 from rest_framework import routers
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.api.views import cart
 from eventyay.common.urls import OrganizerSlugConverter  # noqa: F401 (registers converter)
 
@@ -15,7 +15,6 @@ from .views import (
     event,
     exporters,
     feedback,
-    loungemesh,
     mail,
     oauth,
     order,
@@ -49,7 +48,7 @@ def talks_to_submissions_redirect(request, event, subpath):
     if query_string := request.META.get('QUERY_STRING', ''):
         new_path += f'?{query_string}'
 
-    return HttpResponsePermanentRedirect(new_path)
+    return redirect_to_local_url(new_path, permanent=True)
 
 
 router = routers.DefaultRouter()
@@ -276,16 +275,6 @@ urlpatterns = [
     path(
         'events/<slug:event>/favourite-talk/',
         submission.SubmissionFavouriteDeprecatedView.as_view(),
-    ),
-    path(
-        'loungemesh/token/',
-        loungemesh.LoungeMeshTokenExchangeView.as_view(),
-        name='loungemesh.token',
-    ),
-    path(
-        'loungemesh/token/refresh/',
-        loungemesh.LoungeMeshTokenRefreshView.as_view(),
-        name='loungemesh.token.refresh',
     ),
     path('events/<slug:event>/', include(event_router.urls)),
 ]

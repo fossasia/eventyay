@@ -31,6 +31,22 @@ def answer_file_path(instance, filename):
     return path_with_hash(filename, base_path=f'{instance.question.event.slug}/question_uploads/')
 
 
+def _as_pk_lookup(value):
+    """Normalize a filter argument into a value usable with a ``pk__in`` lookup.
+
+    A :class:`~django.db.models.QuerySet` is passed through unchanged so the ORM can
+    turn it into an efficient subquery. Any other iterable (list, tuple, set,
+    generator, ``dict_values``, …) is reduced to a list of primary keys, accepting
+    either model instances or raw primary keys as items. A single instance or
+    primary key is wrapped in a list.
+    """
+    if isinstance(value, models.QuerySet):
+        return value
+    if isinstance(value, (models.Model, int, str)):
+        return [getattr(value, 'pk', value)]
+    return [getattr(item, 'pk', item) for item in value]
+
+
 class TalkQuestionManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().exclude(active=False).exclude(target=TalkQuestionTarget.REVIEWER)
@@ -138,12 +154,16 @@ class TalkQuestion(OrderedModel, PretalxModel):
     :param position: Position in the question order in this event.
     """
 
+    OTHER_OPTION_TYPES = (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE)
+
     event = models.ForeignKey(to='Event', on_delete=models.PROTECT, related_name='talkquestions')
     variant = models.CharField(
         max_length=TalkQuestionVariant.get_max_length(),
         choices=TalkQuestionVariant.get_choices(),
         default=TalkQuestionVariant.STRING,
     )
+    allow_other = models.BooleanField(default=False, verbose_name=_('Add an “Other” option'))
+    other_label = I18nCharField(max_length=255, blank=True, verbose_name=_('Custom “Other” label'))
     target = models.CharField(
         max_length=TalkQuestionTarget.get_max_length(),
         choices=TalkQuestionTarget.get_choices(),
@@ -338,29 +358,43 @@ class TalkQuestion(OrderedModel, PretalxModel):
     def get_order_queryset(event):
         return event.questions(manager='all_objects').all()
 
-    def missing_answers(self, filter_speakers: list = False, filter_talks: list = False) -> int:
-        """Returns how many answers are still missing or this question.
+    def missing_answers(self, filter_speakers=None, filter_talks=None) -> int:
+        """Returns how many answers are still missing for this question.
 
-        This method only supports submission questions and speaker questions.
-        For missing reviews, please use the get_missing_reviews method.
-
-        :param filter_speakers: Apply only to these speakers.
-        :param filter_talks: Apply only to these talks.
+        :param filter_speakers: Apply only to these speakers (queryset or iterable).
+        :param filter_talks: Apply only to these talks (queryset or iterable).
         """
-        from eventyay.base.models import Submission, User
+        from eventyay.base.models import SubmissionStates, User
 
-        answers = self.answers.all()
-        filter_talks = filter_talks or Submission.objects.none()
-        filter_speakers = filter_speakers or User.objects.none()
-        if filter_speakers or filter_talks:
-            answers = answers.filter(models.Q(person__in=filter_speakers) | models.Q(submission__in=filter_talks))
-        answer_count = answers.count()
         if self.target == TalkQuestionTarget.SUBMISSION:
-            submissions = filter_talks or self.event.submissions.all()
-            return max(submissions.count() - answer_count, 0)
+            if filter_talks is None:
+                submissions = self.event.submissions.all()
+            else:
+                submissions = self.event.submissions.filter(pk__in=_as_pk_lookup(filter_talks))
+            submissions = submissions.filter(state__in=SubmissionStates.valid_submission_states)
+            if self.tracks.exists():
+                submissions = submissions.filter(track__in=self.tracks.all())
+            if self.submission_types.exists():
+                submissions = submissions.filter(submission_type__in=self.submission_types.all())
+            answered = self.answers.filter(submission__in=submissions).order_by().values('submission').distinct().count()
+            return max(submissions.count() - answered, 0)
+
         if self.target == TalkQuestionTarget.SPEAKER:
-            users = filter_speakers or User.objects.filter(submissions__event_id=self.event.pk)
-            return max(users.count() - answer_count, 0)
+            speaker_filter = models.Q(
+                submissions__event_id=self.event_id,
+                submissions__state__in=SubmissionStates.valid_submission_states,
+            )
+            # Kept in the same Q so track and type apply to the same submission.
+            if self.tracks.exists():
+                speaker_filter &= models.Q(submissions__track__in=self.tracks.all())
+            if self.submission_types.exists():
+                speaker_filter &= models.Q(submissions__submission_type__in=self.submission_types.all())
+            if filter_speakers is not None:
+                speaker_filter &= models.Q(pk__in=_as_pk_lookup(filter_speakers))
+            speakers = User.objects.filter(speaker_filter).distinct()
+            answered = self.answers.filter(person__in=speakers).order_by().values('person').distinct().count()
+            return max(speakers.count() - answered, 0)
+
         return 0
 
 
@@ -427,6 +461,7 @@ class Answer(PretalxModel):
         blank=True,
     )
     answer = models.TextField()
+    other_answer = models.CharField(max_length=1000, blank=True)
     answer_file = models.FileField(upload_to=answer_file_path, null=True, blank=True)
     options = models.ManyToManyField(to='AnswerOption', related_name='answers')
 
@@ -525,7 +560,10 @@ class Answer(PretalxModel):
         if self.question.variant == 'file':
             return self.answer_file.url if self.answer_file else ''
         if self.question.variant in ('choices', 'multiple_choice', 'select'):
-            return ', '.join(str(option.answer) for option in self.options.all())
+            labels = [str(option.answer) for option in self.options.all()]
+            if self.other_answer:
+                labels.append(self.other_answer)
+            return ', '.join(labels)
         if self.question.variant == TalkQuestionVariant.COUNTRY:
             return get_country_name(self.answer) or self.answer or ''
         if self.question.variant in (TalkQuestionVariant.DATE, TalkQuestionVariant.DATETIME):
@@ -540,6 +578,21 @@ class Answer(PretalxModel):
                 return date_format(value, 'SHORT_DATETIME_FORMAT')
             except (ValueError, OverflowError):
                 return self.answer
+
+    @property
+    def stored_options_text(self):
+        """Return stored predefined option labels separate from ``other_answer``."""
+        stored = self.answer or ''
+        if not self.other_answer:
+            return stored
+        if not stored:
+            return ', '.join(str(option.answer) for option in self.options.all())
+        if stored == self.other_answer:
+            return ''
+        suffix = f', {self.other_answer}'
+        if stored.endswith(suffix):
+            return stored[: -len(suffix)]
+        return stored
 
     @property
     def is_answered(self):

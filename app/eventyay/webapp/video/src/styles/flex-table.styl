@@ -1,34 +1,54 @@
 flex-table()
 	width: 100%
-	font-size: 13px
+	box-sizing: border-box
+	font-size: 14px
 	flex: 1
 	display: flex
 	flex-direction: column
 	overflow: hidden
+	padding: 0 44px
+	+below('m')
+		padding: 0 16px
+
+
 	.header, .table-row
 		height: 48px
 		line-height: 48px
 		text-align: left
 		display: flex
+		box-sizing: border-box
 		> *
-			padding: 0 24px
+			padding: 0 16px
 			ellipsis()
+		> *:first-child
+			padding-left: 8px
+		> *:last-child
+			padding-right: 8px
 
 	.header
-		background-color: $clr-grey-50
-		font-weight: 600
+		background-color: #ffffff
+		font-weight: 700
+		font-size: 14px
+		color: #333333
 		flex-shrink: 0
-		border-bottom: border-separator()
+		border-bottom: 2px solid #e7e7e7
+		border-top: none
+		height: 44px
+		line-height: 44px
+		text-transform: none
+		letter-spacing: normal
 
 	.tbody
 		position: relative
 		flex: auto
 
 		.table-row
-			border-top: border-separator()
+			border-top: 1px solid #e7e7e7
 			overflow: hidden
 			position: relative
+			font-size: 14px
+			color: #333333
 			&.active
-				background-color: $clr-grey-100
+				background-color: #f5f5f5
 			&:hover
-				background-color: $clr-grey-100
+				background-color: #f5f5f5

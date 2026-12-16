@@ -395,6 +395,52 @@
                         </div>
                     </div>
                     
+                    {% if can_anonymize_ticketing %}
+                    <!-- Anonymize ticketing data -->
+                    <div class="col-md-6">
+                        <div class="danger-card">
+                            <div class="danger-card-content">
+                                <strong>{% trans "Anonymize ticketing data" %}</strong>
+                                {% if ticketing_anonymization_run and ticketing_anonymization_run.status == 'running' or ticketing_anonymization_run and ticketing_anonymization_run.status == 'completed' %}
+                                    <p>
+                                        {% trans "Ticketing data anonymization is in progress. Personal details are removed from the system immediately, while internal backups are retained for a limited period before being permanently anonymized." %}
+                                    </p>
+                                {% else %}
+                                    <p>{% blocktrans trimmed %}Replace buyer and attendee names, emails and addresses of all orders after the event is over. Orders, totals, answers and check-ins are kept.{% endblocktrans %}</p>
+                                {% endif %}
+                            </div>
+                            <div class="danger-card-action">
+                                {% if ticketing_anonymization_run and ticketing_anonymization_run.status == 'completed' %}
+                                    <a href="{% url 'control:event.anonymize' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default danger-action-btn">
+                                        {% trans "View status" %}
+                                    </a>
+                                {% else %}
+                                    <a href="{% url 'control:event.anonymize' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default text-danger danger-action-btn">
+                                        {% trans "Anonymize data" %}
+                                    </a>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    {% if can_anonymize_ticketing %}
+                    <!-- Automatic anonymization (data retention) -->
+                    <div class="col-md-6">
+                        <div class="danger-card">
+                            <div class="danger-card-content">
+                                <strong>{% trans "Automatic anonymization" %}</strong>
+                                <p>{% blocktrans trimmed %}Choose how long ticketing data is kept after the event and postpone a scheduled run.{% endblocktrans %}</p>
+                            </div>
+                            <div class="danger-card-action">
+                                <a href="{% url 'control:event.retention' organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default danger-action-btn">
+                                    {% trans "Data retention" %}
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+
                     <!-- Delete talk data -->
                     {% if is_talk_event_created %}
                     <div class="col-md-6">
@@ -544,4 +590,5 @@
     {% csrf_token %}
 </form>
 <script src="{% static 'eventyay-common/js/event-settings-images.js' %}" type="module"></script>
+<script src="{% static 'eventyay-common/js/danger-zone-navigation.js' %}" type="module"></script>
 {% endblock %}

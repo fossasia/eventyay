@@ -15,6 +15,7 @@ from eventyay.base.models import User
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
 
+
 logger = logging.getLogger('pretix.base.tasks')
 
 
@@ -60,7 +61,7 @@ class AsyncMixin:
             if res.successful() and not isinstance(res.info, Exception):
                 smes = self.get_success_message(res.info)
                 if smes:
-                    messages.success(self.request, smes)
+                    messages.add_message(self.request, self.get_success_message_level(res.info), smes)
                 # TODO: Do not store message if the ajax client states that it will not redirect
                 # but handle the message itself
                 data.update(
@@ -106,7 +107,7 @@ class AsyncMixin:
     def success(self, value):
         smes = self.get_success_message(value)
         if smes:
-            messages.success(self.request, smes)
+            messages.add_message(self.request, self.get_success_message_level(value), smes)
         if 'ajax' in self.request.POST or 'ajax' in self.request.GET:
             return JsonResponse(
                 {
@@ -140,6 +141,9 @@ class AsyncMixin:
             logger.error('Unexpected exception: %r' % exception)
             return _('An unexpected error has occurred, please try again later.')
 
+    def get_success_message_level(self, value):
+        return messages.SUCCESS
+
     def get_success_message(self, value):
         return _('The task has been completed.')
 
@@ -147,15 +151,16 @@ class AsyncMixin:
 class AsyncAction(AsyncMixin):
     task = None
 
-    def do(self, *args, **kwargs):
+    def do(self, *args, task_headers=None, **kwargs):
         if not isinstance(self.task, app.Task):
             raise TypeError('Method has no task attached')
 
+        options = {'headers': task_headers} if task_headers else {}
         try:
-            res = self.task.apply_async(args=args, kwargs=kwargs)
+            res = self.task.apply_async(args=args, kwargs=kwargs, **options)
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
-            res = self.task.apply_async(args=args, kwargs=kwargs)
+            res = self.task.apply_async(args=args, kwargs=kwargs, **options)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)

@@ -176,6 +176,17 @@ export function getCanManageShifts (scheduleData) {
 	return data?.schedule?.can_manage_shifts ?? data?.can_manage_shifts ?? false
 }
 
+export function getCanSelfSignup (scheduleData, now) {
+	const data = scheduleData?.value ?? scheduleData
+	if ((data?.schedule?.can_self_signup ?? data?.can_self_signup) === false) return false
+	const closesAt = data?.schedule?.self_signup_closes_at ?? data?.self_signup_closes_at
+	return !(closesAt && now && !now.isBefore(closesAt))
+}
+
+export function hasShiftStarted (session, now) {
+	return Boolean(now && session?.start && !session.start.isAfter(now))
+}
+
 export function getEventRoles (scheduleData) {
 	const data = scheduleData?.value ?? scheduleData
 	return data?.schedule?.roles ?? data?.roles ?? []

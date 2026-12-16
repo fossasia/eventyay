@@ -48,7 +48,8 @@ from eventyay.base.models.product import Product
 from eventyay.base.models.event import Event_SettingsStore
 from eventyay.base.models.submission import Submission, SubmissionStates
 from eventyay.base.models.cfp import CfP
-from eventyay.base.models.organizer import TEAM_INVITE_SUBJECT, TEAM_INVITE_TEXT, OrganizerBillingModel
+from eventyay.base.models.organizer import OrganizerBillingModel
+from eventyay.base.services.teams import TEAM_INVITATION_MAIL_TEMPLATES
 from eventyay.common.mail import mail_send_task
 from eventyay.common.sanitizers import sanitize_email_html
 from eventyay.control.forms.admin.admin_messages import (
@@ -975,12 +976,19 @@ class AdminMessageSentView(AdministratorPermissionRequiredMixin, PaginationMixin
 
 
 PLACEHOLDER_PATTERN = re.compile(r'\{(\w+)\}')
-HTML_TAG_PATTERN = re.compile(r'(<[^>]*>)')
 
 
 def fill_preview_placeholders(html: str, samples: dict, *, in_tags: bool) -> str:
     title = escape(_('This value will be replaced based on dynamic parameters.'))
-    parts = HTML_TAG_PATTERN.split(html)
+    parts = []
+    start = 0
+    while (tag_start := html.find('<', start)) != -1:
+        tag_end = html.find('>', tag_start + 1)
+        if tag_end == -1:
+            break
+        parts.extend((html[start:tag_start], html[tag_start:tag_end + 1]))
+        start = tag_end + 1
+    parts.append(html[start:])
     for index, part in enumerate(parts):
         is_tag = index % 2 == 1
         if is_tag != in_tags:
@@ -1007,24 +1015,43 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'detail': 'A new order has been placed.',
     'disable_url': 'https://eventyay.com/common/account/notifications/off/',
     'event': 'FOSSASIA Summit 2026',
+    'event_dashboard': 'https://eventyay.com/orga/event/fossasia/summit-2026/',
     'event_name': 'FOSSASIA Summit 2026',
+    'event_review': 'https://eventyay.com/orga/event/fossasia/summit-2026/reviews/',
+    'event_schedule': 'https://eventyay.com/orga/event/fossasia/summit-2026/schedule/',
+    'event_submissions': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/',
+    'event_team': 'https://eventyay.com/orga/event/fossasia/summit-2026/settings/team/',
     'event_url': 'https://eventyay.com/fossasia/summit-2026/',
     'expire_date': 'October 15, 2026',
     'instance': 'eventyay',
     'invitation_link': 'https://eventyay.com/invite/demo-token/',
+    'mail_count': '120',
     'month': 'September',
     'name': 'Jane Doe',
     'organizer': 'FOSSASIA',
+    'other_speakers_line': 'Remaining speakers: Fred Jones',
     'payment_info': 'Please transfer the full amount to the bank account shown on your order page.',
     'prefix': 'SUMMIT',
     'proposal_title': 'Building Open Source Communities',
     'proposal_url': 'https://eventyay.com/fossasia/summit-2026/me/submissions/ABC12/',
     'questions': '- What is your T-shirt size?',
+    'review_count': '85',
+    'schedule_count': '3',
+    'schedule_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/schedule/',
+    'schedule_paragraph': (
+        'If this session was in the public schedule, please release a new schedule version '
+        'so the public schedule is up to date: https://eventyay.com/orga/event/fossasia/summit-2026/schedule/'
+    ),
+    'session_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/edit',
     'settings_url': 'https://eventyay.com/common/account/notifications/',
+    'speaker': 'Jane Doe',
     'speaker_schedule_new': 'Building Open Source Communities: Saturday, 10:00, Main Hall',
     'speakers': 'Jane Doe',
+    'state': 'confirmed',
+    'submission_count': '42',
     'submission_title': 'Building Open Source Communities',
     'submission_url': 'https://eventyay.com/fossasia/summit-2026/me/submissions/ABC12/',
+    'talk_count': '20',
     'team': 'Organisers',
     'title': 'New order placed',
     'total_with_currency': 'EUR 49.00',
@@ -1077,19 +1104,11 @@ def _security_notice_mail():
     return str(_('Account information changed')), body
 
 
-def _organiser_invitation_mail(is_registered_user):
+def _team_invitation_mail(template):
     def load():
-        body = _render_mail_template(
-            'pretixcontrol/email/invitation.txt',
-            {'organizer': '{organizer}', 'team': '{team}', 'url': '{url}', 'is_registered_user': is_registered_user},
-        )
-        return str(_('eventyay account invitation')), body
+        return str(template['subject']), str(template['text'])
 
     return load
-
-
-def _team_invite_mail():
-    return str(TEAM_INVITE_SUBJECT), str(TEAM_INVITE_TEXT)
 
 
 def _monthly_invoice_mail():
@@ -1176,13 +1195,12 @@ def get_platform_mail_templates() -> list[dict]:
          'trigger': _('Password reset requested'), 'load': _password_reset_mail},
         {'key': 'account-notification', 'name': _('Account notification'), 'category': _('Account'),
          'trigger': _('Account status changed'), 'load': _security_notice_mail},
-        {'key': 'organiser-invitation', 'name': _('Organiser invitation'), 'category': _('Team'),
-         'trigger': _('Team invitation sent'), 'load': _organiser_invitation_mail(False)},
-        {'key': 'organiser-added-to-team', 'name': _('Organiser added to team'), 'category': _('Team'),
-         'trigger': _('Existing user added to a team'), 'load': _organiser_invitation_mail(True)},
-        {'key': 'event-team-invitation', 'name': _('Event team invitation'), 'category': _('Team'),
-         'trigger': _('Event team invitation sent'), 'load': _team_invite_mail,
-         'preview': {'name': 'Program committee'}},
+        *[
+            {'key': template['key'], 'name': template['name'], 'category': _('Team'),
+             'trigger': template['trigger'], 'load': _team_invitation_mail(template),
+             'preview': {'team': 'Program committee', 'expires': 'October 15, 2026, 10:00 (UTC)'}}
+            for template in TEAM_INVITATION_MAIL_TEMPLATES
+        ],
         {'key': 'platform-fee-notification', 'name': _('Platform fee notification'), 'category': _('Billing'),
          'trigger': _('Fee invoiced'), 'load': _monthly_invoice_mail},
         {'key': 'ticket-order-confirmation', 'name': _('Ticket order confirmation'), 'category': _('Ticketing'),

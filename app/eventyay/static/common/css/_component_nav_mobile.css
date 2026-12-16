@@ -18,7 +18,8 @@
   body:not(.sidebar-minimized) .sidebar .nav > li > a.arrow {
     display: block;
     position: absolute;
-    right: 0;
+    inset-inline-end: 0;
+    inset-inline-start: auto;
     top: 0;
   }
   body:not(.sidebar-minimized) .sidebar .nav-second-level.collapse {
@@ -29,7 +30,8 @@
     display: block;
   }
   body:not(.sidebar-minimized) .sidebar .nav > li > a.has-children {
-    margin-right: 40px;
+    margin-inline-end: 40px;
+    margin-inline-start: 0;
   }
 
   #event-nav .navigation .navigation-button,
@@ -60,5 +62,20 @@
     font-size: 13px;
     padding-left: 6px;
     padding-right: 6px;
+  }
+}
+/* Small phones: wrap nav buttons into a 2x2 grid instead of truncating */
+@media (max-width: 480px) {
+  #event-nav .navigation .navigation-button,
+  .navigation-button {
+    flex-wrap: wrap;
+  }
+
+  #event-nav .navigation .navigation-button a.header-nav.btn,
+  .navigation-button a.header-nav.btn {
+    flex: 1 1 calc(50% - 0.25rem);
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
   }
 }

@@ -2,6 +2,9 @@
 .c-room-edit-form
 	.scroll-wrapper(v-scrollbar.y="")
 		.ui-form-body
+			.host-only-notice(v-if="!canEdit")
+				i.mdi.mdi-lock-outline
+				span {{ $t('Room settings are read-only. Only event hosts may modify room configurations.') }}
 			.generic-settings
 				.room-info-card
 					.form-grid
@@ -49,8 +52,13 @@
 								bunt-switch(name="force_join", v-model="config.force_join")
 
 			component.stage-settings(ref="settings", v-if="inferredType && typeComponents[inferredType.id] && !isProviderDisabled", :is="typeComponents[inferredType.id]", :config="config", :modules="modules", :creating="creating")
-			sidebar-addons(v-if="!isProviderDisabled && inferredType && (inferredType.id === 'stage' || inferredType.id === 'channel-janus' || inferredType.id === 'channel-zoom' || inferredType.id === 'channel-loungemesh')", :config="config", :modules="modules", :creating="creating")
-			.danger-zone(v-if="!creating && hasPermission('room:delete')")
+			sidebar-addons(
+				v-if="!isProviderDisabled && inferredType && (inferredType.id === 'stage' || inferredType.id === 'channel-janus' || inferredType.id === 'channel-zoom' || inferredType.id === 'channel-loungemesh')",
+				:config="config",
+				:modules="modules",
+				:creating="creating"
+			)
+			.danger-zone(v-if="!creating && canEdit && hasPermission('room:delete')")
 				h3 {{ $t('Danger Zone') }}
 				template(v-if="config.has_linked_sessions")
 					p {{ $t('This room has linked schedules/sessions. Move or delete those sessions before deleting the room.') }}
@@ -70,9 +78,9 @@
 								:loading="deleting",
 								:error-message="deleteError"
 							) {{ $t('Delete this room') }}
-	.ui-form-actions
-		bunt-button.btn-save(@click="save", :loading="saving", :error="!!error") {{ creating ? $t('Create') : $t('Save') }}
-		.errors {{ error || validationErrors.join(', ') }}
+	.ui-form-actions(v-if="canEdit")
+		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
+		bunt-button.btn-save(@click="save", :loading="saving", :disabled="isSaveDisabled", :error="!!error") {{ creating ? $t('Create') : $t('Save') }}
 </template>
 <script>
 import { markRaw } from 'vue'
@@ -137,11 +145,20 @@ export default {
 			deleting: false,
 			deleteError: null,
 			interpretationAdmin: {
-				usePluginStreams: false,
+				usePluginStreams: Boolean(
+					(typeof window !== 'undefined' && (window.eventyay?.interpretation?.usePluginStreams ?? window.venueless?.interpretation?.usePluginStreams)) ??
+					this.config?.interpretation_use_plugin_streams ??
+					false
+				),
 				languageStreams: [],
 				loaded: false,
+				loading: false,
+				saving: false,
+				unsupported: false,
 				streamsLoadFailed: false,
+				reload: () => this.loadInterpretationLanguageStreams(),
 			},
+			_loadStreamsSeq: 0,
 		}
 	},
 	async created() {
@@ -202,6 +219,29 @@ export default {
 			set(value) {
 				this.config.description = value
 			}
+		},
+		canEdit() {
+			return Boolean(this.isAdminMode || this.hasPermission('room:update'))
+		},
+		isSaveDisabled() {
+			if (!this.canEdit) return true
+			const usesPluginStreams = Boolean(
+				this.interpretationAdmin?.usePluginStreams ||
+				this.config?.interpretation_use_plugin_streams
+			)
+			const streamsPending = Boolean(
+				!this.creating &&
+				usesPluginStreams &&
+				this.config?.id &&
+				!this.interpretationAdmin?.unsupported &&
+				(this.interpretationAdmin?.loading || !this.interpretationAdmin?.loaded)
+			)
+			const settingsPending = Boolean(
+				!this.creating &&
+				this.config?.id &&
+				this.$refs.settings?.loading
+			)
+			return streamsPending || settingsPending
 		}
 	},
 	validations() {
@@ -213,33 +253,70 @@ export default {
 			},
 		}
 	},
+	watch: {
+		'$store.state.world': {
+			handler(newWorld) {
+				if (newWorld && (!this.interpretationAdmin.loaded || this.interpretationAdmin.streamsLoadFailed)) {
+					this.loadInterpretationLanguageStreams()
+				}
+			}
+		},
+		'config.id': {
+			handler(newId) {
+				if (newId) {
+					this.loadInterpretationLanguageStreams()
+				}
+			}
+		}
+	},
 	methods: {
 		async loadInterpretationLanguageStreams() {
 			if (this.creating || !this.config?.id) return
+			const seq = ++this._loadStreamsSeq
+			const targetRoomId = this.config.id
+			this.interpretationAdmin.loading = true
+			this.interpretationAdmin.loaded = false
 			this.interpretationAdmin.streamsLoadFailed = false
 			try {
 				const data = await fetchInterpretationLanguageStreams(
 					this.$store,
-					this.config.id
+					targetRoomId
 				)
-				this.interpretationAdmin.usePluginStreams = Boolean(
-					data.use_plugin_language_streams
-				)
-				this.config.interpretation_use_plugin_streams = this.interpretationAdmin.usePluginStreams
-				if (this.interpretationAdmin.usePluginStreams) {
-					this.interpretationAdmin.languageStreams = cloneLanguageStreamEntries(
-						data.language_streams
+				if (seq !== this._loadStreamsSeq || targetRoomId !== this.config?.id) return
+				if (data && data.unsupported) {
+					this.interpretationAdmin.unsupported = true
+					this.interpretationAdmin.usePluginStreams = false
+					this.interpretationAdmin.languageStreams = []
+					this.interpretationAdmin.streamsLoadFailed = false
+				} else if (data && data.use_plugin_language_streams !== undefined) {
+					this.interpretationAdmin.unsupported = false
+					this.interpretationAdmin.usePluginStreams = Boolean(
+						data.use_plugin_language_streams
 					)
+					this.config.interpretation_use_plugin_streams = this.interpretationAdmin.usePluginStreams
+					if (this.interpretationAdmin.usePluginStreams) {
+						this.interpretationAdmin.languageStreams = cloneLanguageStreamEntries(
+							data.language_streams
+						)
+					}
 				}
 			} catch (error) {
+				if (seq !== this._loadStreamsSeq || targetRoomId !== this.config?.id) return
 				console.warn('interpretation language streams unavailable', error)
 				this.interpretationAdmin.streamsLoadFailed = true
-				this.interpretationAdmin.usePluginStreams = Boolean(
-					this.config.interpretation_use_plugin_streams
+				const fallbackUseStreams = Boolean(
+					this.interpretationAdmin.usePluginStreams ??
+					this.config.interpretation_use_plugin_streams ??
+					(typeof window !== 'undefined' && (window.eventyay?.interpretation?.usePluginStreams ?? window.venueless?.interpretation?.usePluginStreams)) ??
+					false
 				)
+				this.interpretationAdmin.usePluginStreams = fallbackUseStreams
 				this.interpretationAdmin.languageStreams = []
 			} finally {
-				this.interpretationAdmin.loaded = true
+				if (seq === this._loadStreamsSeq && targetRoomId === this.config?.id) {
+					this.interpretationAdmin.loading = false
+					this.interpretationAdmin.loaded = true
+				}
 			}
 		},
 		async save({ openScheduleAfterCreate = false, streamScheduleDraft = null } = {}) {
@@ -251,17 +328,34 @@ export default {
 				return
 			}
 
+			const roomId = this.config?.id
+			const usesPluginStreams = Boolean(
+				this.interpretationAdmin?.usePluginStreams ||
+				this.config?.interpretation_use_plugin_streams
+			)
+			if (!this.creating && usesPluginStreams && roomId && !this.interpretationAdmin.unsupported) {
+				if (this.interpretationAdmin.loading || !this.interpretationAdmin.loaded) {
+					this.error = this.$t('Interpretation channels are still loading. Please wait before saving.')
+					return
+				}
+				if (this.interpretationAdmin.streamsLoadFailed) {
+					this.error = this.$t('Interpretation channels could not be loaded. Please retry loading channels before saving.')
+					return
+				}
+			}
+
 			this.$refs.settings?.beforeSave?.()
 			this.saving = true
+			this.interpretationAdmin.saving = true
 			try {
-				let roomId = this.config.id
-				if (this.creating && !this.config.id) {
-					({ room: roomId } = await this.$store.dispatch('createRoom', {
+				let saveRoomId = roomId
+				if (this.creating && !saveRoomId) {
+					({ room: saveRoomId } = await this.$store.dispatch('createRoom', {
 						name: this.config.name,
 						description: this.config.description,
 						modules: []
 					}))
-					this.config.id = roomId
+					this.config.id = saveRoomId
 				}
 				let moduleConfig = this.config.module_config || []
 				if (['channel-bbb', 'channel-jitsi'].includes(this.inferredType?.id)) {
@@ -270,7 +364,7 @@ export default {
 					)
 				}
 				const updated = await api.call('room.config.patch', {
-					room: roomId,
+					room: saveRoomId,
 					name: this.config.name,
 					description: this.config.description,
 					picture: this.config.picture,
@@ -282,45 +376,48 @@ export default {
 
 				if (openScheduleAfterCreate && streamScheduleDraft) {
 					try {
-						sessionStorage.setItem(`streamScheduleDraft:${roomId}`, JSON.stringify(streamScheduleDraft))
+						sessionStorage.setItem(`streamScheduleDraft:${saveRoomId}`, JSON.stringify(streamScheduleDraft))
 					} catch (e) {
 						console.warn('Failed to store streamScheduleDraft in sessionStorage:', e)
 					}
 				}
 
 				if (this.$refs.settings?.saveInterpretationConfig) {
-					await this.$refs.settings.saveInterpretationConfig(roomId)
+					await this.$refs.settings.saveInterpretationConfig(saveRoomId)
 				}
 
 				if (this.$refs.settings?.saveStreamSchedules) {
-					await this.$refs.settings.saveStreamSchedules(roomId)
+					await this.$refs.settings.saveStreamSchedules(saveRoomId)
 				}
 
 				if (
-					this.interpretationAdmin.usePluginStreams &&
-					roomId &&
-					this.interpretationAdmin.loaded &&
-					!this.interpretationAdmin.streamsLoadFailed
+					!this.creating &&
+					usesPluginStreams &&
+					saveRoomId &&
+					!this.interpretationAdmin.unsupported
 				) {
 					await saveInterpretationLanguageStreams(
 						this.$store,
-						roomId,
+						saveRoomId,
 						this.interpretationAdmin.languageStreams
 					)
+					await this.loadInterpretationLanguageStreams()
 				}
 				this.saving = false
+				this.interpretationAdmin.saving = false
 				if (this.creating) {
 					const routeName = this.isChat ? 'admin:chat:item' : 'admin:rooms:item'
 					const query = openScheduleAfterCreate ? { schedule: 'new' } : {}
 					this.$router.push({
 						name: routeName,
-						params: {roomId},
+						params: {roomId: saveRoomId},
 						query
 					})
 				}
 			} catch (error) {
 				console.error(error)
 				this.saving = false
+				this.interpretationAdmin.saving = false
 				this.error = error.message || error
 			}
 		},
@@ -377,7 +474,7 @@ export default {
 		.room-info-card
 			background: #ffffff
 			border: 1px solid $clr-grey-200
-			border-radius: 8px
+			border-radius: 4px
 			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04)
 			padding: 16px
 			display: flex
@@ -408,7 +505,7 @@ export default {
 				height: 40px
 				padding: 0 12px
 				border: 1px solid $clr-grey-300
-				border-radius: 6px
+				border-radius: 4px
 				font-size: 14px
 				font-family: inherit
 				background: #ffffff
@@ -454,11 +551,26 @@ export default {
 				.bunt-switch
 					margin: 0
 
+	.host-only-notice
+		display: flex
+		align-items: center
+		gap: 8px
+		padding: 12px 16px
+		margin-bottom: 16px
+		background-color: #fff8e1
+		border: 1px solid #ffe082
+		border-radius: 6px
+		color: #795548
+		font-size: 13px
+		font-weight: 500
+		i
+			font-size: 18px
+			color: #f57f17
 	.danger-zone
 		margin-top: 24px
 		padding: 16px
 		border: 1px solid $clr-danger
-		border-radius: 8px
+		border-radius: 4px
 		background-color: rgba($clr-danger, 0.05)
 		h3
 			margin: 0 0 8px

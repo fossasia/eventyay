@@ -3,7 +3,7 @@ import os
 
 from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
@@ -21,9 +21,11 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.cfp import default_fields
 from eventyay.base.models.resource import get_slide_resources
+from eventyay.base.models.submission import SpeakerRole
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import ImageField
 from eventyay.common.forms.mixins import ConfiguredFieldOrderMixin, PublicContent, QuestionFieldsMixin, RequestRequire
+from eventyay.common.forms.other_choice import OtherChoice, OtherChoiceField
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -36,6 +38,7 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.common.text.phrases import phrases
 from eventyay.common.utils.language import localize_event_text
 from eventyay.common.views.mixins import Filterable
+from eventyay.orga.speaker_names import users_with_event_speaker_name
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.forms.resource import (
     SlidesField,
@@ -47,7 +50,49 @@ from eventyay.submission.forms.resource import (
 
 class EventLocalizedSafeModelChoiceField(SafeModelChoiceField):
     def label_from_instance(self, obj):
-        return localize_event_text(getattr(obj, 'name', obj))
+        name = localize_event_text(getattr(obj, 'name', obj))
+        # Keep session-type duration in the public proposal form (Talk (30 minutes)).
+        get_choice_label = getattr(obj, 'get_choice_label', None)
+        if callable(get_choice_label):
+            return get_choice_label(name=name)
+        return name
+
+
+def persisted_choice(value):
+    """Return a track or session type only when it can be used in a query.
+
+    An unsaved model has no primary key, and Django refuses to filter a
+    relation with it. Posted primary keys and saved rows are usable.
+    """
+    if value in (None, ''):
+        return None
+    if getattr(value, 'pk', value) in (None, ''):
+        return None
+    return value
+
+
+def allowed_choice(choices, *candidates):
+    """Pick a track or session type the access code actually allows.
+
+    An empty ``choices`` list means the field is unrestricted. Exactly one
+    choice is always preselected. Several choices keep a posted or current
+    value only when it is in the set, so an excluded event default is not used.
+    """
+    if not choices:
+        for candidate in candidates:
+            if candidate not in (None, ''):
+                return candidate
+        return None
+    if len(choices) == 1:
+        return choices[0]
+    by_pk = {str(item.pk): item for item in choices}
+    for candidate in candidates:
+        if candidate in (None, ''):
+            continue
+        match = by_pk.get(str(getattr(candidate, 'pk', candidate)))
+        if match is not None:
+            return match
+    return None
 
 
 class InfoForm(
@@ -71,15 +116,23 @@ class InfoForm(
         initial = kwargs.pop('initial', {}) or {}
         if initial.get('title') == AUTO_DRAFT_TITLE or getattr(instance, 'title', None) == AUTO_DRAFT_TITLE:
             initial['title'] = ''
+        posted = kwargs.get('data')
+        restricted_types = []
+        restricted_tracks = []
+        if self.access_code:
+            restricted_types = list(self.access_code.submission_types.all())
+            restricted_tracks = list(self.access_code.tracks.all())
         if not instance or not instance.submission_type:
-            initial['submission_type'] = (
-                getattr(self.access_code, 'submission_type', None)
-                or initial.get('submission_type')
-                or (self.event.cfp.default_type if hasattr(self.event, 'cfp') else None)
-                or ''
+            posted_type = posted.get('submission_type') if posted else None
+            fallback = initial.get('submission_type') or (
+                self.event.cfp.default_type if hasattr(self.event, 'cfp') else None
             )
-        if not instance and self.access_code:
-            initial['track'] = self.access_code.track
+            initial['submission_type'] = allowed_choice(restricted_types, posted_type, fallback) or ''
+        if not instance and restricted_tracks:
+            posted_track = posted.get('track') if posted else None
+            chosen_track = allowed_choice(restricted_tracks, posted_track, initial.get('track'))
+            if chosen_track:
+                initial['track'] = chosen_track
         if not instance or not instance.content_locale:
             initial['content_locale'] = self.event.locale
 
@@ -103,12 +156,18 @@ class InfoForm(
             self.fields['slides'].widget.existing_resources = slides_resources
             self.fields['slides'].set_max_items(get_slides_max_count(self.event))
 
+        question_track = persisted_choice(initial.get('track')) or persisted_choice(getattr(instance, 'track', None))
+        question_type = persisted_choice(initial.get('submission_type')) or persisted_choice(
+            getattr(instance, 'submission_type', None)
+        )
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SUBMISSION,
             event=self.event,
             submission=instance,
-            track=initial.get('track'),
-            submission_type=initial.get('submission_type'),
+            track=question_track,
+            submission_type=question_type,
+            allowed_tracks=restricted_tracks if restricted_tracks and not question_track else None,
+            allowed_submission_types=restricted_types if restricted_types and not question_type else None,
             readonly=self.readonly,
         )
 
@@ -129,15 +188,19 @@ class InfoForm(
                 return
 
             access_code = self.access_code or getattr(instance, 'access_code', None)
-            if not access_code or not access_code.track:
+            if not access_code:
                 track_filter = self.event.tracks.filter(requires_access_code=False)
                 # ensure current track selection can be preserved
                 if instance and instance.track and instance.track.requires_access_code:
-                    track_filter = self.event.tracks.filter(Q(requires_access_code=False) | Q(pk=instance.track.pk))
-
+                    track_filter = self.event.tracks.filter(
+                        Q(requires_access_code=False) | Q(pk=instance.track.pk)
+                    )
                 self.fields['track'].queryset = track_filter
+            elif not access_code.tracks.exists():
+                # Empty selection means all tracks, including protected ones.
+                self.fields['track'].queryset = self.event.tracks.all()
             else:
-                self.fields['track'].queryset = self.event.tracks.filter(pk=access_code.track.pk)
+                self.fields['track'].queryset = access_code.tracks.all()
             if len(self.fields['track'].queryset) == 1 and self.fields['track'].required:
                 self.default_values['track'] = self.fields['track'].queryset.first()
                 self.fields.pop('track')
@@ -146,17 +209,17 @@ class InfoForm(
         _now = now()
         submission_types = self.event.submission_types
         if instance and instance.pk and (
-            instance.state != SubmissionStates.SUBMITTED
+            instance.state not in (SubmissionStates.DRAFT, SubmissionStates.SUBMITTED)
             or not (hasattr(self.event, 'cfp') and self.event.cfp.is_open)
         ):
             self.fields['submission_type'].queryset = submission_types.filter(pk=instance.submission_type_id)
             self.fields['submission_type'].disabled = True
             return
         access_code = self.access_code or getattr(instance, 'access_code', None)
-        if access_code and not access_code.submission_type:
+        if access_code and not access_code.submission_types.exists():
             pks = set(submission_types.values_list('pk', flat=True))
         elif access_code:
-            pks = {access_code.submission_type.pk}
+            pks = set(access_code.submission_types.values_list('pk', flat=True))
         else:
             queryset = submission_types.filter(requires_access_code=False)
             _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
@@ -253,6 +316,71 @@ class InfoForm(
         if 'submission_type' in self.fields and not cleaned_data.get('submission_type') and not self.has_error('submission_type'):
             self.add_error('submission_type', forms.ValidationError(_('This field is required.'), code='required_step_field'))
 
+        access_code = self.access_code or getattr(self.instance, 'access_code', None)
+        if access_code:
+            track = cleaned_data.get('track') if 'track' in cleaned_data else None
+            if track is None:
+                track = self.default_values.get('track')
+            if access_code.tracks.exists():
+                if not track:
+                    # Draft saves skip required-step checks; keep missing track optional there.
+                    if 'track' in self.fields and not self.draft_save:
+                        self.add_error(
+                            'track',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed track.')
+                            ),
+                        )
+                elif not access_code.allows_track(track) and 'track' in self.fields:
+                    self.add_error(
+                        'track',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected track.')
+                        ),
+                    )
+
+            submission_type = (
+                cleaned_data.get('submission_type')
+                if 'submission_type' in cleaned_data
+                else None
+            )
+            if submission_type is None:
+                submission_type = self.default_values.get('submission_type')
+            saved_type_id = (
+                self.instance.submission_type_id
+                if self.instance and self.instance.pk
+                else None
+            )
+            if (
+                submission_type
+                and saved_type_id
+                and submission_type.pk == saved_type_id
+            ):
+                pass  # Keep the saved type valid even if the code changed later
+            elif access_code.submission_types.exists():
+                if not submission_type:
+                    if (
+                        'submission_type' in self.fields
+                        and not self.fields['submission_type'].disabled
+                        and not self.draft_save
+                    ):
+                        self.add_error(
+                            'submission_type',
+                            forms.ValidationError(
+                                _('This access code requires selecting an allowed session type.')
+                            ),
+                        )
+                elif (
+                    not access_code.allows_submission_type(submission_type)
+                    and 'submission_type' in self.fields
+                ):
+                    self.add_error(
+                        'submission_type',
+                        forms.ValidationError(
+                            _('This access code does not allow the selected session type.')
+                        ),
+                    )
+
         if self.not_strict and not self.draft_save:
             self._validate_required_step_fields(cleaned_data)
             return cleaned_data
@@ -303,6 +431,8 @@ class InfoForm(
             if parent_field_name not in cleaned_data:
                 return False
             parent_value = cleaned_data[parent_field_name]
+            if isinstance(parent_value, OtherChoice):
+                parent_value = parent_value.options
             if parent_value is None or parent_value == '':
                 return False
             if isinstance(parent_value, bool):
@@ -349,8 +479,16 @@ class InfoForm(
         return name not in {'submission_type', 'content_locale'}
 
     def _counts_as_draft_content(self, key, value):
+        if isinstance(value, OtherChoice):
+            return bool(value.text)
         if key.startswith('question_'):
             field = self.fields.get(key)
+            if (
+                isinstance(field, OtherChoiceField)
+                and not getattr(field, 'answer', None)
+                and key not in self.changed_data
+            ):
+                return False
             if not self._question_field_has_user_content(field, value):
                 return False
         return self._has_real_draft_value(key, value)
@@ -450,7 +588,9 @@ class InfoForm(
             'abstract': RichTextWidget,
             'description': RichTextWidget,
             'notes': RichTextWidget,
+            # Track colour swatches via data-color + Choices.js on the public CfP form.
             'track': EnhancedSelect(description_field='description', color_field='color'),
+            'submission_type': EnhancedSelect,
         }
         field_classes = {
             'submission_type': EventLocalizedSafeModelChoiceField,
@@ -471,9 +611,9 @@ class SubmissionFilterForm(forms.Form):
     state = forms.MultipleChoiceField(
         required=False,
         choices=[
-            (state, name)
+            (state, phrases.submission.not_accepted if state == SubmissionStates.REJECTED else name)
             for (state, name) in SubmissionStates.get_choices()
-            if state not in (SubmissionStates.DELETED, SubmissionStates.DRAFT)
+            if state != SubmissionStates.DRAFT
         ],
         widget=SelectMultipleWithCount(
             attrs={'title': _('Proposal states')},
@@ -544,7 +684,7 @@ class SubmissionFilterForm(forms.Form):
         initial['exclude_pending'] = False
         super().__init__(*args, initial=initial, **kwargs)
         qs = event.submissions
-        state_qs = Submission.objects.filter(event=event)
+        state_qs = Submission.all_objects.filter(event=event).exclude(state=SubmissionStates.DRAFT)
         if usable_states:
             qs = qs.filter(state__in=usable_states)
             state_qs = state_qs.filter(state__in=usable_states)
@@ -586,12 +726,9 @@ class SubmissionFilterForm(forms.Form):
                 count=Count(
                     'submissions',
                     distinct=True,
-                    filter=Q(event=event)
-                    & ~Q(
-                        submissions__state__in=[
-                            SubmissionStates.DELETED,
-                            SubmissionStates.DRAFT,
-                        ]
+                    filter=Q(
+                        submissions__event=event,
+                        submissions__state__in=SubmissionStates.valid_submission_states,
                     ),
                 )
             ).order_by('-count')
@@ -610,7 +747,14 @@ class SubmissionFilterForm(forms.Form):
 
         if self.event.tags.all().exists() or show_all_filters:
             self.fields['tags'].queryset = event.tags.prefetch_related('submissions').annotate(
-                submission_count=Count('submissions', distinct=True)
+                count=Count(
+                    'submissions',
+                    distinct=True,
+                    filter=Q(
+                        submissions__event=event,
+                        submissions__state__in=SubmissionStates.valid_submission_states,
+                    ),
+                )
             )
         else:
             self.fields.pop('tags', None)
@@ -757,14 +901,26 @@ class SubmissionFilterForm(forms.Form):
 
         state_filter = self.cleaned_data.get('state')
         if state_filter:
-            states = [state for state in state_filter if not state.startswith('pending_state__')]
-            pending_states = [state.split('__')[1] for state in state_filter if state not in states]
-            if states and not pending_states:
-                qs = qs.filter(state__in=states)
-            elif pending_states and not states:
-                qs = qs.filter(pending_state__in=pending_states)
-            else:
-                qs = qs.filter(Q(state__in=states) | Q(pending_state__in=pending_states))
+            states = [s for s in state_filter if not s.startswith('pending_state__')]
+            pending = []
+            for s in state_filter:
+                if not s.startswith('pending_state__'):
+                    continue
+                # Guard against malformed values such as a bare "pending_state__"
+                # with no actual state following the separator.
+                part = s.split('__', 1)[1]
+                if part:
+                    pending.append(part)
+            query = Q()
+            if states:
+                query |= Q(state__in=states)
+            if pending:
+                query |= Q(pending_state__in=pending)
+            qs = qs.filter(query)
+            if SubmissionStates.DELETED not in states and SubmissionStates.DELETED not in pending:
+                qs = qs.exclude(state=SubmissionStates.DELETED)
+        else:
+            qs = qs.exclude(state=SubmissionStates.DELETED)
 
         if self.cleaned_data.get('pending_state__isnull'):
             qs = qs.filter(pending_state__isnull=True)
@@ -775,7 +931,34 @@ class SubmissionFilterForm(forms.Form):
 
         search = self.cleaned_data.get('q')
         if search:
-            qs = Filterable.handle_search(qs, search, self.search_fields)
+            filters = []
+            for field in self.search_fields:
+                if field != 'speakers__fullname__icontains':
+                    filters.append(Q(**{field: search}))
+                    continue
+                # Match names through submission ids. A speakers join, ORed with
+                # another condition, would return one row per speaker.
+                filters.append(
+                    Q(
+                        pk__in=Subquery(
+                            SpeakerRole.objects.filter(user__fullname__icontains=search).values('submission_id')
+                        )
+                    )
+                )
+                filters.append(
+                    Q(
+                        pk__in=Subquery(
+                            SpeakerRole.objects.filter(
+                                user_id__in=Subquery(users_with_event_speaker_name(self.event, search))
+                            ).values('submission_id')
+                        )
+                    )
+                )
+            if filters:
+                combined = filters[0]
+                for extra in filters[1:]:
+                    combined |= extra
+                qs = qs.filter(combined)
 
         qs = self._filter_question(
             qs,
@@ -784,6 +967,4 @@ class SubmissionFilterForm(forms.Form):
             option=self.cleaned_data.get('answer__options'),
             unanswered=self.cleaned_data.get('unanswered'),
         )
-        if not self.cleaned_data.get('state'):
-            qs = qs.exclude(state='deleted')
         return qs

@@ -13,8 +13,22 @@ from django.views.generic import TemplateView
 from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models import Review, Submission, SubmissionStates
+from eventyay.base.models.event import Event
+from eventyay.base.models.log import LogEntry
+from eventyay.base.models.organizer import Organizer
+from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
+from eventyay.common.permissions import is_admin_mode_active
+from eventyay.common.text.phrases import phrases
+from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
+from eventyay.event.stages import get_stages
+from eventyay.helpers.http import redirect_to_local_url
+from eventyay.orga.views.submission import SubmissionStatsMixin
+from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
+
+
 def legacy_orga_event_redirect(request, event):
-    from eventyay.base.models import Event
     with scopes_disabled():
         events = Event.objects.filter(slug__iexact=event)
         if events.count() == 1:
@@ -35,20 +49,6 @@ def legacy_orga_event_redirect(request, event):
                     url += '?' + request.META['QUERY_STRING']
                 return redirect(url, permanent=True)
         raise Http404()
-
-from eventyay.base.models import Review, Submission, SubmissionStates
-from eventyay.base.models.profile import SpeakerProfile
-from eventyay.base.models.event import Event
-from eventyay.base.models.log import LogEntry
-from eventyay.base.models.organizer import Organizer
-from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
-from eventyay.common.text.phrases import phrases
-from eventyay.common.permissions import is_admin_mode_active
-from django.db.models.functions import Trim
-from eventyay.common.views.mixins import EventPermissionRequired, PermissionRequired
-from eventyay.event.stages import get_stages
-from eventyay.orga.views.submission import SubmissionStatsMixin
-from eventyay.talk_rules.submission import get_missing_reviews, speaker_profiles_for_user
 
 
 def start_redirect_view(request):
@@ -166,7 +166,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             internal_note = request.POST.get('internal_note', '')
             if len(internal_note) > 1000:
                 messages.error(request, _('Internal note must be at most 1000 characters.'))
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
             # Keep talks notes separate from tickets Event.comment (control:event.comment).
             request.event.settings.set('orga_internal_note', internal_note)
             request.event.log_action(
@@ -175,7 +175,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 data={'new_note': internal_note},
             )
             messages.success(request, _('Internal note saved.'))
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
         return HttpResponseNotAllowed(['GET', 'POST'])
 
     def enhance_timeline(self, event, stages):
@@ -189,7 +189,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
         }
 
         can_change_settings = self.request.user.has_perm('base.change_settings.event', event)
-        is_admin = getattr(self.request.user, 'is_administrator', False)
+        admin_mode = is_admin_mode_active(self.request)
         user_perms = {
             'can_change_settings': can_change_settings,
             'can_update_submission': self.request.user.has_perm('base.orga_update_submission', event),
@@ -199,7 +199,8 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'can_list_speaker': self.request.user.has_perm('base.orga_list_speakerprofile', event),
             'can_send_mail': self.request.user.has_perm('base.list_queuedmail', event),
             'can_view_teams': self.user_can_view_organizer_teams(event),
-            'can_review': is_admin or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
+            'can_review': admin_mode
+            or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
         }
 
         for key, stage in stages.items():
@@ -209,7 +210,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             filtered_links = []
             for link in stage.get('links', []):
                 perm = link.get('permission')
-                if not perm or is_admin or user_perms.get(perm, False):
+                if not perm or admin_mode or user_perms.get(perm, False):
                     filtered_links.append(link)
             stage['links'] = filtered_links
 
@@ -313,7 +314,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     'priority': 60,
                 }
             )
-        is_reviewer = self.request.user.is_administrator or self.request.event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists()
+        is_reviewer = is_admin_mode_active(self.request) or self.request.event.teams.filter(
+            members__in=[self.request.user], is_reviewer=True
+        ).exists()
         if is_reviewer:
             reviews_missing = get_missing_reviews(self.request.event, self.request.user).count()
             if reviews_missing:
@@ -344,6 +347,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     | Q(action_type__contains='schedule'),
                     event=self.request.event,
                 )
+                .exclude_unresolvable_content_types()
                 .select_related('user', 'event', 'content_type')
                 .prefetch_related('content_object')[:10]
             )
@@ -392,7 +396,8 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
             'can_send_mail': can_send_mail,
             'can_view_mails': can_view_mails,
             'can_view_teams': can_view_teams,
-            'can_review': self.request.user.is_administrator or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
+            'can_review': is_admin_mode_active(self.request)
+            or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists(),
         })
         can_change_submissions = can_update_submission
 
@@ -441,7 +446,9 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                 (Q(biography__isnull=True) | Q(biography='') | Q(user__avatar__isnull=True) | Q(user__avatar=''))
             ).distinct().count()
 
-            pending_notifications_count = event.queued_mails.filter(sent__isnull=True).count()
+            pending_notifications_count = event.queued_mails.filter(
+                sent__isnull=True, is_system_notice=False
+            ).count()
         
             result['action_required'] = {
                 'unconfirmed_sessions': unconfirmed_sessions_count,
@@ -465,18 +472,27 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
 
             scheduled_sessions_count = 0
             if getattr(event, 'current_schedule', None):
-                scheduled_sessions_count = event.current_schedule.talks.filter(
-                    start__isnull=False, room__isnull=False, is_visible=True, submission__isnull=False
-                ).count()
+                # Released schedules keep the slots of sessions deleted afterwards.
+                scheduled_sessions_count = (
+                    event.current_schedule.talks.filter(
+                        start__isnull=False, room__isnull=False, is_visible=True, submission__isnull=False
+                    )
+                    .exclude(submission__state=SubmissionStates.DELETED)
+                    .count()
+                )
 
             speakers_count = event.speakers.count()
         
-            is_reviewer = self.request.user.is_administrator or event.teams.filter(members__in=[self.request.user], is_reviewer=True).exists()
+            is_reviewer = is_admin_mode_active(self.request) or event.teams.filter(
+                members__in=[self.request.user], is_reviewer=True
+            ).exists()
             pending_reviews_count = get_missing_reviews(event, self.request.user).count() if is_reviewer else 0
             rejected_proposals_count = event.submissions.filter(state=SubmissionStates.REJECTED).count()
             withdrawn_proposals_count = event.submissions.filter(state__in=[SubmissionStates.WITHDRAWN, SubmissionStates.CANCELED]).count()
         
-            emails_sent_count = event.queued_mails.filter(sent__isnull=False).count()
+            emails_sent_count = event.queued_mails.filter(
+                sent__isnull=False, is_system_notice=False
+            ).count()
             current_schedule_version = getattr(event.current_schedule, 'version', None) if getattr(event, 'current_schedule', None) else None
         
             active_reviewers_count = Review.objects.filter(submission__event=event).values('user').distinct().count()

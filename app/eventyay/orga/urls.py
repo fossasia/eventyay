@@ -13,6 +13,7 @@ from eventyay.orga.views import (
     schedule,
     speaker,
     submission,
+    submission_bulk,
     typeahead,
 )
 
@@ -157,6 +158,16 @@ urlpatterns = [
                 path('cfp/flow/', cfp.CfPFlowEditor.as_view(), name='cfp.flow'),
                 path('cfp/questions/', cfp.CfPForms.as_view(), name='cfp.questions.view'),
                 path(
+                    'cfp/questions/field/<str:field>/settings/',
+                    cfp.CfPBuiltinFieldSettings.as_view(),
+                    name='cfp.field.settings',
+                ),
+                path(
+                    'cfp/questions/step/<str:step>/settings/',
+                    cfp.CfPStepIntroSettings.as_view(),
+                    name='cfp.step.settings',
+                ),
+                path(
                     'cfp/questions/remind/',
                     cfp.CfPQuestionRemind.as_view(),
                     name='cfp.questions.remind',
@@ -220,6 +231,16 @@ urlpatterns = [
                     'submissions/apply-pending/',
                     submission.ApplyPendingBulk.as_view(),
                     name='submissions.apply_pending.bulk',
+                ),
+                path(
+                    'submissions/bulk/',
+                    submission_bulk.SubmissionBulkStart.as_view(),
+                    name='submissions.bulk',
+                ),
+                path(
+                    'submissions/bulk/confirm/',
+                    submission_bulk.SubmissionBulkConfirm.as_view(),
+                    name='submissions.bulk.confirm',
                 ),
                 path(
                     'submissions/feedback/',
@@ -381,6 +402,16 @@ urlpatterns = [
                 path('speakers/', speaker.SpeakerList.as_view(), name='speakers.list'),
                 path('speakers/new/', speaker.SpeakerCreate.as_view(), name='speakers.create'),
                 path(
+                    'speakers/vouchers/',
+                    speaker.SpeakerVoucherSettingsView.as_view(),
+                    name='speakers.vouchers',
+                ),
+                path(
+                    'speakers/vouchers/send/',
+                    speaker.SpeakerVoucherBulkSendView.as_view(),
+                    name='speakers.vouchers.send',
+                ),
+                path(
                     'speakers/<code>/',
                     include(
                         [
@@ -403,6 +434,11 @@ urlpatterns = [
                                 'toggle-featured',
                                 speaker.SpeakerToggleFeatured.as_view(),
                                 name='speakers.featured',
+                            ),
+                            path(
+                                'voucher/cancel',
+                                speaker.SpeakerVoucherCancelView.as_view(),
+                                name='speakers.voucher.cancel',
                             ),
                         ]
                     ),
@@ -457,6 +493,11 @@ urlpatterns = [
                     'schedule/toggle',
                     schedule.ScheduleToggleView.as_view(),
                     name='schedule.toggle',
+                ),
+                path(
+                    'schedule/toggle-accepted',
+                    schedule.ScheduleToggleAcceptedView.as_view(),
+                    name='schedule.toggle_accepted',
                 ),
                 path(
                     'schedule/resend_mails',

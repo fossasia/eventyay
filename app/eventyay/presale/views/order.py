@@ -7,6 +7,7 @@ import os
 import re
 from collections import OrderedDict
 from decimal import Decimal
+from functools import partial
 from urllib.parse import urlparse, urlunparse
 
 import jwt
@@ -14,7 +15,6 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
-from django.core.files import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Sum
 from django.db.models.query import prefetch_related_objects
@@ -43,7 +43,6 @@ from eventyay.base.models import (
     Quota,
     TaxRule,
 )
-from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.base.models.checkin import Checkin, CheckinList
 from eventyay.base.models.orders import (
     CachedCombinedTicket,
@@ -55,6 +54,7 @@ from eventyay.base.models.orders import (
 )
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.payment import PaymentException
+from eventyay.base.services.anonymize import lock_order_for_identity_edit
 from eventyay.base.services.checkin import CheckInError, perform_checkin
 from eventyay.base.services.invoices import (
     generate_cancellation,
@@ -79,8 +79,9 @@ from eventyay.base.signals import (
     register_ticket_outputs,
 )
 from eventyay.base.templatetags.money import money_filter
-from eventyay.base.views.mixins import OrderQuestionsViewMixin
+from eventyay.base.views.mixins import OrderQuestionsViewMixin, loggable_value
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.helpers.safedownload import check_token
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
@@ -193,6 +194,17 @@ class OrderPositionDetailMixin(NoSearchIndexViewMixin):
     def order(self):
         return self.position.order if self.position else None
 
+    def get_position_url(self):
+        return eventreverse(
+            self.request.event,
+            'presale:event.order.position',
+            kwargs={
+                'order': self.order.code,
+                'secret': self.position.web_secret,
+                'position': self.position.positionid,
+            },
+        )
+
 class OrderProtectedActionMixin:
     allow_guest_access = True
 
@@ -219,7 +231,7 @@ class OrderProtectedActionMixin:
 
             allowed_emails.discard('')
 
-            if user_email not in allowed_emails:
+            if allowed_emails and user_email not in allowed_emails:
                 raise PermissionDenied(_('You are not authorized to access this order.'))
 
         return super().dispatch(request, *args, **kwargs)
@@ -306,7 +318,7 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
         baseurl = request.event.settings.venueless_url
         if '{token}' in baseurl:
             redirect_url = baseurl.format(token=token)
-            logger.info('Redirecting to %s...', redirect_url)
+            logger.info('Redirecting to video for event %s', request.event.slug)
             return redirect(redirect_url)
 
         # Ensure the URL includes the event identifier so VideoSPAView has event context.
@@ -321,20 +333,8 @@ class OrderPositionJoin(OrderProtectedActionMixin, EventViewMixin, OrderPosition
         baseurl = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
 
         redirect_url = f'{baseurl}/#token={token}'.replace('//#', '/#')
-        logger.info('Redirecting to %s...', redirect_url)
+        logger.info('Redirecting to video for event %s', request.event.slug)
         return redirect(redirect_url)
-
-
-    def get_position_url(self):
-        return eventreverse(
-            self.request.event,
-            'presale:event.order.position',
-            kwargs={
-                'order': self.order.code,
-                'secret': self.position.web_secret,
-                'position': self.position.positionid,
-            },
-        )
 
 
 @method_decorator(xframe_options_exempt, 'dispatch')
@@ -378,6 +378,24 @@ class TicketPageMixin:
         return ctx
 
 
+def assign_position_download_buttons(event, positions, download_buttons):
+    if not download_buttons:
+        for pos in positions:
+            pos.download_buttons = []
+        return
+    providers = {
+        provider.identifier: provider
+        for _receiver, response in register_ticket_outputs.send(event)
+        for provider in (response(event),)
+    }
+    for pos in positions:
+        pos.download_buttons = [
+            b
+            for b in download_buttons
+            if b['identifier'] in providers and providers[b['identifier']].is_available_for_position(pos)
+        ]
+
+
 @method_decorator(xframe_options_exempt, 'dispatch')
 class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, CartMixin, TicketPageMixin, TemplateView):
     template_name = 'pretixpresale/event/order.html'
@@ -395,7 +413,7 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if not provider.is_enabled:
+            if not provider.is_available_for_order(self.order):
                 continue
             buttons.append(
                 {
@@ -417,6 +435,11 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
             downloads=ctx['can_download'],
             queryset=self.order.positions.prefetch_related('issued_gift_cards').select_related('tax_rule'),
             order=self.order,
+        )
+        assign_position_download_buttons(
+            self.request.event,
+            ctx['cart']['positions'],
+            ctx['download_buttons'] if ctx['can_download'] else [],
         )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
         ctx['can_download_multi'] = any([b['multi'] for b in self.download_buttons]) and (
@@ -464,9 +487,10 @@ class OrderDetails(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, 
                 ctx['last_payment'] = lp
 
                 pp = lp.payment_provider
-                ctx['last_payment_info'] = pp.payment_pending_render(self.request, ctx['last_payment'])
+                if pp:
+                    ctx['last_payment_info'] = pp.payment_pending_render(self.request, lp)
 
-                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+                if lp.state == OrderPayment.PAYMENT_STATE_PENDING and not lp.abort_pending_allowed:
                     ctx['can_pay'] = False
 
             ctx['can_pay'] = ctx['can_pay'] and self.order._can_be_paid() is True
@@ -510,11 +534,12 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
     @cached_property
     def download_buttons(self):
         buttons = []
+        positions = [self.position, *self.position.addons.all()]
 
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if not provider.is_enabled:
+            if not any(pos.generate_ticket and provider.is_available_for_position(pos) for pos in positions):
                 continue
             buttons.append(
                 {
@@ -541,6 +566,11 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
             ),
             order=self.order,
         )
+        assign_position_download_buttons(
+            self.request.event,
+            ctx['cart']['positions'],
+            ctx['download_buttons'] if ctx['can_download'] else [],
+        )
         ctx['tickets_with_download'] = [p for p in ctx['cart']['positions'] if p.generate_ticket]
         return ctx
 
@@ -562,6 +592,7 @@ class OrderPaymentStart(OrderProtectedActionMixin, EventViewMixin, OrderDetailMi
         if (
             self.order.status not in (Order.STATUS_PENDING, Order.STATUS_EXPIRED)
             or self.payment.state != OrderPayment.PAYMENT_STATE_CREATED
+            or not self.payment.payment_provider
             or not self.payment.payment_provider.is_enabled
             or self.order._can_be_paid() is not True
         ):
@@ -638,7 +669,8 @@ class OrderPaymentConfirm(OrderProtectedActionMixin, EventViewMixin, OrderDetail
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -712,7 +744,8 @@ class OrderPaymentComplete(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             messages.error(request, _('The payment for this order cannot be continued.'))
             return redirect(self.get_order_url())
         if (
-            not self.payment.payment_provider.payment_is_valid_session(request)
+            not self.payment.payment_provider
+            or not self.payment.payment_provider.payment_is_valid_session(request)
             or not self.payment.payment_provider.is_enabled
         ):
             messages.error(request, _('The payment information you entered was incomplete.'))
@@ -767,8 +800,7 @@ class OrderPayChangeMethod(OrderProtectedActionMixin, EventViewMixin, OrderDetai
             return redirect(self.get_order_url())
 
         if self.open_payment:
-            pp = self.open_payment.payment_provider
-            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not pp.abort_pending_allowed:
+            if self.open_payment.state == OrderPayment.PAYMENT_STATE_PENDING and not self.open_payment.abort_pending_allowed:
                 messages.error(request, _('A payment is currently pending for this order.'))
                 return redirect(self.get_order_url())
 
@@ -972,7 +1004,11 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                 override[k].pop('initial', None)
         return override_sets
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
+        if lock_order_for_identity_edit(self.order).is_anonymized:
+            raise Http404(_('Unknown order code or not authorized to access this order.'))
+
         failed = not self.save() or not self.invoice_form.is_valid()
         if failed:
             messages.error(
@@ -991,22 +1027,13 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     return self.get(request, *args, **kwargs)
         if hasattr(self.invoice_form, 'save'):
             self.invoice_form.save()
+        changes = [
+            {key: loggable_value(form.cleaned_data.get(key)) for key in form.changed_data}
+            for form in self.forms
+        ]
         self.order.log_action(
             'eventyay.event.order.modified',
-            {
-                'invoice_data': self.invoice_form.cleaned_data,
-                'data': [
-                    {
-                        k: (
-                            f.cleaned_data.get(k).name
-                            if isinstance(f.cleaned_data.get(k), File)
-                            else f.cleaned_data.get(k)
-                        )
-                        for k in f.changed_data
-                    }
-                    for f in self.forms
-                ],
-            },
+            {'invoice_data': self.invoice_form.cleaned_data, 'data': changes},
         )
         order_modified.send(sender=self.request.event, order=self.order)
         if request.GET.get('generate_invoice') == 'true':
@@ -1030,7 +1057,9 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     self.order.log_action('eventyay.event.order.invoice.reissued', data={'invoice': inv.pk})
                     messages.success(self.request, _('The invoice has been reissued.'))
 
-        invalidate_cache.apply_async(kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+        transaction.on_commit(
+            partial(invalidate_cache.apply_async, kwargs={'event': self.request.event.pk, 'order': self.order.pk})
+        )
         CachedTicket.objects.filter(order_position__order=self.order).delete()
         CachedCombinedTicket.objects.filter(order=self.order).delete()
         return redirect(self.get_order_url())
@@ -1122,8 +1151,8 @@ class OrderPositionCancelDo(OrderProtectedActionMixin, OrderPositionCancelMixin,
             messages.error(request, _('Please select at least one ticket to cancel.'))
             return redirect(self.get_cancel_positions_url())
 
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         comment = gettext('Canceled by customer (partial)')
@@ -1225,8 +1254,8 @@ class OrderCancelDo(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin,
             else:
                 messages.error(request, _('You chose an invalid cancellation fee.'))
                 return redirect(self.get_order_url())
-        giftcard = self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'force' or (
-            self.request.event.settings.cancel_allow_user_paid_refund_as_giftcard == 'option'
+        giftcard = self.order.cancellation_gift_card_mode == 'force' or (
+            self.order.cancellation_gift_card_mode == 'option'
             and self.request.POST.get('giftcard') == 'true'
         )
         if self.request.event.settings.cancel_allow_user_paid_require_approval:
@@ -1310,7 +1339,12 @@ class OrderDownloadMixin:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
         if not self.order.ticket_download_available:
             return self.error(OrderError(_('Ticket download is not (yet) enabled for this order.')))
-        if 'position' in kwargs and not self.order_position.generate_ticket:
+        if 'position' in kwargs:
+            if not self.order_position.generate_ticket or not self.output.is_available_for_position(
+                self.order_position
+            ):
+                return self.error(OrderError(_('Ticket download is not enabled for this product.')))
+        elif not self.output.is_available_for_order(self.order):
             return self.error(OrderError(_('Ticket download is not enabled for this product.')))
 
         if (

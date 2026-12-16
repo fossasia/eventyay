@@ -578,7 +578,7 @@ class SingleExportView(EventPageMixin, TalkMixin, View):
                     'persons': [
                         {
                             'code': p.code,
-                            'name': p.get_display_name(),
+                            'name': sub.speaker_event_name(p),
                             'biography': localize_event_text(p.event_profile(event).biography)
                             if show_biography
                             else '',
@@ -788,7 +788,7 @@ class OnlineVideoJoin(EventPermissionRequired, View):
         }
         token = jwt.encode(payload, event.settings.venueless_secret, algorithm='HS256')
         redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')
-        logger.info('Redirect URL to Video: %s', redirect_url)
+        logger.info('Redirecting to video for event %s', event.slug)
         return redirect_or_json_redirect(request, redirect_url)
 
 

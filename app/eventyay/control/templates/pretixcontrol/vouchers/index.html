@@ -129,10 +129,10 @@
                     <form action="{% url "control:event.vouchers.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post">
                         {% csrf_token %}
                         <div class="table-responsive">
-                            <table class="table table-hover table-flip tickets-table vouchers-table">
+                            <table class="table table-hover table-flip tickets-table vouchers-table{% if request.event.has_subevents %} vouchers-table-subevents{% endif %}">
                             <thead>
                             <tr>
-                                <th>
+                                <th class="vouchers-col-select">
                                     {% if "can_change_vouchers" in request.eventpermset %}
                                         <label aria-label="{% trans "Select all vouchers" %}" class="batch-select-label vouchers-select-all-label">
                                             <input type="checkbox" data-toggle-table />
@@ -140,39 +140,39 @@
                                         </label>
                                     {% endif %}
                                 </th>
-                                <th>
+                                <th class="vouchers-col-code">
                                     {% trans "Voucher code" %}
                                     <a href="?{% url_replace request 'ordering' '-code' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'code' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-redemptions">
                                     {% trans "Redemptions" %}
                                     <a href="?{% url_replace request 'ordering' '-redeemed' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'redeemed' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-expiry">
                                     {% trans "Expiry" %}
                                     <a href="?{% url_replace request 'ordering' '-valid_until' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'valid_until' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-tag">
                                     {% trans "Tag" %}
                                     <a href="?{% url_replace request 'ordering' '-tag' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'tag' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
-                                <th>
+                                <th class="vouchers-col-product">
                                     {% trans "Product" %}
                                     <a href="?{% url_replace request 'ordering' '-item' %}"><i class="fa fa-caret-down"></i></a>
                                     <a href="?{% url_replace request 'ordering' 'item' %}"><i class="fa fa-caret-up"></i></a>
                                 </th>
                                 {% if request.event.has_subevents %}
-                                    <th>
+                                    <th class="vouchers-col-date">
                                         {% trans "Date" context "subevent" %}
                                         <a href="?{% url_replace request 'ordering' '-subevent' %}"><i class="fa fa-caret-down"></i></a>
                                         <a href="?{% url_replace request 'ordering' 'subevent' %}"><i class="fa fa-caret-up"></i></a>
                                     </th>
                                 {% endif %}
-                                <th></th>
+                                <th class="vouchers-col-actions"></th>
                             </tr>
                             </thead>
                             <tbody>
@@ -199,7 +199,18 @@
                                         <td></td>
                                         <td></td>
                                         {% if request.event.has_subevents %}<td></td>{% endif %}
-                                        <td></td>
+                                        <td class="list-actions text-right flip">
+                                            {% if "can_change_vouchers" in request.eventpermset %}
+                                                <a href="{% url 'control:event.voucher.group_edit' organizer=request.event.organizer.slug event=request.event.slug voucher=v.pk %}"
+                                                   class="btn btn-sm btn-default" title="{% trans 'Edit group' %}" data-toggle="tooltip">
+                                                    <i class="fa fa-pencil"></i>
+                                                </a>
+                                                <a href="{% url 'control:event.voucher.group_delete' organizer=request.event.organizer.slug event=request.event.slug voucher=v.pk %}"
+                                                   class="btn btn-delete btn-danger btn-sm" title="{% trans 'Delete group' %}" data-toggle="tooltip">
+                                                    <i class="fa fa-trash"></i>
+                                                </a>
+                                            {% endif %}
+                                        </td>
                                     </tr>
                                 {% else %}
                                     {% include 'pretixcontrol/vouchers/_voucher_row.html' with v=v %}
@@ -212,6 +223,9 @@
                             <div class="batch-select-actions hidden">
                                 <button type="submit" class="btn btn-default btn-save" name="action" value="delete">
                                     {% trans "Delete selected" %}
+                                </button>
+                                <button type="submit" class="btn btn-default btn-save" name="action" value="edit">
+                                    {% trans "Edit selected" %}
                                 </button>
                             </div>
                         {% endif %}

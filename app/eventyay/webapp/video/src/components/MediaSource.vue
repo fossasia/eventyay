@@ -1,35 +1,43 @@
 <template lang="pug">
-.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager}")
-	transition(name="background-room")
-		router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
-			.description
-				.hint {{ $t('Currently playing') }}
-				.room-name(v-if="room", v-html="$emojify(room.name)")
-				.room-name(v-else-if="call") {{ $t('Private call') }}
-			.global-placeholder
-			bunt-icon-button(@click.prevent.stop="$emit('close')") close
-	Livestream(v-if="room && shouldUseLivestream", ref="livestream", :room="room", :module="module", :size="background ? 'tiny' : 'normal'", :key="`livestream-${room.id}-${playerEpoch}`", @playback-state-changed="onMainPlayerPlaybackChanged")
-	VideoCallFrame(v-else-if="room && isVideoCall", ref="videoCallFrame", :room="room", :module="module", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${room.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', room)")
-	VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
-	.iframe-consent-gate(v-if="consentBlockedUrl && !background")
-		iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
-	.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (scheduleAwaitingStream || iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
-		bunt-progress-circular(v-if="scheduleAwaitingStream", size="large")
-		.offline-card(v-else-if="iframeOffline")
-			.mdi.mdi-video-off-outline
-			.offline-title {{ $t('Stream offline') }}
-			.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
-		.error-card(v-else)
-			.mdi.mdi-alert-circle-outline
-			.error-title {{ $t('Connection Failed') }}
-			.error-subtitle {{ iframeError && iframeError.message ? iframeError.message : $t('We could not connect to the video conference server, sorry.') }}
-			bunt-button.btn-retry(v-if="!background", @click="retryIframe") {{ $t('Retry Connection') }}
-	iframe#video-player-translation(v-if="languageIframeUrl", ref="translationIframeEl", :src="languageIframeUrl", style="position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;", frameborder="0", gesture="media", allow="autoplay; encrypted-media", referrerpolicy="strict-origin-when-cross-origin", @load="onTranslationIframeLoaded")
-	audio(ref="whepAudioEl", autoplay, style="display: none;")
+teleport(to="#room-manage-player", :disabled="!embedInStage")
+	.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
+		transition(name="background-room")
+			router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
+				.description
+					.hint {{ $t('Currently playing') }}
+					.room-name(v-if="room", v-html="$emojify(room.name)")
+					.room-name(v-else-if="call") {{ $t('Private call') }}
+				.global-placeholder
+				bunt-icon-button(@click.prevent.stop="$emit('close')") close
+		Livestream(v-if="room && shouldUseLivestream", ref="livestream", :room="room", :module="module", :size="background ? 'tiny' : 'normal'", :key="`livestream-${room.id}-${playerEpoch}`", @playback-state-changed="onMainPlayerPlaybackChanged")
+		VideoCallFrame(v-else-if="room && isVideoCall", ref="videoCallFrame", :room="room", :module="module", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${room.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', room)")
+		VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
+		.iframe-consent-gate(v-if="consentBlockedUrl && !background")
+			iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
+		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
+			.offline-card(v-if="iframeOffline")
+				.mdi.mdi-video-off-outline
+				.offline-title {{ $t('Stream offline') }}
+				.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
+			.error-card(v-else)
+				.mdi.mdi-alert-circle-outline
+				.error-title {{ $t('Connection Failed') }}
+				.error-subtitle {{ iframeError && iframeError.message ? iframeError.message : $t('We could not connect to the video conference server, sorry.') }}
+				bunt-button.btn-retry(v-if="!background", @click="retryIframe") {{ $t('Retry Connection') }}
+		button.vimeo-chromeless-play-control(
+			v-if="showVimeoPlayControl",
+			type="button",
+			:aria-label="$t('Play video')",
+			@click="playVimeoPlayer"
+		)
+			.play-icon-circle
+				.mdi.mdi-play
+		iframe#video-player-translation(v-if="languageIframeUrl", ref="translationIframeEl", :src="languageIframeUrl", style="position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;", frameborder="0", gesture="media", allow="autoplay; encrypted-media", referrerpolicy="strict-origin-when-cross-origin", @load="onTranslationIframeLoaded")
+		audio(ref="whepAudioEl", autoplay, style="display: none;")
 </template>
 <script setup>
 // TODO functional component?
-import { defineAsyncComponent, h, inject, provide, ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { defineAsyncComponent, h, inject, provide, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { translate } from 'i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { useStore } from 'vuex';
@@ -46,6 +54,7 @@ import {
 	STREAM_TYPE_HLS,
 	STREAM_TYPE_VIMEO,
 	STREAM_TYPE_YOUTUBE,
+	shouldAutoStartStream,
 } from 'lib/stage-streams';
 import { getVimeoEmbedUrl, parseVimeoUrl } from 'lib/vimeo';
 import { isRoomVisibleToAttendee } from 'lib/video-providers';
@@ -158,9 +167,6 @@ function applyInterpretationVolume(vol) {
 		}
 	}
 }
-const autoplay = computed(() => store.getters.autoplay);
-const mainPlayerPaused = ref(!autoplay.value);
-
 const module = computed(() => {
 	if (!props.room) return null;
 	return props.room.modules.find((m) =>
@@ -176,6 +182,12 @@ const module = computed(() => {
 		].includes(m.type)
 	);
 });
+
+function getEffectiveStreamAutoStart() {
+	return shouldAutoStartStream(module.value?.config, props.room?.currentStream);
+}
+
+const mainPlayerPaused = ref(!getEffectiveStreamAutoStart());
 
 const isRoomDisabled = computed(() => {
 	if (!props.room) return false;
@@ -200,6 +212,8 @@ const isVideoCall = computed(() => {
 			'call.janus',
 			'call.jitsi',
 			'call.bigbluebutton',
+			'call.zoom',
+			'call.loungemesh',
 		].includes(module.value?.type)
 	);
 });
@@ -265,6 +279,76 @@ const iframeOffline = computed(() => {
 });
 
 const inRoomManager = computed(() => route.name === 'room:manage');
+const embedInStage = ref(false);
+
+function stageHostElement() {
+	return document.getElementById('room-manage-player');
+}
+
+let stageSizeObserver = null;
+
+function placeStageIframe() {
+	const iframe = iframeEl.value;
+	if (!iframe) return;
+	const inStage = route.name === 'room:manage' && !props.background;
+	const host = inStage ? stageHostElement() : document.getElementById('media-source-iframes');
+	if (!host) return;
+	if (iframe.parentElement !== host) host.appendChild(iframe);
+	const embedded = Boolean(inStage && host.id === 'room-manage-player');
+	iframe.classList.toggle('in-stage', embedded);
+	if (embedded) {
+		const width = host.clientWidth;
+		const height = host.clientHeight;
+		iframe.removeAttribute('width');
+		iframe.removeAttribute('height');
+		iframe.style.position = 'absolute';
+		iframe.style.top = '0';
+		iframe.style.right = 'auto';
+		iframe.style.bottom = 'auto';
+		iframe.style.left = '0';
+		iframe.style.margin = '0';
+		iframe.style.border = 'none';
+		iframe.style.width = width ? `${width}px` : '100%';
+		iframe.style.height = height ? `${height}px` : '100%';
+		if (typeof ResizeObserver !== 'undefined') {
+			if (!stageSizeObserver) {
+				stageSizeObserver = new ResizeObserver(() => placeStageIframe());
+			}
+			stageSizeObserver.observe(host);
+		}
+	} else {
+		stageSizeObserver?.disconnect();
+		iframe.style.position = '';
+		iframe.style.top = '';
+		iframe.style.right = '';
+		iframe.style.bottom = '';
+		iframe.style.left = '';
+		iframe.style.margin = '';
+		iframe.style.width = '';
+		iframe.style.height = '';
+	}
+}
+
+async function syncStageEmbed() {
+	const path = route.fullPath;
+	embedInStage.value = false;
+	placeStageIframe();
+	await nextTick();
+	await nextTick();
+	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+	let host = stageHostElement();
+	if (!host) {
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		host = stageHostElement();
+	}
+	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+	embedInStage.value = Boolean(host && host.isConnected);
+	placeStageIframe();
+}
+
+watch(() => [route.fullPath, props.background], () => {
+	syncStageEmbed();
+}, { immediate: true });
 
 const backgroundRoomLink = computed(() => {
 	if (!props.room) return props.call ? { name: 'channel', params: { channelId: props.call.channel } } : { name: 'about' };
@@ -289,14 +373,28 @@ watch(
 	}
 );
 
-watch(module, async (value, oldValue) => {
-	if (isEqual(value, oldValue)) return;
-	resetMainPlayerPaused();
-	destroyIframe();
-	if (shouldUseLivestream.value) return;
-	await initializeIframe(false);
-	await applyInterpretation(activeInterpretation.value);
-});
+watch(
+	() => [
+		module.value?.type,
+		module.value?.config?.prefer_server,
+		module.value?.config?.server,
+		module.value?.config?.mesh_url,
+		module.value?.config?.url,
+		module.value?.config?.ytid,
+	],
+	async (newVal, oldVal) => {
+		if (isEqual(newVal, oldVal)) return;
+		resetMainPlayerPaused();
+		destroyIframe();
+		iframeError.value = null;
+		if (shouldUseLivestream.value) return;
+		// A short pause ensures the browser network stack flushes active XMPP WebSockets
+		await new Promise((r) => setTimeout(r, 150));
+		await initializeIframe(false);
+		await applyInterpretation(activeInterpretation.value);
+	},
+	{ deep: true }
+);
 
 watch(shouldUseLivestream, async (shouldUse, oldShouldUse) => {
 	if (shouldUse === oldShouldUse) return;
@@ -415,7 +513,7 @@ async function applyInterpretation(interpConfig) {
 
 		if (mainPlayerPaused.value) {
 			setTimeout(() => {
-				if (updateToken !== interpretationUpdateToken) return;
+				if (updateToken !== interpretationUpdateToken || !mainPlayerPaused.value) return;
 				pauseTranslationAudio();
 			}, 600);
 		}
@@ -434,8 +532,10 @@ async function applyInterpretation(interpConfig) {
 }
 
 onMounted(async () => {
+	syncStageEmbed();
 	window.addEventListener('message', onWindowMessage);
 	if (!props.room) return;
+	resetMainPlayerPaused();
 	if (shouldUseLivestream.value) return;
 	await initializeIframe(false);
 	await applyInterpretation(activeInterpretation.value);
@@ -443,6 +543,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
 	isUnmounted.value = true;
+	stageSizeObserver?.disconnect();
+	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
 	if (whepClient) {
 		disconnectWhepTranslation();
@@ -538,12 +640,37 @@ function subscribeToVimeoPlayerEvents() {
 	}
 }
 
+const showVimeoPlayControl = computed(() => {
+	if (!iframeEl.value || props.background || shouldUseLivestream.value) return false;
+	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
+	const isVimeo = streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo';
+	if (!isVimeo) return false;
+	const config = getVimeoConfig();
+	return Boolean(config.hideControls && mainPlayerPaused.value);
+});
+
+function playVimeoPlayer() {
+	if (!iframeEl.value?.contentWindow) return;
+	try {
+		subscribeToVimeoPlayerEvents();
+		iframeEl.value.contentWindow.postMessage(
+			JSON.stringify({ method: 'play' }),
+			'*'
+		);
+	} catch (error) {
+		console.warn('Failed to start Vimeo playback:', error);
+	}
+}
+
 function getVimeoConfig() {
 	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
 	const currentStream = streamType === STREAM_TYPE_VIMEO ? props.room?.currentStream : null;
+	const moduleConfig = module.value?.config || {};
+	const streamConfig = currentStream?.config || {};
+	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
 	return {
-		...(currentStream?.config || {}),
-		...(module.value?.config || {}),
+		...raw,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
 	};
 }
 
@@ -565,6 +692,7 @@ function muteYouTubePlayer() {
 
 function youtubePlaybackConfig(config = {}) {
 	return {
+		autoStart: config.autoStart !== false,
 		startMuted: Boolean(config.startMuted),
 		enablePrivacyEnhancedMode: Boolean(config.enablePrivacyEnhancedMode),
 		loop: Boolean(config.loop),
@@ -581,9 +709,11 @@ function getYoutubeConfig() {
 	const currentStream = streamType === STREAM_TYPE_YOUTUBE ? props.room?.currentStream : null;
 	const moduleConfig = module.value?.config || {};
 	const streamConfig = currentStream?.config || {};
-	return youtubePlaybackConfig(
-		currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig
-	);
+	const raw = currentStream ? { ...moduleConfig, ...streamConfig } : moduleConfig;
+	return youtubePlaybackConfig({
+		...raw,
+		autoStart: shouldAutoStartStream(moduleConfig, currentStream),
+	});
 }
 
 function getYoutubeEmbedUrl(videoIdOrUrl, options = {}) {
@@ -690,7 +820,7 @@ function onMainPlayerPlaybackChanged(isPlaying) {
 }
 
 function resetMainPlayerPaused() {
-	mainPlayerPaused.value = !autoplay.value;
+	mainPlayerPaused.value = !getEffectiveStreamAutoStart();
 }
 
 function onTranslationIframeLoaded() {
@@ -707,6 +837,8 @@ function onTranslationIframeLoaded() {
 	}
 	if (mainPlayerPaused.value) {
 		pauseYouTubeTranslationIframe();
+	} else {
+		resumeTranslationAudio();
 	}
 }
 
@@ -871,7 +1003,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value);
+				const shouldAutoplay = config.autoStart !== false;
 				iframeUrl = getVimeoEmbedUrl(vimeoUrl, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -915,7 +1047,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 				const shouldStartMuted = Boolean(
 					mute || config.startMuted || hasAudioOnlyInterpretation()
 				);
-				const shouldAutoplay = Boolean(autoplay.value && !config.hideControls);
+				const shouldAutoplay = Boolean(config.autoStart !== false && !config.hideControls);
 				iframeUrl = getYoutubeEmbedUrl(ytid, {
 					autoplay: shouldAutoplay,
 					startMuted: shouldStartMuted,
@@ -963,8 +1095,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		}
 		// Set iframe permissions and attributes
 		iframe.allow =
-			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *' +
-			(autoplay.value ? '; autoplay *' : '');
+			'screen-wake-lock *; camera *; microphone *; fullscreen *; display-capture *; encrypted-media *; clipboard-write *; clipboard-read *; autoplay *';
 		iframe.allowFullscreen = true;
 		iframe.setAttribute('allowusermedia', 'true');
 		iframe.setAttribute('allowfullscreen', ''); // iframe.allowfullscreen is not enough in firefox
@@ -980,10 +1111,12 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		if (!container) return;
 		container.appendChild(iframe);
 		iframeEl.value = iframe;
+		placeStageIframe();
 
 		// Wait for iframe to load before sending postMessage commands
 		if (isYouTube) {
 			iframe.onload = () => {
+				placeStageIframe();
 				subscribeToYouTubePlayerEvents();
 				if (getYoutubeConfig().startMuted || mute || hasAudioOnlyInterpretation()) {
 					muteYouTubePlayer();
@@ -991,6 +1124,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 			};
 		} else if (isVimeo) {
 			iframe.onload = () => {
+				placeStageIframe();
 				subscribeToVimeoPlayerEvents();
 			};
 		}
@@ -1008,11 +1142,24 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 }
 
 function destroyIframe() {
-	iframeEl.value?.remove();
-	iframeEl.value = null;
+	if (iframeEl.value) {
+		try {
+			if (iframeEl.value.contentWindow) {
+				iframeEl.value.contentWindow.postMessage(
+					{ type: 'loungemesh:leave', action: 'leave', source: 'eventyay' },
+					'*'
+				);
+			}
+			// Unload document to immediately terminate all active WebSockets/WebRTC
+			iframeEl.value.src = 'about:blank';
+		} catch (_) {}
+		iframeEl.value.remove();
+		iframeEl.value = null;
+	}
 	languageIframeUrl.value = null;
 	disconnectWhepTranslation();
 	consentBlockedUrl.value = null;
+	iframeInitInProgress = false;
 }
 
 
@@ -1056,8 +1203,10 @@ function getLanguageIframeUrl(languageUrl) {
 	if (!languageUrl) return null;
 	const config = getYoutubeConfig();
 	const videoId = normalizeYoutubeVideoId(languageUrl) || languageUrl;
+	const activeStreamConfig = props.room?.currentStream?.config || module.value?.config || {};
+	const shouldAutoplay = activeStreamConfig.autoStart !== false && config.autoStart !== false;
 	return getYoutubeEmbedUrl(videoId, {
-		autoplay: autoplay.value,
+		autoplay: shouldAutoplay,
 		startMuted: Boolean(config.startMuted),
 		hideControls: true,
 		noRelated: config.noRelated,
@@ -1078,6 +1227,47 @@ defineExpose({ isPlaying });
 	position: absolute
 	width: 0
 	height: 0
+	&.is-embedded
+		position: absolute
+		top: 0
+		right: 0
+		bottom: 0
+		left: 0
+		width: auto
+		height: auto
+		z-index: 2
+		pointer-events: none
+		.vimeo-chromeless-play-control,
+		.iframe-error,
+		.iframe-consent-gate,
+		.player-load-error,
+		.bunt-button,
+		button
+			pointer-events: auto
+		.vimeo-chromeless-play-control
+			position: absolute
+			top: 50%
+			left: 50%
+			transform: translate(-50%, -50%)
+			z-index: 3
+	&.in-room-manager
+		.c-livestream,
+		.c-video-call-frame,
+		iframe.iframe-media-source,
+		.iframe-error,
+		.iframe-consent-gate,
+		.player-load-error
+			&:not(.size-tiny):not(.background)
+				border-radius: 0
+		&:not(.is-embedded):not(.in-background)
+			.c-livestream,
+			.c-video-call-frame,
+			.iframe-error,
+			.iframe-consent-gate,
+			.player-load-error
+				&:not(.size-tiny):not(.background)
+					opacity: 0
+					pointer-events: none
 	&.in-background
 		z-index: 101
 	.background-room
@@ -1120,8 +1310,8 @@ defineExpose({ isPlaying });
 		transform: translate(calc(-1 * var(--chatbar-width)), 52px)
 .c-media-source .c-livestream, .c-media-source .iframe-error, iframe.iframe-media-source
 	position: fixed
-	border: none !important
-	outline: none !important
+	border: none
+	outline: none
 	&.size-tiny, &.background
 		transition: all .3s ease
 		bottom: calc(var(--vh100) - 48px - 51px)
@@ -1133,11 +1323,11 @@ defineExpose({ isPlaying });
 		left: var(--mediasource-placeholder-left, var(--sidebar-width))
 		width: var(--mediasource-placeholder-width, 100vw)
 		height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh))
-		border-radius: 4px
+		border-radius: 0
 		overflow: hidden
 		+below('m')
 			left: var(--mediasource-placeholder-left, 0px)
-			border-radius: 4px
+			border-radius: 0
 
 .c-media-source .c-video-call-frame
 	position: fixed
@@ -1147,6 +1337,8 @@ defineExpose({ isPlaying });
 		left: var(--mediasource-placeholder-left, var(--sidebar-width))
 		width: var(--mediasource-placeholder-width, 100vw)
 		height: var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh))
+		border-radius: 0
+		overflow: hidden
 	&.size-tiny, &.background
 		top: auto
 		left: auto
@@ -1157,15 +1349,47 @@ defineExpose({ isPlaying });
 		border-radius: 12px
 		box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22)
 		border: 1px solid #e2e8f0
-		z-index: 9999
+		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
+.c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
+.c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
+	position: absolute
+	top: 0
+	right: 0
+	bottom: 0
+	left: 0
+	width: auto
+	height: auto
+	max-height: none
+	margin: 0
+	transform: none
+	border-radius: 0
+	transition: none
+
+iframe.iframe-media-source.in-stage:not(.size-tiny):not(.background)
+	position: absolute
+	top: 0
+	right: auto
+	bottom: auto
+	left: 0
+	width: 100%
+	height: 100%
+	max-width: none
+	max-height: none
+	margin: 0
+	border-radius: 0
+	z-index: 0
+	pointer-events: auto
+
 iframe.iframe-media-source
 	border: none
 	&.jitsi-media-source
 		// Jitsi External API writes inline width/height on the generated iframe.
-		// Force it back into the same measured media placeholder used by BBB/Zoom.
-		&:not(.size-tiny):not(.background)
+		&:not(.in-stage):not(.size-tiny):not(.background)
 			top: var(--mediasource-placeholder-top, 104px) !important
 			left: var(--mediasource-placeholder-left, var(--sidebar-width)) !important
 			width: var(--mediasource-placeholder-width, 100vw) !important
@@ -1253,4 +1477,37 @@ iframe.iframe-media-source
 	&.size-tiny, &.background
 		.offline-card, .error-card
 			display: none
+.c-media-source .vimeo-chromeless-play-control
+	position: fixed
+	display: flex
+	align-items: center
+	justify-content: center
+	z-index: 100
+	background: transparent
+	border: none
+	cursor: pointer
+	padding: 0
+	margin: 0
+	width: 72px
+	height: 72px
+	border-radius: 50%
+	&:not(.size-tiny):not(.background)
+		top: calc(var(--mediasource-placeholder-top, 104px) + 0.5 * var(--mediasource-placeholder-height, var(--mobile-media-height, 40vh)))
+		left: calc(var(--mediasource-placeholder-left, var(--sidebar-width)) + 0.5 * var(--mediasource-placeholder-width, 100vw))
+		transform: translate(-50%, -50%)
+	.play-icon-circle
+		width: 72px
+		height: 72px
+		border-radius: 50%
+		background: rgba(0, 0, 0, 0.7)
+		color: #ffffff
+		display: flex
+		align-items: center
+		justify-content: center
+		font-size: 40px
+		transition: transform 0.2s ease, background 0.2s ease
+		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4)
+	&:hover .play-icon-circle, &:focus-visible .play-icon-circle
+		background: rgba(0, 0, 0, 0.9)
+		transform: scale(1.1)
 </style>

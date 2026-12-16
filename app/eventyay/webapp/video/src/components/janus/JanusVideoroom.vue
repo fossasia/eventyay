@@ -1,17 +1,14 @@
 <template lang="pug">
 .c-janusvideoroom(:class="'size-' + size")
-	.connection-state(v-if="connectionState !== 'connected'")
-		.state-inner(v-if="connectionState === 'disconnected'")
-			.mdi.mdi-wifi-off.state-icon
-			span {{ $t('Disconnected from meeting') }}
-		.state-inner.connection-error(v-else-if="connectionState === 'failed'")
-			.mdi.mdi-alert-circle-outline.state-icon.state-icon--error
-			p {{ $t('Could not connect to meeting room.') }}
-			p.error-detail {{ connectionError }}
-			bunt-button.retry-btn(@click="initJanus") {{ $t('Retry') }}
-		.state-inner(v-else)
-			bunt-progress-circular(size="huge", :page="true")
-			span {{ $t('Connecting…') }}
+	call-connection-state(v-if="connectionState === 'connecting'", mode="connecting", :size="size")
+	call-connection-state(v-else-if="connectionState === 'failed'", mode="error", :detail="connectionError || ''", :size="size", @retry="initJanus")
+	call-connection-state(
+		v-else-if="connectionState === 'disconnected'",
+		mode="error",
+		:detail="$t('Disconnected from meeting')",
+		:size="size",
+		@retry="initJanus"
+	)
 
 	.room-surface(v-show="connectionState === 'connected'", :class="{ 'is-speaker-view': effectiveViewMode === 'speaker' }")
 		.moderation-notice(v-if="size !== 'tiny' && moderationNotice")
@@ -315,30 +312,30 @@
 		.participants-drawer(v-if="showParticipantsDrawer")
 			.participants-header
 				.header-text
-					h2 Participants
-					span {{ participantCount }} in room
+					h2 {{ $t('Participants') }}
+					span {{ participantCount }} {{ $t('in room') }}
 				.participants-header-actions
-					button.end-meeting-button(v-if="canModerateParticipants", type="button", title="End meeting for all", :disabled="endingMeeting", @click="sendEndMeeting")
+					button.end-meeting-button(v-if="canModerateParticipants", type="button", :title="$t('End meeting for all')", :disabled="endingMeeting", @click="sendEndMeeting")
 						.mdi.mdi-phone-hangup
-						span End
-					button.drawer-close(type="button", title="Close participants", @click="showParticipantsDrawer = false")
+						span {{ $t('End') }}
+					button.drawer-close(type="button", :title="$t('Close participants')", @click="showParticipantsDrawer = false")
 						.mdi.mdi-close
 			.waiting-room-section(v-if="canModerateParticipants && pendingAdmissionCount")
 				.waiting-room-heading
-					span Waiting room
+					span {{ $t('Waiting room') }}
 					span {{ pendingAdmissionCount }}
 				.waiting-room-list
 					.waiting-room-row(v-for="pendingUser in pendingAdmissions", :key="pendingUser.id")
 						.waiting-room-user
 							.mdi.mdi-account-clock-outline
-							span {{ pendingUser.display_name || 'Participant' }}
+							span {{ pendingUser.display_name || $t('Participant') }}
 						.waiting-room-actions
 							button.waiting-room-action.admit(type="button", :disabled="isAdmissionActionPending(pendingUser)", @click="admitPendingUser(pendingUser)")
 								.mdi.mdi-check
-								span Admit
+								span {{ $t('Admit') }}
 							button.waiting-room-action.deny(type="button", :disabled="isAdmissionActionPending(pendingUser)", @click="denyPendingUser(pendingUser)")
 								.mdi.mdi-close
-								span Deny
+								span {{ $t('Deny') }}
 			.participants-list
 				.participant-row(
 					v-for="participant in participantRows",
@@ -349,36 +346,36 @@
 					.participant-main
 						.participant-name
 							span.name {{ participant.label }}
-							span.self-label(v-if="participant.local") You
+							span.self-label(v-if="participant.local") {{ $t('You') }}
 						.participant-status(v-if="participant.statuses.length")
 							span.status-item(v-for="status in participant.statuses", :key="status.key")
 								.mdi(:class="status.icon")
 								span {{ status.label }}
 					.participant-media
-						.mdi(:class="participant.cameraOn ? 'mdi-video' : 'mdi-video-off off'", :title="participant.cameraOn ? 'Camera on' : 'Camera off'")
-						.mdi(:class="participant.micOn ? 'mdi-microphone' : 'mdi-microphone-off muted'", :title="participant.micOn ? 'Microphone on' : 'Muted'")
+						.mdi(:class="participant.cameraOn ? 'mdi-video' : 'mdi-video-off off'", :title="participant.cameraOn ? $t('Camera on') : $t('Camera off')")
+						.mdi(:class="participant.micOn ? 'mdi-microphone' : 'mdi-microphone-off muted'", :title="participant.micOn ? $t('Microphone on') : $t('Muted')")
 					.participant-actions(v-if="canModerateParticipants && !participant.local")
-						button.participant-action-button(type="button", title="Participant actions", :aria-expanded="openParticipantMenu === participant.key ? 'true' : 'false'", @click.stop="toggleParticipantMenu(participant.key)")
+						button.participant-action-button(type="button", :title="$t('Participant actions')", :aria-expanded="openParticipantMenu === participant.key ? 'true' : 'false'", @click.stop="toggleParticipantMenu(participant.key)")
 							.mdi.mdi-dots-vertical
 						.participant-action-menu(v-if="openParticipantMenu === participant.key")
 							button(type="button", :disabled="!participant.audioFeedId || !participant.micOn || isModeratorActionPending(participant, 'mute_participant')", @click="sendModeratorAction(participant, 'mute_participant')")
 								.mdi.mdi-microphone-off
-								span Mute
+								span {{ $t('Mute') }}
 							button(type="button", :disabled="!participant.videoFeedId || !participant.cameraOn || isModeratorActionPending(participant, 'stop_participant_video')", @click="sendModeratorAction(participant, 'stop_participant_video')")
 								.mdi.mdi-video-off
-								span Stop Video
+								span {{ $t('Stop Video') }}
 							button(type="button", :disabled="!participant.screenShareFeedId || isModeratorActionPending(participant, 'disable_screenshare')", @click="sendModeratorAction(participant, 'disable_screenshare')")
 								.mdi.mdi-monitor-off
-								span Disable screenshare
+								span {{ $t('Disable screenshare') }}
 							button(type="button", v-if="participant.handRaised", :disabled="isRaiseHandActionPending(participant)", @click="lowerParticipantHand(participant)")
 								.mdi.mdi-hand-back-right-off
-								span Lower hand
+								span {{ $t('Lower hand') }}
 							button.danger(type="button", :disabled="isModeratorActionPending(participant, 'remove_participant')", @click="sendModeratorAction(participant, 'remove_participant')")
 								.mdi.mdi-account-remove
-								span Remove
+								span {{ $t('Remove') }}
 			.raised-hands-section(v-if="raisedHandQueue.length")
 				.raised-hands-heading
-					span Raised hands
+					span {{ $t('Raised hands') }}
 					span {{ raisedHandQueue.length }}
 				.raised-hands-list
 					.raised-hand-row(v-for="hand in raisedHandQueue", :key="hand.user")
@@ -387,7 +384,7 @@
 							span {{ hand.label }}
 						button.raised-hand-action(v-if="canModerateParticipants && !hand.local", type="button", :disabled="isRaiseHandUserPending(hand.user)", @click="lowerHandByUser(hand.user)")
 							.mdi.mdi-hand-back-right-off
-							span Lower
+							span {{ $t('Lower') }}
 
 
 
@@ -407,6 +404,7 @@ import ChatUserCard from 'components/ChatUserCard'
 import Avatar from 'components/Avatar'
 import AVDevicePrompt from 'components/AVDevicePrompt'
 import FeedbackPrompt from 'components/FeedbackPrompt'
+import CallConnectionState from 'components/CallConnectionState'
 import {createPopper} from '@popperjs/core'
 import SoundMeter from 'lib/webrtc/soundmeter'
 import { nativeToUrl as nativeEmojiToUrl } from 'lib/emoji'
@@ -484,7 +482,7 @@ const calculateLayout = (containerWidth, containerHeight, videoCount, aspectRati
 }
 
 export default {
-	components: {Avatar, AVDevicePrompt, ChatUserCard, FeedbackPrompt},
+	components: {Avatar, AVDevicePrompt, CallConnectionState, ChatUserCard, FeedbackPrompt},
 	props: {
 		room: {
 			type: Object,
@@ -543,12 +541,14 @@ export default {
 			default: 'normal'
 		},
 	},
-	emits: ['hangup'],
+	emits: ['hangup', 'connected', 'connection-failed'],
 	data() {
 		return {
-			connectionState: 'disconnected',
+			hasEmittedConnected: false,
+			connectionState: 'connecting',
 			connectionError: null,
 			connectionRetryTimeout: null,
+			connectAttemptTimeout: null,
 			retryInterval: 1000,
 			suppressDestroyedState: false,
 			publishingState: 'unpublished',
@@ -1514,8 +1514,24 @@ export default {
 				})
 			}
 		},
+		clearConnectAttemptTimeout() {
+			if (!this.connectAttemptTimeout) return
+			window.clearTimeout(this.connectAttemptTimeout)
+			this.connectAttemptTimeout = null
+		},
+		scheduleConnectAttemptTimeout() {
+			this.clearConnectAttemptTimeout()
+			this.connectAttemptTimeout = window.setTimeout(() => {
+				this.connectAttemptTimeout = null
+				if (this.connectionState === 'connecting') {
+					this.failConnection(this.$t('Meeting server is currently unavailable.'), false)
+				}
+			}, 12000)
+		},
 		initJanus() {
+			this.hasEmittedConnected = false
 			this.connectionState = 'connecting'
+			this.scheduleConnectAttemptTimeout()
 			Janus.init({
 				debug: 'all',
 				callback: this.onJanusInitialized,
@@ -1689,8 +1705,13 @@ export default {
 				this.ourPrivateId = msg.private_id
 				this.audioPublisherJoined = true
 				this.connectionState = 'connected'
+				this.clearConnectAttemptTimeout()
 				this.connectionError = null
 				this.retryInterval = 1000
+				if (!this.hasEmittedConnected) {
+					this.hasEmittedConnected = true
+					this.$emit('connected')
+				}
 				this.publishAudioMedia()
 				this.attachVideoPublisher()
 				this.subscribeToPublishers(msg.publishers || [])
@@ -3263,6 +3284,7 @@ export default {
 			})
 		},
 		cleanup({preserveConnectionFailure = false} = {}) {
+			this.clearConnectAttemptTimeout()
 			this.cleaningUp = true
 			log('janus-lifecycle', 'debug', {
 				action: 'cleanup:start',
@@ -3360,14 +3382,11 @@ export default {
 				retry,
 			})
 			logOperational({action: 'janus.fail', outcome: 'failure', backend: 'janus', error_code: 'connection_failed'})
-			const retryInterval = this.retryInterval
+			this.clearConnectAttemptTimeout()
 			this.cleanup({preserveConnectionFailure: true})
 			this.connectionState = 'failed'
-			this.connectionError = error?.message || error || 'Unknown Janus connection error'
-			if (retry) {
-				this.connectionRetryTimeout = window.setTimeout(this.onJanusInitialized, retryInterval)
-				this.retryInterval = retryInterval * 2
-			}
+			this.connectionError = this.$t('Meeting server is currently unavailable.')
+			this.$emit('connection-failed', error)
 		},
 		leaveRoom() {
 			log('janus-lifecycle', 'debug', {
@@ -3394,33 +3413,6 @@ export default {
 	height: 100%
 	min-height: 0
 	position: relative
-
-	.connection-state
-		align-items: center
-		display: flex
-		flex: auto 1 1
-		justify-content: center
-		padding: 24px
-		.state-inner
-			align-items: center
-			color: #374151
-			display: flex
-			flex-direction: column
-			gap: 12px
-			text-align: center
-		.state-icon
-			font-size: 48px
-			color: #4b5563
-		.state-icon--error
-			color: #db2828
-		.error-detail
-			color: #6b7280
-			font-size: 13px
-			max-width: 360px
-		.retry-btn
-			margin-top: 8px
-			background-color: #2185d0
-			color: #ffffff
 
 	.room-surface
 		display: flex

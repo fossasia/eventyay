@@ -6,6 +6,13 @@
 {% load rules %}
 {% load static %}
 
+{% block stylesheets %}
+    {% if can_link_sessions %}
+        <link rel="stylesheet" href="{% static 'orga/css/question-toggles.css' %}">
+        <link rel="stylesheet" href="{% static 'orga/css/speaker_create.css' %}">
+    {% endif %}
+{% endblock stylesheets %}
+
 {% block scripts %}
     {% if form.biography %}
         <script src="{% static "vendored/marked.min.js" %}" defer></script> {# do not compress #}
@@ -19,12 +26,13 @@
         <script defer src="{% static "cfp/js/animateFormset.js" %}"></script>
         <script type="module" src="{% static 'common/js/speaker_social_links.js' %}"></script>
     {% endif %}
-    {% if 'no_email' in form.fields %}
+    {% has_event_perm "base.update_speakerprofile" request.user request form.instance as can_edit_speaker %}
+    {% if 'no_email' in form.fields or can_edit_speaker and can_link_sessions %}
         <script type="module" src="{% static 'orga/js/speaker_create.js' %}"></script>
     {% endif %}
 {% endblock scripts %}
 
-{% block extra_title %}{{ form.instance.user.get_display_name }} :: {% endblock extra_title %}
+{% block extra_title %}{{ form.instance.get_display_name }} :: {% endblock extra_title %}
 
 {% block alternate_link %}
     <link rel="alternate" type="application/json" title="{{ request.event.name }} API" href="{{ request.event.api_urls.speakers.full }}{{ form.instance.code }}" />
@@ -43,7 +51,7 @@
         <div class="navigation">
             <div class="navigation-title">
                 <h2 class="d-flex align-items-baseline">
-                    {% include "orga/includes/user_name.html" with user=form.instance.user lightbox=True %}
+                    {% include "orga/includes/user_name.html" with speaker_profile=form.instance lightbox=True %}
                     <span class="ml-2">
                         ({{ submissions.count }} {{ proposal_title }})
                     </span>
@@ -87,9 +95,7 @@
 
         {% for field in form %}
             {% if field.name == 'avatar' %}
-                {% include "common/avatar.html" with user=form.instance.user form=form %}
-            {% elif field.name == 'get_gravatar' %}
-                {# already handled by avatar.html #}
+                {% include "common/avatar.html" with form=form %}
             {% elif field.name == 'availabilities' %}
                 {% include "common/availabilities.html" %}
                 {{ field.as_field_group }}
@@ -99,6 +105,9 @@
                 {{ field.as_field_group }}
             {% endif %}
         {% endfor %}
+        {% if can_edit_speaker and can_link_sessions %}
+            {% include "orga/speaker/includes/session_options.html" %}
+        {% endif %}
         {% include "orga/includes/submit_row.html" %}
 
     </form>

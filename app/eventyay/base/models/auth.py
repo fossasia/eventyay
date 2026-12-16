@@ -7,7 +7,6 @@ import os
 import time
 import uuid
 from datetime import timedelta
-from hashlib import md5
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 from urllib.parse import urlencode, urljoin
@@ -40,6 +39,7 @@ from webauthn.helpers.structs import PublicKeyCredentialDescriptor
 
 from eventyay.base.i18n import language
 from eventyay.base.models.cache import VersionedModel
+from eventyay.base.operational_logging import emit_logged_action
 from eventyay.common.image import (
     create_thumbnail,
     get_thumbnail,
@@ -48,9 +48,9 @@ from eventyay.common.image import (
 )
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.json import CustomJSONEncoder
 from eventyay.helpers.urls import build_absolute_uri
 from eventyay.talk_rules.person import is_administrator
-from eventyay.base.operational_logging import emit_logged_action
 
 from ...helpers.u2f import pub_key_from_der, websafe_decode
 from .base import LoggingMixin
@@ -73,6 +73,13 @@ def public_image_url(image, event=None) -> str:
     if event and getattr(event, 'custom_domain', None):
         return urljoin(event.custom_domain, image_url)
     return urljoin(settings.SITE_URL, image_url)
+
+
+def public_url_for_path(path, event=None) -> str:
+    """Absolute URL for a site-relative path, on the event's domain if it has one."""
+    if event and getattr(event, 'custom_domain', None):
+        return urljoin(event.custom_domain, path)
+    return urljoin(settings.SITE_URL, path)
 
 
 def list_avatar_urls(user, event=None, *, include=True) -> dict:
@@ -217,6 +224,17 @@ def display_name_sort_key(prefix: str = '') -> Lower:
     )
 
 
+# Profile keys only visible to admins (exposed via admin fields, not the public profile).
+PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+
+
+def public_profile(profile):
+    """Return the profile without server-only keys; non-dict values are returned unchanged."""
+    if not isinstance(profile, dict):
+        return profile
+    return {k: v for k, v in profile.items() if k not in PRIVATE_PROFILE_KEYS}
+
+
 class User(
     PermissionsMixin,
     LoggingMixin,
@@ -246,6 +264,11 @@ class User(
     :param timezone: The user's preferred timezone.
     :type timezone: str
     """
+
+    delete_replaced_files_on_commit = frozenset(
+        ('profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny')
+    )
+    account_photo_fields = delete_replaced_files_on_commit | {'default_photo_cleared'}
 
     class ModerationState(models.TextChoices):
         NONE = ""
@@ -353,6 +376,27 @@ class User(
     )
     profile_picture_thumbnail = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
     profile_picture_thumbnail_tiny = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
+    default_biography = models.TextField(
+        null=True,
+        blank=True,
+        verbose_name=_('Default biography'),
+        help_text=_('Used as your starting biography when submitting to a new event.'),
+    )
+    default_job_title = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default job title/role'),
+        help_text=_('Used as your starting job title when submitting to a new event.'),
+    )
+    default_organization = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default organization'),
+        help_text=_('Used as your starting organization when submitting to a new event.'),
+    )
+    default_photo_cleared = models.BooleanField(default=False)
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -360,14 +404,6 @@ class User(
         on_delete=models.SET_NULL,
         related_name='default_for_users',
         verbose_name=_('Default organizer'),
-    )
-    get_gravatar = models.BooleanField(
-        default=False,
-        verbose_name=_('Retrieve profile picture via gravatar'),
-        help_text=_(
-            'If you have registered with an email address that has a gravatar account, '
-            'we can retrieve your profile picture from there.'
-        ),
     )
     avatar_source = models.TextField(
         null=True,
@@ -395,6 +431,7 @@ class User(
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._saved_account_photo = self.account_photo_state()
         self._teamcache = {}
         self.permission_cache = {}
         self.event_profile_cache = {}
@@ -404,6 +441,27 @@ class User(
         self._membership_cache = None
         self._block_cache = {}
 
+
+    def account_photo_state(self) -> dict[str, str]:
+        return {
+            field: str(self.__dict__[field] or '')
+            for field in self.account_photo_fields
+            if field in self.__dict__
+        }
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        if '_saved_account_photo' not in self.__dict__:
+            self._saved_account_photo = self.account_photo_state()
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        if fields is not None:
+            fields = tuple(fields)
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if fields is None or field in fields
+        )
 
     class Meta:
         verbose_name = _('User')
@@ -469,13 +527,27 @@ class User(
                             elif stale:
                                 account_hash_invalidate = stale
 
-        # Check if we need to get the profile picture from gravatar
-        update_gravatar = not update_fields or 'get_gravatar' in update_fields
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
             or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & set(update_fields)
         )
+        if update_fields is None and not self._state.adding and not kwargs.get('force_insert'):
+            # An unrelated full save must not put deleted image names back in the row.
+            unchanged_photo_fields = {
+                field for field, value in self.account_photo_state().items()
+                if self._saved_account_photo.get(field) == value
+            }
+            kwargs['update_fields'] = {
+                field.attname for field in self._meta.concrete_fields
+                if not field.primary_key and not field.generated and field.attname in self.__dict__
+                and field.attname not in unchanged_photo_fields
+            }
         super().save(*args, **kwargs)
+        saved_fields = kwargs.get('update_fields')
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if saved_fields is None or field in saved_fields
+        )
         if should_invalidate_avatar_caches:
             from eventyay.common.image import invalidate_speaker_avatar_caches
 
@@ -490,10 +562,6 @@ class User(
                 invalidate_account_hash_cache_for_emails(account_hash_invalidate)
             if account_hash_refresh:
                 refresh_account_hash_cache(*account_hash_refresh)
-        if self.get_gravatar and update_gravatar:
-            from eventyay.person.tasks import gravatar_cache
-
-            gravatar_cache.apply_async(args=(self.pk,), ignore_result=True)
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',
@@ -881,12 +949,16 @@ class User(
 
         if data is None:
             data = {}
+        payload = data if isinstance(data, dict) else None
+        serialized_data = (
+            json.dumps(data, cls=CustomJSONEncoder, sort_keys=True) if isinstance(data, dict) else (data or '{}')
+        )
 
         LogEntry.objects.create(
             user=user or person or self,
             content_object=self,
             action_type=action,
-            data=data,
+            data=serialized_data,
             is_orga_action=orga,
         )
         actor = user or person or self
@@ -897,7 +969,7 @@ class User(
                 user_id=getattr(actor, 'pk', None),
                 is_orga_action=orga,
                 model='User',
-                data=data,
+                data=payload,
             )
         except Exception:
             pass
@@ -1070,12 +1142,6 @@ the eventyay team"""
         return str(uuid.uuid5(uuid.NAMESPACE_URL, f'acct:{identifier}'))
 
     @cached_property
-    def gravatar_parameter(self) -> str | None:
-        if not (self.email or '').strip():
-            return None
-        return md5(self.email.strip().encode()).hexdigest()
-
-    @cached_property
     def has_avatar(self) -> bool:
         return (bool(self.avatar) and self.avatar != 'False') or bool(self.external_avatar_url)
 
@@ -1116,9 +1182,7 @@ the eventyay team"""
                 return ''
             if external_avatar_url.startswith(('http://', 'https://')):
                 return external_avatar_url
-            if event and event.custom_domain:
-                return urljoin(event.custom_domain, external_avatar_url)
-            return urljoin(settings.SITE_URL, external_avatar_url)
+            return public_url_for_path(external_avatar_url, event)
 
         if not thumbnail:
             image = self.avatar
@@ -1188,6 +1252,40 @@ the eventyay team"""
     def profile_picture_url(self) -> str:
         return self.get_profile_picture_url()
 
+    @property
+    def default_speaker_photo(self):
+        """Account photo copied onto new speaker profiles.
+
+        Uses ``profile_picture`` first, falling back to legacy ``avatar``
+        unless the account photo was explicitly cleared.
+        """
+        if self.has_profile_picture:
+            return self.profile_picture
+        if self.default_photo_cleared:
+            return None
+        if self.avatar and self.avatar.name and self.avatar.name != 'False':
+            return self.avatar
+        return None
+
+    @property
+    def default_speaker_photo_url(self) -> str:
+        if self.has_profile_picture:
+            return self.get_profile_picture_url()
+        if self.default_photo_cleared:
+            return ''
+        return self.avatar_url
+
+    def queue_profile_picture_processing(self):
+        """Compress a newly saved profile picture and build its thumbnails on commit."""
+        # Celery task module; imported here because it imports this module.
+        from eventyay.person.tasks import process_user_profile_picture
+
+        user_id = self.pk
+        transaction.on_commit(
+            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            robust=True,
+        )
+
     def regenerate_token(self) -> Token:
         """Generates a new API access token, deleting the old one."""
         self.log_action(action='eventyay.user.token.reset')
@@ -1201,9 +1299,7 @@ the eventyay team"""
 
         :type event: :class:`~eventyay.base.models.event.Event`
         """
-        if permissions := self.event_permission_cache.get(event.pk):
-            return permissions
-        if self.is_administrator:
+        if getattr(self, 'admin_mode_active', False):
             return {
                 'can_create_events',
                 'can_change_teams',
@@ -1212,6 +1308,8 @@ the eventyay team"""
                 'can_change_submissions',
                 'is_reviewer',
             }
+        if permissions := self.event_permission_cache.get(event.pk):
+            return permissions
         permissions = set()
         teams = event.teams.filter(members__in=[self])
         if teams:
@@ -1280,7 +1378,7 @@ the eventyay team"""
         # For performance reasons, it does not use this method directly.
         d = {
             "id": str(self.id),
-            "profile": self.profile,
+            "profile": public_profile(self.profile),
             "pretalx_id": self.pretalx_id,
             "deleted": self.deleted,
             "badges": (
@@ -1303,7 +1401,12 @@ the eventyay team"""
         if include_admin_info:
             d["moderation_state"] = self.moderation_state
             d["token_id"] = self.token_id
-            d["email"] = self.email
+            contact_email = (
+                str(self.profile.get("contact_email") or "").strip()
+                if isinstance(self.profile, dict)
+                else ""
+            )
+            d["email"] = contact_email or self.email
             d["wikimedia_username"] = self.wikimedia_username
         if include_client_state:
             d["client_state"] = self.client_state

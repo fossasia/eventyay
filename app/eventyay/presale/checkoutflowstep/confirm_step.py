@@ -9,7 +9,7 @@ from django.utils.translation import pgettext_lazy
 
 from eventyay import consts
 from eventyay.base.models.orders import Order, OrderPayment
-from eventyay.base.services.orders import perform_order
+from eventyay.base.services.orders import ORDER_ACCOUNT_ID_HEADER, perform_order
 from eventyay.base.templatetags.rich_text import rich_text_snippet
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.multidomain.urlreverse import eventreverse
@@ -46,6 +46,11 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
             not self.request.event.settings.invoice_address_not_asked_free or not get_cart_is_free(self.request)
         )
 
+    @property
+    def order_email(self):
+        user = self.request.user
+        return (user.email if user.is_authenticated else None) or self.cart_session.get('email')
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['cart'] = self.get_cart(answers=True)
@@ -60,7 +65,7 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
 
         self.cart_session['shown_total'] = str(ctx['cart']['total'])
 
-        email = self.cart_session.get('contact_form_data', {}).get('email')
+        email = self.order_email if self.request.event.settings.order_email_asked else None
         if email and email != consts.EVENTYAY_EMAIL_NONE_VALUE:
             ctx['contact_info'] = [
                 (_('E-mail'), email),
@@ -130,24 +135,33 @@ class ConfirmStep(CartMixin, AsyncAction, TemplateFlowStep):
                         )
                     return redirect(self.get_error_url())
 
+        email = self.order_email
+        contact_form_data = dict(self.cart_session.get('contact_form_data', {}))
+        if 'email' in contact_form_data:
+            contact_form_data['email'] = email
         meta_info = {
-            'contact_form_data': self.cart_session.get('contact_form_data', {}),
+            'contact_form_data': contact_form_data,
             'confirm_messages': [str(m) for m in self.confirm_messages.values()],
         }
         for receiver, response in order_meta_from_request.send(sender=request.event, request=request):
             meta_info.update(response)
 
+        task_headers = {}
+        if request.user.is_authenticated and request.user.email:
+            task_headers[ORDER_ACCOUNT_ID_HEADER] = request.user.pk
+
         return self.do(
             self.request.event.id,
             self.payment_provider.identifier if self.payment_provider else None,
             [p.id for p in self.positions],
-            self.cart_session.get('email'),
+            email,
             translation.get_language(),
             self.invoice_address.pk,
             meta_info,
             request.sales_channel.identifier,
             self.cart_session.get('gift_cards'),
             self.cart_session.get('shown_total'),
+            task_headers=task_headers,
         )
 
     def get_success_message(self, value):
