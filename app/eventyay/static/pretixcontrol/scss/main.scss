@@ -1320,3 +1320,28 @@ h1 .label {
         white-space: nowrap;
     }
 }
+
+.platform-icon-selected-preview {
+    margin-bottom: 8px;
+
+    &.d-none {
+        display: none;
+    }
+
+    img {
+        max-height: 48px;
+        max-width: 160px;
+        width: auto;
+        object-fit: contain;
+        background-color: #2185d0;
+        padding: 4px 8px;
+
+        &.d-none {
+            display: none;
+        }
+    }
+}
+
+.platform-icon-clear-option {
+    margin-top: 6px;
+}

@@ -58,6 +58,7 @@ class GlobalSettingsForm(SettingsForm):
             'Supports PNG, SVG, and WebP. Aspect ratio is preserved automatically.'
         ),
     )
+    platform_icon.widget.template_name = 'pretixcontrol/forms/widgets/platform_icon_input.html'
 
     seo_social_image = ExtFileField(
         label=_('Social preview image'),
@@ -110,7 +111,13 @@ class GlobalSettingsForm(SettingsForm):
                 'Leave blank to use the default ("{default}"). Supports Unicode and right-to-left scripts.'
             ).format(default=get_default_platform_name()),
             widget=I18nTextInput,
-            widget_kwargs={'attrs': {'placeholder': get_default_platform_name(), 'dir': 'auto'}},
+            widget_kwargs={
+                'attrs': {
+                    'placeholder': get_default_platform_name(),
+                    'dir': 'auto',
+                    'autocomplete': 'off',
+                }
+            },
         )
         self.fields[PLATFORM_NAME_SETTING] = platform_name_field
         if isinstance(self.fields[PLATFORM_ICON_SETTING].widget, forms.ClearableFileInput):
