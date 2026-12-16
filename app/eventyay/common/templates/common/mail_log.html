@@ -4,16 +4,28 @@
         {% for mail in mails %}
             <div class="card mail-card">
                 <div class="card-header" id="subject-{{ mail.pk }}">
-                    <h5 class="mb-0 d-flex justify-content-between align-items-baseline w-100" data-toggle="collapse" data-target="#mail-{{ mail.pk }}" aria-controls="mail-{{ mail.pk }}">
-                        <span class="mb-2 mt-2">
-                            <i class="fa fa-envelope mr-2"></i>
-                            {{ mail.subject }}
-                        </span>
-                        <small class="text-muted">{{ mail.sent }}</small>
+                    <h5 class="mb-0">
+                        <button
+                            type="button"
+                            class="mail-card-toggle d-flex justify-content-between align-items-baseline w-100 text-left"
+                            data-toggle="collapse"
+                            data-target="#mail-{{ mail.pk }}"
+                            aria-controls="mail-{{ mail.pk }}"
+                            aria-expanded="false"
+                        >
+                            <span class="mb-2 mt-2">
+                                <i class="fa fa-envelope mr-2" aria-hidden="true"></i>
+                                {{ mail.subject }}
+                            </span>
+                            <span class="d-flex align-items-baseline ml-2">
+                                <small class="text-muted">{{ mail.sent }}</small>
+                                <i class="fa fa-chevron-down ml-2 mail-card-chevron" aria-hidden="true"></i>
+                            </span>
+                        </button>
                     </h5>
                 </div>
 
-                <div id="mail-{{ mail.pk }}" class="collapse" aria-labelledby="subject-{{ subject.pk }}" aria-expanded="false" data-parent="#accordion">
+                <div id="mail-{{ mail.pk }}" class="collapse" aria-labelledby="subject-{{ mail.pk }}" data-parent="#accordion">
                     <div class="card-body">
                         {{ mail.text|rich_text }}
                     </div>
