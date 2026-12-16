@@ -453,6 +453,13 @@ class EventUpdateForm(I18nModelForm):
             return self.cleaned_data['slug']
         return self.instance.slug
 
+    def clean_geo_zoom(self) -> int | None:
+        # A submission without the field at all (e.g. a page rendered before the
+        # field existed) keeps the stored zoom; an empty value still clears it.
+        if self.add_prefix('geo_zoom') not in self.data:
+            return self.instance.geo_zoom
+        return self.cleaned_data['geo_zoom']
+
     class Meta:
         model = Event
         fields = [

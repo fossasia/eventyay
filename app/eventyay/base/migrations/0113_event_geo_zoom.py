@@ -22,4 +22,11 @@ class Migration(migrations.Migration):
                 verbose_name='Map zoom level',
             ),
         ),
+        migrations.AddConstraint(
+            model_name='event',
+            constraint=models.CheckConstraint(
+                condition=models.Q(('geo_zoom__isnull', True), ('geo_zoom__lte', 18), _connector='OR'),
+                name='event_geo_zoom_lte_max',
+            ),
+        ),
     ]
