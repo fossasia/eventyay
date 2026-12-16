@@ -10,11 +10,6 @@
 .modern-dashboard .navigation-title h2 {
   color: #222222;
 }
-.dashboard-header-extra {
-  font-size: 16px;
-  margin-top: 8px;
-  font-weight: 400
-}
 .dashboard-timeline-container {
   background-color: var(--color-bg,#fff);
   border: 1px solid var(--color-grey-light);
