@@ -27,7 +27,7 @@ from eventyay.common.session_video import (
     session_videos_enabled,
     set_submission_video_urls,
 )
-from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm
+from eventyay.orga.forms.cfp import CfPBuiltinFieldSettingsForm, CfPSettingsForm
 from eventyay.submission.forms.submission import InfoForm
 
 
@@ -245,6 +245,50 @@ def test_forms_overview_renders_settings_links_and_custom_labels(organizer_clien
     assert settings_response.status_code == 200
     assert 'Only organizers will see these notes.' in settings_response.content.decode()
 
+
+
+def test_speaker_photo_source_and_license_public_visibility(event):
+    assert default_fields()['avatar_source']['public'] is True
+    assert default_fields()['avatar_license']['public'] is True
+
+    event.cfp.fields['avatar_source'].pop('public')
+    assert event.cfp.is_field_public('avatar_source') is True
+
+    event.cfp.fields['avatar_source']['public'] = False
+    event.cfp.fields['avatar_license']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    init_form = CfPSettingsForm(read_only=False, locales=event.locales, obj=event, prefix='settings')
+
+    assert init_form.fields['cfp_public_avatar_source'].initial is False
+    assert init_form.fields['cfp_public_avatar_license'].initial is False
+
+    post_data = {}
+    for name, field in init_form.fields.items():
+        if name == 'content_locales':
+            post_data[f'settings-{name}'] = event.locales
+        elif name in {'cfp_public_avatar_source', 'cfp_public_avatar_license'}:
+            continue
+        elif hasattr(field, 'choices'):
+            valid_choices = [c[0] for c in field.choices if c[0]]
+            fallback_val = valid_choices[0] if valid_choices else ''
+            post_data[f'settings-{name}'] = field.initial if field.initial in valid_choices else fallback_val
+        elif field.initial is not None:
+            post_data[f'settings-{name}'] = field.initial
+
+    post_data['settings-cfp_public_avatar_source'] = 'on'
+    bound_form = CfPSettingsForm(
+        read_only=False,
+        locales=event.locales,
+        obj=event,
+        data=post_data,
+        prefix='settings',
+    )
+    assert bound_form.is_valid(), bound_form.errors
+    bound_form.save()
+
+    event.cfp.refresh_from_db()
+    assert event.cfp.is_field_public('avatar_source') is True
+    assert event.cfp.is_field_public('avatar_license') is False
 
 
 def test_profile_step_social_links_context(event, rf):
