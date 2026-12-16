@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, TypedDict
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -259,11 +259,13 @@ def build_action_required_cards(
     overpaid_counts: dict[int, int] = {}
     pending_paid_counts: dict[int, int] = {}
     review_counts: dict[int, int] = {}
-    active_review_event_ids: set[int] = set()
+    review_urls: dict[int, str] = {}
     unconfirmed_counts: dict[int, int] = {}
     unscheduled_counts: dict[int, int] = {}
     pending_mail_counts: dict[int, int] = {}
     draft_counts: dict[int, int] = {}
+    has_past_draft = False
+    now = timezone.now()
 
     for event in full_events:
         event_id = event.pk
@@ -274,17 +276,42 @@ def build_action_required_cards(
 
         if can_change_settings and not event.live:
             draft_counts[event_id] = 1
+            end = event.date_to or event.date_from
+            if end and end < now:
+                has_past_draft = True
 
         if not (can_change_orders or can_change_proposals or is_reviewer):
             continue
 
         with scope(event=event):
             if can_change_orders:
-                if count := event.orders.filter(
-                    status=Order.STATUS_PENDING,
-                    require_approval=True,
-                ).count():
+                order_agg = Order.annotate_overpayments(event.orders).aggregate(
+                    approval=Count(
+                        'pk',
+                        filter=Q(status=Order.STATUS_PENDING, require_approval=True),
+                    ),
+                    overpaid=Count(
+                        'pk',
+                        filter=(
+                            Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
+                            | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
+                        ),
+                    ),
+                    pending_paid=Count(
+                        'pk',
+                        filter=Q(
+                            status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
+                            pending_sum_t__lte=0,
+                            require_approval=False,
+                        ),
+                    ),
+                )
+                if count := order_agg['approval']:
                     approval_counts[event_id] = count
+                if count := order_agg['overpaid']:
+                    overpaid_counts[event_id] = count
+                if count := order_agg['pending_paid']:
+                    pending_paid_counts[event_id] = count
 
                 if count := OrderRefund.objects.filter(
                     order__event=event,
@@ -299,20 +326,6 @@ def build_action_required_cards(
                 if count := CancellationRequest.objects.filter(order__event=event).count():
                     cancellation_counts[event_id] = count
 
-                annotated_orders = Order.annotate_overpayments(event.orders)
-                if count := annotated_orders.filter(
-                    Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
-                    | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
-                ).count():
-                    overpaid_counts[event_id] = count
-
-                if count := annotated_orders.filter(
-                    status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
-                    pending_sum_t__lte=0,
-                    require_approval=False,
-                ).count():
-                    pending_paid_counts[event_id] = count
-
             if can_change_proposals or is_reviewer:
                 allowed_tracks = (
                     None
@@ -323,14 +336,17 @@ def build_action_required_cards(
                         reviewers_only=not can_change_proposals,
                     )
                 )
-                has_active_review = ReviewPhase.objects.filter(event=event, is_active=True).exists()
-                if has_active_review:
-                    active_review_event_ids.add(event_id)
-
+                has_open_review = ReviewPhase.objects.filter(
+                    event=event,
+                    is_active=True,
+                    can_review=True,
+                ).exists()
                 can_list_reviews = admin_mode or request.user.has_perm('base.list_review', event)
-                if is_reviewer and has_active_review and can_list_reviews:
+
+                if is_reviewer and has_open_review and can_list_reviews:
                     if count := get_missing_reviews(event, request.user).count():
                         review_counts[event_id] = count
+                        review_urls[event_id] = f'{event.orga_urls.reviews}?state=submitted'
                 elif can_change_proposals:
                     submitted_qs = event.submissions.filter(
                         state=SubmissionStates.SUBMITTED,
@@ -344,6 +360,12 @@ def build_action_required_cards(
                         )
                     if count := submitted_qs.count():
                         review_counts[event_id] = count
+                        if can_list_reviews and ReviewPhase.objects.filter(event=event, is_active=True).exists():
+                            review_urls[event_id] = (
+                                f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
+                            )
+                        else:
+                            review_urls[event_id] = f'{event.orga_urls.submissions}?state=submitted'
 
             if can_change_proposals:
                 allowed_tracks = (
@@ -368,16 +390,18 @@ def build_action_required_cards(
                         unconfirmed_counts[event_id] = count
 
                 if admin_mode or request.user.has_perm('base.release_schedule', event):
-                    scheduled_submission_ids = TalkSlot.objects.filter(
+                    has_visible_slot = TalkSlot.objects.filter(
                         schedule__event=event,
                         schedule__version__isnull=True,
                         is_visible=True,
-                        start__isnull=False,
-                        room__isnull=False,
-                    ).values('submission_id')
+                        submission_id=OuterRef('pk'),
+                    )
+                    has_unplaced_slot = has_visible_slot.filter(
+                        Q(start__isnull=True) | Q(room__isnull=True)
+                    )
                     unscheduled_qs = event.submissions.filter(
                         state=SubmissionStates.CONFIRMED
-                    ).exclude(id__in=scheduled_submission_ids)
+                    ).filter(Exists(has_unplaced_slot) | ~Exists(has_visible_slot))
                     if allowed_tracks is not None:
                         unscheduled_qs = (
                             unscheduled_qs.filter(track_id__in=allowed_tracks)
@@ -494,11 +518,7 @@ def build_action_required_cards(
             tone='info',
             counts_by_event=review_counts,
             events_by_id=events_by_id,
-            url_builder=lambda e: (
-                f'{e.orga_urls.reviews}?state=submitted'
-                if e.pk in active_review_event_ids
-                else f'{e.orga_urls.submissions}?state=submitted'
-            ),
+            url_builder=lambda e: review_urls.get(e.pk, f'{e.orga_urls.submissions}?state=submitted'),
             item_label_builder=lambda c: ngettext(
                 '%(count)d proposal', '%(count)d proposals', c
             )
@@ -573,7 +593,11 @@ def build_action_required_cards(
             item_label_builder=lambda _c: _('Draft'),
             cta=_('Open Draft Event'),
             multi_cta=_('Review Drafts'),
-            multi_url=f'{events_url}?status=draft',
+            multi_url=(
+                f'{events_url}?status=draft&status=past'
+                if has_past_draft
+                else f'{events_url}?status=draft'
+            ),
         )
     )
 
@@ -920,6 +944,31 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
     total_events = len(full_events)
 
+    has_open_reviews = False
+    if reviewer_event_ids and not (
+        live_count
+        or upcoming_count
+        or paid_orders
+        or confirmed_sessions
+        or analytics.get('has_orders')
+        or analytics.get('has_proposals')
+    ):
+        for event_id in reviewer_event_ids:
+            event = events_by_id.get(event_id)
+            if event is None:
+                continue
+            with scope(event=event):
+                if (
+                    ReviewPhase.objects.filter(
+                        event=event,
+                        is_active=True,
+                        can_review=True,
+                    ).exists()
+                    and get_missing_reviews(event, request.user).exists()
+                ):
+                    has_open_reviews = True
+                    break
+
     has_meaningful_data = bool(
         live_count
         or upcoming_count
@@ -927,6 +976,7 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
         or confirmed_sessions
         or analytics.get('has_orders')
         or analytics.get('has_proposals')
+        or has_open_reviews
     )
     is_onboarding = not has_meaningful_data
 

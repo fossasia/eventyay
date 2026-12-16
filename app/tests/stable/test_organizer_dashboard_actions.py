@@ -18,6 +18,7 @@ from eventyay.base.models import (
     QueuedMail,
     Review,
     ReviewPhase,
+    Room,
     Submission,
     SubmissionStates,
     SubmissionType,
@@ -555,6 +556,37 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
                 submission_type=sub_type,
                 content_locale='en',
             )
+            # Scheduled break slot (submission=None) must not hide unscheduled sessions.
+            room = Room.objects.create(event=event, name='Main Hall')
+            TalkSlot.objects.create(
+                schedule=event.wip_schedule,
+                submission=None,
+                room=room,
+                start=now + timedelta(days=1),
+                end=now + timedelta(days=1, hours=1),
+                is_visible=True,
+            )
+            # Partially placed multi-slot confirmed session (1 placed + 1 unplaced visible slot).
+            multi_slot_sub = Submission.objects.create(
+                event=event,
+                title='Multi-Slot Confirmed Session',
+                state=SubmissionStates.CONFIRMED,
+                submission_type=sub_type,
+                content_locale='en',
+            )
+            TalkSlot.objects.create(
+                schedule=event.wip_schedule,
+                submission=multi_slot_sub,
+                room=room,
+                start=now + timedelta(days=1, hours=2),
+                end=now + timedelta(days=1, hours=3),
+                is_visible=True,
+            )
+            TalkSlot.objects.create(
+                schedule=event.wip_schedule,
+                submission=multi_slot_sub,
+                is_visible=True,
+            )
 
     dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
     response = organizer_client.get(f'{dashboard_url}?refresh=1')
@@ -562,9 +594,12 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
     cards = _cards_by_title(response.content.decode())
 
     assert cards['Pending refunds']['count'] == 1
-    assert cards['Unscheduled sessions']['count'] == 1
+    assert cards['Unscheduled sessions']['count'] == 2
     assert cards['Proposals requiring review']['count'] == 1
-    assert cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.reviews}?state=submitted'
+    assert (
+        cards['Proposals requiring review']['cta_url']
+        == f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
+    )
 
     # Deactivate review phase -> fallback links directly to submissions workflow.
     with scopes_disabled():
@@ -573,3 +608,59 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
     assert fallback_resp.status_code == 200
     fallback_cards = _cards_by_title(fallback_resp.content.decode())
     assert fallback_cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.submissions}?state=submitted'
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_reviewer_only_on_draft_event_sees_open_reviews_and_respects_can_review(
+    client, organizer, event
+):
+    with scopes_disabled():
+        event.name = 'Draft Review Event'
+        event.live = False
+        event.build_initial_data()
+        event.save()
+
+        reviewer_user = User.objects.create_user(
+            email='draft-reviewer@example.com',
+            password='pass',
+            fullname='Draft Reviewer',
+            locale='en',
+        )
+        reviewer_team = Team.objects.create(
+            organizer=organizer,
+            name='Draft Reviewers',
+            all_events=True,
+            is_reviewer=True,
+        )
+        reviewer_team.members.add(reviewer_user)
+
+        with scope(organizer=organizer, event=event):
+            phase = event.review_phases.first() or ReviewPhase.objects.create(event=event, name='Review')
+            phase.is_active = True
+            phase.can_review = True
+            phase.save()
+            Submission.objects.create(
+                event=event,
+                title='Draft Event Proposal',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=event.cfp.default_type,
+                content_locale='en',
+            )
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    client.force_login(reviewer_user)
+
+    open_resp = client.get(f'{dashboard_url}?refresh=1')
+    assert open_resp.status_code == 200
+    assert open_resp.context['is_onboarding'] is False
+    open_cards = _cards_by_title(open_resp.content.decode())
+    assert open_cards['Proposals requiring review']['count'] == 1
+
+    # When can_review is False on active phase, reviewer cannot submit reviews so card is omitted.
+    with scopes_disabled():
+        ReviewPhase.objects.filter(event=event).update(can_review=False)
+    closed_resp = client.get(f'{dashboard_url}?refresh=1')
+    assert closed_resp.status_code == 200
+    closed_cards = _cards_by_title(closed_resp.content.decode())
+    assert 'Proposals requiring review' not in closed_cards
