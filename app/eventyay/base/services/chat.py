@@ -527,7 +527,9 @@ class ChatService:
             type="chat.event.updated",
             data={
                 "object": event.pk,
-                "by_same_user": by_user.id == str(event.sender_id),
+                "by_same_user": bool(
+                    by_user and event.sender_id and by_user.id == event.sender_id
+                ),
                 "old": old,
                 "new": new,
             },

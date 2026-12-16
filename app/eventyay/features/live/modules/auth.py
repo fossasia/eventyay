@@ -365,6 +365,7 @@ class AuthModule(BaseModule):
             data=body,
             is_admin=False,
             serialize=False,
+            by_user=self.consumer.user,
         )
         self.consumer.user = user
         await self.consumer.send_success()
@@ -439,6 +440,7 @@ class AuthModule(BaseModule):
             data=body,
             is_admin=True,
             serialize=False,
+            by_user=self.consumer.user,
         )
         await user_broadcast(
             "user.updated",
@@ -785,6 +787,7 @@ class AuthModule(BaseModule):
             data={"profile": profile},
             is_admin=True,
             serialize=False,
+            by_user=self.consumer.user,
         )
         await user_broadcast(
             "user.updated",

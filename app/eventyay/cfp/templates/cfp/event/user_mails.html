@@ -1,7 +1,12 @@
 {% extends "cfp/event/base.html" %}
-{% load i18n %}
+{% load i18n static %}
 
 {% block title %}{% translate "Your Emails" %} - {% endblock title %}
+
+{% block scripts %}
+    {{ block.super }}
+    <script type="module" src="{% static 'common/js/collapse.js' %}"></script>
+{% endblock scripts %}
 
 {% block content %}
     <h2>{% translate "Your Emails" %}</h2>
