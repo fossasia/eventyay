@@ -115,7 +115,11 @@ def test_platform_name_localization_and_fallbacks():
 def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
     validate_platform_icon(make_raster_icon('PNG', 'logo.png'))
     validate_platform_icon(make_raster_icon('WEBP', 'logo.webp'))
-    safe_svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14"/></svg>'
+    safe_svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+        b'<defs><linearGradient id="g"><stop offset="0%" stop-color="#fff"/></linearGradient></defs>'
+        b'<circle cx="16" cy="16" r="14" fill="url(#g)"/></svg>'
+    )
     validate_platform_icon(make_svg_icon(safe_svg))
 
 
@@ -127,6 +131,9 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         ('onload.svg', b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
         ('js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"></a></svg>'),
         ('ctrl-js-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#10;script:alert(1)"></a></svg>'),
+        ('style-import.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(https://example.invalid/x.css);</style></svg>'),
+        ('fill-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.invalid/x.svg#x)"/></svg>'),
+        ('xml-stylesheet.svg', b'<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'),
         ('xxe.svg', b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'),
         ('not-svg.svg', b'<html><body>not an svg</body></html>'),
         ('fake.png', b'not-really-a-png'),

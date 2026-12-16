@@ -252,6 +252,8 @@ const platformName = computed(() => {
 		for (const key of candidates) {
 			if (names[key]) return String(names[key])
 		}
+		const firstConfigured = Object.values(names).find(Boolean)
+		if (firstConfigured) return String(firstConfigured)
 	}
 	if (window.eventyay.platformName) {
 		return String(window.eventyay.platformName)

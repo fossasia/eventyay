@@ -40,6 +40,31 @@ FORBIDDEN_SVG_TAGS = frozenset({
     'set',
 })
 UNSAFE_URI_PATTERN = re.compile(r'^\s*(javascript|vbscript|data)\s*:', re.IGNORECASE)
+CSS_URL_PATTERN = re.compile(r'url\s*\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)', re.IGNORECASE)
+CSS_DANGEROUS_PATTERN = re.compile(r'expression\s*\(|@import', re.IGNORECASE)
+CSS_PRESENTATION_ATTRS = frozenset({
+    'style',
+    'fill',
+    'stroke',
+    'filter',
+    'clip-path',
+    'mask',
+    'marker-start',
+    'marker-mid',
+    'marker-end',
+})
+
+
+def has_unsafe_css_resource(css_text: str) -> bool:
+    if not css_text:
+        return False
+    if CSS_DANGEROUS_PATTERN.search(css_text):
+        return True
+    for match in CSS_URL_PATTERN.finditer(css_text):
+        target = re.sub(r'[\x00-\x20]', '', unquote(match.group(1) or ''))
+        if not target.startswith('#'):
+            return True
+    return False
 
 
 def local_tag_name(tag: str) -> str:
@@ -155,6 +180,9 @@ def get_platform_branding(locale: str | None = None, global_settings=None) -> di
 
 def validate_svg_content(raw_bytes: bytes) -> None:
     """Reject malformed SVGs, XXE/entity declarations, scripts, event handlers, and unsafe URIs."""
+    if re.search(rb'<\?\s*xml-stylesheet\b', raw_bytes, re.IGNORECASE):
+        raise ValidationError(_('The uploaded SVG file contains disallowed stylesheet processing instructions.'))
+
     try:
         root = DefusedET.fromstring(raw_bytes)
     except (DefusedXmlException, DefusedET.ParseError, ValueError) as exc:
@@ -164,8 +192,11 @@ def validate_svg_content(raw_bytes: bytes) -> None:
         raise ValidationError(_('The uploaded SVG file must have an <svg> root element.'))
 
     for elem in root.iter():
-        if local_tag_name(elem.tag) in FORBIDDEN_SVG_TAGS:
+        tag = local_tag_name(elem.tag)
+        if tag in FORBIDDEN_SVG_TAGS:
             raise ValidationError(_('The uploaded SVG file contains disallowed active content.'))
+        if tag == 'style' and has_unsafe_css_resource(''.join(elem.itertext())):
+            raise ValidationError(_('The uploaded SVG file contains disallowed CSS directives.'))
         for attr_name, attr_value in elem.attrib.items():
             clean_attr = local_tag_name(attr_name)
             if clean_attr.startswith('on'):
@@ -174,7 +205,7 @@ def validate_svg_content(raw_bytes: bytes) -> None:
                 decoded_val = re.sub(r'[\x00-\x20]', '', unquote(attr_value or ''))
                 if UNSAFE_URI_PATTERN.match(decoded_val) or decoded_val.lower().startswith(('http://', 'https://', '//')):
                     raise ValidationError(_('The uploaded SVG file contains disallowed external or script links.'))
-            if clean_attr == 'style' and re.search(r'url\s*\(|expression\s*\(|@import', attr_value or '', re.IGNORECASE):
+            if clean_attr in CSS_PRESENTATION_ATTRS and has_unsafe_css_resource(attr_value or ''):
                 raise ValidationError(_('The uploaded SVG file contains disallowed CSS directives.'))
 
 

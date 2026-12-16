@@ -8,6 +8,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import DatabaseError, transaction
 from django.utils.translation import gettext_lazy as _
 from i18nfield.forms import I18nFormField, I18nTextInput
 
@@ -756,8 +757,9 @@ class GlobalSettingsForm(SettingsForm):
                 self.cleaned_data[image_field] = None if image_field == PLATFORM_ICON_SETTING else ''
 
         try:
-            result = super().save()
-        except Exception:
+            with transaction.atomic():
+                result = super().save()
+        except (DatabaseError, ValidationError, OSError):
             for stored_path in newly_saved_files:
                 try:
                     default_storage.delete(stored_path)
