@@ -7,6 +7,8 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import pgettext
 from i18nfield.forms import I18nFormField
 
+from eventyay.common.forms.other_choice import apply_bootstrap3_choice_classes
+
 
 def render_label(content, label_for=None, label_class=None, label_title='', optional=False, required=False):
     """
@@ -81,6 +83,10 @@ class ControlFieldRenderer(FieldRenderer):
             + html
         )
         return html
+
+    def post_widget_render(self, html):
+        html = super().post_widget_render(html)
+        return apply_bootstrap3_choice_classes(self.widget, html, self.get_size_class())
 
 
 class BulkEditMixin:
