@@ -269,12 +269,12 @@ export function checkRoutePermission(to) {
 		const isOrganizer = Boolean(window.eventyay?.isOrganizerArea && window.eventyay?.hasOrganiserPermissions)
 		return isOrganizer || isAdmin || hasPerm('world:update')
 	}
+	if (name === 'admin:logs') {
+		return hasPerm('world:update')
+	}
 	if (isAdmin) return true
 	if (name === 'admin:config') {
 		return hasPerm('world:update') || hasPerm('world:rooms.create.stage') || hasPerm('world:rooms.create.bbb')
-	}
-	if (name === 'admin:logs') {
-		return hasPerm('world:update')
 	}
 	if (name === 'admin:reports') {
 		return hasPerm('world:graphs')

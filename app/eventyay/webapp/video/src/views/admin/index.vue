@@ -121,6 +121,24 @@
 					.announcement-text {{ item.text }}
 					.announcement-meta(v-if="item.show_until")
 						span {{ $t('Active until:') }} {{ formatTime(item.show_until) }}
+
+	.section-block.recent-activity(v-if="canViewActivity")
+		.activity-card
+			.activity-card-header
+				h2
+					span.activity-icon-box(aria-hidden="true")
+						i.mdi.mdi-history
+					span {{ $t('Recent video activity') }}
+			.activity-card-body
+				audit-log-table(
+					:entries="recentActivityEntries",
+					:error="activityError",
+					:room-names="activityRoomNames",
+					:empty-text="$t('No video activity yet.')",
+					:error-text="$t('Failed to load recent activity')",
+					@retry="loadRecentActivity"
+				)
+			router-link.view-all-activity(:to="{name: 'admin:logs'}") {{ $t('View all activity') }} >
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
@@ -129,18 +147,34 @@ import api from 'lib/api'
 import { inferRoomType, inferType, isChatManagedRoom } from 'lib/room-types'
 import { getVideoProviderByRoomTypeId, isRoomListedForOrganizer } from 'lib/video-providers'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import AuditLogTable from 'components/AuditLogTable'
+import { buildRoomNamesMap, latestEntries } from 'lib/audit-log-display'
+
+const RECENT_ACTIVITY_LIMIT = 10
 
 export default {
 	name: 'VideoOrganiserOverview',
-	components: { OrganiserModuleNav },
+	components: { OrganiserModuleNav, AuditLogTable },
 	data() {
 		return {
-			configuredRooms: null
+			configuredRooms: null,
+			recentActivity: null,
+			activityLoading: false,
+			activityError: false,
+			activityRequestId: 0
 		}
 	},
 	watch: {
 		connected(connected) {
-			if (connected) this.loadConfiguredRooms()
+			if (connected) {
+				this.loadConfiguredRooms()
+				this.loadRecentActivity()
+			}
+		},
+		canViewActivity(canView) {
+			if (canView && this.connected && this.recentActivity === null && !this.activityLoading) {
+				this.loadRecentActivity()
+			}
 		},
 		rooms(storeRooms) {
 			if (!this.$store.state.connected || !Array.isArray(this.configuredRooms) || !Array.isArray(storeRooms)) return
@@ -151,6 +185,10 @@ export default {
 	},
 	created() {
 		this.loadConfiguredRooms()
+		this.loadRecentActivity()
+	},
+	beforeUnmount() {
+		this.activityRequestId++
 	},
 	computed: {
 		...mapState(['world', 'connected', 'rooms', 'roomViewers']),
@@ -240,6 +278,16 @@ export default {
 			if (title && dates) return `${title} · ${dates}`
 			return title || dates || ''
 		},
+		canViewActivity() {
+			return this.hasPermission('world:update')
+		},
+		activityRoomNames() {
+			return buildRoomNamesMap(this.sourceRooms, value => this.$localize(value))
+		},
+		recentActivityEntries() {
+			if (this.recentActivity === null) return null
+			return latestEntries(this.recentActivity, RECENT_ACTIVITY_LIMIT)
+		},
 	},
 	methods: {
 		async loadConfiguredRooms() {
@@ -250,6 +298,27 @@ export default {
 				this.configuredRooms = Array.isArray(listed) ? listed : null
 			} catch (error) {
 				console.error('Failed to load room configs for the dashboard', error)
+			}
+		},
+		async loadRecentActivity() {
+			if (!this.$store.state.connected || !this.canViewActivity) return
+			const requestId = ++this.activityRequestId
+			this.activityLoading = true
+			this.activityError = false
+			try {
+				const res = await api.call('event.auditlog.list', {
+					page: 1,
+					page_size: RECENT_ACTIVITY_LIMIT,
+					order: 'desc'
+				})
+				if (requestId !== this.activityRequestId) return
+				this.recentActivity = Array.isArray(res?.results) ? res.results : []
+			} catch (error) {
+				if (requestId !== this.activityRequestId) return
+				console.error('Failed to load recent video activity', error)
+				this.activityError = true
+			} finally {
+				if (requestId === this.activityRequestId) this.activityLoading = false
 			}
 		},
 		getRoomTypeLabel(room) {
@@ -406,19 +475,19 @@ export default {
 				margin: 0
 				min-width: 0
 
-			.section-link
-				display: inline-flex
-				align-items: center
-				gap: 4px
-				font-size: 13px
-				font-weight: 600
-				color: #0284c7
-				text-decoration: none
-				white-space: nowrap
+		.section-link
+			display: inline-flex
+			align-items: center
+			gap: 4px
+			font-size: 13px
+			font-weight: 600
+			color: #0284c7
+			text-decoration: none
+			white-space: nowrap
 
-				&:hover
-					color: #0369a1
-					text-decoration: underline
+			&:hover
+				color: #0369a1
+				text-decoration: underline
 
 		.quick-actions-grid
 			display: grid
@@ -501,103 +570,19 @@ export default {
 		border: 1px solid #e7e7e7
 		overflow: hidden
 
-	.table-responsive
-		overflow-x: auto
-		-webkit-overflow-scrolling: touch
-		min-width: 0
-
 	.overview-table
-		width: 100%
-		border-collapse: collapse
-		text-align: left
-
-		th
-			padding: 0 16px
-			height: 44px
-			font-size: 14px
-			font-weight: 700
-			text-transform: none
-			letter-spacing: normal
-			color: #333333
-			background-color: #ffffff
-			border-bottom: 2px solid #e7e7e7
-
-		td
-			padding: 0 16px
-			height: 48px
-			font-size: 14px
-			color: #333333
-			border-bottom: 1px solid #e7e7e7
-			vertical-align: middle
-
-		tbody tr:hover td
-			background-color: #f5f5f5
-
 		.room-title
 			font-weight: 400
 			color: #333333
 			overflow-wrap: anywhere
 
-		.actions-col
-			text-align: right
-			white-space: nowrap
-
 		+below('s')
-			display: block
-			width: 100%
-
-			thead
-				display: none
-
-			tbody
-				display: flex
-				flex-direction: column
-				gap: 12px
-
-			tr
-				display: block
-				margin: 0
-				padding: 0
-				border: 1px solid #e7e7e7
-				border-radius: 4px
-				background-color: #ffffff
-				overflow: hidden
-
-			td
-				display: flex
-				align-items: center
-				justify-content: flex-end
-				flex-wrap: wrap
-				gap: 8px
-				height: auto
-				min-height: 40px
-				padding: 10px 12px
-				border-bottom: 1px solid #eeeeee
-				text-align: right
-
-				&:last-child
-					border-bottom: none
-
-				&::before
-					content: attr(data-label)
-					flex: 0 0 auto
-					max-width: 45%
-					margin-right: auto
-					text-align: left
-					font-size: 13px
-					font-weight: 600
-					color: #6c757d
-
 			.room-name-cell
 				.room-title
 					font-weight: 600
 					text-align: right
 
 			.actions-col
-				white-space: normal
-				justify-content: flex-end
-				gap: 6px
-
 				.btn-table-action
 					margin-left: 0
 					flex: none
@@ -607,32 +592,6 @@ export default {
 
 					.mdi
 						font-size: 14px
-
-	.btn-table-action
-		display: inline-flex
-		align-items: center
-		justify-content: center
-		gap: 4px
-		margin-left: 8px
-		height: 32px
-		padding: 0 10px
-		border: 1px solid var(--color-primary, #2185d0)
-		border-radius: 4px
-		background-color: #ffffff
-		box-sizing: border-box
-		font-size: 13px
-		font-weight: 600
-		line-height: 1
-		text-decoration: none
-		color: var(--color-primary, #2185d0)
-		white-space: nowrap
-
-		.mdi
-			font-size: 16px
-
-		&:hover
-			background-color: var(--color-primary, #2185d0)
-			color: #ffffff
 
 	.section-header .btn-table-action
 		margin-left: 0
@@ -702,4 +661,57 @@ export default {
 					font-size: 11.5px
 					color: #94a3b8
 					margin-top: 3px
+
+	.recent-activity
+		.activity-card
+			background-color: #ffffff
+			border: 1px solid #e5e7eb
+			border-radius: 4px
+			box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06)
+			overflow: hidden
+
+		.activity-card-header
+			display: flex
+			align-items: center
+			padding: 12px 18px
+			background-color: #f8fafc
+			border-bottom: 1px solid #e5e7eb
+
+			h2
+				margin: 0
+				display: flex
+				align-items: center
+				gap: 10px
+				font-size: 20px
+				font-weight: 600
+				color: #222222
+				line-height: 1.2
+
+			.activity-icon-box
+				display: inline-flex
+				align-items: center
+				justify-content: center
+				width: 30px
+				height: 30px
+				border-radius: 3px
+				background-color: var(--clr-primary-alpha-18, rgba(33, 133, 208, 0.12))
+				color: var(--color-primary, #2185d0)
+				font-size: 16px
+				flex-shrink: 0
+
+		.activity-card-body
+			padding: 4px 18px 8px
+
+		.view-all-activity
+			display: block
+			padding: 10px 16px
+			font-size: 12.5px
+			font-weight: 500
+			color: var(--color-primary, #2185d0)
+			text-decoration: none
+			text-align: center
+			border-top: 1px solid #f0f2f4
+
+			&:hover
+				text-decoration: underline
 </style>
