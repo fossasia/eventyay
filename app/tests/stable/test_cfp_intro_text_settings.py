@@ -2,6 +2,7 @@ import json
 import re
 
 import pytest
+from bs4 import BeautifulSoup
 from django.conf import settings
 from django.contrib.sessions.backends.db import SessionStore
 from django.urls import reverse
@@ -54,6 +55,19 @@ def test_forms_overview_renders_intro_rows_first_and_distinguishable(organizer_c
         assert 'required-status-dropdown' not in row
         assert 'dragsort-button' not in row
         assert 'fa-cog' in row
+
+    page = BeautifulSoup(content, 'lxml')
+    intro_trs = page.select('tr.cfp-intro-text-row')
+    assert len(intro_trs) == 2
+    for intro_tr in intro_trs:
+        cells = intro_tr.find_all(['th', 'td'], recursive=False)
+        assert len(cells) == 9
+        assert cells[0].name == 'td'
+        assert 'dragsort-handle-column' in cells[0].get('class', [])
+        assert cells[1].name == 'th'
+        assert all(cell.name == 'td' for cell in cells[2:])
+        assert 'text-right' in cells[8].get('class', [])
+        assert cells[8].select_one('.fa-cog') is not None
 
     # Placed at the beginning of Proposal information and Speaker information tbodies
     proposal_section = content[content.index('id="proposal-information"'):content.index('id="speaker-information"')]
