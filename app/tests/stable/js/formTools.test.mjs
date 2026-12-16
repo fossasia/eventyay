@@ -1,5 +1,5 @@
 // Tests for hideSelectedChoicesInSearch() in static/common/js/formTools.js.
-// Run: node --test app/tests/js/formTools.test.mjs
+// Run: node --test app/tests/stable/js/formTools.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const formToolsPath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
-    '../../eventyay/static/common/js/formTools.js',
+    '../../../eventyay/static/common/js/formTools.js',
 )
 const formToolsSource = fs.readFileSync(formToolsPath, 'utf8')
 

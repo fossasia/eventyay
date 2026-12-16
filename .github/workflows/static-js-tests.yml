@@ -6,13 +6,13 @@ on:
   pull_request:
     paths:
       - "app/eventyay/static/**/*.js"
-      - "app/tests/js/**"
+      - "app/tests/stable/js/**"
       - ".github/workflows/static-js-tests.yml"
   push:
     branches: [dev, main]
     paths:
       - "app/eventyay/static/**/*.js"
-      - "app/tests/js/**"
+      - "app/tests/stable/js/**"
       - ".github/workflows/static-js-tests.yml"
 
 permissions:
@@ -31,4 +31,4 @@ jobs:
         with:
           persist-credentials: false
 
-      - run: node --test app/tests/js/*.test.mjs
+      - run: node --test app/tests/stable/js/*.test.mjs
