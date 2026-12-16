@@ -1,5 +1,4 @@
 import json
-import re
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -224,8 +223,9 @@ def test_platform_branding_renders_across_components_and_video_spa(organizer, ev
             )
         assert spa_resp.status_code == 200
         spa_html = spa_resp.content.decode('utf-8')
-        match = re.search(r'window\.eventyay\s*=\s*(\{.*?\});', spa_html, re.DOTALL)
-        assert match is not None
-        video_config = json.loads(match.group(1))
+        marker = '<script>window.eventyay='
+        start = spa_html.index(marker) + len(marker)
+        end = spa_html.index('</script>', start)
+        video_config = json.loads(spa_html[start:end])
         assert video_config['platformName'] == 'منصة موحدة'
         assert DEFAULT_PLATFORM_ICON_STATIC in video_config['platformIconUrl']

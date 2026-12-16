@@ -8,6 +8,7 @@ from defusedxml import ElementTree as DefusedET
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
+from django.db import OperationalError, ProgrammingError
 from django.templatetags.static import static
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
@@ -91,15 +92,21 @@ def get_default_platform_name() -> str:
 
 
 def get_platform_name(locale: str | None = None, global_settings=None) -> str:
-    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
-    raw_name = gs.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    try:
+        gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+        raw_name = gs.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    except (OperationalError, ProgrammingError):
+        raw_name = None
     resolved = resolve_i18n_platform_name(raw_name, locale=locale)
     return resolved or get_default_platform_name()
 
 
 def get_platform_icon_path(global_settings=None) -> str | None:
-    gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
-    raw_icon = gs.get(PLATFORM_ICON_SETTING, as_type=str, default='') or ''
+    try:
+        gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
+        raw_icon = gs.get(PLATFORM_ICON_SETTING, as_type=str, default='') or ''
+    except (OperationalError, ProgrammingError):
+        return None
     return get_file_url_path(raw_icon)
 
 

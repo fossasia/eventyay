@@ -1125,6 +1125,8 @@ h1 .label {
                 width: auto;
                 max-width: 96px;
                 object-fit: contain;
+                margin: 0;
+                margin-inline-end: 5px;
             }
 
             .navbar-brand-text {
@@ -1132,9 +1134,6 @@ h1 .label {
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-            }
-                margin: 0;
-                margin-inline-end: 5px;
             }
         }
 
