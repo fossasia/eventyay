@@ -883,6 +883,37 @@ class VoucherFormTest(SoupTestMixin, TransactionTestCase):
             assert self.event.vouchers.get(pk=second.pk).tag == 'second-group'
             assert self.event.vouchers.filter(pk__in=[first.pk, second.pk], valid_until=expiry).count() == 2
 
+    def test_group_edit_rejects_mixed_budget_with_included_addons(self):
+        with scope(event=self.event):
+            first = self.event.vouchers.create(
+                code='BUDGETNONE',
+                tag='budget-group',
+                product=self.ticket,
+                allow_ignore_quota=True,
+            )
+            second = self.event.vouchers.create(
+                code='BUDGET25',
+                tag='budget-group',
+                product=self.ticket,
+                budget='25.00',
+                allow_ignore_quota=True,
+            )
+        url = '/control/event/%s/%s/vouchers/%s/group_edit' % (self.orga.slug, self.event.slug, first.pk)
+        doc = self.get_doc(url)
+        form_data = extract_form_fields(doc.select('.container-fluid form')[0])
+        form_data.update(
+            {
+                'voucher_group': [first.pk, second.pk],
+                'all_addons_included': 'true',
+            }
+        )
+        preview = self.post_doc(url, form_data)
+        assert '2 vouchers will be updated' not in preview.text
+        assert 'cannot be combined with free add-on' in preview.text
+        with scope(event=self.event):
+            assert not self.event.vouchers.get(pk=first.pk).all_addons_included
+            assert not self.event.vouchers.get(pk=second.pk).all_addons_included
+
     def test_voucher_bulk_delete_confirmation_and_execution(self):
         with scope(event=self.event):
             unused_1 = self.event.vouchers.create(code='UNUSED1', product=self.ticket)
