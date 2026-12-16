@@ -1,10 +1,8 @@
-$(function() {
+function initImageCropper() {
     var cropper = null;
     var currentInput = null;
 
-    var $modal = $('#cropperModal');
     var image = document.getElementById('cropperImage');
-    var $saveBtn = $('#cropperSaveBtn');
 
     var cropApplied = false;
 
@@ -21,11 +19,10 @@ $(function() {
     };
 
     function initCropperForInput(inputId) {
-        var $input = $('#' + inputId);
-        if ($input.length === 0) return;
+        const input = document.getElementById(inputId);
+        if (!input) return;
 
         // Insert hidden fields right after the input
-        const input = $input[0];
         const hiddenFields = document.createDocumentFragment();
         for (const suffix of ['x', 'y', 'w', 'h']) {
             const field = document.createElement('input');
@@ -36,11 +33,13 @@ $(function() {
         }
         input.after(hiddenFields);
 
-        $input.on('mousedown click', function() {
-            this.value = '';
-        });
+        const clearValue = function() {
+            input.value = '';
+        };
+        input.addEventListener('mousedown', clearValue);
+        input.addEventListener('click', clearValue);
 
-        $input.on('change', function(e) {
+        input.addEventListener('change', function(e) {
             var files = e.target.files;
             if (files && files.length > 0) {
                 var file = files[0];
@@ -91,6 +90,10 @@ $(function() {
     const modalEl = document.getElementById('cropperModal');
     const saveBtn = document.getElementById('cropperSaveBtn');
     if (!modalEl || !saveBtn) return;
+    // Bootstrap 3's modal is a jQuery plugin: it can only be opened and closed
+    // through $.fn.modal, and its events are triggered through jQuery, so
+    // addEventListener cannot observe them. jQuery is used for that only.
+    const bootstrapModal = window.jQuery(modalEl);
     const dialogEl = modalEl.querySelector('.modal-dialog');
     const contentEl = modalEl.querySelector('.modal-content');
     const imageArea = modalEl.querySelector('.img-container');
@@ -123,15 +126,13 @@ $(function() {
         resetDialogSize();
     }
 
-    // Bootstrap 3 triggers its modal events through jQuery only, so they cannot
-    // be observed with addEventListener.
     function showModal(onShown) {
         if (modalEl.getClientRects().length > 0) {
             onShown();
         } else {
-            $modal.one('shown.bs.modal', onShown);
+            bootstrapModal.one('shown.bs.modal', onShown);
             document.body.classList.add('cropper-open');
-            $modal.modal({ backdrop: 'static', keyboard: false }).modal('show');
+            bootstrapModal.modal({ backdrop: 'static', keyboard: false }).modal('show');
         }
     }
 
@@ -166,7 +167,9 @@ $(function() {
             loadErrorEl = document.createElement('p');
             loadErrorEl.className = 'alert alert-danger';
             loadErrorEl.setAttribute('role', 'alert');
-            loadErrorEl.textContent = typeof window.gettext === 'function' ? window.gettext(message) : message;
+            loadErrorEl.textContent = typeof window.gettext === 'function'
+                ? window.gettext('This image could not be loaded. Please choose a different file.')
+                : message;
             imageArea.before(loadErrorEl);
         }
         loadErrorEl.hidden = false;
@@ -206,23 +209,30 @@ $(function() {
 
     Object.keys(config).forEach(initCropperForInput);
 
-    $modal.on('hidden.bs.modal', function() {
+    // Closing while the modal is still fading in makes Bootstrap fire the queued
+    // shown.bs.modal afterwards, so pending setups are cancelled when closing starts.
+    bootstrapModal.on('hide.bs.modal', function() {
+        activeSelection += 1;
+        if (removeImageListeners) removeImageListeners();
+    });
+
+    bootstrapModal.on('hidden.bs.modal', function() {
         document.body.classList.remove('cropper-open');
         resetLoadState();
         saveBtn.disabled = false;
         if (!cropApplied && currentInput) {
             // If the user cancelled, clear the file input so the uncropped image isn't saved.
-            $('#' + currentInput).val('');
+            document.getElementById(currentInput).value = '';
         }
         currentInput = null;
     });
 
-    $saveBtn.on('click', function() {
+    saveBtn.addEventListener('click', function() {
         if (cropper && currentInput) {
             cropApplied = true;
             var cropData = cropper.getData(true);
-            var $input = $('#' + currentInput);
-            const fieldName = $input[0].name;
+            const input = document.getElementById(currentInput);
+            const fieldName = input.name;
             for (const [suffix, value] of Object.entries({
                 x: cropData.x, y: cropData.y, w: cropData.width, h: cropData.height
             })) {
@@ -233,11 +243,8 @@ $(function() {
             var canvas = cropper.getCroppedCanvas();
             if (canvas) {
                 var dataUrl = canvas.toDataURL();
-                var $container = $input.closest('[class*="col-"]');
-                if ($container.length === 0) {
-                    $container = $input.parent();
-                }
-                
+                const container = input.closest('[class*="col-"]') || input.parentElement;
+
                 var imgStyles = {
                     maxWidth: '100%',
                     maxHeight: '150px',
@@ -247,34 +254,54 @@ $(function() {
                     marginBottom: '10px'
                 };
 
-                var $existingImg = $container.find('img').first();
-                if ($existingImg.length) {
-                    $existingImg.attr('src', dataUrl).css(imgStyles);
-                    $existingImg.removeAttr('srcset');
-                    if ($existingImg.parent().is('a')) {
-                        $existingImg.parent().attr('href', dataUrl);
+                const existingImg = container.querySelector('img');
+                if (existingImg) {
+                    existingImg.setAttribute('src', dataUrl);
+                    Object.assign(existingImg.style, imgStyles);
+                    existingImg.removeAttribute('srcset');
+                    if (existingImg.parentElement.tagName === 'A') {
+                        existingImg.parentElement.setAttribute('href', dataUrl);
                     }
 
-                    var $wrapper = $existingImg.closest('.initial-file-container');
-                    $wrapper.find('.thumbnailed-file-checkbox').prop('checked', false);
-                    $wrapper.find('.delete-confirm-msg').hide();
+                    const wrapper = existingImg.closest('.initial-file-container');
+                    if (wrapper) {
+                        wrapper.querySelectorAll('.thumbnailed-file-checkbox').forEach(function(checkbox) {
+                            checkbox.checked = false;
+                        });
+                        wrapper.querySelectorAll('.delete-confirm-msg').forEach(function(msg) {
+                            msg.style.display = 'none';
+                        });
 
-                    var $delBtn = $wrapper.find('.btn-delete-image-ajax');
-                    if ($delBtn.length) {
-                        $delBtn.prop('disabled', false).removeClass('btn-warning').addClass('btn-danger');
-                        $delBtn.find('i').removeClass('fa-spinner fa-spin').addClass('fa-trash');
-                        $delBtn.attr('title', $delBtn.attr('data-original-title') || 'Delete Image');
-                        $delBtn.removeAttr('data-confirming');
+                        wrapper.querySelectorAll('.btn-delete-image-ajax').forEach(function(delBtn) {
+                            delBtn.disabled = false;
+                            delBtn.classList.remove('btn-warning');
+                            delBtn.classList.add('btn-danger');
+                            delBtn.querySelectorAll('i').forEach(function(icon) {
+                                icon.classList.remove('fa-spinner', 'fa-spin');
+                                icon.classList.add('fa-trash');
+                            });
+                            delBtn.setAttribute('title', delBtn.getAttribute('data-original-title') || 'Delete Image');
+                            delBtn.removeAttribute('data-confirming');
+                        });
+
+                        wrapper.classList.remove('thumbnailed-file-initial-hidden');
+                        wrapper.style.display = '';
                     }
-
-                    $wrapper.removeClass('thumbnailed-file-initial-hidden').show();
                 } else {
-                    var $newImg = $('<img>').attr('src', dataUrl).css(imgStyles);
-                    $newImg.insertBefore($input);
+                    const newImg = document.createElement('img');
+                    newImg.setAttribute('src', dataUrl);
+                    Object.assign(newImg.style, imgStyles);
+                    input.before(newImg);
                 }
             }
 
-            $modal.modal('hide');
+            bootstrapModal.modal('hide');
         }
     });
-});
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initImageCropper);
+} else {
+    initImageCropper();
+}
