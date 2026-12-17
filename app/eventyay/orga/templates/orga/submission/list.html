@@ -262,6 +262,11 @@
                             {% endif %}
                             <td class="action-column">
                                 {% if not submission.is_deleted %}
+                                {% if submission.show_review_link %}
+                                <a href="{{ submission.orga_urls.reviews }}" title="{% translate 'Review' %}" class="btn btn-sm btn-info">
+                                    <i class="fa fa-eye"></i>
+                                </a>
+                                {% endif %}
                                 <a href="{{ submission.orga_urls.edit }}" title="{{ phrases.base.edit }}" class="btn btn-sm btn-info">
                                     <i class="fa fa-edit"></i>
                                 </a>

@@ -1337,6 +1337,10 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
                 urls = []
             submission.session_video_urls = urls
             submission.session_video_urls_json = json.dumps(urls)
+            # Organizers can open every review page, so only check each session for reviewers.
+            submission.show_review_link = self.can_bulk_change or has_event_perm(
+                'base.view_reviews_submission', self.request.user, self.request, submission
+            )
         if self.request.event.tracks.exists():
             ctx['track_colors'] = {
                 track.pk: track.color
