@@ -196,12 +196,15 @@ class InvoiceVoucherForm(I18nModelForm):
                     _('Select at least one event or organiser, or explicitly choose platform-wide scope.'),
                 )
 
-        Voucher.clean_value_and_budget(data)
+        Voucher.clean_value_and_budget(data, require_value='value' not in self._errors)
 
         return data
 
     def _post_clean(self):
+        existing_value_errors = list(self._errors.get('value', ()))
         super()._post_clean()
+        if existing_value_errors:
+            self._errors['value'] = self.error_class(existing_value_errors, renderer=self.renderer)
         for field, error_list in list(self._errors.items()):
             seen = set()
             unique_errors = []
