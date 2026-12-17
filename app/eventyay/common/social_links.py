@@ -219,19 +219,30 @@ def resolve_social_network(name: str) -> str | None:
     return None
 
 
+def _strip_scheme_and_www(url: str) -> str:
+    if url.startswith('https://'):
+        rest = url[8:]
+    elif url.startswith('http://'):
+        rest = url[7:]
+    else:
+        return ''
+    return rest[4:] if rest.startswith('www.') else rest
+
+
 def infer_social_network(url: str) -> str | None:
     normalized = normalize_url_scheme(url or '').lower()
     if not normalized:
         return None
+    comparable = _strip_scheme_and_www(normalized)
+    if not comparable:
+        return None
     for key, spec in SOCIAL_LINK_SPECS.items():
         if key == 'website':
             continue
-        prefix = spec.prefix.lower()
-        if prefix and normalized.startswith(prefix):
+        prefix = _strip_scheme_and_www(spec.prefix.lower())
+        if prefix and comparable.startswith(prefix):
             return key
-    if normalized.startswith(('http://', 'https://')):
-        return 'website'
-    return None
+    return 'website'
 
 
 def format_social_links_for_csv(links) -> str:

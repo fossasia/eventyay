@@ -57,6 +57,10 @@ def test_parse_social_links_from_exported_csv():
     ]
     assert parse_social_links_from_csv('https://x.com/ada') == [('x', 'https://x.com/ada')]
     assert parse_social_links_from_csv('github: octocat') == [('github', 'https://github.com/octocat')]
+    assert parse_social_links_from_csv('http://github.com/octocat') == [('github', 'http://github.com/octocat')]
+    assert parse_social_links_from_csv('https://www.youtube.com/@mychannel') == [
+        ('youtube', 'https://www.youtube.com/@mychannel')
+    ]
 
 
 def test_format_social_links_uses_json_when_url_contains_semicolon():
