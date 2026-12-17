@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.test import AsyncClient
 from django.urls import URLPattern, URLResolver, get_resolver, resolve
 from django.utils.timezone import now
+from django_scopes import scope
 
 from eventyay.base.forms.organizer_request import validate_request_slug
 from eventyay.base.models import Organizer
@@ -79,12 +80,13 @@ INVITE_TOKEN = 'Ab3dEf'
 
 @pytest.fixture
 def invite(room):
-    return AnonymousInvite.objects.create(
-        short_token=INVITE_TOKEN,
-        event=room.event,
-        room=room,
-        expires=now() + timedelta(days=1),
-    )
+    with scope(event=room.event):
+        return AnonymousInvite.objects.create(
+            short_token=INVITE_TOKEN,
+            event=room.event,
+            room=room,
+            expires=now() + timedelta(days=1),
+        )
 
 
 def room_url(invite):
@@ -115,7 +117,8 @@ def test_unknown_and_expired_invite_links_are_not_found(client, invite):
     assert client.get('/Zz9yXw/').status_code == 404
 
     invite.expires = now() - timedelta(minutes=1)
-    invite.save()
+    with scope(event=invite.event):
+        invite.save()
     assert client.get(f'/{INVITE_TOKEN}/').status_code == 404
 
 
