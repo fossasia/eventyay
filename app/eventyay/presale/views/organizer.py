@@ -37,6 +37,7 @@ from eventyay.presale.ical import get_ical
 from eventyay.presale.organizer_exports import (
     filter_qs_by_attr,
     get_organizer_export_events,
+    organizer_calendar_feed_query,
     render_organizer_export,
 )
 from eventyay.presale.views import OrganizerViewMixin
@@ -749,7 +750,7 @@ class WeekCalendarView(OrganizerViewMixin, EventListMixin, TemplateView):
 
 def _organizer_ical_url(request):
     ical_path = eventreverse(request.organizer, 'presale:organizer.ical')
-    ical_path = f'{ical_path}?{urlencode({"locale": request.LANGUAGE_CODE})}'
+    ical_path = f'{ical_path}?{organizer_calendar_feed_query(request)}'
     return request.build_absolute_uri(ical_path)
 
 

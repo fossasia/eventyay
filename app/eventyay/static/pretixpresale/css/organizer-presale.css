@@ -440,6 +440,21 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
     justify-content: flex-start;
   }
 
+  .organizer-export-dropdown.dropdown .dropdown-content {
+    right: auto;
+    left: 0;
+  }
+
+  .organizer-export-dropdown.dropdown .dropdown-content-sw::before {
+    right: auto;
+    left: 9px;
+  }
+
+  .organizer-export-dropdown.dropdown .dropdown-content-sw::after {
+    right: auto;
+    left: 10px;
+  }
+
   body.organizer-presale-page #main-card .week-calendar {
     flex-wrap: wrap;
   }

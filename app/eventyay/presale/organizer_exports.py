@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlparse
 
 from zoneinfo import ZoneInfo
+from django.conf import settings
 from django.db.models import Exists, OuterRef, Q
 from django.template.loader import get_template
 from django.utils.encoding import force_str
@@ -313,7 +314,19 @@ def filter_qs_by_attr(qs, request, use_session=True):
 
 
 def organizer_calendar_feed_query(request):
-    return urlencode({'locale': request.LANGUAGE_CODE})
+    """Locale plus metadata filters. Year, month, style, and paging stay off the feed."""
+    params = [
+        (key, value)
+        for key, value in request.GET.items()
+        if key.startswith('attr[') and key.endswith(']')
+    ]
+    requested = request.GET.get('locale')
+    if requested in dict(settings.LANGUAGES):
+        locale = requested
+    else:
+        locale = request.LANGUAGE_CODE
+    params.append(('locale', locale))
+    return urlencode(params)
 
 
 def build_organizer_calendar_exporters(request):
