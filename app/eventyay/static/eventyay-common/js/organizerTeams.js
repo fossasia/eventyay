@@ -31,10 +31,18 @@ function bindPanelCollapseHandlers(root) {
         return;
     }
     root.dataset.collapseBound = '1';
-    for (const panel of root.querySelectorAll('.panel-collapse')) {
-        panel.addEventListener('shown.bs.collapse', () => updateSectionToggleStyles(root));
-        panel.addEventListener('hidden.bs.collapse', () => updateSectionToggleStyles(root));
-    }
+    root.addEventListener('click', (event) => {
+        const button = event.target.closest('.team-section-toggle');
+        if (!button || !root.contains(button)) {
+            return;
+        }
+        const opening = button.getAttribute('aria-expanded') !== 'true';
+        for (const toggle of root.querySelectorAll('.team-section-toggle')) {
+            const active = opening && toggle === button;
+            toggle.classList.toggle('btn-primary', active);
+            toggle.classList.toggle('btn-default', !active);
+        }
+    });
     updateSectionToggleStyles(root);
 }
 
@@ -54,18 +62,15 @@ async function confirmDestructiveAction(button) {
     if (!message || typeof window.showConfirmDialog !== 'function') {
         return window.confirm(message || '');
     }
-    const confirmed = await window.showConfirmDialog({
+    const pending = window.showConfirmDialog({
         title: button.dataset.confirmTitle || '',
         message,
         confirmLabel: button.dataset.confirmLabel || '',
         cancelLabel: button.dataset.cancelLabel || '',
         confirmClass: button.dataset.confirmClass || 'btn-danger',
     });
-    const cancelBtn = document.getElementById('pretix-confirm-dialog-cancel');
-    if (cancelBtn) {
-        cancelBtn.focus();
-    }
-    return confirmed;
+    document.getElementById('pretix-confirm-dialog-cancel')?.focus();
+    return pending;
 }
 
 async function submitPanelForm(form, submitter) {
@@ -140,11 +145,16 @@ function openTokenDialog(token) {
     }
   };
 
+  const onCancel = (event) => {
+    event.preventDefault();
+  };
   dialog.addEventListener('click', onBackdrop);
+  dialog.addEventListener('cancel', onCancel);
   dialog.showModal();
 
   const closeDialog = () => {
     dialog.removeEventListener('click', onBackdrop);
+    dialog.removeEventListener('cancel', onCancel);
     secretEl.textContent = '';
     delete dialog.dataset.tokenSecret;
     dialog.close();
@@ -156,21 +166,21 @@ function openTokenDialog(token) {
     { once: true },
   );
 
-  dialog.querySelector('[data-team-token-copy]')?.addEventListener(
-    'click',
-    async () => {
+  const copyBtn = dialog.querySelector('[data-team-token-copy]');
+  if (copyBtn && copyBtn.dataset.copyBound !== '1') {
+    copyBtn.dataset.copyBound = '1';
+    copyBtn.addEventListener('click', async () => {
       const secret = dialog.dataset.tokenSecret;
-      if (!secret) {
+      if (!secret || !navigator.clipboard) {
         return;
       }
       try {
         await navigator.clipboard.writeText(secret);
-      } catch {
-        /** clipboard may be unavailable */
+      } catch (error) {
+        console.error('Could not copy the API token', error);
       }
-    },
-    { once: false },
-  );
+    });
+  }
 }
 
 function bindDynamicForms(scope) {

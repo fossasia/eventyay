@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scopes_disabled
 
@@ -19,6 +20,7 @@ def test_suggest_team_api_token_name_uses_team_name_and_sequence(team):
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_core_team_appears_first_on_teams_page(organizer_client, organizer, user, team):
     with scopes_disabled():
         create_core_team(organizer, user)
@@ -33,6 +35,7 @@ def test_core_team_appears_first_on_teams_page(organizer_client, organizer, user
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_teams_panel_ajax_token_create_returns_secret_in_json(organizer_client, organizer, team):
     url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
     response = organizer_client.post(
@@ -54,6 +57,31 @@ def test_teams_panel_ajax_token_create_returns_secret_in_json(organizer_client, 
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_creates_token_from_suggested_name(organizer_client, organizer, team):
+    suggested = suggest_team_api_token_name(team)
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    response = organizer_client.post(
+        url,
+        {
+            'team_action': 'tokens',
+            'team_id': team.pk,
+            f'team-{team.pk}-token-name': suggested,
+        },
+        HTTP_X_TEAM_PANEL_UPDATE='1',
+        HTTP_ACCEPT='application/json',
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.content)
+    with scopes_disabled():
+        token = team.tokens.get(name=suggested)
+    assert payload['created_token']['name'] == suggested
+    assert payload['created_token']['secret'] == token.token
+    assert payload['message']['level'] != 'error'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_teams_page_shows_pending_invitation_label(organizer_client, organizer, team):
     with scopes_disabled():
         team.invites.create(email='pending@example.com')
