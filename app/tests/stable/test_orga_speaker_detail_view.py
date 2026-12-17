@@ -1,0 +1,239 @@
+import datetime as dt
+
+import bs4
+import pytest
+from django.test import Client
+from django.utils import timezone
+from django_scopes import scope
+
+from eventyay.base.models import (
+    Event,
+    Organizer,
+    SpeakerProfile,
+    SpeakerSocialLink,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    Team,
+    User,
+)
+
+
+@pytest.fixture
+def organizer():
+    return Organizer.objects.create(name='Test Organizer', slug='test-org-speaker-view')
+
+
+@pytest.fixture
+def event(organizer):
+    now = timezone.now()
+    return Event.objects.create(
+        organizer=organizer,
+        name='Test Event',
+        slug='speaker-view-event',
+        date_from=now + dt.timedelta(days=30),
+        date_to=now + dt.timedelta(days=32),
+        currency='USD',
+        locale='en',
+        email='orga@example.org',
+    )
+
+
+@pytest.fixture
+def orga_client(organizer, event):
+    user = User.objects.create_user(
+        email='orga-speaker-view@example.org',
+        fullname='Event Organiser',
+        password='password',
+    )
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Organisers',
+        all_events=True,
+        can_change_event_settings=True,
+        can_change_submissions=True,
+    )
+    team.members.add(user)
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
+def review_client(organizer, event):
+    user = User.objects.create_user(
+        email='reviewer-speaker-view@example.org',
+        fullname='Event Reviewer',
+        password='password',
+    )
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Reviewers',
+        all_events=True,
+        is_reviewer=True,
+    )
+    team.members.add(user)
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
+def speaker_profile(event):
+    user = User.objects.create_user(
+        email='alex@example.org',
+        fullname='Alex Example',
+        password='password',
+    )
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=user,
+            display_name='Alex Example',
+            biography='Alex leads open source programs.',
+            job_title='Head of Open Source',
+            organization='Example Org',
+        )
+        SpeakerSocialLink.objects.create(
+            profile=profile,
+            network='linkedin',
+            url='https://www.linkedin.com/in/example/',
+        )
+        sub_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            title='Open Source Community Scaling',
+            submission_type=sub_type,
+            state=SubmissionStates.SUBMITTED,
+            content_locale='en',
+        )
+        submission.speakers.add(user)
+    return profile, submission
+
+
+@pytest.mark.django_db
+def test_speaker_page_opens_read_only_with_ordered_actions(orga_client, event, speaker_profile):
+    profile, submission = speaker_profile
+    with scope(event=event):
+        view_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+        reset_url = profile.orga_urls.password_reset
+
+    response = orga_client.get(view_url)
+    assert response.status_code == 200
+    soup = bs4.BeautifulSoup(response.content, 'html.parser')
+
+    content = soup.select_one('#page-content')
+    assert content is not None
+    assert content.select_one('#speaker-create-form') is None
+    assert content.select_one('input[name="fullname"]') is None
+    assert content.select_one('textarea[name="biography"]') is None
+    assert content.select_one('button[type="submit"]') is None
+
+    text = soup.get_text()
+    assert 'Alex Example' in text
+    assert 'Alex leads open source programs.' in text
+    assert 'Head of Open Source' in text
+    assert 'Example Org' in text
+    assert 'alex@example.org' in text
+    assert 'https://www.linkedin.com/in/example/' in text
+    assert submission.title in text
+
+    action_links = soup.select('.speaker-detail-card .justify-content-end a.btn')
+    assert [link.get_text(strip=True) for link in action_links] == [
+        'Reset password',
+        'Send email',
+        'Edit',
+    ]
+    assert action_links[0]['href'] == reset_url
+    assert f'?speakers={profile.user.code}' in action_links[1]['href']
+    assert action_links[2]['href'] == edit_url
+
+
+@pytest.mark.django_db
+def test_speaker_edit_form_saves_and_returns_to_read_only_view(orga_client, event, speaker_profile):
+    profile, _submission = speaker_profile
+    with scope(event=event):
+        view_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+
+    get_response = orga_client.get(edit_url)
+    assert get_response.status_code == 200
+    soup = bs4.BeautifulSoup(get_response.content, 'html.parser')
+    assert soup.select_one('input[name="fullname"]')['value'] == 'Alex Example'
+    cancel_link = soup.find('a', string=lambda s: s and s.strip() == 'Cancel')
+    assert cancel_link is not None
+    assert cancel_link['href'] == view_url
+
+    post_response = orga_client.post(
+        edit_url,
+        data={
+            'fullname': 'Alex Updated',
+            'email': 'alex@example.org',
+            'biography': 'Updated speaker biography.',
+            'job_title': 'Principal Maintainer',
+            'organization': 'Updated Org',
+        },
+    )
+    assert post_response.status_code == 302
+    assert post_response['Location'] == view_url
+
+    after_response = orga_client.get(view_url)
+    assert after_response.status_code == 200
+    after_text = bs4.BeautifulSoup(after_response.content, 'html.parser').get_text()
+    assert 'Alex Updated' in after_text
+    assert 'Updated speaker biography.' in after_text
+    assert 'Principal Maintainer' in after_text
+    assert 'Updated Org' in after_text
+
+
+@pytest.mark.django_db
+def test_reviewer_without_edit_permission_sees_read_only_view_only(review_client, event, speaker_profile):
+    profile, _submission = speaker_profile
+    with scope(event=event):
+        view_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+
+    response = review_client.get(view_url)
+    assert response.status_code == 200
+    soup = bs4.BeautifulSoup(response.content, 'html.parser')
+    content = soup.select_one('#page-content')
+    assert content is not None
+    assert 'Alex Example' in content.get_text()
+    assert content.select_one(f'a[href="{edit_url}"]') is None
+    assert content.select_one('button[type="submit"]') is None
+
+    post_view = review_client.post(view_url, data={'fullname': 'Hacked'})
+    assert post_view.status_code == 405
+
+    get_edit = review_client.get(edit_url)
+    assert get_edit.status_code in (403, 404)
+    post_edit = review_client.post(edit_url, data={'fullname': 'Hacked'})
+    assert post_edit.status_code in (403, 404)
+
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.display_name == 'Alex Example'
+
+
+@pytest.mark.django_db
+def test_speaker_links_open_read_only_view_and_submission_edit_opens_edit_form(
+    orga_client, event, speaker_profile
+):
+    profile, submission = speaker_profile
+    with scope(event=event):
+        view_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+        speakers_list_url = event.orga_urls.speakers
+        submissions_list_url = event.orga_urls.submissions
+        submission_speakers_url = submission.orga_urls.speakers
+
+    speakers_soup = bs4.BeautifulSoup(orga_client.get(speakers_list_url).content, 'html.parser')
+    assert speakers_soup.select_one(f'td.speaker-list-name-cell a[href="{view_url}"]') is not None
+
+    submissions_soup = bs4.BeautifulSoup(orga_client.get(submissions_list_url).content, 'html.parser')
+    assert submissions_soup.select_one(f'a[href="{view_url}"]') is not None
+
+    tab_soup = bs4.BeautifulSoup(orga_client.get(submission_speakers_url).content, 'html.parser')
+    assert tab_soup.select_one(f'h3.card-title a[href="{view_url}"]') is not None
+    assert tab_soup.select_one(f'a.btn[href="{edit_url}"]') is not None

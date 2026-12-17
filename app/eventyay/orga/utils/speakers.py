@@ -115,6 +115,51 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
         return result
 
 
+def get_speaker_detail(profile: SpeakerProfile, *, for_reviewers: bool, user: User) -> SubmissionSpeaker:
+    """Collect the full speaker details for the organiser speaker read-only page."""
+    event = profile.event
+    speaker = profile.user
+    with scope(event=event):
+        if profile.pk:
+            profile = (
+                SpeakerProfile.objects.filter(pk=profile.pk)
+                .prefetch_related('availabilities', 'social_links')
+                .first()
+                or profile
+            )
+        answers = (
+            Answer.objects.filter(
+                person=speaker,
+                question__event=event,
+                question__active=True,
+                question__target=TalkQuestionTarget.SPEAKER,
+            )
+            .select_related('question')
+            .prefetch_related('options')
+            .order_by('question__position')
+        )
+        submissions = Submission.objects.filter(event=event, speakers=speaker)
+        if for_reviewers:
+            answers = answers.filter(question__is_visible_to_reviewers=True)
+            submissions = limit_for_reviewers(submissions, event, user)
+
+        return SubmissionSpeaker(
+            user=speaker,
+            profile=profile,
+            email=speaker.email,
+            name=profile.get_display_name(),
+            avatar_thumbnail_url=profile.preview_photo_url('default'),
+            avatar_url=profile.get_photo_url(),
+            avatar_source=profile.photo_source,
+            avatar_license=profile.photo_license,
+            answers=tuple(answers),
+            social_links=tuple(profile.social_links.all()) if profile.pk else (),
+            other_submissions=tuple(
+                _with_viewer_url(sub, for_reviewers=for_reviewers) for sub in submissions
+            ),
+        )
+
+
 def viewer_is_reviewer_only(user: User, event) -> bool:
     """Whether this user sees the event as a reviewer rather than as an organiser."""
     return not user.has_perm('base.orga_update_submission', event) and user.has_perm('base.list_review', event)
