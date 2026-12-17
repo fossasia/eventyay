@@ -123,6 +123,7 @@ def mail(
     attach_cached_files: Sequence = None,
     sync_send: bool = False,
     require_current_order_email: bool = False,
+    html_template: str | None = None,
 ):
     """
     Sends out an email to a user. The mail will be sent synchronously or asynchronously depending on the installation.
@@ -166,6 +167,9 @@ def mail(
 
     :param attach_cached_files: A list of cached file to attach to this email.
 
+    :param html_template: The filename of a template for the HTML part. It is rendered with the same locale and context
+        as ``template``. If not set, the HTML part is generated from ``template``.
+
     :raises MailOrderException: on obvious, immediate failures. Not raising an exception does not necessarily mean
         that the email has been sent, just that it has been queued by the email backend.
     """
@@ -205,6 +209,7 @@ def mail(
         if is_tiptap_email_html(content_plain):
             # Editor bodies are HTML; the text/plain part needs its own rendering.
             body_plain = email_html_to_plain_text(content_plain)
+        content_html = render_mail(html_template, context) if html_template else content_plain
         subject = escape_stray_braces(str(subject)).format_map(TolerantDict(_stringify_mail_context(context)))
         sender = sender or (event.settings.get('mail_from') if event else settings.DEFAULT_FROM_EMAIL) or settings.DEFAULT_FROM_EMAIL
         sender_email_raw = sender
@@ -311,14 +316,14 @@ def mail(
         with override(timezone):
             try:
                 if 'position' in inspect.signature(renderer.render).parameters:
-                    body_html = renderer.render(content_plain, signature, raw_subject, order, position)
+                    body_html = renderer.render(content_html, signature, raw_subject, order, position)
                 else:
                     # Backwards compatibility
                     warnings.warn(
                         'E-mail renderer called without position argument because position argument is not supported.',
                         DeprecationWarning,
                     )
-                    body_html = renderer.render(content_plain, signature, raw_subject, order)
+                    body_html = renderer.render(content_html, signature, raw_subject, order)
             except (TemplateDoesNotExist, TypeError, ValueError):
                 # Fall back to plain-text email if the HTML body can't be rendered.
                 logger.exception('Could not render HTML body')

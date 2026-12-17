@@ -6,6 +6,7 @@ import logging
 from unittest import mock
 
 import pytest
+from bs4 import BeautifulSoup
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail as djmail
 from django.test import RequestFactory, override_settings
@@ -40,6 +41,27 @@ def test_password_reset_token_is_not_logged_in_production(user, caplog):
 @override_settings(DEBUG=True)
 def test_password_reset_link_is_logged_in_debug(user, caplog):
     assert 'synthetic-reset-token' in _send_reset_and_capture_logs(user, caplog)
+
+
+@pytest.mark.django_db
+def test_password_reset_email_has_button_and_fallback_link(user):
+    user.send_password_reset(RequestFactory().get('/'), sync_send=True)
+
+    message = djmail.outbox[0]
+    html_part = next(part for part in message.message().walk() if part.get_content_type() == 'text/html')
+    soup = BeautifulSoup(html_part.get_payload(decode=True).decode(), 'html.parser')
+    button = soup.select_one('a.button')
+    reset_url = button['href']
+
+    assert button.get_text() == 'Reset password'
+    assert reverse('eventyay_common:auth.forgot.recover') in reset_url
+    assert f'id={user.pk}&token=' in reset_url
+    assert soup.find('a', string=reset_url)['href'] == reset_url
+    assert 'If you did not request a new password' in soup.get_text()
+
+    # The plain text part keeps the link and has no markup.
+    assert reset_url in message.body
+    assert '<' not in message.body
 
 
 @pytest.mark.django_db
