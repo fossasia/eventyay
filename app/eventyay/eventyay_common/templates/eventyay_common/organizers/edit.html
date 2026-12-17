@@ -64,6 +64,9 @@
                 <span class="fa fa-copy" aria-hidden="true"></span> {% translate "Copy" %}
             </button>
         </p>
+        <p data-team-token-copy-status hidden
+           data-copy-success="{% translate 'Copied.' %}"
+           data-copy-error="{% translate 'Could not copy the token. Select it and copy it manually.' %}"></p>
         <p class="text-muted">{% translate "Please copy this token and store it in a safe place. For security reasons, you will not be able to view it again after closing this dialog." %}</p>
         <div class="pretix-confirm-dialog__actions text-right">
             <button type="button" class="btn btn-primary" data-team-token-close>{% translate "Close" %}</button>

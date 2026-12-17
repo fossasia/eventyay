@@ -90,7 +90,9 @@ def suggest_team_api_token_name(team):
     existing_names = {name for name in team.active_tokens.values_list('name', flat=True) if name}
     index = 1
     while True:
-        candidate = f'{base}_token{index}'
+        suffix = f'_token{index}'
+        room = 190 - len(suffix)
+        candidate = f'{base[:room]}{suffix}' if room > 0 else suffix[-190:]
         if candidate not in existing_names:
             return candidate
         index += 1

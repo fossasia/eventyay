@@ -5,7 +5,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Team
+from eventyay.base.models import Team, User
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.eventyay_common.utils import suggest_team_api_token_name
 
@@ -17,6 +17,17 @@ def test_suggest_team_api_token_name_uses_team_name_and_sequence(team):
         team.save()
         team.tokens.create(name='Wikimedia_Admin_Team_token1')
     assert suggest_team_api_token_name(team) == 'Wikimedia_Admin_Team_token2'
+
+
+@pytest.mark.django_db
+def test_suggest_team_api_token_name_stays_within_the_field_limit(team):
+    with scopes_disabled():
+        team.name = 'A' * 190
+        team.save()
+        team.tokens.create(name=('A' * 183) + '_token1')
+    suggestion = suggest_team_api_token_name(team)
+    assert len(suggestion) <= 190
+    assert suggestion.endswith('_token2')
 
 
 @pytest.mark.django_db
@@ -90,3 +101,45 @@ def test_teams_page_shows_pending_invitation_label(organizer_client, organizer, 
     html = response.content.decode()
     assert 'Pending' in html
     assert 'fa-envelope-o' not in html
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_ajax_removes_member_invite_and_token(organizer_client, organizer, team, user):
+    with scopes_disabled():
+        other = User.objects.create_user('other-member@example.com', 'x')
+        team.members.add(other)
+        invite = team.invites.create(email='pending-remove@example.com')
+        token = team.tokens.create(name='Panel_remove_token')
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    headers = {'HTTP_X_TEAM_PANEL_UPDATE': '1', 'HTTP_ACCEPT': 'application/json'}
+
+    member_response = organizer_client.post(
+        url,
+        {'team_action': 'members', 'team_id': team.pk, 'remove-member': other.pk},
+        **headers,
+    )
+    assert member_response.status_code == 200
+    assert json.loads(member_response.content)['message']['level'] != 'error'
+
+    invite_response = organizer_client.post(
+        url,
+        {'team_action': 'members', 'team_id': team.pk, 'remove-invite': invite.pk},
+        **headers,
+    )
+    assert invite_response.status_code == 200
+    assert json.loads(invite_response.content)['message']['level'] != 'error'
+
+    token_response = organizer_client.post(
+        url,
+        {'team_action': 'tokens', 'team_id': team.pk, 'remove-token': token.pk},
+        **headers,
+    )
+    assert token_response.status_code == 200
+    assert json.loads(token_response.content)['message']['level'] != 'error'
+
+    with scopes_disabled():
+        assert not team.members.filter(pk=other.pk).exists()
+        assert not team.invites.filter(pk=invite.pk).exists()
+        token.refresh_from_db()
+        assert token.active is False
