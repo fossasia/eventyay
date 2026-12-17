@@ -733,10 +733,16 @@ def get_public_users(
         else {}
     )
 
+    from eventyay.base.video_public_profile import profile_for_public_display
+
     return [
         dict(
             id=str(u["id"]),
-            profile=public_profile(u["profile"]),
+            profile=profile_for_public_display(
+                u["profile"],
+                u["id"],
+                include_admin_info=include_admin_info,
+            ),
             pretalx_id=u["pretalx_id"],
             deleted=u["deleted"],
             inactive=(
@@ -983,9 +989,14 @@ def _profile_dict(profile):
 
 
 def _store_canonical_public_identity(platform_user, identity):
+    from eventyay.base.video_public_profile import show_publicly_for_visibility
+
     profile = _profile_dict(platform_user.profile)
     profile["display_name"] = identity["display_name"]
-    if identity.get("show_publicly") is not None:
+    if identity.get("video_public_visibility") is not None:
+        profile["video_public_visibility"] = identity["video_public_visibility"]
+        profile["video_show_publicly"] = show_publicly_for_visibility(identity["video_public_visibility"])
+    elif identity.get("show_publicly") is not None:
         profile["video_show_publicly"] = bool(identity["show_publicly"])
     if identity.get("avatar") is not None:
         profile["avatar"] = identity["avatar"]
@@ -1011,6 +1022,7 @@ def _apply_public_identity(user, identity):
     name = identity["display_name"]
     avatar = identity.get("avatar")
     show = identity.get("show_publicly")
+    visibility = identity.get("video_public_visibility")
     # An organizer rename belongs to this event until the person saves their own profile.
     keep_name = bool(profile.get("video_display_name_override"))
     changed = False if keep_name else video_display_name_from_profile(profile) != name
@@ -1018,6 +1030,9 @@ def _apply_public_identity(user, identity):
         profile["display_name"] = name
     if avatar is not None and profile.get("avatar") != avatar:
         profile["avatar"] = avatar
+        changed = True
+    if visibility is not None and profile.get("video_public_visibility") != visibility:
+        profile["video_public_visibility"] = visibility
         changed = True
     fields = []
     if changed:
@@ -1260,6 +1275,28 @@ def video_visibility_room_messages(video_user, previous_show):
             }
         )
     return messages
+
+
+def save_account_public_profile(platform_user, *, display_name, visibility):
+    """Store public profile settings on the account and sync linked video personas."""
+    from eventyay.base.video_public_profile import show_publicly_for_visibility
+
+    identity = {
+        "display_name": display_name,
+        "video_public_visibility": visibility,
+        "show_publicly": show_publicly_for_visibility(visibility),
+    }
+    profile = _profile_dict(platform_user.profile)
+    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+    if avatar is not None:
+        identity["avatar"] = avatar
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            return platform_user
+        _store_canonical_public_identity(platform_user, identity)
+        _fanout_public_identity(platform_user, identity, notify_all=True)
+    return platform_user
 
 
 def publish_video_public_profile(video_user, include_visibility=False):
