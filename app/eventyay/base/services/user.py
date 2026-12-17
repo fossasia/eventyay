@@ -885,7 +885,14 @@ def create_user(
 
 @atomic
 def update_user(
-    event_id, id, *, traits=None, data=None, is_admin=False, serialize=True
+    event_id,
+    id,
+    *,
+    traits=None,
+    data=None,
+    is_admin=False,
+    serialize=True,
+    by_user=None,
 ):
     # TODO: Exception handling
     user = (
@@ -893,12 +900,13 @@ def update_user(
         .select_for_update()
         .get(id=id, event_id=event_id)
     )
+    actor = by_user if by_user is not None else (None if is_admin else user)
 
     if traits is not None:
         if user.traits != traits:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=by_user,
                 type="auth.user.traits.changed",
                 data={
                     "object": str(user.pk),
@@ -922,7 +930,7 @@ def update_user(
         if "profile" in data and data["profile"] != user.profile:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=actor,
                 type="auth.user.profile.changed",
                 data={
                     "object": str(user.pk),
@@ -939,7 +947,7 @@ def update_user(
         if is_admin and "pretalx_id" in data and data["pretalx_id"] != user.pretalx_id:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=actor,
                 type="auth.user.pretalx_id.changed",
                 data={
                     "object": str(user.pk),

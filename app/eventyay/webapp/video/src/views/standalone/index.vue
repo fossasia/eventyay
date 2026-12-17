@@ -23,8 +23,6 @@
 					i.mdi.mdi-door-closed-lock
 					h2 {{ $t('Room not found') }}
 					p {{ $t('This presentation link does not match a room in this event.') }}
-				bunt-progress-circular(v-else, size="huge")
-	bunt-progress-circular(v-else, size="small")
 	ReactionsOverlay(v-if="$route.name === 'standalone:kiosk' && config.show_reactions !== false")
 </template>
 <script>
@@ -32,7 +30,6 @@ import { mapState } from 'vuex'
 import config from 'config'
 import { themeVariables, DEFAULT_LOGO } from 'theme'
 import ReactionsOverlay from 'components/ReactionsOverlay.vue'
-
 const SLIDE_WIDTH = 960
 const SLIDE_HEIGHT = 700
 const APP_BAR_HEIGHT = 48
@@ -140,12 +137,11 @@ export default {
 	overflow: hidden
 	--mediasource-placeholder-height: 100vh
 	--mediasource-placeholder-width: 100vw
-	> .bunt-progress-circular, > .fatal-indicator
+	> .fatal-indicator
 		position: fixed
 		top: 100%
 		left: 0
 		transform: translate(4px, calc(-100% - 4px))
-	> .fatal-indicator
 		color: $clr-danger
 		font-size: 1vw
 

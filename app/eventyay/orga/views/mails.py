@@ -4,6 +4,8 @@ import uuid
 import nh3
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import CharField, F, OuterRef, Prefetch, Subquery, Value
+from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
@@ -15,7 +17,7 @@ from django.views.generic import FormView, ListView, TemplateView, View
 from django_context_decorator import context
 
 from eventyay.base.entitlements import check_entitlement, record_usage
-from eventyay.base.models import Organizer
+from eventyay.base.models import Organizer, User
 from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
 from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.base.signals import entitlement_usage_recorded
@@ -46,6 +48,11 @@ from eventyay.orga.forms.mails import (
     WriteSessionMailForm,
     WriteTeamsMailForm,
 )
+from eventyay.orga.speaker_names import (
+    event_speaker_sort_key,
+    filter_with_event_speaker_name,
+    prime_event_speaker_names,
+)
 
 
 def get_send_mail_exceptions(request):
@@ -60,7 +67,71 @@ def get_send_mail_exceptions(request):
         return errors
 
 
-class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
+def to_users_prefetch(event) -> Prefetch:
+    return Prefetch(
+        'to_users',
+        queryset=User.objects.annotate(
+            recipient_name=event_speaker_sort_key(event),
+        ).order_by('recipient_name', 'pk'),
+    )
+
+
+class EventSpeakerMailList:
+    """Show and search the event speaker name on mail recipient lists."""
+
+    def filter_queryset(self, qs):
+        return filter_with_event_speaker_name(self, qs, 'to_users')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        mails = ctx.get('mails') or []
+        prime_event_speaker_names(
+            self.request,
+            [user.pk for mail in mails for user in mail.to_users.all()],
+        )
+        return ctx
+
+
+class MailRecipientSortMixin:
+    """Sort QueuedMail lists by displayed recipients (`to_users`, then `to`)."""
+
+    def sort_queryset(self, qs):
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if sort_key not in ('to', '-to'):
+            return super().sort_queryset(qs)
+
+        # Match the To column display order: linked users first, then raw `to` addresses.
+        # Empty/NULL recipients always sort last in both directions.
+        first_to_user = (
+            User.objects.filter(mails=OuterRef('pk'))
+            .annotate(recipient_name=event_speaker_sort_key(self.request.event))
+            .order_by('recipient_name', 'pk')
+            .values('recipient_name')[:1]
+        )
+        qs = qs.annotate(
+            recipient_sort=Coalesce(
+                Subquery(first_to_user, output_field=CharField()),
+                Lower(NullIf(Trim('to'), Value(''))),
+                output_field=CharField(),
+            )
+        )
+        order = (
+            F('recipient_sort').desc(nulls_last=True)
+            if sort_key.startswith('-')
+            else F('recipient_sort').asc(nulls_last=True)
+        )
+        return qs.order_by(order, Lower('subject'), 'pk')
+
+
+class OutboxList(
+    EventSpeakerMailList,
+    EventPermissionRequired,
+    MailRecipientSortMixin,
+    Sortable,
+    Filterable,
+    PaginationMixin,
+    ListView,
+):
     model = QueuedMail
     context_object_name = 'mails'
     template_name = 'orga/mails/outbox_list.html'
@@ -78,7 +149,11 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
 
     def get_base_queryset(self):
         return (
-            self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
+            self.request.event.queued_mails.prefetch_related(
+                to_users_prefetch(self.request.event),
+                'submissions',
+                'submissions__track',
+            )
             .filter(sent__isnull=True, is_draft=self.lists_drafts, is_system_notice=False)
             .order_by('-id')
         )
@@ -100,7 +175,15 @@ class OutboxList(EventPermissionRequired, Sortable, Filterable, PaginationMixin,
         return QueuedMailFilterForm(self.request.GET, event=self.request.event, sent=False)
 
 
-class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
+class SentMail(
+    EventSpeakerMailList,
+    EventPermissionRequired,
+    MailRecipientSortMixin,
+    Sortable,
+    Filterable,
+    PaginationMixin,
+    ListView,
+):
     model = QueuedMail
     context_object_name = 'mails'
     template_name = 'orga/mails/sent_list.html'
@@ -120,7 +203,11 @@ class SentMail(EventPermissionRequired, Sortable, Filterable, PaginationMixin, L
 
     def get_queryset(self):
         qs = (
-            self.request.event.queued_mails.prefetch_related('to_users', 'submissions', 'submissions__track')
+            self.request.event.queued_mails.prefetch_related(
+                to_users_prefetch(self.request.event),
+                'submissions',
+                'submissions__track',
+            )
             .filter(sent__isnull=False, is_system_notice=False)
             .order_by('-sent')
         )
@@ -383,6 +470,13 @@ class MailDetail(PermissionRequired, ActionFromUrl, CreateOrUpdateView):
 
     def get_object(self, queryset=None) -> QueuedMail:
         return self.request.event.queued_mails.filter(pk=self.kwargs.get('pk')).first()
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        mail = self.object
+        if mail is not None:
+            prime_event_speaker_names(self.request, mail.to_users.values_list('pk', flat=True))
+        return ctx
 
     def get_success_url(self):
         return self.object.event.orga_urls.outbox
