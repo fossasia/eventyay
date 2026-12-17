@@ -905,17 +905,27 @@ def account_video_users(platform_user):
 
 
 def _canonical_public_identity(platform_user):
+    from eventyay.base.video_public_profile import (
+        VISIBILITY_ANONYMOUS,
+        VISIBILITY_PRIVATE,
+        VISIBILITY_PUBLIC,
+    )
+
     profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
     name = video_display_name_from_profile(profile)
     if not name:
         return None
     show = profile.get("video_show_publicly")
     avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
-    return {
+    identity = {
         "display_name": name,
         "avatar": avatar,
         "show_publicly": show if isinstance(show, bool) else None,
     }
+    visibility = profile.get("video_public_visibility")
+    if visibility in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
+        identity["video_public_visibility"] = visibility
+    return identity
 
 
 def _shared_show_publicly(siblings):

@@ -45,8 +45,23 @@ export default {
 			notificationPermission: 'permission'
 		}),
 		publicProfileUrl() {
-			const base = (config.commonUrl || '/common/').replace(/\/?$/, '/')
-			return `${base}account/public-profile`
+			try {
+				const { protocol, host } = window.location
+				const basePath = config?.basePath ?? ''
+				let prefix = '/'
+				if (basePath) {
+					const segments = String(basePath).split('/').filter(Boolean)
+					const videoIndex = segments.lastIndexOf('video')
+					if (videoIndex !== -1) {
+						const prefixSegments = segments.slice(0, Math.max(0, videoIndex - 2))
+						prefix = prefixSegments.length ? `/${prefixSegments.join('/')}/` : '/'
+					}
+				}
+				return `${protocol}//${host}${prefix}common/account/public-profile`
+			} catch (error) {
+				console.error('Could not build the public profile URL', error)
+				return '/common/account/public-profile'
+			}
 		},
 		languages() {
 			const options = resolveLanguageOptions(config.locales)
