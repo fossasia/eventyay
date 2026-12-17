@@ -107,21 +107,20 @@
             </div>
           </section>
 
-          <section class="card mb-3">
+          <section class="card mb-3" aria-labelledby="speaker-voucher-email-heading">
             <div class="card-header">
-              <strong>
-                <i class="fa fa-envelope-o fa-fw" aria-hidden="true"></i>
-                {% translate "Email" %}
-              </strong>
+              <h3 class="h6 mb-0" id="speaker-voucher-email-heading">
+                <strong>
+                  <i class="fa fa-envelope-o fa-fw" aria-hidden="true"></i>
+                  {% translate "Speaker Voucher Email" %}
+                </strong>
+              </h3>
             </div>
             <div class="card-body">
               <div class="form-group row speaker-voucher-row mb-0">
-                <label class="col-md-3 col-form-label speaker-voucher-label">{% translate "Speaker voucher" %}</label>
+                <div class="col-md-3 col-form-label speaker-voucher-label">{% translate "Subject" context "email subject" %}</div>
                 <div class="col-md-9">
-                  <p class="speaker-voucher-email-subject">
-                    <strong>{{ email_preview.template.get_role_display }}</strong>
-                    — {{ email_preview.template.subject }}
-                  </p>
+                  <p class="speaker-voucher-email-subject">{{ email_preview.template.subject }}</p>
                   <div class="speaker-voucher-email-actions">
                     <a class="btn btn-outline-info btn-sm" href="{{ email_preview.template.urls.base }}">
                       <i class="fa fa-pencil" aria-hidden="true"></i>

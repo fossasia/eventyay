@@ -644,6 +644,28 @@ def test_orga_can_open_speaker_vouchers_page(orga_client, event, speaker_voucher
 
 
 @pytest.mark.django_db
+def test_speaker_voucher_email_labels(orga_client, event, speaker_voucher_batch):
+    with scope(event=event):
+        template = event.get_mail_template(MailTemplateRoles.SPEAKER_VOUCHER)
+
+    response = orga_client.get(event.orga_urls.speaker_vouchers)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, 'html.parser')
+    email_card = page.find('section', attrs={'aria-labelledby': 'speaker-voucher-email-heading'})
+    assert email_card is not None
+    assert email_card.select_one('h3').get_text(' ', strip=True) == 'Speaker Voucher Email'
+    assert email_card.select_one('.speaker-voucher-label').get_text(strip=True) == 'Subject'
+    assert email_card.select_one('.speaker-voucher-email-subject').get_text(strip=True) == str(template.subject)
+
+    edit_link = email_card.find('a', href=str(template.urls.base))
+    assert edit_link is not None
+    edit_response = orga_client.get(edit_link['href'])
+    assert edit_response.status_code == 200
+    assert edit_response.context['form']['subject'].label == 'Subject'
+    assert edit_response.context['form']['text'].label == 'Message'
+
+
+@pytest.mark.django_db
 def test_voucher_bulk_create_prefills_tag_from_query(rf, event):
     from eventyay.control.views.vouchers import VoucherBulkCreate
 

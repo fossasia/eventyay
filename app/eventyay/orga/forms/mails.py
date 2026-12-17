@@ -16,6 +16,7 @@ from i18nfield.forms import I18nModelForm
 
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.base.models.submission import Submission, SubmissionStates
 from eventyay.base.templatetags.rich_text import (
     compile_email_body,
@@ -82,7 +83,7 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         text_field = self.fields['text']
         placeholder_names = sorted(self.valid_placeholders.keys())
         self.fields['text'] = I18nEmailBodyFormField(
-            label=text_field.label,
+            label=_('Message') if self.instance.role == MailTemplateRoles.SPEAKER_VOUCHER else text_field.label,
             help_text=text_field.help_text,
             widget=I18nEmailEditorWidget,
             widget_kwargs={'placeholders': placeholder_names},
