@@ -4,6 +4,7 @@ from django.test import Client
 from django_scopes import scope
 
 from eventyay.base.models import Event, Submission, SubmissionStates, User
+from eventyay.orga.views.submission import SubmissionList
 
 
 @pytest.fixture
@@ -78,3 +79,23 @@ def test_reviewer_gets_review_button_only_for_accessible_sessions(
     assert get_row(client, event, assigned).select_one(f'a[href="{assigned.orga_urls.reviews}"]')
     assert get_row(client, event, other).select_one(f'a[href="{other.orga_urls.reviews}"]') is None
     assert client.get(other.orga_urls.reviews).status_code == 404
+
+
+@pytest.mark.django_db
+def test_reviewer_access_is_not_checked_without_action_column(
+    client: Client, user: User, team, event: Event, sessions: list[Submission], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team.can_change_event_settings = True
+    team.can_change_submissions = False
+    team.is_reviewer = True
+    team.save()
+    with scope(event=event):
+        phase = event.active_review_phase
+        phase.can_change_submission_state = False
+        phase.save()
+    client.force_login(user)
+    checked = []
+    monkeypatch.setattr(SubmissionList, 'get_reviewable_pks', lambda self, submissions: checked.append(1) or set())
+
+    assert get_row(client, event, sessions[0]).select_one('td.action-column') is None
+    assert not checked

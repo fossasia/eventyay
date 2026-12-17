@@ -1272,14 +1272,17 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
     def session_videos_enabled(self):
         return event_session_videos_enabled(self.request.event)
 
-    @context
-    def submission_colspan(self):
-        can_change_submission = has_event_perm(
+    @cached_property
+    def can_change_submission(self) -> bool:
+        return has_event_perm(
             'base.state_change_submission',
             self.request.user,
             self.request,
             self.request.event,
         )
+
+    @context
+    def submission_colspan(self):
         can_view_speakers = has_event_perm(
             'base.orga_list_speakerprofile',
             self.request.user,
@@ -1297,7 +1300,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             colspan += 1
         if use_tracks:
             colspan += 1
-        if can_change_submission:
+        if self.can_change_submission:
             colspan += 2  # Featured and Actions columns
             if session_videos_enabled:
                 colspan += 1
@@ -1337,8 +1340,10 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         ctx = super().get_context_data(**kwargs)
         submissions = ctx.get('submissions') or ctx.get('object_list') or []
         enabled = event_session_videos_enabled(self.request.event)
-        # Organizers can open every review page, so only check access for reviewers.
-        reviewable_pks = set() if self.can_bulk_change else self.get_reviewable_pks(submissions)
+        # Organizers can open every review page, so only check access for reviewers who see the action column.
+        reviewable_pks = set()
+        if self.can_change_submission and not self.can_bulk_change:
+            reviewable_pks = self.get_reviewable_pks(submissions)
         for submission in submissions:
             if enabled:
                 urls = video_urls_from_prefetched_submission(submission)
