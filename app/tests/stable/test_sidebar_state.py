@@ -1,4 +1,4 @@
-"""The sidebar keeps one expanded/collapsed state across Home, Tickets and Talks."""
+"""The sidebar keeps one expanded/collapsed state across Home, Tickets, Talks and Video."""
 
 import json
 import re
@@ -15,6 +15,9 @@ import eventyay
 STATIC = Path(eventyay.__file__).parent / 'static'
 SIDEBAR_STATE_JS = STATIC / 'common' / 'js' / 'sidebarState.js'
 TALK_SIDEBAR_JS = STATIC / 'orga' / 'js' / 'sidebar.js'
+VIDEO_SRC = Path(eventyay.__file__).parent / 'webapp' / 'video' / 'src'
+VIDEO_SIDEBAR_STATE_JS = VIDEO_SRC / 'lib' / 'sidebarState.js'
+VIDEO_APP = VIDEO_SRC / 'App.vue'
 
 # How the base templates include sidebarState.js.
 BODY = {'data-collapsed-class': 'sidebar-minimized', 'data-mobile-query': '(max-width: 767px)'}
@@ -117,6 +120,68 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(run)));
 """
 
 
+# Runs the members of the Video App.vue that pick, show and save the sidebar state, with the
+# real lib/sidebarState.js and stubbed storage, and records what is shown and saved.
+VIDEO_SIDEBAR_RUNNER = r"""
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const [helperPath, appPath, scenarios] = process.argv.slice(1);
+const helpers = await import(pathToFileURL(helperPath).href);
+const app = fs.readFileSync(appPath, 'utf8');
+
+function member(name) {
+    const start = app.indexOf(`\n\t\t${name}() {`);
+    if (start < 0) throw new Error(`App.vue has no ${name}()`);
+    let depth = 0;
+    for (let i = app.indexOf('{', start); i < app.length; i++) {
+        if (app[i] === '{') depth += 1;
+        if (app[i] === '}' && --depth === 0) return app.slice(start, i + 1).trim();
+    }
+    throw new Error(`Could not read ${name}() from App.vue`);
+}
+
+const members = new Function(
+    'getSidebarArea',
+    'resolveSidebarCollapsed',
+    'toggleSidebarCollapsed',
+    `return { ${['sidebarArea', 'sidebarCollapsed', 'toggleSidebar'].map(member).join(',\n')} }`,
+)(helpers.getSidebarArea, helpers.resolveSidebarCollapsed, helpers.toggleSidebarCollapsed);
+
+function run({ stored, organizer, mobile, toggles, brokenStorage }) {
+    const store = new Map(Object.entries(stored));
+    let warnings = 0;
+    globalThis.localStorage = brokenStorage
+        ? { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }
+        : { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+    console.warn = () => { warnings += 1; };
+
+    const component = {
+        isAdminRoute: organizer,
+        $mq: { below: { m: mobile } },
+        showMobileSidebar: false,
+        savedSidebarCollapsed: helpers.loadSavedSidebarState(),
+    };
+    Object.defineProperty(component, 'sidebarArea', { get: () => members.sidebarArea.call(component) });
+    Object.defineProperty(component, 'sidebarCollapsed', { get: () => members.sidebarCollapsed.call(component) });
+
+    const snapshot = () => ({
+        collapsed: component.sidebarCollapsed,
+        mobileOpen: component.showMobileSidebar,
+        stored: Object.fromEntries(store),
+    });
+    const snapshots = [snapshot()];
+    for (let i = 0; i < toggles; i++) {
+        members.toggleSidebar.call(component);
+        snapshots.push(snapshot());
+    }
+    return { snapshots, warnings };
+}
+
+console.log(JSON.stringify(JSON.parse(scenarios).map(run)));
+"""
+
+
 def run_node(runner, script, scenarios):
     node = shutil.which('node')
     if not node:
@@ -128,6 +193,34 @@ def run_node(runner, script, scenarios):
         text=True,
     )
     return json.loads(proc.stdout)
+
+
+def run_video_sidebar(stored, organizer, mobile=False, toggles=0, broken_storage=False):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    scenario = {
+        'stored': stored,
+        'organizer': organizer,
+        'mobile': mobile,
+        'toggles': toggles,
+        'brokenStorage': broken_storage,
+    }
+    proc = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            VIDEO_SIDEBAR_RUNNER,
+            str(VIDEO_SIDEBAR_STATE_JS),
+            str(VIDEO_APP),
+            json.dumps([scenario]),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(proc.stdout)[0]
 
 
 def run_sidebar_state(stored, mobile, attrs, initial, steps=(), broken_storage=False):
@@ -199,6 +292,61 @@ def test_talk_sidebar_saves_desktop_toggles_only():
     assert desktop == {'snapshots': [True, False], 'saved': [False, True]}
     # Opening and closing the mobile menu leaves the desktop preference alone.
     assert mobile == {'snapshots': [True, False], 'saved': []}
+
+
+@pytest.mark.parametrize(
+    ('stored', 'organizer', 'expected'),
+    [
+        # The organizer area shows what Home, Tickets or Talks saved, collapsed by default.
+        ({'sidebar-minimized': 'false'}, True, False),
+        ({'sidebar-minimized': 'true'}, True, True),
+        ({}, True, True),
+        # The attendee rooms list keeps its own state, expanded by default.
+        ({'sidebar-minimized': 'true'}, False, False),
+        ({'sidebarCollapsed': '1'}, False, True),
+    ],
+)
+def test_video_shows_the_state_of_its_area(stored, organizer, expected):
+    result = run_video_sidebar(stored, organizer)
+
+    assert result['snapshots'] == [{'collapsed': expected, 'mobileOpen': False, 'stored': stored}]
+
+
+def test_video_organizer_toggle_saves_the_shared_state():
+    result = run_video_sidebar({'sidebar-minimized': 'false'}, organizer=True, toggles=2)
+
+    assert [s['collapsed'] for s in result['snapshots']] == [False, True, False]
+    assert [s['stored'] for s in result['snapshots']] == [
+        {'sidebar-minimized': 'false'},
+        {'sidebar-minimized': 'true'},
+        {'sidebar-minimized': 'false'},
+    ]
+
+
+def test_video_attendee_toggle_keeps_the_organizer_state():
+    result = run_video_sidebar({'sidebar-minimized': 'true'}, organizer=False, toggles=1)
+
+    assert [s['collapsed'] for s in result['snapshots']] == [False, True]
+    assert result['snapshots'][-1]['stored'] == {'sidebar-minimized': 'true', 'sidebarCollapsed': '1'}
+
+
+def test_video_mobile_menu_leaves_the_saved_state_alone():
+    stored = {'sidebar-minimized': 'false'}
+    result = run_video_sidebar(stored, organizer=True, mobile=True, toggles=2)
+
+    assert result['snapshots'] == [
+        {'collapsed': False, 'mobileOpen': False, 'stored': stored},
+        {'collapsed': False, 'mobileOpen': True, 'stored': stored},
+        {'collapsed': False, 'mobileOpen': False, 'stored': stored},
+    ]
+
+
+def test_video_unavailable_storage_uses_the_default_and_logs_it():
+    result = run_video_sidebar({}, organizer=True, toggles=1, broken_storage=True)
+
+    assert [s['collapsed'] for s in result['snapshots']] == [True, False]
+    # Both areas are read once at start, and the toggle tries to save once.
+    assert result['warnings'] == 3
 
 
 def find_state_script(html):
