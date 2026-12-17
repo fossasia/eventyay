@@ -2,6 +2,7 @@ import django.utils.safestring
 from django import template
 from django.utils.translation import gettext_lazy as _
 
+
 register = template.Library()
 
 
@@ -15,6 +16,8 @@ def copyable(value):
         f"""
     <span data-destination="{value}"
             class="copyable-text"
+            role="button"
+            tabindex="0"
             data-toggle="tooltip"
             data-placement="top"
             title="{title}"
