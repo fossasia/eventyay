@@ -17,12 +17,14 @@ from eventyay.base.services.user import (
     get_user,
     publish_video_public_profile,
     publish_video_visibility,
+    save_account_public_profile,
     sync_video_user_with_account_profile,
     update_user,
     video_broadcast_payload,
     video_visibility_room_messages,
     video_visibility_room_targets,
 )
+from eventyay.base.video_public_profile import VISIBILITY_ANONYMOUS
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.common.signals import user_dashboard_links
 from eventyay.common.templatetags.event_tags import short_user_label
@@ -852,3 +854,54 @@ def test_sync_preserves_explicit_account_visibility_when_promoting_name(event):
     assert account.profile['video_show_publicly'] is False
     assert persona.profile['display_name'] == 'Legacy Public Name'
     assert account.profile['display_name'] == 'Legacy Public Name'
+
+
+@pytest.mark.django_db
+def test_anonymous_public_profile_is_masked_for_attendees(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='masked@example.com',
+            password='x',
+            fullname='Real Name',
+        )
+        save_account_public_profile(
+            account,
+            display_name='Stage Name',
+            visibility=VISIBILITY_ANONYMOUS,
+        )
+        token = encode_email(account.email)
+        persona = _video_user(event, token, 'Stage Name', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(persona, account)
+        persona.refresh_from_db()
+        masked = persona.serialize_public()
+        assert masked['profile']['display_name'] == 'Anonymous attendee'
+        assert 'Stage' not in str(masked['profile'])
+        admin = persona.serialize_public(include_admin_info=True)
+        assert admin['email'] == account.email
+
+
+@pytest.mark.django_db
+def test_save_account_public_profile_updates_linked_events(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='shared-mask@example.com',
+            password='x',
+            fullname='Shared Mask',
+        )
+        token = encode_email(account.email)
+        first = _video_user(event, token, 'First', account.email, show_publicly=False)
+        second_event = Event.objects.create(
+            organizer=organizer,
+            name='Other',
+            slug='other',
+            date_from=event.date_from,
+            live=True,
+            currency='EUR',
+        )
+        second = _video_user(second_event, token, 'First', account.email, show_publicly=False)
+        save_account_public_profile(account, display_name='Unified', visibility=VISIBILITY_ANONYMOUS)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.profile['display_name'] == 'Unified'
+        assert second.profile['display_name'] == 'Unified'
+        assert first.show_publicly is True
