@@ -1,0 +1,212 @@
+const PANEL_HEADER = 'X-Team-Panel-Update';
+
+function getTeamPanelRoot(teamId) {
+    return document.getElementById(`team-accordion-${teamId}`);
+}
+
+function updateSectionToggleStyles(root) {
+    if (!root) {
+        return;
+    }
+    const permissions = root.querySelector('[data-target^="#team-permissions-"]');
+    const members = root.querySelector('[data-target^="#team-members-"]');
+    const permissionsPanel = root.querySelector('[id^="team-permissions-"]');
+    const membersPanel = root.querySelector('[id^="team-members-"]');
+    const permissionsOpen = permissionsPanel?.classList.contains('in');
+    const membersOpen = membersPanel?.classList.contains('in');
+
+    for (const btn of [permissions, members]) {
+        if (!btn) {
+            continue;
+        }
+        const isActive =
+            (btn === permissions && permissionsOpen) || (btn === members && membersOpen);
+        btn.classList.toggle('btn-primary', isActive);
+        btn.classList.toggle('btn-default', !isActive);
+    }
+}
+
+function bindPanelCollapseHandlers(root) {
+    if (!root || root.dataset.collapseBound === '1') {
+        return;
+    }
+    root.dataset.collapseBound = '1';
+    for (const panel of root.querySelectorAll('.panel-collapse')) {
+        panel.addEventListener('shown.bs.collapse', () => updateSectionToggleStyles(root));
+        panel.addEventListener('hidden.bs.collapse', () => updateSectionToggleStyles(root));
+    }
+    updateSectionToggleStyles(root);
+}
+
+function showPanelMessage(root, message) {
+    const flash = root?.querySelector('[data-team-panel-flash]');
+    if (!flash || !message?.text) {
+        return;
+    }
+    const level = message.level === 'error' ? 'danger' : message.level || 'success';
+    flash.className = `alert alert-${level} team-panel-flash`;
+    flash.textContent = message.text;
+    flash.hidden = false;
+}
+
+async function confirmDestructiveAction(button) {
+    const message = button.dataset.confirmMessage;
+    if (!message || typeof window.showConfirmDialog !== 'function') {
+        return window.confirm(message || '');
+    }
+    const confirmed = await window.showConfirmDialog({
+        title: button.dataset.confirmTitle || '',
+        message,
+        confirmLabel: button.dataset.confirmLabel || '',
+        cancelLabel: button.dataset.cancelLabel || '',
+        confirmClass: button.dataset.confirmClass || 'btn-danger',
+    });
+    const cancelBtn = document.getElementById('pretix-confirm-dialog-cancel');
+    if (cancelBtn) {
+        cancelBtn.focus();
+    }
+    return confirmed;
+}
+
+async function submitPanelForm(form, submitter) {
+    const teamId = form.querySelector('[name="team_id"]')?.value;
+    const createTokenBtn = form.querySelector('[data-team-create-token]');
+    if (createTokenBtn) {
+        createTokenBtn.disabled = true;
+    }
+
+    const formData = new FormData(form);
+    if (submitter?.name) {
+        formData.append(submitter.name, submitter.value);
+    }
+
+    let response;
+    try {
+        response = await fetch(form.action || window.location.href, {
+            method: 'POST',
+            headers: {
+                [PANEL_HEADER]: '1',
+                Accept: 'application/json',
+            },
+            body: formData,
+            credentials: 'same-origin',
+        });
+    } catch (error) {
+        if (createTokenBtn) {
+            createTokenBtn.disabled = false;
+        }
+        throw error;
+    }
+
+    if (createTokenBtn) {
+        createTokenBtn.disabled = false;
+    }
+
+    if (!response.ok) {
+        throw new Error(`Team panel update failed (${response.status})`);
+    }
+
+  const data = await response.json();
+  const root = getTeamPanelRoot(data.team_id || teamId);
+  if (root && data.html) {
+    const scrollY = window.scrollY;
+    root.outerHTML = data.html;
+    const refreshed = getTeamPanelRoot(data.team_id || teamId);
+    bindPanelCollapseHandlers(refreshed);
+    bindDynamicForms(refreshed);
+    showPanelMessage(refreshed, data.message);
+    window.scrollTo({ top: scrollY });
+    if (data.created_token) {
+      openTokenDialog(data.created_token);
+    }
+  }
+}
+
+function openTokenDialog(token) {
+  const dialog = document.getElementById('team-token-created-dialog');
+  const nameEl = dialog?.querySelector('[data-team-token-name]');
+  const secretEl = dialog?.querySelector('[data-team-token-secret]');
+  if (!dialog || !nameEl || !secretEl) {
+    return;
+  }
+  nameEl.textContent = token.name || '';
+  secretEl.textContent = token.secret || '';
+  dialog.dataset.tokenSecret = token.secret || '';
+
+  const onBackdrop = (event) => {
+    if (event.target === dialog) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  dialog.addEventListener('click', onBackdrop);
+  dialog.showModal();
+
+  const closeDialog = () => {
+    dialog.removeEventListener('click', onBackdrop);
+    secretEl.textContent = '';
+    delete dialog.dataset.tokenSecret;
+    dialog.close();
+  };
+
+  dialog.querySelector('[data-team-token-close]')?.addEventListener(
+    'click',
+    closeDialog,
+    { once: true },
+  );
+
+  dialog.querySelector('[data-team-token-copy]')?.addEventListener(
+    'click',
+    async () => {
+      const secret = dialog.dataset.tokenSecret;
+      if (!secret) {
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(secret);
+      } catch {
+        /** clipboard may be unavailable */
+      }
+    },
+    { once: false },
+  );
+}
+
+function bindDynamicForms(scope) {
+  const container = scope || document;
+  for (const form of container.querySelectorAll('.team-panel-dynamic-form')) {
+    if (form.dataset.ajaxBound === '1') {
+      continue;
+    }
+    form.dataset.ajaxBound = '1';
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submitter = event.submitter;
+      if (
+        submitter &&
+        (submitter.name === 'remove-member' ||
+          submitter.name === 'remove-invite' ||
+          submitter.name === 'remove-token')
+      ) {
+        const ok = await confirmDestructiveAction(submitter);
+        if (!ok) {
+          return;
+        }
+      }
+      try {
+        await submitPanelForm(form, submitter);
+      } catch (error) {
+        const teamId = form.querySelector('[name="team_id"]')?.value;
+        const root = getTeamPanelRoot(teamId);
+        showPanelMessage(root, {
+          level: 'error',
+          text: 'Something went wrong. Please try again.',
+        });
+      }
+    });
+  }
+}
+
+document.querySelectorAll('[data-team-panel-root]').forEach(bindPanelCollapseHandlers);
+bindDynamicForms(document);
