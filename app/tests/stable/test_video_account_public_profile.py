@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from django.utils.html import format_html
 from django_scopes import scopes_disabled
@@ -905,3 +905,40 @@ def test_save_account_public_profile_updates_linked_events(event, organizer):
         assert first.profile['display_name'] == 'Unified'
         assert second.profile['display_name'] == 'Unified'
         assert first.show_publicly is True
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_public_profile_settings_uses_persona_identity_and_saves_visibility(
+    authenticated_client, user, event
+):
+    from django.urls import reverse
+
+    with scopes_disabled():
+        user.fullname = 'Account Name'
+        user.profile = {}
+        user.save()
+        token = encode_email(user.email)
+        persona = _video_user(event, token, 'Stage Name', user.email, show_publicly=True)
+    url = reverse('eventyay_common:account.public-profile')
+    page = authenticated_client.get(url)
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert 'Stage Name' in html
+    assert 'Account Name' not in html or 'value="Stage Name"' in html
+
+    invalid = authenticated_client.post(url, {'display_name': 'Stage Name', 'visibility': 'nope'})
+    assert invalid.status_code == 200
+    user.refresh_from_db()
+    persona.refresh_from_db()
+    assert persona.profile['display_name'] == 'Stage Name'
+    assert persona.show_publicly is True
+
+    saved = authenticated_client.post(url, {'display_name': 'Stage Name', 'visibility': 'anonymous'})
+    assert saved.status_code == 302
+    user.refresh_from_db()
+    persona.refresh_from_db()
+    assert user.profile['video_public_visibility'] == 'anonymous'
+    assert persona.profile['display_name'] == 'Stage Name'
+    assert persona.show_publicly is True
+    assert persona.serialize_public()['profile']['display_name'] == 'Anonymous attendee'

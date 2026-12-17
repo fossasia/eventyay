@@ -111,6 +111,7 @@ const PROFILE_MENU_ITEM_DEFS = [
 	{ key: 'events', icon: 'fa fa-calendar', externalPath: 'common/events/' },
 	{ key: 'organizers', icon: 'fa fa-users', externalPath: 'common/organizers/' },
 	{ key: 'account', icon: 'fa fa-user-circle', externalPath: 'common/account/', separatorBefore: true },
+	{ key: 'preferences', icon: 'fa fa-sliders', route: { name: 'preferences' } },
 	{ key: 'adminMode', icon: 'fa fa-id-card', action: 'startAdminSession', adminModeInactiveOnly: true },
 	{ key: 'admin', icon: 'fa fa-cog', externalPath: 'admin/', staffSessionOnly: true },
 	{ key: 'logout', icon: 'fa fa-sign-out', action: 'logout', separatorBefore: true }
@@ -290,6 +291,7 @@ const menuItems = computed(() => {
 		organizers: i18n.t('Organizers'),
 		profile: i18n.t('Profile'),
 		account: i18n.t('Account'),
+		preferences: i18n.t('Preferences'),
 		adminMode: i18n.t('Admin mode'),
 		admin: i18n.t('Admin'),
 		logout: i18n.t('Logout'),

@@ -28,6 +28,15 @@ def show_publicly_for_visibility(visibility: str) -> bool:
     return visibility in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS)
 
 
+def visibility_for_show_flag(show: bool, current: str | None) -> str:
+    """Map the legacy boolean onto the visibility enum without dropping anonymous."""
+    if show:
+        if current == VISIBILITY_ANONYMOUS:
+            return VISIBILITY_ANONYMOUS
+        return VISIBILITY_PUBLIC
+    return VISIBILITY_PRIVATE
+
+
 def anonymous_attendee_profile(user_id) -> dict:
     return {
         'display_name': str(_('Anonymous attendee')),

@@ -1226,10 +1226,17 @@ def publish_video_visibility(video_user):
         video_user.save(update_fields=["show_publicly"])
         if platform_user is None:
             return video_user
+        from eventyay.base.video_public_profile import visibility_for_show_flag
+
         show = bool(video_user.show_publicly)
         stored = _profile_dict(platform_user.profile)
-        if stored.get("video_show_publicly") is not show:
+        desired = visibility_for_show_flag(show, stored.get("video_public_visibility"))
+        if (
+            stored.get("video_show_publicly") is not show
+            or stored.get("video_public_visibility") != desired
+        ):
             stored["video_show_publicly"] = show
+            stored["video_public_visibility"] = desired
             stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
             platform_user.profile = stored
             platform_user.save(update_fields=["profile"])
@@ -1287,6 +1294,45 @@ def video_visibility_room_messages(video_user, previous_show):
     return messages
 
 
+def account_public_profile_defaults(platform_user):
+    """Name and visibility the account settings form would save, without writing.
+
+    When the account has no stored public identity yet, this reads linked video
+    personas so the form does not offer the account full name and Private.
+    """
+    from eventyay.base.video_public_profile import (
+        VISIBILITY_ANONYMOUS,
+        VISIBILITY_PRIVATE,
+        VISIBILITY_PUBLIC,
+        resolve_video_public_visibility,
+    )
+
+    profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    name = video_display_name_from_profile(profile)
+    stored_visibility = profile.get("video_public_visibility")
+    has_visibility = stored_visibility in (
+        VISIBILITY_PUBLIC,
+        VISIBILITY_ANONYMOUS,
+        VISIBILITY_PRIVATE,
+    ) or isinstance(profile.get("video_show_publicly"), bool)
+    promoted = None
+    if not name or not has_visibility:
+        personas = account_video_users(platform_user)
+        if personas:
+            promoted = _promote_public_identity(platform_user, personas)
+    if not name and promoted:
+        name = promoted.get("display_name") or ""
+    if not name:
+        name = (platform_user.fullname or "").strip()
+    if has_visibility:
+        visibility = resolve_video_public_visibility(profile)
+    elif promoted and promoted.get("show_publicly"):
+        visibility = VISIBILITY_PUBLIC
+    else:
+        visibility = VISIBILITY_PRIVATE
+    return name, visibility
+
+
 def save_account_public_profile(platform_user, *, display_name, visibility):
     """Store public profile settings on the account and sync linked video personas."""
     from eventyay.base.video_public_profile import show_publicly_for_visibility
@@ -1296,14 +1342,14 @@ def save_account_public_profile(platform_user, *, display_name, visibility):
         "video_public_visibility": visibility,
         "show_publicly": show_publicly_for_visibility(visibility),
     }
-    profile = _profile_dict(platform_user.profile)
-    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
-    if avatar is not None:
-        identity["avatar"] = avatar
     with atomic():
         platform_user = _lock_platform_account(platform_user)
         if platform_user is None:
             return platform_user
+        profile = _profile_dict(platform_user.profile)
+        avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+        if avatar is not None:
+            identity["avatar"] = avatar
         _store_canonical_public_identity(platform_user, identity)
         _fanout_public_identity(platform_user, identity, notify_all=True)
     return platform_user
