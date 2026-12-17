@@ -170,6 +170,40 @@ body.organizer-presale-page #main-card .event-list .row strong {
   font-weight: 600;
 }
 
+.organizer-event-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.organizer-event-list-logo {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.organizer-event-list-logo img {
+  max-width: 40px;
+  max-height: 40px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.organizer-event-list-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+.organizer-event-list-date {
+  font-size: 16px;
+}
+
 body.organizer-presale-page #main-card .event-list .row em {
   font-size: 16px;
   font-style: italic;

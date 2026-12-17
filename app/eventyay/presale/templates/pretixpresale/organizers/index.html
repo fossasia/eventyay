@@ -31,84 +31,45 @@
         {% else %}
             <h2 class="content-header">{% trans "Upcoming events" %}</h2>
         {% endif %}
+        <div class="organizer-event-toolbar">
+            {% include "pretixpresale/organizers/includes/calendar_export_dropdown.html" %}
+        </div>
     </div>
     <div class="event-list">
         <div class="row hidden-xs hidden-sm">
+            <div class="col-md-7">
+                <strong>{% trans "Event" %}</strong>
+            </div>
             <div class="col-md-5">
-                <strong>{% trans "Name" %}</strong>
-            </div>
-            <div class="col-md-3">
                 <strong>{% trans "Date" %}</strong>
-            </div>
-            <div class="col-md-2">
-                <strong>{% trans "Status" %}</strong>
-            </div>
-            <div class="col-md-2">
             </div>
         </div>
         {% for e in events %}{% eventurl e "presale:event.index" as url %}
             <div class="row">
-                <div class="col-md-5 col-xs-12">
-                    <a href="{{ url }}">
-                        <strong>
-                            {{ e.name }}
-                        </strong>
-                    </a>
+                <div class="col-md-7 col-xs-12">
+                    <div class="organizer-event-list-item">
+                        <div class="organizer-event-list-logo" aria-hidden="true">
+                            {% if e.visible_logo_url %}
+                                <img loading="lazy" src="{{ e.visible_logo_url }}" alt="">
+                            {% endif %}
+                        </div>
+                        <a href="{{ url }}" class="organizer-event-list-name">
+                            <strong>{{ e.name }}</strong>
+                        </a>
+                    </div>
                 </div>
-                <div class="col-md-3 col-xs-12">
-
+                <div class="col-md-5 col-xs-12 organizer-event-list-date">
                     {{ e.daterange|default:e.get_date_range_display }}
                     {% if e.settings.show_times and not e.has_subevents %}
                         {% timezone e.tzname %}
-                            <br><small class="text-muted" data-time="{{ e.date_from.isoformat }}" data-timezone="{{ e.tzname }}">
+                            <br><span class="text-muted" data-time="{{ e.date_from.isoformat }}" data-timezone="{{ e.tzname }}">
                             {{ e.date_from|date:"TIME_FORMAT" }}
                             {% if e.settings.show_date_to and e.date_to and e.date_to.date == e.date_from.date %}
                                 – {{ e.date_to|date:"TIME_FORMAT" }}
                             {% endif %}
-                        </small>
+                        </span>
                         {% endtimezone %}
                     {% endif %}
-                </div>
-                <div class="col-md-2 col-xs-6">
-                    {% if e.has_subevents %}
-                        <span class="label label-default">{% trans "Event series" %}</span>
-                    {% elif e.presale_is_running and request.organizer.settings.event_list_availability %}
-                        {% if e.best_availability_state == 100 %}
-                            <span class="label label-success">{% trans "Book now" %}</span>
-                        {% elif e.settings.waiting_list_enabled and e.best_availability_state >= 0 %}
-                            <span class="label label-warning">{% trans "Waiting list" %}</span>
-                        {% elif e.best_availability_state == 20 %}
-                            <span class="label label-warning">{% trans "Reserved" %}</span>
-                        {% elif e.best_availability_state < 20 %}
-                            {% if e.has_paid_item %}
-                                <span class="fa fa-ticket" aria-hidden="true"></span> {% trans "Sold out" %}
-                            {% else %}
-                                <span class="fa fa-ticket" aria-hidden="true"></span> {% trans "Fully booked" %}
-                            {% endif %}
-                        {% endif %}
-                    {% elif e.presale_is_running %}
-                        <span class="label label-success">{% trans "Book now" %}</span>
-                    {% elif e.presale_has_ended %}
-                        <span class="label label-danger">{% trans "Sale over" %}</span>
-                    {% elif e.settings.presale_start_show_date %}
-                        <span class="label label-warning">
-                                {% blocktrans trimmed with date=e.effective_presale_start|date:"SHORT_DATE_FORMAT" %}
-                                    Sale starts {{ date }}
-                                {% endblocktrans %}
-                            </span>
-                    {% else %}
-                        <span class="label label-warning">{% trans "Not yet on sale" %}</span>
-                    {% endif %}
-                </div>
-                <div class="col-md-2 col-xs-6 text-right flip">
-                    <a class="btn btn-block" href="{{ url }}">
-                        {% if e.has_subevents %}<span class="fa fa-ticket" aria-hidden="true"></span> {% trans "Tickets" %}
-                        {% elif e.presale_is_running and e.best_availability_state == 100 %}
-                            <span class="fa fa-ticket" aria-hidden="true"></span> {% trans "Tickets" %}
-                        {% else %}
-                            <span class="fa fa-info" aria-hidden="true"></span> {% trans "More info" %}
-                        {% endif %}
-                    </a>
                 </div>
             </div>
         {% empty %}
