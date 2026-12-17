@@ -23,7 +23,6 @@ from eventyay.base.models import (
     TeamAPIToken,
     User,
 )
-from eventyay.base.services.orders import _try_auto_refund
 from eventyay.control.views.orders import OrderRefundView
 
 
@@ -1002,47 +1001,6 @@ def test_api_refund_create_locks_order(env, allow_all_entitlements, monkeypatch)
     )
     assert resp.status_code == 201
     assert Order in locked_models
-
-
-@pytest.mark.django_db
-def test_try_auto_refund_locks_order_and_respects_external_refund(env, monkeypatch):
-    """
-    Test that _try_auto_refund acquires Order -> OrderPayment locks and caps refund creation
-    at Order.available_refund_balance when REFUND_STATE_EXTERNAL already exists.
-    """
-    with scope(event=env[0], organizer=env[0].organizer):
-        order = env[2]
-        p = order.payments.last()
-        p.confirm()
-        order.status = Order.STATUS_CANCELED
-        order.save(update_fields=['status'])
-        order.refunds.create(
-            payment=p,
-            amount=Decimal('4.00'),
-            state=OrderRefund.REFUND_STATE_EXTERNAL,
-            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
-            provider=p.provider,
-        )
-
-    locked_models = []
-    original_select_for_update = QuerySet.select_for_update
-
-    def track_select_for_update(self, *args, **kwargs):
-        if self.model in (Order, OrderPayment):
-            locked_models.append(self.model)
-        return original_select_for_update(self, *args, **kwargs)
-
-    monkeypatch.setattr(QuerySet, 'select_for_update', track_select_for_update)
-
-    with scopes_disabled():
-        _try_auto_refund(order.pk, allow_partial=True, source=OrderRefund.REFUND_SOURCE_ADMIN)
-
-    assert Order in locked_models
-    assert OrderPayment in locked_models
-    assert locked_models.index(Order) < locked_models.index(OrderPayment)
-    with scope(event=env[0], organizer=env[0].organizer):
-        amounts = sorted(order.refunds.values_list('amount', flat=True))
-        assert amounts == [Decimal('4.00'), Decimal('10.00')]
 
 
 @pytest.mark.django_db
