@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
-from django.db.models import JSONField, Q
+from django.db.models import F, JSONField, Q
 from django.db.models.fields.files import FieldFile
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -629,7 +629,7 @@ class Submission(GenerateCode, PretalxModel):
                     submission=self,
                     schedule=self.event.wip_schedule,
                 )
-                .order_by('start', 'room', 'is_visible')[:diff]
+                .order_by(F('start').asc(nulls_first=True), F('room').asc(nulls_first=True), 'is_visible', 'pk')[:diff]
                 .values_list('id', flat=True)
             )
             TalkSlot.objects.filter(pk__in=list(talks_to_delete)).delete()
