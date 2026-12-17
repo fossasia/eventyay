@@ -426,6 +426,11 @@ urlpatterns = [
                                 name='speakers.reset',
                             ),
                             path(
+                                'remove-details',
+                                speaker.SpeakerRemoveDetails.as_view(),
+                                name='speakers.remove_details',
+                            ),
+                            path(
                                 'toggle-arrived',
                                 speaker.SpeakerToggleArrived.as_view(),
                                 name='speakers.arrived',

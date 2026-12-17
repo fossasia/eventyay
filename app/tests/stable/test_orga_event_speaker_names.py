@@ -1,11 +1,25 @@
+from datetime import timedelta
+
 import pytest
 from bs4 import BeautifulSoup
 from django import forms
+from django.core.files.base import ContentFile
 from django.test import Client, RequestFactory
 from django.utils import timezone
 from django_scopes import scope
 
-from eventyay.base.models import QueuedMail, Review, SpeakerProfile, Submission, SubmissionStates, User
+from eventyay.base.models import (
+    Answer,
+    Event,
+    QueuedMail,
+    Review,
+    SpeakerProfile,
+    Submission,
+    SubmissionStates,
+    TalkQuestion,
+    TalkQuestionTarget,
+    User,
+)
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
     label_users_by_event_name,
@@ -235,3 +249,82 @@ def test_multiple_profiles_and_renaming_refresh_across_orga_screens(orga_client,
         body = response.content.decode()
         assert 'Renamed Stage Name' in body
         assert 'Second Stage Name' not in body
+
+@pytest.mark.django_db
+def test_remove_speaker_details_is_event_only_and_idempotent(
+    orga_client, event, organizer, django_capture_on_commit_callbacks,
+):
+    other_event = Event.objects.create(
+        organizer=organizer, name='Other event', slug='other-speaker-event',
+        date_from=timezone.now() + timedelta(days=10),
+        date_to=timezone.now() + timedelta(days=11),
+        currency='USD', locale='en', email='other@example.com',
+    )
+    speaker = _user('removal@example.com', 'Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='First Event Name')
+        older_profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Another profile')
+        talk = _submission(event, speaker)
+        profile.biography = 'Private biography'
+        profile.is_featured = True
+        profile.photo.save('first.png', ContentFile(b'first'))
+        profile.social_links.create(network='website', url='https://example.com')
+        question = TalkQuestion.objects.create(event=event, target=TalkQuestionTarget.SPEAKER, question='Bio?')
+        answer = Answer.objects.create(question=question, person=speaker, answer='Private answer')
+        talk_question = TalkQuestion.objects.create(event=event, target=TalkQuestionTarget.SUBMISSION, question='Why?')
+        talk_answer = Answer.objects.create(question=talk_question, submission=talk, answer='Talk answer')
+        storage, first_name = profile.photo.storage, profile.photo.name
+
+    with scope(event=other_event):
+        other = SpeakerProfile.objects.create(event=other_event, user=speaker, display_name='Other Event Name')
+        other.photo.save('other.png', ContentFile(b'other'))
+        other_question = TalkQuestion.objects.create(
+            event=other_event, target=TalkQuestionTarget.SPEAKER, question='Other bio?',
+        )
+        other_answer = Answer.objects.create(question=other_question, person=speaker, answer='Keep me')
+    url = profile.orga_urls.remove_details
+    assert orga_client.get(url).status_code == 200
+    assert storage.exists(first_name)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert orga_client.post(url).status_code == 302
+
+    with scope(event=event):
+        profile.refresh_from_db()
+        older_profile.refresh_from_db()
+        assert profile.removed_at and older_profile.removed_at
+        assert profile.get_display_name() == 'Removed speaker'
+        assert not profile.photo and not profile.biography and not profile.is_featured
+        assert not profile.social_links.exists()
+        assert not Answer.objects.filter(pk=answer.pk).exists()
+        assert Answer.objects.filter(pk=talk_answer.pk).exists()
+        assert talk.speakers.filter(pk=speaker.pk).exists()
+        assert not storage.exists(first_name)
+    with scope(event=other_event):
+        other.refresh_from_db()
+        assert other.display_name == 'Other Event Name'
+        assert other.photo.storage.exists(other.photo.name)
+        assert Answer.objects.filter(pk=other_answer.pk).exists()
+    speaker.refresh_from_db()
+    assert speaker.fullname == 'Account Name'
+
+    assert orga_client.post(url).status_code == 302
+    with scope(event=event):
+        assert SpeakerProfile.objects.get(pk=profile.pk).removed_at == profile.removed_at
+
+
+@pytest.mark.django_db
+def test_remove_speaker_details_requires_change_submissions_permission(client, event, user, team):
+    team.can_change_submissions = False
+    team.is_reviewer = True
+    team.save()
+    client.force_login(user)
+    speaker = _user('denied-removal@example.com', 'Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker)
+        _submission(event, speaker)
+
+    assert client.get(profile.orga_urls.remove_details).status_code == 403
+    assert client.post(profile.orga_urls.remove_details).status_code == 403
+    with scope(event=event):
+        assert not SpeakerProfile.objects.get(pk=profile.pk).removed_at

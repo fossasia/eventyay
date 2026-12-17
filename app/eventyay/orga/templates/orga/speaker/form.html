@@ -65,6 +65,11 @@
             {% include "orga/includes/mark_speakers_arrived.html" with speaker=form.instance %}
         {% endif %}
         <a href="{{ form.instance.orga_urls.password_reset }}" class="btn btn-info flip">{{ phrases.base.password_reset_heading }}</a>
+        {% if can_edit_speaker and not form.instance.removed_at %}
+            <a href="{{ form.instance.orga_urls.remove_details }}" class="btn btn-outline-danger ml-2">
+                {% translate "Remove speaker details" %}
+            </a>
+        {% endif %}
         {% if can_send_mails %}
             <a class="btn btn-outline-info ml-2" href="{{ request.event.orga_urls.compose_mails_sessions }}?speakers={{ form.instance.user.code }}">
                 <i class="fa fa-envelope"></i>

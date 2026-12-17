@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
@@ -737,6 +737,9 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
         if not self.social_media_formset_is_valid():
             return self.get(self.request, *self.args, **self.kwargs)
         with scope(event=self.request.event):
+            profile = SpeakerProfile.objects.select_for_update().get(pk=self.profile.pk)
+            if profile.removed_at:
+                raise PermissionDenied
             session_options = self.clean_session_options(form)
             if session_options is None:
                 return self.form_invalid(form)
@@ -813,6 +816,59 @@ class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):
         except SendMailException:  # pragma: no cover
             messages.error(self.request, phrases.orga.password_reset_fail)
         return redirect(user.event_profile(self.request.event).orga_urls.base)
+
+
+class SpeakerRemoveDetails(SpeakerViewMixin, ActionConfirmMixin, DetailView):
+    permission_required = 'base.update_speakerprofile'
+    model = User
+    context_object_name = 'speaker'
+    action_title = _('Remove speaker details')
+    action_confirm_label = _('Remove speaker details')
+    action_text = _(
+        'This permanently clears this speaker’s details for this event. Their account, other events, '
+        'and sessions at this event are not removed.'
+    )
+
+    @cached_property
+    def profile(self):
+        with scope(event=self.request.event):
+            profile = SpeakerProfile.objects.filter(event=self.request.event, user=self.object).order_by('-pk').first()
+        if profile is None:
+            raise Http404
+        return profile
+
+    def has_permission(self):
+        if is_admin_mode_active(self.request):
+            return True
+        if not self.request.user.has_perm('base.orga_update_submission', self.request.event):
+            return False
+        profile = self.profile
+        if not self.request.user.has_perm(self.permission_required, profile):
+            return False
+        with scope(event=self.request.event):
+            sessions = self.request.event.submissions.filter(speakers=profile.user)
+            return not sessions.exclude(pk__in=submissions_for_user(self.request.event, self.request.user)).exists()
+
+    def handle_no_permission(self):
+        raise PermissionDenied
+
+    def action_object_name(self):
+        return self.profile.get_display_name()
+
+    def action_back_url(self):
+        return self.profile.orga_urls.base
+
+    def post(self, request, *args, **kwargs):
+        profile = self.profile
+        with transaction.atomic():
+            if profile.remove_event_details(actor=request.user):
+                def invalidate():
+                    clear_schedule_caches(request.event, speaker=profile.user)
+                    request.event.cache.set('rebuild_schedule_export', True, None)
+
+                transaction.on_commit(invalidate, robust=True)
+                messages.success(request, _('The speaker details were removed for this event.'))
+        return redirect(request.event.orga_urls.speakers)
 
 
 class SpeakerToggleArrived(SpeakerViewMixin, View):

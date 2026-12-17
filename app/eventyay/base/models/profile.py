@@ -8,6 +8,7 @@ from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
@@ -138,6 +139,7 @@ class SpeakerProfile(PretalxModel):
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'
         voucher_cancel = '{base}voucher/cancel'
+        remove_details = '{base}remove-details'
 
     def save(self, *args, **kwargs):
         copy_photo = self._state.adding and self.user_id and not self.removed_at
@@ -154,6 +156,41 @@ class SpeakerProfile(PretalxModel):
                     self.copy_photo_from_user(source_name, source_field_name)
 
                 transaction.on_commit(copy_initial_photo, robust=True)
+
+    def remove_event_details(self, *, actor) -> bool:
+        """Clear this event's profiles; leave the account and session links intact."""
+        from eventyay.base.models import Answer, TalkQuestionTarget
+
+        with transaction.atomic(), scope(event=self.event):
+            profiles = list(
+                SpeakerProfile.objects.select_for_update()
+                .filter(event=self.event, user_id=self.user_id)
+                .order_by('pk')
+            )
+            if self.user_id is None or not any(profile.removed_at is None for profile in profiles):
+                return False
+
+            removed_at = now()
+            for profile in profiles:
+                _delete_files_after_commit(getattr(profile, name) for name in SPEAKER_PHOTO_FIELDS)
+                fields = (
+                    'display_name', 'biography', 'job_title', 'organization',
+                    'photo_source', 'photo_license', *SPEAKER_PHOTO_FIELDS,
+                )
+                for name in fields:
+                    setattr(profile, name, None)
+                profile.is_featured = False
+                profile.removed_at = profile.removed_at or removed_at
+                profile.social_links.all().delete()
+                profile.save(update_fields=[*fields, 'is_featured', 'removed_at'])
+
+            answers = Answer.objects.filter(
+                question__event=self.event, question__target=TalkQuestionTarget.SPEAKER, person_id=self.user_id,
+            )
+            _delete_files_after_commit(answer.answer_file for answer in answers.only('answer_file'))
+            answers.delete()
+            profiles[-1].log_action('.remove_details', person=actor, orga=True)
+        return True
 
     def default_photo_source(self) -> tuple[str | None, str | None]:
         """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
@@ -299,9 +336,9 @@ class SpeakerProfile(PretalxModel):
 
     @property
     def public_name(self):
-        """The event name, or the account name, or None when neither is set."""
+        """The public event name, with a placeholder for removed speakers."""
         if self.removed_at:
-            return None
+            return str(REMOVED_SPEAKER_NAME)
         if self.display_name:
             return self.display_name
         if self.user_id and self.user.fullname:
@@ -540,7 +577,10 @@ def delete_speaker_photo_files(sender, instance, **kwargs):
     ``copy_image_file`` through ``Storage.save``, which never reuses an
     existing name, so no other row points at these files.
     """
-    files = [getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS]
+    _delete_files_after_commit(getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS)
+
+
+def _delete_files_after_commit(files):
     names = [(f.storage, f.name) for f in files if f and f.name]
     if not names:
         return
@@ -550,6 +590,6 @@ def delete_speaker_photo_files(sender, instance, **kwargs):
             try:
                 storage.delete(name)
             except OSError:
-                logger.warning('Could not delete speaker photo %s', name)
+                logger.warning('Could not delete speaker file %s', name)
 
     transaction.on_commit(_delete, robust=True)
