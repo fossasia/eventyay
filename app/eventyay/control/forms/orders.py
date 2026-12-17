@@ -635,7 +635,7 @@ class OrderRefundForm(forms.Form):
     def __init__(self, *args, **kwargs):
         self.order = kwargs.pop('order')
         super().__init__(*args, **kwargs)
-        if self.is_bound and self.data.get(self.add_prefix('mode')) == 'full':
+        if self.is_bound and self.data.get(self.add_prefix('mode')) != 'partial':
             self.data = self.data.copy()
             self.data[self.add_prefix('partial_amount')] = ''
         change_decimal_field(self.fields['partial_amount'], self.order.event.currency)
@@ -643,6 +643,8 @@ class OrderRefundForm(forms.Form):
             del self.fields['action']
 
     def clean_partial_amount(self):
+        if self.cleaned_data.get('mode') != 'partial':
+            return None
         max_amount = self.order.payment_refund_sum
         val = self.cleaned_data.get('partial_amount')
         if val is not None and val <= 0:
@@ -789,6 +791,8 @@ class OrderBulkRefundForm(forms.Form):
                 self.data[self.add_prefix('percentage')] = ''
 
     def clean_partial_amount(self):
+        if self.cleaned_data.get('mode') != OrderRefundBatch.MODE_PARTIAL:
+            return None
         val = self.cleaned_data.get('partial_amount')
         if val is not None and val <= 0:
             raise ValidationError(_('You entered an invalid number.'))
