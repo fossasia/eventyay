@@ -43,7 +43,7 @@ def _start(client, order, amount):
         ('10.555', INVALID_NUMBER),
         ('10,555', INVALID_NUMBER),
         ('abc', INVALID_NUMBER),
-        ('11.00', 'The refund amount needs to be positive and less than 10.00.'),
+        ('11.00', 'The refund amount needs to be positive and no more than 10.00.'),
     ],
 )
 def test_invalid_partial_amount_shows_only_its_own_error(organizer_client, paid_order, amount, expected):
@@ -75,9 +75,10 @@ def test_partial_amount_uses_german_decimal_comma(organizer_client, paid_order, 
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_partial_amount_accepts_decimal_comma_in_english_ui(organizer_client, paid_order):
-    response = _start(organizer_client, paid_order, '5,50')
-    assert response.context['refund_amount'] == Decimal('5.50')
+@pytest.mark.parametrize(('amount', 'expected'), [('5,50', Decimal('5.50')), ('10.00', Decimal('10.00'))])
+def test_partial_amount_accepts_decimal_comma_in_english_ui(organizer_client, paid_order, amount, expected):
+    response = _start(organizer_client, paid_order, amount)
+    assert response.context['refund_amount'] == expected
 
 
 @pytest.mark.django_db
