@@ -12,6 +12,7 @@ from i18nfield.utils import I18nJSONEncoder
 
 from eventyay.base.models import Event
 from eventyay.common.text.phrases import phrases
+from eventyay.common.text.rich_text import rich_text_to_plain_text
 
 
 class ExportForm(forms.Form):
@@ -49,6 +50,7 @@ class ExportForm(forms.Form):
         initial='comma',
     )
     event: Event
+    rich_text_fields: tuple[str, ...] = ()
 
     def __init__(self, *args, event: Event, **kwargs):
         """The ``event`` parameter is required so that we can access the event settings
@@ -162,11 +164,21 @@ class ExportForm(forms.Form):
             'comma': ', ',
         }
         delimiter = delimiters[self.cleaned_data.get('data_delimiter') or 'newline']
+        rich_text_labels = {
+            str(self.fields[field_name].label)
+            for field_name in self.rich_text_fields
+            if field_name in self.fields
+        }
 
         for row in data:
-            for key, value in row.items():
-                if isinstance(value, list):
-                    value = delimiter.join(str(item) for item in value if item is not None)
+            for key, raw_value in row.items():
+                value = (
+                    delimiter.join(str(item) for item in raw_value if item is not None)
+                    if isinstance(raw_value, list)
+                    else raw_value
+                )
+                if key in rich_text_labels and value is not None:
+                    value = rich_text_to_plain_text(value)
                 row[key] = self._neutralize_formula(value)
 
         output = StringIO()

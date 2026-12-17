@@ -1,0 +1,350 @@
+import csv
+import io
+import json
+from datetime import timedelta
+
+import pytest
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone, translation
+from django_scopes import scope
+
+from eventyay.base.models import Event, Organizer, Review, SpeakerProfile, Submission, Team, User
+from eventyay.orga.forms.review import ReviewExportForm
+from eventyay.orga.forms.schedule import ScheduleExportForm
+from eventyay.orga.forms.speaker import SpeakerExportForm
+
+
+def _parse_csv(response) -> list[dict[str, str]]:
+    content = response.content.decode('utf-8')
+    return list(csv.DictReader(io.StringIO(content)))
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://talks.example.org')
+def test_schedule_export_review_link_for_event_under_different_organizer(user):
+    other_organizer = Organizer.objects.create(name='FOSSASIA', slug='fossasia-org')
+    now = timezone.now()
+    other_event = Event.objects.create(
+        organizer=other_organizer,
+        name='Summit 2026',
+        slug='summit-2026',
+        date_from=now + timedelta(days=10),
+        date_to=now + timedelta(days=12),
+        currency='USD',
+        locale='en',
+        is_public=True,
+        live=True,
+        email='summit@example.org',
+    )
+
+    with scope(event=other_event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=other_event,
+            title='AI Agents in Production',
+            submission_type=other_event.cfp.default_type,
+        )
+        submission.speakers.add(user)
+
+        unbound = ScheduleExportForm(event=other_event)
+        assert 'review_link' in unbound.fields
+        assert str(unbound.fields['review_link'].label) == 'Review page link'
+
+        expected_url = (
+            f'https://talks.example.org/orga/event/{other_organizer.slug}/'
+            f'{other_event.slug}/submissions/{submission.code}/reviews/'
+        )
+
+        csv_form = ScheduleExportForm(
+            event=other_event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'review_link': 'on',
+            },
+        )
+        assert csv_form.is_valid(), csv_form.errors
+        csv_rows = _parse_csv(csv_form.export_data())
+        assert len(csv_rows) == 1
+        assert csv_rows[0]['Review page link'] == expected_url
+
+        json_form = ScheduleExportForm(
+            event=other_event,
+            data={
+                'export_format': 'json',
+                'target': ['all'],
+                'title': 'on',
+                'review_link': 'on',
+            },
+        )
+        assert json_form.is_valid(), json_form.errors
+        json_rows = json.loads(json_form.export_data().content.decode('utf-8'))
+        assert len(json_rows) == 1
+        assert json_rows[0]['Review page link'] == expected_url
+
+
+@pytest.mark.django_db
+def test_schedule_export_review_link_avoids_n_plus_one_organizer_queries(event, user):
+    with scope(event=event), translation.override('en'):
+        for index in range(2):
+            submission = Submission.objects.create(
+                event=event,
+                title=f'Talk {index}',
+                submission_type=event.cfp.default_type,
+            )
+            submission.speakers.add(user)
+
+        def run_export():
+            form = ScheduleExportForm(
+                event=event,
+                data={
+                    'export_format': 'csv',
+                    'target': ['all'],
+                    'title': 'on',
+                    'review_link': 'on',
+                },
+            )
+            assert form.is_valid(), form.errors
+            return form.export_data()
+
+        run_export()
+        with CaptureQueriesContext(connection) as two_submissions:
+            run_export()
+
+        submission = Submission.objects.create(
+            event=event,
+            title='Talk 2',
+            submission_type=event.cfp.default_type,
+        )
+        submission.speakers.add(user)
+
+        with CaptureQueriesContext(connection) as three_submissions:
+            run_export()
+
+    assert len(three_submissions) == len(two_submissions)
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_converts_rich_text_fields_with_list_and_link(event, user):
+    with scope(event=event), translation.override('en'):
+        rich_submission = Submission.objects.create(
+            event=event,
+            title='Rich Talk',
+            submission_type=event.cfp.default_type,
+            abstract=(
+                '<p>At Sabi, we ran <strong>1,200 AI agents</strong>.</p>'
+                '<ul><li>First point</li><li>Second point</li></ul>'
+                '<p>See <a href="https://example.com/slides">slides</a>.</p>'
+            ),
+            description='<p>Line one<br>Line two</p><p>Second paragraph.</p>',
+            notes='<p>Need <em>HDMI</em> adapter.</p>',
+            internal_notes='<p>Confirmed via <strong>email</strong>.</p>',
+        )
+        rich_submission.speakers.add(user)
+
+        plain_submission = Submission.objects.create(
+            event=event,
+            title='Plain Talk',
+            submission_type=event.cfp.default_type,
+            abstract='**Markdown** stays as written',
+            description='Plain text stays unchanged',
+            notes='<p><br></p>',
+            internal_notes='',
+        )
+        plain_submission.speakers.add(user)
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'description': 'on',
+                'notes': 'on',
+                'internal_notes': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = {row['Proposal title']: row for row in _parse_csv(form.export_data())}
+
+    rich_row = rows['Rich Talk']
+    assert rich_row['Abstract'] == (
+        'At Sabi, we ran 1,200 AI agents.\n\n'
+        '- First point\n'
+        '- Second point\n\n'
+        'See slides (https://example.com/slides).'
+    )
+    assert rich_row['Description'] == 'Line one\nLine two\n\nSecond paragraph.'
+    assert rich_row['Notes'] == 'Need HDMI adapter.'
+    assert rich_row['Internal notes'] == 'Confirmed via email.'
+
+    plain_row = rows['Plain Talk']
+    assert plain_row['Abstract'] == '**Markdown** stays as written'
+    assert plain_row['Description'] == 'Plain text stays unchanged'
+    assert plain_row['Notes'] == ''
+    assert plain_row['Internal notes'] == ''
+
+
+@pytest.mark.django_db
+def test_speaker_csv_export_converts_biography_html_and_preserves_plain_and_empty(event):
+    speakers = [
+        (
+            'html@example.org',
+            'HTML Speaker',
+            '<p>Engineer at <strong>FOSSASIA</strong>.</p><ul><li>Python</li><li>Django</li></ul>',
+        ),
+        (
+            'markdown@example.org',
+            'Markdown Speaker',
+            '**Markdown** bio stays unchanged',
+        ),
+        (
+            'empty@example.org',
+            'Empty Speaker',
+            '<p></p>',
+        ),
+    ]
+    with scope(event=event), translation.override('en'):
+        for email, name, bio in speakers:
+            speaker = User.objects.create_user(email=email, password='x', fullname=name, locale='en')
+            SpeakerProfile.objects.create(user=speaker, event=event, biography=bio)
+            submission = Submission.objects.create(
+                event=event,
+                title=f'Talk by {name}',
+                submission_type=event.cfp.default_type,
+            )
+            submission.speakers.add(speaker)
+
+        form = SpeakerExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': 'all',
+                'fullname': 'on',
+                'biography': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = {row['Full name']: row for row in _parse_csv(form.export_data())}
+
+    assert rows['HTML Speaker']['Biography'] == 'Engineer at FOSSASIA.\n\n- Python\n- Django'
+    assert rows['Markdown Speaker']['Biography'] == '**Markdown** bio stays unchanged'
+    assert rows['Empty Speaker']['Biography'] == ''
+
+
+@pytest.mark.django_db
+def test_review_csv_export_converts_review_text_html_and_preserves_plain_and_empty(organizer, event):
+    exporter = User.objects.create_user(email='exporter@example.org', password='x', fullname='Exporter', locale='en')
+    reviewer = User.objects.create_user(email='reviewer@example.org', password='x', fullname='Reviewer', locale='en')
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Reviewers',
+        all_events=True,
+        can_change_event_settings=True,
+        can_change_submissions=True,
+        is_reviewer=True,
+    )
+    team.members.add(exporter)
+
+    with scope(event=event), translation.override('en'):
+        sub_html = Submission.objects.create(
+            event=event,
+            title='HTML Review Talk',
+            submission_type=event.cfp.default_type,
+        )
+        sub_plain = Submission.objects.create(
+            event=event,
+            title='Plain Review Talk',
+            submission_type=event.cfp.default_type,
+        )
+        sub_empty = Submission.objects.create(
+            event=event,
+            title='Empty Review Talk',
+            submission_type=event.cfp.default_type,
+        )
+        Review.objects.create(
+            submission=sub_html,
+            user=reviewer,
+            text='<p>Strong <strong>proposal</strong>.</p><ul><li>Great scope</li><li>Clear <a href="https://example.com">demo</a></li></ul>',
+        )
+        Review.objects.create(
+            submission=sub_plain,
+            user=reviewer,
+            text='**Solid** talk, plain text.',
+        )
+        Review.objects.create(
+            submission=sub_empty,
+            user=reviewer,
+            text=None,
+        )
+
+        form = ReviewExportForm(
+            event=event,
+            user=exporter,
+            data={
+                'export_format': 'csv',
+                'target': 'all',
+                'submission_title': 'on',
+                'text': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = {row['Proposal title']: row for row in _parse_csv(form.export_data())}
+
+    assert rows['HTML Review Talk']['Text'] == (
+        'Strong proposal.\n\n- Great scope\n- Clear demo (https://example.com)'
+    )
+    assert rows['Plain Review Talk']['Text'] == '**Solid** talk, plain text.'
+    assert rows['Empty Review Talk']['Text'] == ''
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://events.example.org')
+def test_import_export_view_offers_and_exports_review_link(client, organizer, event, user, team):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    client.force_login(user)
+
+    with scope(event=event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Session via View',
+            abstract='<p>Intro with <strong>bold</strong> text.</p>',
+            submission_type=event.cfp.default_type,
+        )
+        submission.speakers.add(user)
+
+    url = reverse(
+        'orga:settings.import_export',
+        kwargs={'organizer': organizer.slug, 'event': event.slug},
+    )
+    get_response = client.get(url)
+    assert get_response.status_code == 200
+    assert 'Review page link' in get_response.content.decode('utf-8')
+
+    post_response = client.post(
+        url,
+        data={
+            'action': 'export',
+            'export_target': 'session',
+            'session-export_format': 'csv',
+            'session-data_delimiter': 'comma',
+            'session-target': ['all'],
+            'session-title': 'on',
+            'session-abstract': 'on',
+            'session-review_link': 'on',
+        },
+    )
+    assert post_response.status_code == 200
+    rows = _parse_csv(post_response)
+    assert len(rows) == 1
+    assert rows[0]['Proposal title'] == 'Session via View'
+    assert rows[0]['Abstract'] == 'Intro with bold text.'
+    assert rows[0]['Review page link'] == (
+        f'https://events.example.org/orga/event/{organizer.slug}/{event.slug}'
+        f'/submissions/{submission.code}/reviews/'
+    )
