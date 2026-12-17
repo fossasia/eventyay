@@ -2985,7 +2985,7 @@ def _cancel_order_positions(
                     metadata[OrderPosition.USER_CANCELLATION_KEY] = {
                         'price': str(position.price),
                         'fee': fee.pk if fee else None,
-                        'fee_value': str(cancellation_fee),
+                        'fee_value': f'{cancellation_fee:.2f}',
                         'total': str(canceled_total),
                         **provenance,
                     }
