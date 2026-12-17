@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 from django.test import Client
 from django_scopes import scope
 
-from eventyay.base.models import Event, Submission, User
+from eventyay.base.models import Event, Submission, SubmissionStates, User
 
 
 @pytest.fixture
@@ -16,8 +16,8 @@ def sessions(event: Event) -> list[Submission]:
         ]
 
 
-def get_row(client: Client, event: Event, submission: Submission):
-    response = client.get(event.orga_urls.submissions)
+def get_row(client: Client, event: Event, submission: Submission, query: str = ''):
+    response = client.get(event.orga_urls.submissions + query)
     assert response.status_code == 200
     doc = BeautifulSoup(response.content, 'html.parser')
     return doc.select_one(f'tbody a[href="{submission.orga_urls.base}"]').find_parent('tr')
@@ -40,6 +40,22 @@ def test_organizer_gets_review_button_before_edit_and_delete(
         assert edit['href'] == submission.orga_urls.edit
         assert delete['href'].startswith(submission.orga_urls.delete)
         assert client.get(review['href']).status_code == 200
+
+
+@pytest.mark.django_db
+def test_deleted_session_keeps_only_the_review_button(
+    client: Client, user: User, team, event: Event, sessions: list[Submission]
+) -> None:
+    team.can_change_submissions = True
+    team.save()
+    client.force_login(user)
+    deleted = sessions[0]
+    with scope(event=event):
+        Submission.all_objects.filter(pk=deleted.pk).update(state=SubmissionStates.DELETED)
+
+    (review,) = get_row(client, event, deleted, '?state=deleted').select('td.action-column a')
+    assert review['href'] == deleted.orga_urls.reviews
+    assert client.get(review['href']).status_code == 200
 
 
 @pytest.mark.django_db

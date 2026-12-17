@@ -105,6 +105,7 @@ from eventyay.talk_rules.agenda import is_agenda_submission_visible
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
     annotate_assigned,
+    annotate_reviewer_access,
     get_reviewer_tracks,
     limit_for_reviewers,
 )
@@ -1320,6 +1321,12 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             return ()
         return tuple((state, orga_submission_state_label(state)) for state in BULK_STATUS_STATES)
 
+    def get_reviewable_pks(self, submissions) -> set[int]:
+        event, user = self.request.event, self.request.user
+        queryset = event.submissions(manager='all_objects').filter(pk__in=[submission.pk for submission in submissions])
+        queryset = annotate_reviewer_access(annotate_assigned(queryset, event, user), event, user)
+        return set(queryset.filter(reviewer_has_access=True).values_list('pk', flat=True))
+
     def get_queryset(self):
         qs = super().get_queryset()
         if event_session_videos_enabled(self.request.event):
@@ -1330,6 +1337,8 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         ctx = super().get_context_data(**kwargs)
         submissions = ctx.get('submissions') or ctx.get('object_list') or []
         enabled = event_session_videos_enabled(self.request.event)
+        # Organizers can open every review page, so only check access for reviewers.
+        reviewable_pks = set() if self.can_bulk_change else self.get_reviewable_pks(submissions)
         for submission in submissions:
             if enabled:
                 urls = video_urls_from_prefetched_submission(submission)
@@ -1337,10 +1346,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
                 urls = []
             submission.session_video_urls = urls
             submission.session_video_urls_json = json.dumps(urls)
-            # Organizers can open every review page, so only check each session for reviewers.
-            submission.show_review_link = self.can_bulk_change or has_event_perm(
-                'base.view_reviews_submission', self.request.user, self.request, submission
-            )
+            submission.show_review_link = self.can_bulk_change or submission.pk in reviewable_pks
         if self.request.event.tracks.exists():
             ctx['track_colors'] = {
                 track.pk: track.color
