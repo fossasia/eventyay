@@ -3,6 +3,11 @@
 <div class="submit-group panel">
     <span></span>
     <span>
+        {% if cancel_url %}
+            <a href="{{ cancel_url }}" class="btn btn-outline-info btn-lg mr-2">
+                {{ phrases.base.cancel }}
+            </a>
+        {% endif %}
         <button
             type="submit" class="btn btn-success btn-lg"
             {% if submit_value %}value="{{ submit_value }}"{% endif %}

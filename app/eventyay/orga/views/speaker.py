@@ -16,7 +16,7 @@ from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
-from django.views.generic import DetailView, FormView, ListView, View
+from django.views.generic import DetailView, FormView, ListView, TemplateView, View
 from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
@@ -68,6 +68,7 @@ from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
 from eventyay.orga.forms.submission import SubmissionForm
+from eventyay.orga.utils.speakers import get_speaker_details, viewer_is_reviewer_only
 from eventyay.person.forms import (
     SpeakerFilterForm,
     SpeakerInformationForm,
@@ -692,11 +693,43 @@ class SpeakerCreate(
         )
 
 
+class SpeakerDetailView(SpeakerViewMixin, TemplateView):
+    """Read-only organizer view of a speaker's profile, proposals, and emails."""
+
+    template_name = 'orga/speaker/detail.html'
+    http_method_names = ['get', 'head', 'options']
+    permission_required = 'base.orga_list_speakerprofile'
+
+    @context
+    @cached_property
+    def speaker_details(self):
+        return get_speaker_details(
+            self.object,
+            self.request.event,
+            for_reviewers=viewer_is_reviewer_only(self.request.user, self.request.event),
+            viewer=self.request.user,
+        )
+
+    @context
+    @cached_property
+    def has_accepted_submissions(self) -> bool:
+        return any(
+            submission.state in SubmissionStates.accepted_states
+            for submission in self.speaker_details.other_submissions
+        )
+
+    @context
+    @cached_property
+    def mails(self):
+        with scope(event=self.request.event):
+            return self.object.mails.filter(sent__isnull=False, event=self.request.event).order_by('-sent')
+
+
 class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
     template_name = 'orga/speaker/form.html'
     form_class = SpeakerProfileForm
     model = User
-    permission_required = 'base.orga_list_speakerprofile'
+    permission_required = 'base.update_speakerprofile'
     write_permission_required = 'base.update_speakerprofile'
 
     def get_success_url(self) -> str:

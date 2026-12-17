@@ -108,7 +108,7 @@
         {% if can_edit_speaker and can_link_sessions %}
             {% include "orga/speaker/includes/session_options.html" %}
         {% endif %}
-        {% include "orga/includes/submit_row.html" %}
+        {% include "orga/includes/submit_row.html" with cancel_url=form.instance.orga_urls.base %}
 
     </form>
 

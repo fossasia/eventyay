@@ -88,7 +88,7 @@ def test_reviewer_cannot_access_speaker_page_with_deleted_submission(
 @pytest.mark.django_db
 def test_orga_can_edit_speaker(orga_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         profile = speaker.event_profile(event)
         count = profile.logged_actions().all().count()
     response = orga_client.post(
@@ -118,7 +118,7 @@ def test_orga_cannot_save_empty_required_biography(
         event.cfp.save()
         profile = speaker.event_profile(event)
         original_biography = profile.biography
-        url = profile.orga_urls.base
+        url = profile.orga_urls.edit
 
     response = orga_client.post(
         url,
@@ -340,7 +340,7 @@ def test_submission_speakers_wraps_avatar_license_text(orga_client, speaker, eve
 @pytest.mark.django_db
 def test_orga_can_edit_speaker_unchanged(orga_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         profile = speaker.event_profile(event)
         count = profile.logged_actions().all().count()
         event.cfp.fields["availabilities"]["visibility"] = "do_not_ask"
@@ -365,7 +365,7 @@ def test_orga_cannot_edit_speaker_without_filling_questions(
     orga_client, speaker, event, submission, speaker_question
 ):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         speaker_question.question_required = QuestionRequired.REQUIRED
         speaker_question.save()
     response = orga_client.post(
@@ -390,7 +390,7 @@ def test_orga_cant_assign_duplicate_address(
     event.cfp.fields["availabilities"]["visibility"] = "do_not_ask"
     event.cfp.save()
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
     response = orga_client.post(
         url,
         data={
@@ -654,13 +654,13 @@ def test_speaker_arrived_toggle_without_next_returns_to_list(orga_client, speake
 @pytest.mark.django_db
 def test_reviewer_cannot_edit_speaker(review_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
     response = review_client.post(
         url,
         data={"name": "BESTSPEAKAR", "biography": "I rule!"},
         follow=True,
     )
-    assert response.status_code == 200
+    assert response.status_code == 404
     with scope(event=event):
         speaker.refresh_from_db()
     assert speaker.fullname != "BESTSPEAKAR", response.text

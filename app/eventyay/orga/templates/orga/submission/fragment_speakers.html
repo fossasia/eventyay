@@ -33,7 +33,7 @@
                         {% translate "Send email" %}
                     </a>
                 {% endif %}
-                <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=speaker.user.code %}"
+                <a href="{% url 'orga:speakers.edit' organizer=request.event.organizer.slug event=request.event.slug code=speaker.user.code %}"
                    class="btn btn-info mr-2 mb-2">
                     <i class="fa fa-edit"></i> {{ phrases.base.edit }}
                 </a>

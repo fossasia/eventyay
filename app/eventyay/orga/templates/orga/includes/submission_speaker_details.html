@@ -74,7 +74,7 @@
   {% include "orga/includes/submission_answers.html" with answers=speaker.answers %}
   {% if speaker.other_submissions %}
     <div class="submission-detail">
-      <strong class="submission-detail-label">{% translate 'Other proposals' %}</strong>
+      <strong class="submission-detail-label">{% if proposals_label %}{{ proposals_label }}{% else %}{% translate 'Other proposals' %}{% endif %}</strong>
       <ul class="submission-detail-value speaker-other-submissions">
         {% for other in speaker.other_submissions %}
           <li>

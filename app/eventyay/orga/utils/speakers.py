@@ -1,8 +1,9 @@
-"""Shared speaker data collection for the organiser submission pages.
+"""Shared speaker data collection for the organiser submission and speaker pages.
 
-The Speakers and Reviews tabs both need the complete submitted information for
-every speaker on a proposal. Collecting it in one place keeps the two pages
-from drifting apart, and keeps the prefetching in one query plan.
+The proposal Speakers and Reviews tabs and the organiser speaker detail view all
+need the complete submitted information for a speaker. Collecting it in one
+place keeps those pages from drifting apart, and keeps the prefetching in one
+query plan.
 """
 
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from django_scopes import scope
 
 from eventyay.base.models import (
     Answer,
+    Event,
     SpeakerProfile,
     Submission,
     TalkQuestion,
@@ -24,7 +26,7 @@ from eventyay.talk_rules.submission import limit_for_reviewers
 
 @dataclass(frozen=True)
 class SubmissionSpeaker:
-    """Everything the organiser submission pages show about one speaker."""
+    """Everything the organiser submission and speaker pages show about one speaker."""
 
     user: User
     profile: SpeakerProfile | None
@@ -42,13 +44,66 @@ class SubmissionSpeaker:
 
 
 def _with_viewer_url(other: Submission, *, for_reviewers: bool) -> Submission:
-    """Point one of a speaker's other proposals at the page the viewer may open.
+    """Point one of a speaker's proposals at the page the viewer may open.
 
     Reviewers have no access to the organiser submission view, so their links
     lead to that proposal's review page instead of failing authorisation.
     """
     other.viewer_url = other.orga_urls.reviews if for_reviewers else other.orga_urls.base
     return other
+
+
+def _speaker_prefetch_lookups(event: Event, *, for_reviewers: bool, user: User) -> tuple[Prefetch, ...]:
+    answers = (
+        Answer.objects.filter(
+            question__event=event,
+            question__active=True,
+            question__target=TalkQuestionTarget.SPEAKER,
+        )
+        .select_related('question')
+        .prefetch_related('options')
+        .order_by('question__position')
+    )
+    other_submissions = Submission.objects.filter(event=event)
+    if for_reviewers:
+        answers = answers.filter(question__is_visible_to_reviewers=True)
+        other_submissions = limit_for_reviewers(other_submissions, event, user)
+    return (
+        Prefetch(
+            'profiles',
+            queryset=SpeakerProfile.objects.filter(event=event).prefetch_related('availabilities', 'social_links'),
+            to_attr='_event_profiles',
+        ),
+        Prefetch('answers', queryset=answers, to_attr='_speaker_answers'),
+        Prefetch('submissions', queryset=other_submissions, to_attr='_event_submissions'),
+    )
+
+
+def _build_submission_speaker(
+    speaker: User,
+    *,
+    event: Event,
+    for_reviewers: bool,
+    exclude_submission_code: str | None = None,
+) -> SubmissionSpeaker:
+    profile = speaker.event_profile(event)
+    return SubmissionSpeaker(
+        user=speaker,
+        profile=profile,
+        email=speaker.email,
+        name=profile.get_display_name(),
+        avatar_thumbnail_url=profile.preview_photo_url('default'),
+        avatar_url=profile.get_photo_url(),
+        avatar_source=profile.photo_source,
+        avatar_license=profile.photo_license,
+        answers=tuple(speaker._speaker_answers),
+        social_links=tuple(profile.social_links.all()) if profile else (),
+        other_submissions=tuple(
+            _with_viewer_url(other, for_reviewers=for_reviewers)
+            for other in speaker._event_submissions
+            if other.code != exclude_submission_code
+        ),
+    )
 
 
 def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user: User) -> list[SubmissionSpeaker]:
@@ -65,54 +120,33 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
     """
     event = submission.event
     with scope(event=event):
-        answers = (
-            Answer.objects.filter(
-                question__event=event,
-                question__active=True,
-                question__target=TalkQuestionTarget.SPEAKER,
-            )
-            .select_related('question')
-            .prefetch_related('options')
-            .order_by('question__position')
-        )
-        other_submissions = Submission.objects.filter(event=event)
-        if for_reviewers:
-            answers = answers.filter(question__is_visible_to_reviewers=True)
-            other_submissions = limit_for_reviewers(other_submissions, event, user)
-
         speakers = submission.speakers.all().prefetch_related(
-            Prefetch(
-                'profiles',
-                queryset=SpeakerProfile.objects.filter(event=event).prefetch_related('availabilities', 'social_links'),
-                to_attr='_event_profiles',
-            ),
-            Prefetch('answers', queryset=answers, to_attr='_speaker_answers'),
-            Prefetch('submissions', queryset=other_submissions, to_attr='_event_submissions'),
+            *_speaker_prefetch_lookups(event, for_reviewers=for_reviewers, user=user)
         )
-
-        result = []
-        for speaker in speakers:
-            profile = speaker.event_profile(event)
-            result.append(
-                SubmissionSpeaker(
-                    user=speaker,
-                    profile=profile,
-                    email=speaker.email,
-                    name=profile.get_display_name(),
-                    avatar_thumbnail_url=profile.preview_photo_url('default'),
-                    avatar_url=profile.get_photo_url(),
-                    avatar_source=profile.photo_source,
-                    avatar_license=profile.photo_license,
-                    answers=tuple(speaker._speaker_answers),
-                    social_links=tuple(profile.social_links.all()) if profile else (),
-                    other_submissions=tuple(
-                        _with_viewer_url(other, for_reviewers=for_reviewers)
-                        for other in speaker._event_submissions
-                        if other.code != submission.code
-                    ),
-                )
+        return [
+            _build_submission_speaker(
+                speaker,
+                event=event,
+                for_reviewers=for_reviewers,
+                exclude_submission_code=submission.code,
             )
-        return result
+            for speaker in speakers
+        ]
+
+
+def get_speaker_details(speaker: User, event: Event, *, for_reviewers: bool, viewer: User) -> SubmissionSpeaker:
+    """Collect the full read-only speaker information for the organiser speaker page."""
+    with scope(event=event):
+        prefetched_speaker = (
+            User.objects.filter(pk=speaker.pk)
+            .prefetch_related(*_speaker_prefetch_lookups(event, for_reviewers=for_reviewers, user=viewer))
+            .get()
+        )
+        return _build_submission_speaker(
+            prefetched_speaker,
+            event=event,
+            for_reviewers=for_reviewers,
+        )
 
 
 def viewer_is_reviewer_only(user: User, event) -> bool:
