@@ -10,7 +10,7 @@ from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
 from django.db.models import CharField, Exists, F, OuterRef, Q, TextField, Value
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast, Coalesce, Lower, NullIf
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Upper
 from django.db.transaction import atomic
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -1366,8 +1366,47 @@ USER_TABLE_ORDER_FIELDS = {
 }
 
 
+def _buyer_email_spellings(event_id, emails):
+    """Stored spellings of the given lowercased emails, as each one has its own hash token."""
+    if not emails:
+        return set()
+    orders = Order.objects.filter(event_id=event_id, status=Order.STATUS_PAID)
+    accounts = User.objects.filter(event__isnull=True)
+    return {
+        email
+        for qs in (orders, accounts)
+        for email in qs.annotate(lower_email=Lower("email"))
+        .filter(lower_email__in=emails)
+        .values_list("email", flat=True)
+    }
+
+
+def account_email_search_q(event_id, search_term):
+    """Match users without a stored email by the platform account email their row shows."""
+    with scopes_disabled():
+        legacy_tokens = {
+            token.upper()
+            for token in User.objects.filter(
+                event_id=event_id, deleted=False, type=User.UserType.PERSON, token_id__isnull=False
+            )
+            .annotate(profile_email=profile_text("contact_email"))
+            .filter(Q(profile_email__isnull=True), Q(email__isnull=True) | Q(email=""))
+            .values_list("token_id", flat=True)
+            if _is_email_hash_uid_token(token)
+        }
+        tokens = set()
+        if legacy_tokens:
+            account_emails = User.objects.filter(event__isnull=True, email__icontains=search_term)
+            for email in account_emails.values_list("email", flat=True).iterator(chunk_size=2000):
+                tokens.update(legacy_tokens.intersection(_order_email_hash_keys(email)))
+    return Q(token_upper__in=tokens)
+
+
 def paid_ticket_search_q(event_id, search_term):
-    """Match users by the code of a paid ticket, the same way the table finds their ticket."""
+    """Match users by the code of a paid ticket, the same way the table finds their ticket.
+
+    The queryset must be annotated with ``token_upper``: older rows may store a lowercase token.
+    """
     with scopes_disabled():
         tickets = OrderPosition.objects.filter(
             Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
@@ -1383,12 +1422,17 @@ def paid_ticket_search_q(event_id, search_term):
             event_id, list({email for _, _, email in matches if email})
         )
         tokens = set()
+        shown_buyers = set()
         for pseudonymization_id, secret, email in matches:
             if pseudonymization_id:
-                tokens.add(pseudonymization_id)
-            latest = latest_by_email.get((email or "").strip().lower())
+                tokens.add(pseudonymization_id.upper())
+            buyer = (email or "").strip().lower()
+            latest = latest_by_email.get(buyer)
             if latest and latest["ticket_code"] == secret:
+                shown_buyers.add(buyer)
                 tokens.update(_order_email_hash_keys(email))
+        for email in _buyer_email_spellings(event_id, shown_buyers):
+            tokens.update(_order_email_hash_keys(email))
         # Older users have only the hash of their buyer email as token; the table
         # shows that email, so searching for it has to find them too.
         buyer_emails = (
@@ -1402,7 +1446,7 @@ def paid_ticket_search_q(event_id, search_term):
         )
         for email in buyer_emails:
             tokens.update(_order_email_hash_keys(email))
-    return Q(token_id__in=tokens)
+    return Q(token_upper__in=tokens)
 
 
 class UserTableResult(TypedDict):
@@ -1460,11 +1504,15 @@ def list_users_table(
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
 
     if search:
-        qs = qs.annotate(id_text=Cast("id", output_field=CharField())).filter(
+        qs = qs.annotate(
+            id_text=Cast("id", output_field=CharField()),
+            token_upper=Upper("token_id"),
+        ).filter(
             Q(name_text__icontains=search)
             | Q(organization__icontains=search)
             | admin_user_search_q(search)
             | paid_ticket_search_q(event_id, search)
+            | account_email_search_q(event_id, search)
         )
 
     ordering = USER_TABLE_ORDER_FIELDS[order_by]
@@ -1490,6 +1538,10 @@ def list_users_table(
     # Pages past the end fall back to the last page, e.g. after users were deleted.
     current = paginator.get_page(page)
     rows = list(current.object_list)
+    for row in rows:
+        # A signed token can create a user whose profile is not an object.
+        if not isinstance(row["profile"], dict):
+            row["profile"] = {}
     admin_fields_by_id = _resolve_admin_fields_for_users(event_id, rows)
     return {
         "results": [

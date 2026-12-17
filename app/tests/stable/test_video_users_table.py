@@ -11,7 +11,7 @@ from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Order, OrderPosition, Product, User
-from eventyay.base.services.user import list_users, list_users_table
+from eventyay.base.services.user import latest_paid_ticket_rows_by_email, list_users, list_users_table
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.exceptions import ConsumerException
@@ -184,8 +184,6 @@ def test_search_finds_legacy_user_by_the_email_the_row_shows(event):
 
 @pytest.mark.django_db
 def test_email_lookup_is_case_insensitive_and_keeps_every_buyer(event):
-    from eventyay.base.services.user import latest_paid_ticket_rows_by_email
-
     make_paid_ticket(event, 'Ann@Example.invalid', 'ANN1')
     make_paid_ticket(event, 'bob@example.invalid', 'BOB1')
 
@@ -203,6 +201,56 @@ def test_row_with_malformed_profile_fields_does_not_break_the_table(event):
 
     result = table(event)
     assert sorted(ids(result)) == sorted([broken.pk, fine.pk])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('profile', [['x'], 'x', 1])
+def test_row_with_a_profile_that_is_not_an_object_does_not_break_the_table(event, profile):
+    broken = User.objects.create(event=event, profile=profile)
+    fine = make_video_user(event, 'Fine')
+
+    result = table(event, order_by='id', order='asc')
+    assert ids(result) == [broken.pk, fine.pk]
+    assert result['results'][0]['profile'] == {}
+
+
+@pytest.mark.django_db
+def test_ticket_search_finds_user_created_from_another_spelling_of_the_email(event):
+    older = make_paid_ticket(event, 'Buyer@example.invalid', 'OLDER')
+    Order.objects.filter(pk=older.order_id).update(datetime=now() - timedelta(days=2))
+    newer = make_paid_ticket(event, 'buyer@example.invalid', 'NEWER')
+    holder = make_video_user(event, 'Legacy', token_id=encode_email('Buyer@example.invalid'))
+
+    for term in ('NEWER', newer.secret):
+        (row,) = table(event, search=term)['results']
+        assert (int(row['id']), row['order_code']) == (holder.pk, 'NEWER')
+    assert table(event, search=older.secret)['total'] == 0
+
+
+@pytest.mark.django_db
+def test_ticket_search_ignores_the_case_of_the_stored_token(event):
+    # The hash of this address contains letters, so lowercasing changes the token.
+    token = encode_email('grace@example.invalid').lower()
+    assert token != token.upper()
+    target = make_video_user(event, 'Grace', token_id=token)
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+
+    (row,) = table(event, search=position.secret)['results']
+    assert (int(row['id']), row['ticket_code']) == (target.pk, position.secret)
+
+
+@pytest.mark.django_db
+def test_search_finds_legacy_user_by_the_account_email_the_row_shows(event):
+    User.objects.create_user(email='grace@example.invalid', password='x')
+    User.objects.create_user(email='other@example.invalid', password='x')
+    target = make_video_user(event, 'G', token_id=encode_email('grace@example.invalid'))
+    # This row shows its stored email, so the account email must not match it.
+    make_video_user(event, 'H', email='new@example.invalid', token_id=encode_email('other@example.invalid'))
+
+    result = table(event, search='GRACE@example')
+    assert ids(result) == [target.pk]
+    assert result['results'][0]['email'] == 'grace@example.invalid'
+    assert table(event, search='other@example')['total'] == 0
 
 
 @pytest.mark.django_db

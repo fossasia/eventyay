@@ -271,6 +271,7 @@ export default {
 			}
 		},
 		async goToPage(page) {
+			this.debouncedSearch.cancel()
 			this.page = page
 			await this.loadUsers()
 		},
