@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
@@ -585,6 +585,7 @@ def test_organizer_remains_view_only_on_order_without_email(organizer, event):
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_read_only_organizer_sees_and_follows_view_order_as_user_link(organizer, event):
     order, _position = create_order_fixture(organizer, event)
     readonly_orga = User.objects.create_user('readonly-link-orga@example.com', 'testpass123')
