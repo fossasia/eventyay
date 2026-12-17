@@ -11,6 +11,7 @@ conftest.py`` are directory-scoped and are not shared with ``app/tests/stable``.
 """
 
 import base64
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -21,7 +22,7 @@ from django.core.exceptions import ValidationError
 from django.test import RequestFactory
 from django.utils.crypto import get_random_string
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from rest_framework.test import APIClient
 
 from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthGrant, OAuthRefreshToken
@@ -127,7 +128,7 @@ def test_inactive_user_cannot_exchange_authorization_code(client, admin_user, or
     resp = _exchange_code(client, application, code)
 
     assert resp.status_code == 400
-    assert 'access_token' not in resp.data
+    assert 'access_token' not in json.loads(resp.content.decode())
 
 
 # ---------------------------------------------------------------------------
@@ -138,7 +139,7 @@ def test_inactive_user_cannot_refresh_token(client, admin_user, organizer, appli
     code = _authorize_and_get_code(client, application, organizer)
     resp = _exchange_code(client, application, code)
     assert resp.status_code == 200
-    refresh_token = resp.data['refresh_token']
+    refresh_token = json.loads(resp.content.decode())['refresh_token']
 
     admin_user.is_active = False
     admin_user.save()
@@ -154,7 +155,7 @@ def test_inactive_user_cannot_refresh_token(client, admin_user, organizer, appli
     )
 
     assert resp.status_code == 400
-    assert 'access_token' not in resp.data
+    assert 'access_token' not in json.loads(resp.content.decode())
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +166,7 @@ def test_inactive_user_cannot_use_existing_access_token(client, admin_user, orga
     code = _authorize_and_get_code(client, application, organizer)
     resp = _exchange_code(client, application, code)
     assert resp.status_code == 200
-    access_token = resp.data['access_token']
+    access_token = json.loads(resp.content.decode())['access_token']
 
     # A previously valid token still works for an active user...
     resp = client.get('/api/v1/organizers/', HTTP_AUTHORIZATION='Bearer %s' % access_token)
@@ -302,7 +303,8 @@ def _make_device(organizer):
 
 def _serialize_device(device, organizer, token):
     request = SimpleNamespace(auth=token)
-    return DeviceSerializer(device, context={'request': request, 'organizer': organizer}).data
+    with scope(organizer=organizer):
+        return DeviceSerializer(device, context={'request': request, 'organizer': organizer}).data
 
 
 @pytest.mark.django_db
