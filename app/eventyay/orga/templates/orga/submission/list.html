@@ -159,6 +159,8 @@
                             {% endif %}
                         </th>
                         {% endif %}
+                    {% endif %}
+                    {% if show_action_column %}
                         <th></th>
                     {% endif %}
                 </tr>
@@ -260,8 +262,22 @@
                                 {% endif %}
                             </td>
                             {% endif %}
+                        {% endif %}
+                        {% if show_action_column %}
                             <td class="action-column">
-                                {% if not submission.is_deleted %}
+                                {% if submission.can_view_reviews %}
+                                <a
+                                    href="{{ submission.orga_urls.reviews }}"
+                                    title="{% translate 'Review' %}"
+                                    aria-label="{% translate 'Review' %}"
+                                    data-toggle="tooltip"
+                                    data-placement="top"
+                                    class="btn btn-sm btn-info"
+                                >
+                                    <i class="fa fa-eye" aria-hidden="true"></i>
+                                </a>
+                                {% endif %}
+                                {% if can_change_submission and not submission.is_deleted %}
                                 <a href="{{ submission.orga_urls.edit }}" title="{{ phrases.base.edit }}" class="btn btn-sm btn-info">
                                     <i class="fa fa-edit"></i>
                                 </a>

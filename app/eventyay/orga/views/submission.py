@@ -105,6 +105,7 @@ from eventyay.talk_rules.agenda import is_agenda_submission_visible
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
     annotate_assigned,
+    annotate_reviewer_access,
     get_reviewer_tracks,
     limit_for_reviewers,
 )
@@ -1271,35 +1272,42 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
     def session_videos_enabled(self):
         return event_session_videos_enabled(self.request.event)
 
-    @context
-    def submission_colspan(self):
-        can_change_submission = has_event_perm(
+    @cached_property
+    def _can_change_submission(self) -> bool:
+        return has_event_perm(
             'base.state_change_submission',
             self.request.user,
             self.request,
             self.request.event,
         )
-        can_view_speakers = has_event_perm(
-            'base.orga_list_speakerprofile',
+
+    @cached_property
+    def _can_orga_update_submission(self) -> bool:
+        return has_event_perm(
+            'base.orga_update_submission',
             self.request.user,
             self.request,
             self.request.event,
         )
+
+    def _get_submission_colspan(self, *, show_action_column: bool) -> int:
         show_submission_types = bool(self.show_submission_types())
-        use_tracks = bool(self.request.event.get_feature_flag('use_tracks'))
+        show_tracks = bool(self.show_tracks)
         session_videos_enabled = bool(self.session_videos_enabled())
 
         colspan = 2  # Title and State columns are always present
-        if can_view_speakers:
+        if self.can_view_speakers:
             colspan += 1
         if show_submission_types:
             colspan += 1
-        if use_tracks:
+        if show_tracks:
             colspan += 1
-        if can_change_submission:
-            colspan += 2  # Featured and Actions columns
+        if self._can_change_submission:
+            colspan += 1  # Featured column
             if session_videos_enabled:
                 colspan += 1
+        if show_action_column:
+            colspan += 1  # Actions column
         if self.can_bulk_change:
             colspan += 1
         return colspan
@@ -1322,6 +1330,11 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if (
+            not self._can_orga_update_submission
+            and 'is_reviewer' in self.request.user.get_permissions_for_event(self.request.event)
+        ):
+            qs = annotate_reviewer_access(qs, self.request.event, self.request.user)
         if event_session_videos_enabled(self.request.event):
             return prefetch_submission_video_urls(qs, self.request.event)
         return qs
@@ -1330,6 +1343,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         ctx = super().get_context_data(**kwargs)
         submissions = ctx.get('submissions') or ctx.get('object_list') or []
         enabled = event_session_videos_enabled(self.request.event)
+        can_orga_update = self._can_orga_update_submission
         for submission in submissions:
             if enabled:
                 urls = video_urls_from_prefetched_submission(submission)
@@ -1337,6 +1351,14 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
                 urls = []
             submission.session_video_urls = urls
             submission.session_video_urls_json = json.dumps(urls)
+            submission.can_view_reviews = can_orga_update or bool(
+                getattr(submission, 'reviewer_has_access', False)
+            )
+        show_action_column = self._can_change_submission or any(
+            submission.can_view_reviews for submission in submissions
+        )
+        ctx['show_action_column'] = show_action_column
+        ctx['submission_colspan'] = self._get_submission_colspan(show_action_column=show_action_column)
         if self.request.event.tracks.exists():
             ctx['track_colors'] = {
                 track.pk: track.color
