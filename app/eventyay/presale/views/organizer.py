@@ -749,8 +749,7 @@ class WeekCalendarView(OrganizerViewMixin, EventListMixin, TemplateView):
 
 def _organizer_ical_url(request):
     ical_path = eventreverse(request.organizer, 'presale:organizer.ical')
-    if request.GET:
-        ical_path = f'{ical_path}?{request.GET.urlencode()}'
+    ical_path = f'{ical_path}?{urlencode({"locale": request.LANGUAGE_CODE})}'
     return request.build_absolute_uri(ical_path)
 
 
@@ -758,8 +757,9 @@ class OrganizerCalendarExportRedirectView(OrganizerViewMixin, View):
     def get(self, request, export_target, *args, **kwargs):
         ics_url = _organizer_ical_url(request)
         if export_target == 'google-calendar':
+            google_cid = ics_url.replace('https://', 'http://')
             return HttpResponseRedirect(
-                f'https://calendar.google.com/calendar/r?{urlencode({"cid": ics_url})}'
+                f'https://calendar.google.com/calendar/r?{urlencode({"cid": google_cid})}'
             )
         if export_target == 'webcal':
             parsed = urlparse(ics_url)

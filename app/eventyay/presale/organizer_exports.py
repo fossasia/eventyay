@@ -1,7 +1,7 @@
 import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from zoneinfo import ZoneInfo
 from django.db.models import Exists, OuterRef, Q
@@ -312,29 +312,25 @@ def filter_qs_by_attr(qs, request, use_session=True):
     return qs
 
 
+def organizer_calendar_feed_query(request):
+    return urlencode({'locale': request.LANGUAGE_CODE})
+
+
 def build_organizer_calendar_exporters(request):
     """Export links for organizer list/week/month views (aligned with agenda schedule)."""
     organizer = request.organizer
     query_string = request.GET.urlencode()
     query_suffix = f'?{query_string}' if query_string else ''
+    feed_suffix = f'?{organizer_calendar_feed_query(request)}'
 
-    locale_params = request.GET.copy()
-    locale_params['locale'] = request.LANGUAGE_CODE
-    locale_params.pop('page', None)
     ical_path = eventreverse(organizer, 'presale:organizer.ical')
-    if locale_params:
-        ical_path = f'{ical_path}?{locale_params.urlencode()}'
+    ical_path = f'{ical_path}{feed_suffix}'
 
     def export_url(name):
         return (
             eventreverse(organizer, 'presale:organizer.events.export', kwargs={'name': name})
             + query_suffix
         )
-
-    webcal_params = request.GET.copy()
-    webcal_params['locale'] = request.LANGUAGE_CODE
-    webcal_params.pop('page', None)
-    webcal_suffix = f'?{webcal_params.urlencode()}' if webcal_params else ''
 
     return [
         {
@@ -345,7 +341,7 @@ def build_organizer_calendar_exporters(request):
                 'presale:organizer.export',
                 kwargs={'export_target': 'google-calendar'},
             )
-            + query_suffix,
+            + feed_suffix,
         },
         {
             'icon': 'fa-calendar-plus-o',
@@ -355,7 +351,7 @@ def build_organizer_calendar_exporters(request):
                 'presale:organizer.export',
                 kwargs={'export_target': 'webcal'},
             )
-            + webcal_suffix,
+            + feed_suffix,
         },
         {
             'icon': 'fa-calendar',
