@@ -10,7 +10,7 @@ const storeSource = readFileSync(path.join(root, 'webapp/video/src/store/notific
 	.replace(/^import .+$/gm, '')
 	.replace('export default', 'globalThis.store =');
 
-function browser({permission = 'granted', supported = true, settings = null, storage = null, failStorage = false} = {}) {
+function browser({permission = 'granted', supported = true, settings = null, storage = null, failStorage = false, iconMode = 'pending', failSound = false} = {}) {
 	const elements = new Map();
 	const events = {};
 	const delivered = [];
@@ -58,6 +58,7 @@ function browser({permission = 'granted', supported = true, settings = null, sto
 			played.push(this);
 		}
 		play() {
+			if (failSound) throw new Error('Sound is blocked');
 			return Promise.resolve();
 		}
 	}
@@ -73,9 +74,18 @@ function browser({permission = 'granted', supported = true, settings = null, sto
 			getElementById: element,
 			createElement(tag) {
 				if (tag === 'img') {
-					const img = {};
+					const img = {complete: false, naturalWidth: 0};
 					Object.defineProperty(img, 'src', {
-						set() { pendingImage = img; },
+						set() {
+							pendingImage = img;
+							if (iconMode === 'cached') {
+								img.complete = true;
+								img.naturalWidth = 8;
+							} else if (iconMode === 'error') {
+								img.complete = true;
+								img.naturalWidth = 0;
+							}
+						},
 					});
 					return img;
 				}
@@ -265,6 +275,33 @@ test('chat and hand-raise notifications follow the saved account preference', as
 		'/acme/conf/video/notify.wav',
 		'/acme/conf/video/notify.wav',
 	]);
+});
+
+test('a cached or broken identicon still produces the desktop notification', async () => {
+	for (const iconMode of ['cached', 'error']) {
+		const page = browser({settings: '{"notify":true,"playSounds":false}', iconMode});
+		const {store, ctx} = openStore(page);
+		await store.actions.createDesktopNotification(ctx, {
+			title: 'Direct message',
+			user: {id: 'ada'},
+		});
+		assert.deepEqual(page.delivered.map((item) => item.title), ['Direct message']);
+		if (iconMode === 'cached') {
+			assert.equal(page.delivered[0].icon, 'data:image/png;base64,icon');
+		} else {
+			assert.equal(page.delivered[0].icon, undefined);
+		}
+	}
+});
+
+test('a sound failure still leaves the desktop notification in place', async () => {
+	const page = browser({settings: '{"notify":true,"playSounds":true}', failSound: true});
+	const {store, ctx} = openStore(page);
+	const shown = await store.actions.createDesktopNotification(ctx, {title: 'Direct message'});
+	assert.equal(shown.title, 'Direct message');
+	assert.deepEqual(page.delivered.map((item) => item.title), ['Direct message']);
+	assert.equal(page.played.length, 1);
+	assert.ok(page.errors.length >= 1);
 });
 
 test('opting out while an avatar is loading suppresses the notification', async () => {

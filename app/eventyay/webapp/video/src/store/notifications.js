@@ -50,6 +50,44 @@ const resolveNotificationSoundUrl = function() {
 	return `${String(injectedBase).replace(/\/+$/, '')}/notify.wav`
 }
 
+const iconFromIdenticon = function(user) {
+	return new Promise((resolve) => {
+		let settled = false
+		const done = (value) => {
+			if (settled) return
+			settled = true
+			resolve(value)
+		}
+		try {
+			const canvas = document.createElement('canvas')
+			canvas.height = 192
+			canvas.width = 192
+			const img = document.createElement('img')
+			const ctx = canvas.getContext('2d')
+			// Attach handlers before src. A cached image can finish loading
+			// before the handler exists, which would skip the notification.
+			img.onload = () => {
+				try {
+					ctx.drawImage(img, 0, 0, 192, 192)
+					done(canvas.toDataURL())
+				} catch (error) {
+					console.error('Could not draw notification icon.', error)
+					done(undefined)
+				}
+			}
+			img.onerror = () => done(undefined)
+			img.src = renderIdenticonUrl(user, theme.identicons.style)
+			if (img.complete) {
+				if (img.naturalWidth) img.onload()
+				else img.onerror()
+			}
+		} catch (error) {
+			console.error('Could not prepare notification icon.', error)
+			done(undefined)
+		}
+	})
+}
+
 const notificationsSupported = typeof Notification !== 'undefined' // false on mobile safari
 const NOTIFICATION_POLL_INTERVAL = 30000
 const NOTIFICATION_POLL_JITTER_MAX = 15000
@@ -174,32 +212,19 @@ export default {
 				if (user.profile?.avatar?.url) {
 					icon = user.profile.avatar.url
 				} else {
-					const canvas = document.createElement('canvas')
-					canvas.height = 192
-					canvas.width = 192
-					const img = document.createElement('img')
-					img.src = renderIdenticonUrl(user, theme.identicons.style)
-					const ctx = canvas.getContext('2d')
-					await new Promise((resolve) => {
-						img.onload = () => {
-							ctx.drawImage(img, 0, 0, 192, 192)
-							resolve()
-						}
-						img.onerror = resolve
-					})
-					icon = canvas.toDataURL()
+					icon = await iconFromIdenticon(user)
 				}
 				// Re-check preferences after awaiting async avatar loading in case the user opted out.
 				await refreshPreferences()
 				if (!getters.shouldNotify || document.hasFocus()) return
 			}
 			// TODO set tag to handle multiple tabs
-			const desktopNotification = new Notification(title ?? '', {body, icon, tag})
-			if (state.settings.playSounds) {
-				const audio = new Audio(resolveNotificationSoundUrl())
-				audio.play()?.catch?.((error) => {
-					console.error('Could not play notification sound.', error)
-				})
+			let desktopNotification
+			try {
+				desktopNotification = new Notification(title ?? '', {body, icon, tag})
+			} catch (error) {
+				console.error('Could not show desktop notification.', error)
+				return
 			}
 			desktopNotification.onclose = () => {
 				onClose?.(desktopNotification)
@@ -211,6 +236,16 @@ export default {
 				onClick?.(desktopNotification)
 			}
 			state.desktopNotifications.push(desktopNotification)
+			if (state.settings.playSounds) {
+				try {
+					const audio = new Audio(resolveNotificationSoundUrl())
+					audio.play()?.catch?.((error) => {
+						console.error('Could not play notification sound.', error)
+					})
+				} catch (error) {
+					console.error('Could not play notification sound.', error)
+				}
+			}
 			return desktopNotification
 		},
 		closeDesktopNotifications({state}, fn) {
