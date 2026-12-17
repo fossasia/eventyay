@@ -4,6 +4,7 @@ Tests for the password recovery link handling.
 
 import logging
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
@@ -54,8 +55,11 @@ def test_password_reset_email_has_button_and_fallback_link(user):
     reset_url = button['href']
 
     assert button.get_text() == 'Reset password'
-    assert reverse('eventyay_common:auth.forgot.recover') in reset_url
-    assert f'id={user.pk}&token=' in reset_url
+    reset_url_parts = urlsplit(reset_url)
+    query = parse_qs(reset_url_parts.query)
+    assert reset_url_parts.path == reverse('eventyay_common:auth.forgot.recover')
+    assert query['id'] == [str(user.pk)]
+    assert default_token_generator.check_token(user, query['token'][0])
     assert soup.find('a', string=reset_url)['href'] == reset_url
     assert 'If you did not request a new password' in soup.get_text()
 
