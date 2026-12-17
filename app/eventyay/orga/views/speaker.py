@@ -729,7 +729,7 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
     template_name = 'orga/speaker/form.html'
     form_class = SpeakerProfileForm
     model = User
-    permission_required = 'base.update_speakerprofile'
+    permission_required = ('base.orga_list_speakerprofile', 'base.update_speakerprofile')
     write_permission_required = 'base.update_speakerprofile'
 
     def get_success_url(self) -> str:

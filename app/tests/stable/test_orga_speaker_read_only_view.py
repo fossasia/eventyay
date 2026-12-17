@@ -348,3 +348,41 @@ def test_speaker_links_across_orga_pages_open_read_only_view(orga_client, event,
     assert title_link['href'] == base_url
     card_edit_link = sub_doc.select_one(f'.speaker-detail-card a[href="{edit_url}"]')
     assert card_edit_link is not None
+
+
+@pytest.mark.django_db
+def test_speaker_page_shows_pending_proposal_state(orga_client, event, speaker, submission):
+    with scope(event=event):
+        submission.pending_state = 'accepted'
+        submission.save(update_fields=['pending_state'])
+        base_url = speaker.event_profile(event).orga_urls.base
+
+    response = orga_client.get(base_url)
+    assert response.status_code == 200
+    doc = bs4.BeautifulSoup(response.content, 'lxml')
+    proposal_item = doc.select_one('.speaker-other-submissions li')
+    assert proposal_item is not None
+    item_text = proposal_item.get_text(' ', strip=True)
+    assert 'submitted' in item_text
+    assert 'pending' in item_text
+    assert 'accepted' in item_text
+
+
+@pytest.mark.django_db
+def test_force_hide_speaker_names_blocks_speaker_read_only_and_edit_views(
+    orga_client, event, organizer, speaker, submission
+):
+    with scope(event=event):
+        team = Team.objects.get(organizer=organizer, name='Programme Team')
+        team.force_hide_speaker_names = True
+        team.save(update_fields=['force_hide_speaker_names'])
+        profile = speaker.event_profile(event)
+        base_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+
+    assert orga_client.get(base_url).status_code == 404
+    assert orga_client.get(edit_url).status_code == 404
+    assert orga_client.post(edit_url, data={'fullname': 'Hidden Bypass'}).status_code == 404
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.display_name == 'Alex Example'

@@ -80,6 +80,9 @@
           <li>
             <a href="{{ other.viewer_url }}">{{ other.title }}</a>
             {% include "cfp/event/fragment_state.html" with state=other.state as_badge=True %}
+            {% if other.pending_state %}
+              ({% translate 'pending' %} {% include "cfp/event/fragment_state.html" with state=other.pending_state %})
+            {% endif %}
           </li>
         {% endfor %}
       </ul>
