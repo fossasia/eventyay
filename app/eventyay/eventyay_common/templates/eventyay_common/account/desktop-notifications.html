@@ -35,13 +35,13 @@
       </p>
       <div class='checkbox'>
         <label for='notifications-notify'>
-          <input id='notifications-notify' type='checkbox' disabled>
+          <input id='notifications-notify' type='checkbox'>
           {{ _('Enable desktop notifications') }}
         </label>
       </div>
       <div class='checkbox'>
         <label for='notifications-sounds'>
-          <input id='notifications-sounds' type='checkbox' disabled>
+          <input id='notifications-sounds' type='checkbox'>
           {{ _('Play a sound for notifications') }}
         </label>
       </div>
@@ -49,7 +49,7 @@
     <p id='notifications-saved' class='alert alert-success' role='status' hidden>{{ _('Your notification settings have been saved.') }}</p>
     <p id='notifications-error' class='alert alert-danger' role='alert' hidden>{{ _('Your notification settings could not be saved. Please check your browser settings and try again.') }}</p>
     <div class='form-group submit-group'>
-      <button id='notifications-save' type='submit' class='btn btn-primary btn-save' disabled>{{ _('Save') }}</button>
+      <button id='notifications-save' type='submit' class='btn btn-primary btn-save'>{{ _('Save') }}</button>
     </div>
   </form>
 {% endblock %}

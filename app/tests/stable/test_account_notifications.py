@@ -1,9 +1,16 @@
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import AnonymousUser
 from django.urls import resolve, reverse
 
 from eventyay.eventyay_common.navigation import get_account_navigation
+
+REPO_APP = Path(__file__).resolve().parents[2] / 'eventyay'
 
 
 def test_desktop_notifications_require_login(rf):
@@ -13,7 +20,9 @@ def test_desktop_notifications_require_login(rf):
     response = resolve(url).func(request)
 
     assert response.status_code == 302
-    assert reverse('eventyay_common:account.desktop-notifications') in response.url
+    location = urlsplit(response.url)
+    assert location.path == reverse('auth.login')
+    assert parse_qs(location.query)['next'] == [url]
 
 
 @pytest.mark.parametrize('page', ['account.desktop-notifications', 'account.notifications'])
@@ -71,3 +80,22 @@ def test_email_toggle_still_saves_and_logs(authenticated_client, user, enabled):
     assert user.notifications_send is enabled
     action = user.all_logentries.order_by('-datetime', '-id').values_list('action_type', flat=True).first()
     assert action == f'eventyay.user.settings.notifications.{"enabled" if enabled else "disabled"}'
+
+
+def test_desktop_notifications_stay_wired_where_video_sends_them():
+    chat = (REPO_APP / 'webapp/video/src/store/chat.js').read_text(encoding='utf-8')
+    janus = (REPO_APP / 'webapp/video/src/components/janus/JanusVideoroom.vue').read_text(encoding='utf-8')
+    preferences = (REPO_APP / 'webapp/video/src/views/preferences/index.vue').read_text(encoding='utf-8')
+    sound = REPO_APP / 'webapp/video/public/notify.wav'
+
+    assert "dispatch('notifications/createDesktopNotification'" in chat
+    assert "dispatch('notifications/createDesktopNotification'" in janus
+    assert 'notificationSettings' not in preferences
+    assert sound.is_file()
+
+
+def test_desktop_notification_browser_behavior():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test desktop notification behavior.'
+    script = Path(__file__).with_name('desktop_notifications_behavior.test.cjs')
+    subprocess.run([node, '--test', str(script)], check=True)

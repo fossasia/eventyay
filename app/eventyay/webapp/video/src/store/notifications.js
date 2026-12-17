@@ -37,11 +37,17 @@ const isPermissionPromptDismissed = function() {
 }
 
 const resolveNotificationSoundUrl = function() {
-	const rawBase = (typeof config !== 'undefined' && config?.basePath)
-		|| (typeof window !== 'undefined' && window.eventyay?.basePath)
-		|| ''
-	const basePath = rawBase === '/' ? '' : rawBase.replace(/\/+$/, '')
-	return `${basePath}/notify.wav`
+	const injectedBase = (typeof window !== 'undefined' && (window.eventyay?.basePath || window.venueless?.basePath)) || ''
+	// Production serves notify.wav next to the video app. Direct Vite has no
+	// injected config and serves public/notify.wav at the dev-server root;
+	// the uninjected fallback basePath is "/video", which does not match that file.
+	if (!injectedBase) {
+		const fallback = (typeof config !== 'undefined' && config?.basePath) || ''
+		if (!fallback || fallback === '/' || fallback === '/video') return '/notify.wav'
+		return `${String(fallback).replace(/\/+$/, '')}/notify.wav`
+	}
+	if (injectedBase === '/') return '/notify.wav'
+	return `${String(injectedBase).replace(/\/+$/, '')}/notify.wav`
 }
 
 const notificationsSupported = typeof Notification !== 'undefined' // false on mobile safari
@@ -107,9 +113,9 @@ export default {
 		// sets state from browser permission and localStorage
 		// TODO prevent switching of settings at app load
 		pollExternals({state}) {
-			state.permission = notificationsSupported && Notification.permission
-			state.permissionPromptDismissed = isPermissionPromptDismissed()
 			try {
+				state.permission = notificationsSupported && Notification.permission
+				state.permissionPromptDismissed = isPermissionPromptDismissed()
 				const raw = localStorage.getItem('notificationSettings')
 				if (raw == null) {
 					state.settings = DEFAULT_SETTINGS()
@@ -154,8 +160,15 @@ export default {
 			}
 		},
 		async createDesktopNotification({state, getters, dispatch}, {title, body, tag, user, icon, onClose, onClick}) {
+			const refreshPreferences = async () => {
+				try {
+					await dispatch('pollExternals')
+				} catch (error) {
+					console.error('Could not refresh desktop notification settings.', error)
+				}
+			}
 			// Background tabs skip polling, so refresh the common account preferences before notifying.
-			await dispatch('pollExternals')
+			await refreshPreferences()
 			if (!getters.shouldNotify || document.hasFocus()) return // don't show desktop notification when we have focus
 			if (user) {
 				if (user.profile?.avatar?.url) {
@@ -177,7 +190,7 @@ export default {
 					icon = canvas.toDataURL()
 				}
 				// Re-check preferences after awaiting async avatar loading in case the user opted out.
-				await dispatch('pollExternals')
+				await refreshPreferences()
 				if (!getters.shouldNotify || document.hasFocus()) return
 			}
 			// TODO set tag to handle multiple tabs
@@ -191,7 +204,7 @@ export default {
 			desktopNotification.onclose = () => {
 				onClose?.(desktopNotification)
 				const index = state.desktopNotifications.indexOf(desktopNotification)
-				if (index) state.desktopNotifications.splice(index, 1)
+				if (index >= 0) state.desktopNotifications.splice(index, 1)
 			}
 			desktopNotification.onclick = () => {
 				window.focus()

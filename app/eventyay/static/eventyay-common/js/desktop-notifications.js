@@ -2,20 +2,36 @@ const form = document.getElementById('desktop-notifications-form');
 const notify = document.getElementById('notifications-notify');
 const sounds = document.getElementById('notifications-sounds');
 const permissionButton = document.getElementById('notifications-permission');
-const saveButton = document.getElementById('notifications-save');
 const saved = document.getElementById('notifications-saved');
 const errorMessage = document.getElementById('notifications-error');
 const supported = typeof Notification !== 'undefined' && window.isSecureContext;
+let baseline = {notify: true, playSounds: false};
 
-function loadSettings() {
-  let settings;
+function readStoredSettings() {
   try {
-    settings = JSON.parse(localStorage.getItem('notificationSettings'));
+    const raw = localStorage.getItem('notificationSettings');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return {
+      notify: typeof parsed.notify === 'boolean' ? parsed.notify : true,
+      playSounds: typeof parsed.playSounds === 'boolean' ? parsed.playSounds : false,
+    };
   } catch (error) {
     console.error('Could not load desktop notification settings.', error);
+    return null;
   }
-  notify.checked = typeof settings?.notify === 'boolean' ? settings.notify : true;
-  sounds.checked = typeof settings?.playSounds === 'boolean' ? settings.playSounds : false;
+}
+
+function showSettings(settings) {
+  const next = settings || {notify: true, playSounds: false};
+  baseline = {notify: next.notify, playSounds: next.playSounds};
+  notify.checked = next.notify;
+  sounds.checked = next.playSounds;
+}
+
+function loadSettings() {
+  showSettings(readStoredSettings());
 }
 
 function updatePermission() {
@@ -23,9 +39,9 @@ function updatePermission() {
   document.getElementById('notifications-unsupported').hidden = supported;
   document.getElementById('notifications-denied').hidden = permission !== 'denied';
   document.getElementById('notifications-permission-prompt').hidden = permission !== 'default';
-  notify.disabled = permission !== 'granted';
-  sounds.disabled = permission !== 'granted' || !notify.checked;
-  saveButton.disabled = permission !== 'granted';
+  // Permission only gates the browser prompt. The preference itself can be saved
+  // before the user grants or after the browser blocks notifications.
+  sounds.disabled = !notify.checked;
 }
 
 permissionButton.addEventListener('click', async () => {
@@ -56,13 +72,16 @@ form.addEventListener('submit', (event) => {
   saved.hidden = true;
   errorMessage.hidden = true;
   updatePermission();
-  if (saveButton.disabled) return;
   try {
-    // Keep the existing browser-wide key so Video retains users' preferences.
-    localStorage.setItem('notificationSettings', JSON.stringify({
-      notify: notify.checked,
-      playSounds: sounds.checked,
-    }));
+    // Merge with the latest stored object so another tab's edit of the other
+    // checkbox is kept. This tab only replaces values the user changed here.
+    const stored = readStoredSettings() || {notify: true, playSounds: false};
+    const next = {
+      notify: notify.checked === baseline.notify ? stored.notify : notify.checked,
+      playSounds: sounds.checked === baseline.playSounds ? stored.playSounds : sounds.checked,
+    };
+    localStorage.setItem('notificationSettings', JSON.stringify(next));
+    showSettings(next);
     saved.hidden = false;
   } catch (error) {
     console.error('Could not save desktop notification settings.', error);
