@@ -1,0 +1,339 @@
+{% extends "pretixcontrol/event/base.html" %}
+{% load i18n %}
+{% load l10n %}
+{% load bootstrap3 %}
+{% load money %}
+{% load static %}
+{% block title %}{% trans "Bulk refund orders" %}{% endblock %}
+{% block custom_header %}
+  {{ block.super }}
+  <link rel="stylesheet" type="text/css" href="{% static 'pretixcontrol/css/bulk-refund.css' %}" />
+  <script type="module" src="{% static 'common/js/timezone.js' %}" defer></script>
+  <script type="module" src="{% static 'pretixcontrol/js/bulk-refund.js' %}"></script>
+{% endblock %}
+{% block content %}
+  {% trans "Bulk refund orders" as header_title %}
+  {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
+
+  {% if selection_mode == 'filtered' %}
+    <div class="panel panel-default bulk-refund-filter-panel">
+      <div class="panel-heading">
+        <h3 class="panel-title">{% trans "Filter orders to refund" %}</h3>
+      </div>
+      <div class="panel-body">
+        <form method="get" action="">
+          <div class="bulk-refund-filter-grid">
+            <div>{% bootstrap_field filter_form.query %}</div>
+            <div>{% bootstrap_field filter_form.status %}</div>
+            <div>{% bootstrap_field filter_form.product %}</div>
+            <div>{% bootstrap_field filter_form.provider %}</div>
+            {% if request.event.has_subevents %}
+              <div>{% bootstrap_field filter_form.subevent %}</div>
+            {% endif %}
+            <div>{% bootstrap_field filter_form.created_from %}</div>
+            <div>{% bootstrap_field filter_form.created_to %}</div>
+            {{ filter_form.browser_timezone }}
+          </div>
+          <button type="submit" class="btn btn-primary">
+            <span class="fa fa-filter" aria-hidden="true"></span>
+            {% trans "Apply filters" %}
+          </button>
+          <a href="{% url 'control:event.orders.refunds.bulk' event=request.event.slug organizer=request.event.organizer.slug %}" class="btn btn-default">
+            {% trans "Reset" %}
+          </a>
+          <a href="{% url 'control:event.orders' event=request.event.slug organizer=request.event.organizer.slug %}" class="btn btn-link">
+            {% trans "Select specific orders from the orders list" %}
+          </a>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if missing_codes %}
+    <div class="alert alert-danger">
+      {% blocktrans trimmed with codes=missing_codes|join:", " %}
+        The following order codes were not found in this event: {{ codes }}.
+      {% endblocktrans %}
+    </div>
+  {% endif %}
+
+  {% if not has_allowed_methods %}
+    <div class="alert alert-warning">
+      {% blocktrans trimmed %}
+        No refund methods are currently enabled in this event's cancellation settings.
+      {% endblocktrans %}
+      <a href="{% url 'control:event.settings.cancel' event=request.event.slug organizer=request.event.organizer.slug %}" class="alert-link">
+        {% trans "Review cancellation settings" %}
+      </a>
+    </div>
+  {% endif %}
+
+  {% if selection_truncated %}
+    <div class="alert alert-warning">
+      {% blocktrans trimmed count limit=max_filtered_orders %}
+        More than {{ limit }} order matches these filters. Only the first one is included in this batch.
+        Narrow the filters to refund the remaining orders in another batch.
+      {% plural %}
+        More than {{ limit }} orders match these filters. Only the first {{ limit }} are included in this batch.
+        Narrow the filters to refund the remaining orders in another batch.
+      {% endblocktrans %}
+    </div>
+  {% endif %}
+
+  {% if ineligible_orders %}
+    <div class="alert alert-warning">
+      {% blocktrans trimmed count count=ineligible_orders|length %}
+        1 selected order has no refundable balance and will be skipped:
+      {% plural %}
+        {{ count }} selected orders have no refundable balance and will be skipped:
+      {% endblocktrans %}
+      {% for o in ineligible_orders %}
+        <strong>{{ o.code }}</strong>{% if not forloop.last %}, {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if not eligible_orders %}
+    <div class="alert alert-info">
+      {% trans "No refundable orders match your current selection." %}
+    </div>
+    <p>
+      <a href="{{ cancel_url }}" class="btn btn-default">
+        {% trans "Back" %}
+      </a>
+    </p>
+  {% else %}
+    <form method="post" action="" id="bulk-refund-form"
+          data-decimal-places="{{ decimal_places }}"
+          data-currency="{{ request.event.currency }}">
+      {% csrf_token %}
+      {{ form.idempotency_key }}
+      <input type="hidden" name="selection_snapshot" value="{{ selection_snapshot }}">
+      {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}">
+      {% endif %}
+      {% for o in eligible_orders %}
+        <input type="hidden" name="order" value="{{ o.code }}">
+      {% endfor %}
+
+      {% bootstrap_form_errors form error_types='all' %}
+
+      <div class="bulk-refund-summary-bar" aria-live="polite">
+        <div class="bulk-refund-summary-stats">
+          <div class="bulk-refund-stat">
+            <span class="bulk-refund-stat-label">{% trans "Eligible orders" %}</span>
+            <span class="bulk-refund-stat-value">{{ eligible_orders|length }}</span>
+          </div>
+          <div class="bulk-refund-stat">
+            <span class="bulk-refund-stat-label">{% trans "Total refundable balance" %}</span>
+            <span class="bulk-refund-stat-value">{{ total_refundable|money:request.event.currency }}</span>
+          </div>
+          <div class="bulk-refund-stat">
+            <span class="bulk-refund-stat-label">{% trans "Estimated batch refund" %}</span>
+            <span class="bulk-refund-stat-value" id="bulk-refund-estimated-total">
+              {{ total_estimated|money:request.event.currency }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <fieldset class="bulk-refund-mode-group">
+        <legend>{% trans "How much do you want to refund?" %}</legend>
+        <div class="radio">
+          <label>
+            <input type="radio" name="mode" value="full"
+                   {% if not form.mode.value or form.mode.value == 'full' %}checked{% endif %}>
+            {% trans "Refund full refundable balance of each order" %}
+          </label>
+        </div>
+        <div class="radio">
+          <label>
+            <input type="radio" name="mode" value="percentage"
+                   {% if form.mode.value == 'percentage' %}checked{% endif %}>
+            {% trans "Refund percentage of each order" %}
+            <span class="input-group">
+              <input type="text" name="percentage" id="id_percentage"
+                     class="form-control"
+                     value="{{ form.percentage.value|default_if_none:'' }}"
+                     placeholder="50"
+                     aria-label="{% trans 'Refund percentage' %}">
+              <span class="input-group-addon">%</span>
+            </span>
+          </label>
+          {% if form.percentage.errors %}
+            <div class="text-danger">{{ form.percentage.errors|join:" " }}</div>
+          {% endif %}
+        </div>
+        <div class="radio">
+          <label>
+            <input type="radio" name="mode" value="partial"
+                   {% if form.mode.value == 'partial' %}checked{% endif %}>
+            {% trans "Refund fixed amount per order" %}
+            <span class="input-group">
+              <input type="text" name="partial_amount" id="id_partial_amount"
+                     class="form-control"
+                     value="{{ form.partial_amount.value|default_if_none:'' }}"
+                     placeholder="{{ 0|floatformat:decimal_places }}"
+                     aria-label="{% trans 'Fixed refund amount per order' %}">
+              <span class="input-group-addon">{{ request.event.currency }}</span>
+            </span>
+          </label>
+          <p class="help-block">
+            {% trans "If an order's remaining refundable balance is smaller than this amount, only its remaining balance will be refunded." %}
+          </p>
+          {% if form.partial_amount.errors %}
+            <div class="text-danger">{{ form.partial_amount.errors|join:" " }}</div>
+          {% endif %}
+        </div>
+      </fieldset>
+
+      <p>&nbsp;</p>
+
+      {% if has_allowed_methods %}
+        <fieldset class="bulk-refund-method-group">
+          <legend>{% trans "How should refunds be issued?" %}</legend>
+          <p class="text-muted">
+            {% trans "Available methods follow this event's cancellation and refund settings." %}
+          </p>
+          {% for value, label in form.fields.refund_method.choices %}
+            <div class="radio">
+              <label>
+                <input type="radio" name="refund_method" value="{{ value }}"
+                       {% if form.refund_method.value == value %}checked{% endif %}>
+                {{ label }}
+              </label>
+            </div>
+          {% endfor %}
+
+          {% if allowed_methods.manual %}
+            <div class="bulk-refund-suboptions" id="bulk-refund-manual-fallback-wrap"
+                 {% if form.refund_method.value != 'auto' %}hidden{% endif %}>
+              <div class="checkbox">
+                <label for="id_manual_fallback">
+                  <input type="checkbox" name="manual_fallback" id="id_manual_fallback"
+                         {% if form.manual_fallback.value %}checked{% endif %}>
+                  {{ form.fields.manual_fallback.label }}
+                </label>
+              </div>
+            </div>
+            <div class="bulk-refund-suboptions" id="bulk-refund-manual-state-wrap"
+                 {% if form.refund_method.value != 'manual' and not form.manual_fallback.value %}hidden{% endif %}>
+              <strong>{% trans "Manual refund handling" %}</strong>
+              {% for value, label in form.fields.manual_state.choices %}
+                <div class="radio">
+                  <label>
+                    <input type="radio" name="manual_state" value="{{ value }}"
+                           {% if form.manual_state.value == value or not form.manual_state.value and value == 'created' %}checked{% endif %}>
+                    {{ label }}
+                  </label>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </fieldset>
+
+        <p>&nbsp;</p>
+      {% endif %}
+
+      <fieldset class="bulk-refund-action-group">
+        <legend>{% trans "What should happen to refunded orders?" %}</legend>
+        {% for value, label in form.fields.order_action.choices %}
+          <div class="radio">
+            <label>
+              <input type="radio" name="order_action" value="{{ value }}"
+                     {% if form.order_action.value == value or not form.order_action.value and value == 'do_nothing' %}checked{% endif %}>
+              {{ label }}
+            </label>
+          </div>
+        {% endfor %}
+      </fieldset>
+
+      <div class="bulk-refund-details-panel">
+        <div class="form-group">
+          <label class="control-label" for="id_comment">{{ form.fields.comment.label }}</label>
+          <input type="text" name="comment" id="id_comment" class="form-control"
+                 value="{{ form.comment.value|default_if_none:'' }}">
+          <div class="help-block">{{ form.fields.comment.help_text }}</div>
+        </div>
+        <div class="form-group">
+          <label class="control-label" for="id_internal_note">{{ form.fields.internal_note.label }}</label>
+          <textarea name="internal_note" id="id_internal_note" rows="2" class="form-control">{{ form.internal_note.value|default_if_none:'' }}</textarea>
+          <div class="help-block">{{ form.fields.internal_note.help_text }}</div>
+        </div>
+        <div class="bulk-refund-notify-checkbox">
+          <label for="id_notify_attendee">
+            <input type="checkbox" name="notify_attendee" id="id_notify_attendee"
+                   {% if form.notify_attendee.value %}checked{% endif %}>
+            {{ form.fields.notify_attendee.label }}
+          </label>
+        </div>
+      </div>
+
+      <p>&nbsp;</p>
+
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <h3 class="panel-title">
+            {% blocktrans trimmed count count=eligible_orders|length %}
+              Selected order (1)
+            {% plural %}
+              Selected orders ({{ count }})
+            {% endblocktrans %}
+          </h3>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-condensed table-hover">
+            <thead>
+              <tr>
+                <th>{% trans "Order code" %}</th>
+                <th>{% trans "Email" %}</th>
+                <th>{% trans "Status" %}</th>
+                <th>{% trans "Payment method" %}</th>
+                <th class="text-right flip">{% trans "Refundable balance" %}</th>
+                <th class="text-right flip">{% trans "Estimated refund" %}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for o in eligible_orders %}
+                <tr data-order-refundable="{{ o.bulk_refundable_amount|unlocalize }}">
+                  <td>
+                    <a href="{% url 'control:event.order' event=request.event.slug organizer=request.event.organizer.slug code=o.code %}" target="_blank">
+                      <strong>{{ o.code }}</strong>
+                    </a>
+                  </td>
+                  <td>{{ o.email|default_if_none:"" }}</td>
+                  <td>{% include "pretixcontrol/orders/fragment_order_status.html" with order=o %}</td>
+                  <td>
+                    {{ o.bulk_provider_labels|default:"—" }}
+                    {% if o.bulk_auto_supported %}
+                      <span class="label label-info">{% trans "Auto-refundable" %}</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-right flip">{{ o.bulk_refundable_amount|money:request.event.currency }}</td>
+                  <td class="text-right flip" data-order-estimated-refund>
+                    {{ o.bulk_preview_amount|money:request.event.currency }}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="row checkout-button-row">
+        <div class="col-md-4">
+          <a class="btn btn-block btn-default btn-lg" href="{{ cancel_url }}">
+            {% trans "Cancel" %}
+          </a>
+        </div>
+        <div class="col-md-4 col-md-offset-4">
+          <button class="btn btn-block btn-danger btn-lg" type="submit"
+                  {% if not has_allowed_methods %}disabled{% endif %}>
+            {% trans "Start bulk refund" %}
+          </button>
+        </div>
+        <div class="clearfix"></div>
+      </div>
+    </form>
+  {% endif %}
+{% endblock %}
