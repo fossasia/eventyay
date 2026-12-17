@@ -20,6 +20,7 @@ from eventyay.base.models import (
 )
 from eventyay.common.session_video import exclude_session_video_from_cfp_questions
 from eventyay.talk_rules.submission import limit_for_reviewers
+from eventyay.talk_rules.tracks import apply_track_limit
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,13 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
         return result
 
 
-def get_speaker_detail(profile: SpeakerProfile, *, for_reviewers: bool, user: User) -> SubmissionSpeaker:
+def get_speaker_detail(
+    profile: SpeakerProfile,
+    *,
+    for_reviewers: bool,
+    user: User,
+    submissions=None,
+) -> SubmissionSpeaker:
     """Collect the full speaker details for the organiser speaker read-only page."""
     event = profile.event
     speaker = profile.user
@@ -138,10 +145,15 @@ def get_speaker_detail(profile: SpeakerProfile, *, for_reviewers: bool, user: Us
             .prefetch_related('options')
             .order_by('question__position')
         )
-        submissions = Submission.objects.filter(event=event, speakers=speaker)
         if for_reviewers:
             answers = answers.filter(question__is_visible_to_reviewers=True)
-            submissions = limit_for_reviewers(submissions, event, user)
+
+        if submissions is None:
+            submissions = Submission.objects.filter(event=event, speakers=speaker)
+            if for_reviewers:
+                submissions = limit_for_reviewers(submissions, event, user)
+            else:
+                submissions = apply_track_limit(submissions, event, user)
 
         return SubmissionSpeaker(
             user=speaker,

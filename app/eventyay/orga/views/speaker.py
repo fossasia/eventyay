@@ -83,7 +83,7 @@ from eventyay.talk_rules.submission import (
     speaker_profiles_for_user,
     submissions_for_user,
 )
-from eventyay.talk_rules.tracks import get_allowed_tracks
+from eventyay.talk_rules.tracks import apply_track_limit, get_allowed_tracks
 
 
 # The name a speaker profile shows: its event name, else the account name.
@@ -705,6 +705,8 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
         qs = self.request.event.submissions.filter(speakers__in=[self.object])
         if viewer_is_reviewer_only(self.request.user, self.request.event):
             return limit_for_reviewers(qs, self.request.event, self.request.user)
+        if not is_admin_mode_active(self.request):
+            return apply_track_limit(qs, self.request.event, self.request.user)
         return qs
 
     @context
@@ -714,7 +716,16 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
 
     @context
     @cached_property
+    def can_view_mails(self):
+        return is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.list_queuedmail', self.request.event
+        )
+
+    @context
+    @cached_property
     def mails(self):
+        if not self.can_view_mails:
+            return self.object.mails.none()
         return self.object.mails.filter(sent__isnull=False, event=self.request.event).order_by('-sent')
 
     @context
@@ -724,6 +735,7 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
             self.profile,
             for_reviewers=viewer_is_reviewer_only(self.request.user, self.request.event),
             user=self.request.user,
+            submissions=self.submissions,
         )
 
 
@@ -747,8 +759,10 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
     @cached_property
     def submissions(self):
         qs = self.request.event.submissions.filter(speakers__in=[self.object])
-        if is_only_reviewer(self.request.user, self.request.event):
+        if viewer_is_reviewer_only(self.request.user, self.request.event):
             return limit_for_reviewers(qs, self.request.event, self.request.user)
+        if not is_admin_mode_active(self.request):
+            return apply_track_limit(qs, self.request.event, self.request.user)
         return qs
 
     def get_context_data(self, **kwargs):

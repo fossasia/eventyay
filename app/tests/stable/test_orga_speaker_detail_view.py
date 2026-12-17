@@ -10,6 +10,7 @@ from eventyay.base.models import (
     Answer,
     Event,
     Organizer,
+    QueuedMail,
     SpeakerProfile,
     SpeakerSocialLink,
     Submission,
@@ -19,6 +20,7 @@ from eventyay.base.models import (
     TalkQuestionTarget,
     TalkQuestionVariant,
     Team,
+    Track,
     User,
 )
 
@@ -294,3 +296,72 @@ def test_reviewer_with_extra_permission_cannot_see_private_speaker_answers(
     orga_text = bs4.BeautifulSoup(orga_response.content, 'html.parser').get_text()
     assert 'Public reviewer answer' in orga_text
     assert 'Secret private answer' in orga_text
+
+
+@pytest.mark.django_db
+def test_sent_mail_history_requires_mail_view_permission(orga_client, review_client, event, speaker_profile):
+    profile, _submission = speaker_profile
+    with scope(event=event):
+        mail = QueuedMail.objects.create(
+            event=event,
+            subject='Confidential speaker logistics',
+            text='Private backstage instructions.',
+            sent=timezone.now(),
+        )
+        mail.to_users.add(profile.user)
+        view_url = profile.orga_urls.base
+
+    reviewer_response = review_client.get(view_url)
+    assert reviewer_response.status_code == 200
+    reviewer_text = bs4.BeautifulSoup(reviewer_response.content, 'html.parser').get_text()
+    assert 'Confidential speaker logistics' not in reviewer_text
+    assert 'Private backstage instructions.' not in reviewer_text
+
+    orga_response = orga_client.get(view_url)
+    assert orga_response.status_code == 200
+    orga_text = bs4.BeautifulSoup(orga_response.content, 'html.parser').get_text()
+    assert 'Confidential speaker logistics' in orga_text
+    assert 'Private backstage instructions.' in orga_text
+
+
+@pytest.mark.django_db
+def test_track_limited_organiser_only_sees_allowed_track_proposals(organizer, event, speaker_profile):
+    profile, submission = speaker_profile
+    user = User.objects.create_user(
+        email='track-orga@example.org',
+        fullname='Track Organiser',
+        password='password',
+    )
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Track Organisers',
+        all_events=True,
+        can_change_submissions=True,
+    )
+    team.members.add(user)
+
+    with scope(event=event):
+        allowed_track = Track.objects.create(event=event, name='Allowed Track', color='#00aa00')
+        hidden_track = Track.objects.create(event=event, name='Hidden Track', color='#aa0000')
+        submission.track = allowed_track
+        submission.save(update_fields=['track'])
+        hidden_sub = Submission.objects.create(
+            event=event,
+            title='Out of Scope Proposal',
+            submission_type=submission.submission_type,
+            track=hidden_track,
+            state=SubmissionStates.SUBMITTED,
+            content_locale='en',
+        )
+        hidden_sub.speakers.add(profile.user)
+        team.limit_tracks.add(allowed_track)
+        view_url = profile.orga_urls.base
+
+    client = Client()
+    client.force_login(user)
+    response = client.get(view_url)
+    assert response.status_code == 200
+    text = bs4.BeautifulSoup(response.content, 'html.parser').get_text()
+    assert '(1 proposal)' in text
+    assert submission.title in text
+    assert 'Out of Scope Proposal' not in text

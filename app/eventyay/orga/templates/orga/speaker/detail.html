@@ -69,10 +69,12 @@
     </div>
   </div>
 
-  <h3>{% translate 'Emails' %}</h3>
-  {% if mails %}
-    {% include 'common/mail_log.html' %}
-  {% else %}
-    {% translate 'No mails were sent to this speaker yet.' %}
+  {% if can_view_mails %}
+    <h3>{% translate 'Emails' %}</h3>
+    {% if mails %}
+      {% include 'common/mail_log.html' %}
+    {% else %}
+      {% translate 'No mails were sent to this speaker yet.' %}
+    {% endif %}
   {% endif %}
 {% endblock content %}
