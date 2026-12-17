@@ -2706,11 +2706,11 @@ wheels = [
 
 [[package]]
 name = "publicsuffixlist"
-version = "1.1.2.20261213"
+version = "1.1.2.20261214"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c5/27/cc8b95c19147a8f3f478cf20d438ddfcbc3dc80348feecae6df30c1870e1/publicsuffixlist-1.1.2.20261213.tar.gz", hash = "sha256:128f7e77b6a3040b32db000973a59b0b62e45cc1560ed3a27dfe802652134526", size = 110799, upload-time = "2026-12-13T17:26:33.867Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/57/e4415599f94b0c753ebf27e5c37b7c49ec5f6f164352e8f377babc622f18/publicsuffixlist-1.1.2.20261214.tar.gz", hash = "sha256:8bfc4e85868b943f532436fbcd75001c4814d3c05392222a25c18f0a118a28c6", size = 110799, upload-time = "2026-12-14T18:57:58.088Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/20/031e75cd58fe991e415fa3483501dda5e176ea608c20a4e5e1ce05bf05eb/publicsuffixlist-1.1.2.20261213-py3-none-any.whl", hash = "sha256:b8e3a50c27a7e29e636816067fe56f29bbb2944c7020b9e82199c030a4ea373b", size = 113647, upload-time = "2026-12-13T17:26:32.652Z" },
+    { url = "https://files.pythonhosted.org/packages/af/df/9373e22948a608e82cf5b527173480e1b88b2976519ae03a4c7e005aa258/publicsuffixlist-1.1.2.20261214-py3-none-any.whl", hash = "sha256:92455761f1b7acf1eef6aed9403b97285c5f27f0dba678fa0caf18aad2ab4ca7", size = 113643, upload-time = "2026-12-14T18:57:56.849Z" },
 ]
 
 [[package]]
