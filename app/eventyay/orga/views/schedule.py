@@ -300,7 +300,7 @@ def serialize_slot(slot, warnings=None):
     base_data = serialize_break(slot)
     if slot.submission:
         speakers_list = [
-            {'name': getattr(speaker, 'name', None) or getattr(speaker, 'get_display_name', lambda: str(speaker))()}
+            {'name': str(slot.submission.speaker_event_name(speaker))}
             for speaker in slot.submission.speakers.all()
         ]
         submission_data = {
