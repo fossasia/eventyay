@@ -68,7 +68,7 @@ from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
 from eventyay.orga.forms.submission import SubmissionForm
-from eventyay.orga.utils.speakers import get_speaker_detail
+from eventyay.orga.utils.speakers import get_speaker_detail, viewer_is_reviewer_only
 from eventyay.person.forms import (
     SpeakerFilterForm,
     SpeakerInformationForm,
@@ -703,7 +703,7 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
     @cached_property
     def submissions(self):
         qs = self.request.event.submissions.filter(speakers__in=[self.object])
-        if is_only_reviewer(self.request.user, self.request.event):
+        if viewer_is_reviewer_only(self.request.user, self.request.event):
             return limit_for_reviewers(qs, self.request.event, self.request.user)
         return qs
 
@@ -722,7 +722,7 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
     def speaker_detail(self):
         return get_speaker_detail(
             self.profile,
-            for_reviewers=is_only_reviewer(self.request.user, self.request.event),
+            for_reviewers=viewer_is_reviewer_only(self.request.user, self.request.event),
             user=self.request.user,
         )
 

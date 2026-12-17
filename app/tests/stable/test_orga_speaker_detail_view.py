@@ -7,6 +7,7 @@ from django.utils import timezone
 from django_scopes import scope
 
 from eventyay.base.models import (
+    Answer,
     Event,
     Organizer,
     SpeakerProfile,
@@ -14,6 +15,9 @@ from eventyay.base.models import (
     Submission,
     SubmissionStates,
     SubmissionType,
+    TalkQuestion,
+    TalkQuestionTarget,
+    TalkQuestionVariant,
     Team,
     User,
 )
@@ -237,3 +241,56 @@ def test_speaker_links_open_read_only_view_and_submission_edit_opens_edit_form(
     tab_soup = bs4.BeautifulSoup(orga_client.get(submission_speakers_url).content, 'html.parser')
     assert tab_soup.select_one(f'h3.card-title a[href="{view_url}"]') is not None
     assert tab_soup.select_one(f'a.btn[href="{edit_url}"]') is not None
+
+
+@pytest.mark.django_db
+def test_reviewer_with_extra_permission_cannot_see_private_speaker_answers(
+    organizer, orga_client, event, speaker_profile
+):
+    profile, _submission = speaker_profile
+    reviewer_user = User.objects.create_user(
+        email='reviewer-orders@example.org',
+        fullname='Reviewer With Orders',
+        password='password',
+    )
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Reviewers With Orders',
+        all_events=True,
+        is_reviewer=True,
+        can_view_orders=True,
+    )
+    team.members.add(reviewer_user)
+    reviewer_client = Client()
+    reviewer_client.force_login(reviewer_user)
+
+    with scope(event=event):
+        private_q = TalkQuestion.objects.create(
+            event=event,
+            question='Private dietary note',
+            target=TalkQuestionTarget.SPEAKER,
+            variant=TalkQuestionVariant.STRING,
+            is_visible_to_reviewers=False,
+        )
+        public_q = TalkQuestion.objects.create(
+            event=event,
+            question='Reviewer visible note',
+            target=TalkQuestionTarget.SPEAKER,
+            variant=TalkQuestionVariant.STRING,
+            is_visible_to_reviewers=True,
+        )
+        Answer.objects.create(question=private_q, person=profile.user, answer='Secret private answer')
+        Answer.objects.create(question=public_q, person=profile.user, answer='Public reviewer answer')
+        view_url = profile.orga_urls.base
+
+    reviewer_response = reviewer_client.get(view_url)
+    assert reviewer_response.status_code == 200
+    reviewer_text = bs4.BeautifulSoup(reviewer_response.content, 'html.parser').get_text()
+    assert 'Public reviewer answer' in reviewer_text
+    assert 'Secret private answer' not in reviewer_text
+
+    orga_response = orga_client.get(view_url)
+    assert orga_response.status_code == 200
+    orga_text = bs4.BeautifulSoup(orga_response.content, 'html.parser').get_text()
+    assert 'Public reviewer answer' in orga_text
+    assert 'Secret private answer' in orga_text
