@@ -88,7 +88,7 @@ def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[P
     cfp = form.event.cfp
     values = {
         'avatar': profile.preview_photo_url('default'),
-        'availabilities': profile.availabilities.all(),
+        'availabilities': profile.availabilities.order_by('start'),
         'social_links': profile.social_links.all(),
     }
     question_fields = [field for name, field in form.fields.items() if name.startswith('question_')]
@@ -198,6 +198,12 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         context = super().get_context_data(**kwargs)
         context.update(self.get_social_links_context())
         return context
+
+    def get(self, request, *args, **kwargs):
+        if request.user.event_profile(request.event).removed_at:
+            # The overview explains that the profile was removed; the form would only be empty.
+            return redirect(request.event.urls.user)
+        return super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         if is_form_bound(request, 'profile'):

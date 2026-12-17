@@ -220,6 +220,10 @@ def test_removed_profile_shows_a_notice_instead_of_details(authenticated_client,
     assert not page.select('[data-profile-field]')
     assert page.find('a', href=str(event.urls.user_edit)) is None
 
+    response = authenticated_client.get(event.urls.user_edit)
+    assert response.status_code == 302
+    assert response['Location'] == event.urls.user
+
 
 @pytest.mark.django_db
 def test_both_pages_require_login_and_work_before_talks_are_published(client, user, event, profile):
@@ -279,6 +283,21 @@ def test_availabilities_use_the_timezone_of_the_edit_calendar(authenticated_clie
 
     assert '9 a.m.' in shown or '09:00' in shown
     assert '2:30' not in shown and '14:30' not in shown
+
+
+@pytest.mark.django_db
+def test_availabilities_are_listed_in_chronological_order(user, event, profile):
+    configure_fields(event, availabilities={'visibility': 'optional'})
+    start = datetime(2030, 5, 1, 9, 0, tzinfo=UTC)
+    with scope(event=event):
+        for days in (2, 0, 1):
+            day = start + timedelta(days=days)
+            Availability.objects.create(event=event, person=profile, start=day, end=day + timedelta(hours=2))
+        form = SpeakerProfileForm(user=user, event=event, read_only=True, with_email=False)
+        (field,) = [f for f in get_profile_overview_fields(form, 'en') if f.name == 'availabilities']
+        shown = [availability.start for availability in field.value]
+
+    assert shown == [start, start + timedelta(days=1), start + timedelta(days=2)]
 
 
 @pytest.mark.django_db
