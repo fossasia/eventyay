@@ -7,10 +7,12 @@ from urllib.parse import urljoin
 import jwt
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
+from channels.exceptions import ChannelFull
 from django.conf import settings
 from django.core.signing import dumps
 from django.db import DatabaseError
 from django.urls import reverse
+from redis.exceptions import RedisError
 from sentry_sdk import set_user
 
 from eventyay.base.models import User
@@ -35,12 +37,15 @@ from eventyay.base.services.user import (
     get_user_by_id,
     list_users,
     login,
+    publish_video_visibility,
     set_user_banned,
     set_user_free,
     set_user_silenced,
     unblock_user,
     update_user,
     user_broadcast,
+    video_broadcast_payload,
+    video_visibility_room_messages,
 )
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
@@ -212,7 +217,7 @@ class AuthModule(BaseModule):
             [
                 "authenticated",
                 {
-                    "user.config": self.consumer.user.serialize_public(
+                    "user.config": await database_sync_to_async(self.consumer.user.serialize_public)(
                         trait_badges_map=self._event_config().get(
                             "trait_badges_map"
                         ),
@@ -374,9 +379,12 @@ class AuthModule(BaseModule):
         await self.consumer.send_success()
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=True,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=True,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,
@@ -396,50 +404,45 @@ class AuthModule(BaseModule):
 
         old_show_publicly = bool(self.consumer.user.show_publicly)
 
-        def _save_and_get_active_room_ids(user, value):
-            from eventyay.base.models.room import RoomView
-
+        def _save_and_collect_room_targets(user, value, previous):
             user.show_publicly = value
-            user.save(update_fields=["show_publicly"])
-            return list(
-                RoomView.objects.filter(user=user, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
+            publish_video_visibility(user)
+            return video_visibility_room_messages(user, previous)
 
-        active_room_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
-            self.consumer.user, show_publicly
+        room_targets = await database_sync_to_async(_save_and_collect_room_targets)(
+            self.consumer.user, show_publicly, old_show_publicly
         )
 
-        if old_show_publicly != show_publicly and active_room_ids:
+        if room_targets:
             from eventyay.features.live.channels import GROUP_ROOM_VIEWERS
 
-            for room_id in active_room_ids:
-                if show_publicly:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
+            for notice in room_targets:
+                for room_id in notice["room_ids"]:
+                    if show_publicly:
+                        message = {
                             "type": "room.viewer.added",
-                            "user": self.consumer.user.serialize_public(
-                                trait_badges_map=self._event_config().get(
-                                    "trait_badges_map"
-                                )
-                            ),
+                            "user": notice["user"],
                             "_show_publicly": True,
-                            "_room": str(room_id),
-                        },
-                    )
-                else:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
+                            "_room": room_id,
+                        }
+                    else:
+                        message = {
                             "type": "room.viewer.removed",
-                            "user_id": str(self.consumer.user.id),
+                            "user_id": notice["user_id"],
                             "_show_publicly": False,
                             "_visibility_changed": True,
-                            "_room": str(room_id),
-                        },
-                    )
+                            "_room": room_id,
+                        }
+                    try:
+                        await self.consumer.channel_layer.group_send(
+                            GROUP_ROOM_VIEWERS.format(id=room_id),
+                            message,
+                        )
+                    except (RedisError, ChannelFull, OSError):
+                        logger.warning(
+                            "Could not notify room %s of a visibility change",
+                            room_id,
+                        )
 
         await self.consumer.send_success({"show_publicly": show_publicly})
 
@@ -456,9 +459,12 @@ class AuthModule(BaseModule):
         )
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=user.type == User.UserType.KIOSK,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=user.type == User.UserType.KIOSK,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,
@@ -803,9 +809,12 @@ class AuthModule(BaseModule):
         )
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=True,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=True,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,
