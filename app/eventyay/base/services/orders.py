@@ -26,7 +26,7 @@ from django.dispatch import receiver
 from django.utils.functional import cached_property
 from django.utils.timezone import make_aware, now
 from django.utils.translation import gettext as _
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay import consts
 from eventyay.api.models import OAuthApplication
@@ -2261,6 +2261,7 @@ class OrderChangeManager:
                         save=False,
                     )
                     opa.save(update_fields=['canceled', 'secret'])
+                    opa.clear_user_cancellation()
                 self.order.log_action(
                     'eventyay.event.order.changed.cancel',
                     user=self.user,
@@ -2285,6 +2286,7 @@ class OrderChangeManager:
                     save=False,
                 )
                 op.position.save(update_fields=['canceled', 'secret'])
+                op.position.clear_user_cancellation()
             elif isinstance(op, self.ReinstateOperation):
                 for pos_to_check in [op.position] + list(op.position.addons.filter(canceled=True)):
                     if pos_to_check.voucher_id:
@@ -2319,6 +2321,7 @@ class OrderChangeManager:
                         save=False,
                     )
                     opa.save(update_fields=['canceled', 'secret'])
+                    opa.clear_user_cancellation()
                 self.order.log_action(
                     'eventyay.event.order.changed.reinstate',
                     user=self.user,
@@ -2342,6 +2345,7 @@ class OrderChangeManager:
                     save=False,
                 )
                 op.position.save(update_fields=['canceled', 'secret'])
+                op.position.clear_user_cancellation()
             elif isinstance(op, self.AddOperation):
                 pos = OrderPosition.objects.create(
                     product=op.product,
@@ -2619,17 +2623,15 @@ class OrderChangeManager:
             # Do nothing
             return
 
-        # finally, incorporate difference in payment fees
-        self._payment_fee_diff()
-
         with transaction.atomic():
+            locked_order = lock_order_for_identity_edit(self.order)
+            if locked_order.is_anonymized and not self.order.is_anonymized:
+                raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
+            self.order.email = locked_order.email
+            self.order.meta_info = locked_order.meta_info
+            self.order.__dict__.pop('meta_info_data', None)
+            self._payment_fee_diff()
             with self.order.event.lock():
-                locked_order = lock_order_for_identity_edit(self.order)
-                if locked_order.is_anonymized and not self.order.is_anonymized:
-                    raise OrderError(ANONYMIZED_ORDER_EDIT_ERROR)
-                self.order.email = locked_order.email
-                self.order.meta_info = locked_order.meta_info
-                self.order.__dict__.pop('meta_info_data', None)
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
                 if check_quotas:
@@ -2886,8 +2888,7 @@ def _cancel_order_positions(
     device=None,
 ):
     with transaction.atomic():
-        if isinstance(order, int):
-            order = Order.objects.select_for_update().get(pk=order)
+        order = Order.objects.select_for_update().get(pk=order if isinstance(order, int) else order.pk)
         if isinstance(user, int):
             user = User.objects.get(pk=user)
         if isinstance(api_token, int):
@@ -2958,7 +2959,9 @@ def _cancel_order_positions(
         for position in positions_to_cancel:
             ocm.cancel(position)
 
-        cancellation_fee = order.user_partial_cancel_fee(canceled_total)
+        calculate_fee, provenance = order.user_partial_cancel_fee_calculator()
+        cancellation_fee = calculate_fee(canceled_total)
+        fee = None
         if cancellation_fee:
             fee = OrderFee(
                 fee_type=OrderFee.FEE_TYPE_CANCELLATION,
@@ -2969,6 +2972,25 @@ def _cancel_order_positions(
             ocm.add_fee(fee)
 
         ocm.commit()
+        if provenance is not None:
+            with scope(organizer=order.event.organizer, event=order.event):
+                positions = list(order.all_positions.filter(pk__in=canceled_ids).only('order_id', 'price', 'meta_info'))
+                for position in positions:
+                    try:
+                        metadata = position.meta_info_data
+                    except (TypeError, ValueError):
+                        return order
+                    if not isinstance(metadata, dict):
+                        return order
+                    metadata[OrderPosition.USER_CANCELLATION_KEY] = {
+                        'price': str(position.price),
+                        'fee': fee.pk if fee else None,
+                        'fee_value': f'{cancellation_fee:.2f}',
+                        'total': str(canceled_total),
+                        **provenance,
+                    }
+                    position.meta_info_data = metadata
+                order.all_positions.bulk_update(positions, ['meta_info'])
         return order
 
 
