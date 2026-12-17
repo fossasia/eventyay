@@ -132,9 +132,7 @@ def test_speaker_page_opens_as_read_only_view(orga_client, event, speaker, submi
     assert content is not None
     assert not content.select('input:not([type="hidden"]), textarea, select')
     assert not content.select('form#speaker-create-form')
-    assert not any(
-        btn.get_text(strip=True) == 'Save' for btn in content.select('button[type="submit"]')
-    )
+    assert not any(btn.get_text(strip=True) == 'Save' for btn in content.select('button[type="submit"]'))
 
     body = response.content.decode()
     assert 'Alex Example' in body
@@ -268,6 +266,7 @@ def test_user_without_edit_permission_sees_read_only_view_without_edit_button(
         Answer.objects.create(question=hidden_question, person=speaker, answer='Secret note')
         base_url = profile.orga_urls.base
         edit_url = profile.orga_urls.edit
+        reset_url = profile.orga_urls.password_reset
 
     response = review_client.get(base_url)
     assert response.status_code == 200
@@ -279,13 +278,10 @@ def test_user_without_edit_permission_sees_read_only_view_without_edit_button(
     assert edit_url not in body
 
     doc = bs4.BeautifulSoup(response.content, 'lxml')
-    submit_group = doc.select_one('.submit-group')
-    assert submit_group is not None
-    assert not any(link.get_text(strip=True) == 'Edit' for link in submit_group.select('a.btn'))
+    assert not doc.select('.submit-group')
+    assert reset_url not in body
     assert not doc.select('#page-content input:not([type="hidden"]), #page-content textarea, #page-content select')
-    assert not any(
-        btn.get_text(strip=True) == 'Save' for btn in doc.select('#page-content button[type="submit"]')
-    )
+    assert not any(btn.get_text(strip=True) == 'Save' for btn in doc.select('#page-content button[type="submit"]'))
 
     # Proposal link for reviewers points to the reviews page.
     proposal_link = doc.select_one('.speaker-other-submissions a')
@@ -339,9 +335,7 @@ def test_speaker_links_across_orga_pages_open_read_only_view(orga_client, event,
         response = orga_client.get(list_url)
         assert response.status_code == 200
         doc = bs4.BeautifulSoup(response.content, 'lxml')
-        speaker_links = [
-            link for link in doc.select('a[href]') if 'Alex Example' in link.get_text(strip=True)
-        ]
+        speaker_links = [link for link in doc.select('a[href]') if 'Alex Example' in link.get_text(strip=True)]
         assert speaker_links, f'Expected speaker link on {list_url}'
         assert all(link['href'] == base_url for link in speaker_links)
 

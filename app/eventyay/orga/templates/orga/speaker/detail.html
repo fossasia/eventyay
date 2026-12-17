@@ -44,24 +44,28 @@
       {% include 'orga/includes/submission_speaker_details.html' with speaker=speaker_details proposals_label=proposals_heading %}
     </div>
   </div>
-  <div class="submit-group panel">
-    <span></span>
-    <span>
-      <a href="{{ profile.orga_urls.password_reset }}" class="btn btn-info">{{ phrases.base.password_reset_heading }}</a>
-      {% if can_send_mails %}
-        <a class="btn btn-outline-info ml-2" href="{{ request.event.orga_urls.compose_mails_sessions }}?speakers={{ profile.user.code }}">
-          <i class="fa fa-envelope"></i>
-          {% translate 'Send email' %}
-        </a>
-      {% endif %}
-      {% if can_edit_speaker %}
-        <a class="btn btn-info ml-2" href="{{ profile.orga_urls.edit }}">
-          <i class="fa fa-edit"></i>
-          {{ phrases.base.edit }}
-        </a>
-      {% endif %}
-    </span>
-  </div>
+  {% if can_edit_speaker or can_send_mails %}
+    <div class="submit-group panel">
+      <span></span>
+      <span>
+        {% if can_edit_speaker %}
+          <a href="{{ profile.orga_urls.password_reset }}" class="btn btn-info">{{ phrases.base.password_reset_heading }}</a>
+        {% endif %}
+        {% if can_send_mails %}
+          <a class="btn btn-outline-info{% if can_edit_speaker %} ml-2{% endif %}" href="{{ request.event.orga_urls.compose_mails_sessions }}?speakers={{ profile.user.code }}">
+            <i class="fa fa-envelope"></i>
+            {% translate 'Send email' %}
+          </a>
+        {% endif %}
+        {% if can_edit_speaker %}
+          <a class="btn btn-info ml-2" href="{{ profile.orga_urls.edit }}">
+            <i class="fa fa-edit"></i>
+            {{ phrases.base.edit }}
+          </a>
+        {% endif %}
+      </span>
+    </div>
+  {% endif %}
 
   <h3>{% translate 'Emails' %}</h3>
   {% if mails %}
