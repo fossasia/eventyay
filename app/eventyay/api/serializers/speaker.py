@@ -24,7 +24,7 @@ from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
-from eventyay.talk_rules.submission import get_request_team
+from eventyay.talk_rules.submission import are_featured_speakers_visible, get_request_team
 
 
 class SpeakerNameField(CharField):
@@ -44,9 +44,12 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     answers = SerializerMethodField()
     submissions = SerializerMethodField()
     social_links = SerializerMethodField()
+    is_featured = SerializerMethodField()
+    featured_position = SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._featured_speakers_visible: bool | None = None
         if not self.event:
             self.fields.pop('social_links', None)
             return
@@ -54,16 +57,12 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         request = self.context.get('request')
         is_public_view = bool(request and not request.user.has_perm('base.orga_list_speakerprofile', self.event))
 
-        avatar_hidden = not self.event.cfp.request_avatar or (
-            is_public_view and not self.event.cfp.public_avatar
-        )
+        avatar_hidden = not self.event.cfp.request_avatar or (is_public_view and not self.event.cfp.public_avatar)
         if avatar_hidden:
             self.fields.pop('avatar_url')
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
-        if not self.event.cfp.request_job_title or (
-            is_public_view and not self.event.cfp.is_field_public('job_title')
-        ):
+        if not self.event.cfp.request_job_title or (is_public_view and not self.event.cfp.is_field_public('job_title')):
             self.fields.pop('job_title', None)
         if not self.event.cfp.request_organization or (
             is_public_view and not self.event.cfp.is_field_public('organization')
@@ -190,6 +189,31 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     def get_social_links(self, obj):
         return [serialize_social_link(link) for link in obj.social_links.all()]
 
+    def public_featured_speakers_visible(self) -> bool:
+        if self._featured_speakers_visible is None:
+            request = self.context.get('request')
+            user = getattr(request, 'user', None)
+            self._featured_speakers_visible = bool(self.event) and are_featured_speakers_visible(user, self.event)
+        return self._featured_speakers_visible
+
+    @extend_schema_field(bool)
+    def get_is_featured(self, obj):
+        request = self.context.get('request')
+        if self.event and request and request.user.has_perm('base.orga_list_speakerprofile', self.event):
+            return bool(obj.is_featured)
+        if not self.public_featured_speakers_visible():
+            return False
+        return bool(obj.is_featured)
+
+    @extend_schema_field(int | None)
+    def get_featured_position(self, obj):
+        request = self.context.get('request')
+        if self.event and request and request.user.has_perm('base.orga_list_speakerprofile', self.event):
+            return obj.position
+        if not self.public_featured_speakers_visible():
+            return None
+        return obj.position if obj.is_featured else None
+
     def update(self, instance, validated_data):
         availabilities_data = validated_data.pop('availabilities', None)
         profile = super().update(instance, validated_data)
@@ -204,6 +228,7 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         if is_empty_rich_text(value):
             if self.event and self.event.cfp.require_biography:
                 from django.utils.translation import gettext_lazy as _
+
                 raise exceptions.ValidationError(_('This field is required.'))
             return ''
         return value
@@ -220,6 +245,8 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             'avatar_url',
             'avatar_source',
             'avatar_license',
+            'is_featured',
+            'featured_position',
             'answers',
             'social_links',
         )

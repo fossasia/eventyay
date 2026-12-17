@@ -1,11 +1,11 @@
 from pathlib import Path
 
 from django.db import transaction
+from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions, serializers
 from rest_framework.serializers import ModelSerializer, SerializerMethodField
-from django_scopes import scope
 
 from eventyay.api.mixins import PretalxSerializer
 from eventyay.api.serializers.fields import UploadedFileField
@@ -19,7 +19,11 @@ from eventyay.base.models.tag import Tag
 from eventyay.base.models.track import Track
 from eventyay.base.models.type import SubmissionType
 from eventyay.talk_rules.orga import can_view_speaker_names, is_reviewer_only_for_event
-from eventyay.talk_rules.submission import can_list_submissions, get_request_team
+from eventyay.talk_rules.submission import (
+    are_featured_submissions_visible,
+    can_list_submissions,
+    get_request_team,
+)
 
 
 @register_serializer()
@@ -128,7 +132,10 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         help_text='Effective duration. Legacy writes are supported; use duration_override to preserve inheritance.',
     )
     duration_override = serializers.IntegerField(
-        source='duration', required=False, allow_null=True, min_value=0,
+        source='duration',
+        required=False,
+        allow_null=True,
+        min_value=0,
         help_text='Explicit duration in minutes, or null to inherit the submission type’s duration.',
     )
 
@@ -141,9 +148,11 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     speakers = serializers.SerializerMethodField()
     answers = serializers.SerializerMethodField()
     slots = serializers.SerializerMethodField()
+    is_featured = serializers.SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._featured_sessions_visible: bool | None = None
         if not self.event:
             return
         self.fields['submission_type'].queryset = self.event.submission_types.all()
@@ -244,6 +253,22 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             return serializer.data
         return qs.values_list('pk', flat=True)
 
+    def public_featured_sessions_visible(self) -> bool:
+        if self._featured_sessions_visible is None:
+            request = self.context.get('request')
+            user = getattr(request, 'user', None)
+            self._featured_sessions_visible = bool(self.event) and are_featured_submissions_visible(user, self.event)
+        return self._featured_sessions_visible
+
+    @extend_schema_field(bool)
+    def get_is_featured(self, obj):
+        request = self.context.get('request')
+        if self.event and request and request.user.has_perm('base.orga_list_submission', self.event):
+            return bool(obj.is_featured)
+        if not self.public_featured_sessions_visible():
+            return False
+        return bool(obj.is_featured)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         request = self.context.get('request')
@@ -295,7 +320,8 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
                 type(self.event).objects.select_for_update(no_key=True).get(pk=self.event.pk)
             instance.refresh_from_db(from_queryset=Submission.all_objects.select_for_update())
         validated_data = {
-            key: value for key, value in validated_data.items()
+            key: value
+            for key, value in validated_data.items()
             if key in ('tags', 'image') or value != getattr(instance, key, None)
         }
         tags_provided = 'tags' in validated_data
@@ -308,14 +334,8 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             and validated_data['submission_type'].pk != instance.submission_type_id
             and validated_data.get('duration', instance.duration) is None
         )
-        slot_count_changed = (
-            'slot_count' in validated_data
-            and validated_data['slot_count'] != instance.slot_count
-        )
-        track_changed = (
-            'track' in validated_data
-            and validated_data['track'] != instance.track
-        )
+        slot_count_changed = 'slot_count' in validated_data and validated_data['slot_count'] != instance.slot_count
+        track_changed = 'track' in validated_data and validated_data['track'] != instance.track
 
         submission = super().update(instance, validated_data)
 
@@ -349,6 +369,7 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             'slot_count',
             'content_locale',
             'do_not_record',
+            'is_featured',
             'image',
             'resources',
             'slots',
@@ -397,6 +418,7 @@ class SubmissionOrgaSerializer(SubmissionSerializer):
         required=False,
         many=True,
     )
+    is_featured = serializers.BooleanField(required=False)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -417,12 +439,9 @@ class SubmissionOrgaSerializer(SubmissionSerializer):
             raise serializers.ValidationError('Slot count may only be 1 in this event.')
         return value
 
-
-
     class Meta(SubmissionSerializer.Meta):
         fields = SubmissionSerializer.Meta.fields + [
             'pending_state',
-            'is_featured',
             'notes',
             'internal_notes',
             'invitation_token',
