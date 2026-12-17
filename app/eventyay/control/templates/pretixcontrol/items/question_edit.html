@@ -23,6 +23,10 @@
         <fieldset>
             {% bootstrap_field form.question layout="control" %}
             {% bootstrap_field form.type layout="control" %}
+            <div class="other-choice-settings">
+                {% bootstrap_field form.allow_other layout="control" %}
+                {% bootstrap_field form.other_label layout="control" %}
+            </div>
             {% bootstrap_field form.products layout="control" %}
             {% bootstrap_field form.required layout="control" %}
             <div class="alert alert-info alert-required-boolean">

@@ -1,6 +1,7 @@
 from asgiref.sync import async_to_sync
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import transaction
+from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
 from rest_framework.response import Response
@@ -13,6 +14,14 @@ from eventyay.base.models.stream_schedule import StreamSchedule
 from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
 from eventyay.base.services.event import notify_event_change
 from eventyay.base.services.room import publish_room_stream_schedule
+
+
+def schedule_validation_response(error: ValidationError) -> Response:
+    fields = getattr(error, 'message_dict', None)
+    if fields:
+        return Response(fields, status=400)
+    messages = error.messages or [_('Invalid stream schedule.')]
+    return Response({NON_FIELD_ERRORS: messages}, status=400)
 
 
 @extend_schema_view(
@@ -101,13 +110,7 @@ class StreamScheduleViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             async_to_sync(notify_event_change)(event_id)
             return Response(StreamScheduleSerializer(instance).data, status=201)
         except ValidationError as e:
-            if hasattr(e, 'message_dict') and e.message_dict:
-                error_dict = e.message_dict
-            elif hasattr(e, 'messages') and e.messages:
-                error_dict = {'__all__': list(e.messages)}
-            else:
-                error_dict = {'__all__': [str(e)]}
-            return Response(error_dict, status=400)
+            return schedule_validation_response(e)
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
@@ -131,13 +134,7 @@ class StreamScheduleViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             async_to_sync(notify_event_change)(event_id)
             return Response(StreamScheduleSerializer(instance).data)
         except ValidationError as e:
-            if hasattr(e, 'message_dict') and e.message_dict:
-                error_dict = e.message_dict
-            elif hasattr(e, 'messages') and e.messages:
-                error_dict = {'__all__': list(e.messages)}
-            else:
-                error_dict = {'__all__': [str(e)]}
-            return Response(error_dict, status=400)
+            return schedule_validation_response(e)
 
     def perform_destroy(self, instance):
         room_id = instance.room.pk

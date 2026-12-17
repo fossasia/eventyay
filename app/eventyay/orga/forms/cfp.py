@@ -7,15 +7,18 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import override
+from django_scopes import scope
 from django_scopes.forms import SafeModelChoiceField, SafeModelMultipleChoiceField
 from i18nfield.forms import I18nFormField, I18nFormMixin, I18nModelForm, I18nTextInput, I18nTextarea
 from i18nfield.strings import LazyI18nString
 from eventyay.cfp.flow import (
     get_field_default,
+    get_flow_config,
     get_flow_field_entry,
     get_flow_step_entry,
     get_flow_step_texts,
     get_step_default,
+    iter_flow_fields,
 )
 from eventyay.common.forms.fields import I18nRichTextFormField
 from eventyay.common.sanitizers import sanitize_rich_text
@@ -38,6 +41,7 @@ from eventyay.common.session_video import (
 )
 from eventyay.common.forms.fields import ColorField
 from eventyay.common.forms.mixins import I18nHelpText, JsonSubfieldMixin, ReadOnlyFlag
+from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.common.forms.renderers import InlineFormRenderer
 from eventyay.common.forms.widgets import (
     EnhancedSelect,
@@ -563,6 +567,16 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
     def clean(self):
         """Validate deadlines, option uploads and dependency choices together."""
         d = super().clean()
+        if d.get('variant') not in TalkQuestion.OTHER_OPTION_TYPES:
+            d['allow_other'] = False
+        else:
+            allow_other_error = validate_allow_other_setting(
+                allow_other=d.get('allow_other'),
+                choice_kind=d.get('variant'),
+                supported_kinds=TalkQuestion.OTHER_OPTION_TYPES,
+            )
+            if allow_other_error:
+                self.add_error('allow_other', allow_other_error)
         deadline = d.get('deadline')
         question_required = d.get('question_required')
         if (not deadline) and (question_required == TalkQuestionRequired.AFTER_DEADLINE):
@@ -652,9 +666,51 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
             data = {self.event.locale: data}
         return AnswerOption._meta.get_field('answer').get_prep_value(data)
 
-    def save(self, *args, **kwargs):
+    def sync_editor_texts(self) -> None:
+        """Keep existing Editor overrides in sync only for translations edited in Settings."""
+        changes = {}
+        for name, key in (('question', 'label'), ('help_text', 'help_text')):
+            if name not in self.changed_data:
+                continue
+            widget = self.fields[name].widget
+            initial = widget.decompress(self.initial[name])
+            for locale, before in zip(widget.locales, initial, strict=True):
+                value = self.cleaned_data[name].data[locale]
+                if locale in widget.enabled_locales and (before or '') != (value or ''):
+                    changes.setdefault(key, {})[locale] = value or ''
+        if not changes:
+            return
+
+        with scope(event=self.event):
+            cfp = CfP.objects.select_for_update().get(pk=self.event.cfp.pk)
+        self.event.cfp.settings = cfp.settings
+        config = get_flow_config(self.event)
+        updated = False
+        for _step, key, field in iter_flow_fields(config):
+            if key != f'question_{self.instance.pk}':
+                continue
+            for attr, translations in changes.items():
+                if attr not in field:
+                    continue
+                existing = field[attr]
+                if not isinstance(existing, dict):
+                    existing = {self.event.locale: existing}
+                field[attr] = {**existing, **translations}
+                updated = True
+        if updated:
+            self.event.cfp.settings['flow'] = config
+            self.event.cfp.save(update_fields=['settings'])
+            self.event.__dict__.pop('cfp_flow', None)
+
+    @transaction.atomic
+    def save(self, commit=True):
         """Save the question and merge or replace uploaded response options."""
-        instance = super().save(*args, **kwargs)
+        editing = bool(self.instance.pk)
+        instance = super().save(commit=commit)
+        if not commit:
+            return instance
+        if editing:
+            self.sync_editor_texts()
         options = self.cleaned_data.get('options')
         options_replace = self.cleaned_data.get('options_replace')
         if not options:
@@ -694,6 +750,8 @@ class TalkQuestionForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         fields = [
             'target',
             'variant',
+            'allow_other',
+            'other_label',
             'question',
             'help_text',
             'is_public',
@@ -986,11 +1044,21 @@ class QuestionFilterForm(forms.Form):
         result['answer_count'] = answers.count()
         result['missing_answers'] = question.missing_answers(filter_speakers=speakers, filter_talks=talks)
         if question.variant in (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT):
-            grouped_answers = (
-                answers.order_by('options')
+            option_answers = (
+                answers.exclude(options__isnull=True, other_answer__gt='')
+                .order_by('options')
                 .values('options', 'options__answer')
                 .annotate(count=Count('id'))
-                .order_by('-count')
+            )
+            custom_answers = (
+                answers.exclude(other_answer='')
+                .order_by()
+                .values('other_answer')
+                .annotate(count=Count('id'))
+            )
+            grouped_answers = sorted(
+                [*option_answers, *(dict(a, answer=a['other_answer']) for a in custom_answers)],
+                key=lambda answer: -answer['count'],
             )
         elif question.variant == TalkQuestionVariant.FILE:
             grouped_answers = [{'answer': answer, 'count': 1} for answer in answers]
