@@ -1,5 +1,6 @@
 {% extends "eventyay_common/base.html" %}
 {% load i18n %}
+{% load static %}
 {% load bootstrap3 %}
 
 {% block title %}{% translate "Organizer settings" %}{% endblock %}
@@ -38,302 +39,38 @@
                     </div>
                 </div>
 
+                <div id="organizer-team-panels">
                 {% for panel in team_panels %}
-                <div class="panel-group team-permissions-panel" id="team-accordion-{{ panel.team.pk }}">
-                    <div class="panel panel-default mt-3">
-                    <div class="panel-heading team-panel-heading">
-                        <div class="team-heading-main">
-                            <h3 class="panel-title">
-                                {{ panel.team.name }}
-                                {% if panel.team.is_core_team %}
-                                    <span class="label label-primary" title="{% translate 'Owners of this organizer account with permanent access to all events and permissions.' %}">{% translate 'Core team' %}</span>
-                                    <small class="text-muted">{% translate 'Core team cannot be deleted.' %}</small>
-                                {% endif %}
-                            </h3>
-                            <div class="text-muted team-meta">
-                                <span class="team-meta-item">
-                                    <i class="fa fa-user"></i>
-                                    {% with memcount=panel.team.memcount %}
-                                        {% blocktranslate trimmed count count=memcount %}
-                                            {{ count }} member
-                                        {% plural %}
-                                            {{ count }} members
-                                        {% endblocktranslate %}
-                                    {% endwith %}
-                                </span>
-                                <span class="team-meta-sep">·</span>
-                                <span class="team-meta-item">
-                                    <i class="fa fa-calendar"></i>
-                                    {% if panel.team.all_events %}
-                                        {% translate "All events" %}
-                                    {% else %}
-                                        {% with eventcount=panel.team.eventcount %}
-                                            {% blocktranslate trimmed count count=eventcount %}
-                                                {{ count }} event
-                                            {% plural %}
-                                                {{ count }} events
-                                            {% endblocktranslate %}
-                                        {% endwith %}
-                                    {% endif %}
-                                </span>
-                                {% if panel.team.invcount %}
-                                    <span class="team-meta-sep">·</span>
-                                    <span class="team-meta-item">
-                                        <i class="fa fa-envelope"></i>
-                                        {% with invcount=panel.team.invcount %}
-                                            {% blocktranslate trimmed count count=invcount %}
-                                                {{ count }} invite pending
-                                            {% plural %}
-                                                {{ count }} invites pending
-                                            {% endblocktranslate %}
-                                        {% endwith %}
-                                    </span>
-                                {% endif %}
-                            </div>
-                        </div>
-                        <div class="team-actions">
-                            <div class="btn-group btn-group-sm">
-                                <button type="button"
-                                        class="btn btn-primary btn-sm"
-                                        data-toggle="collapse"
-                                        data-target="#team-permissions-{{ panel.team.pk }}"
-                                        aria-expanded="{% if panel.is_permissions_open %}true{% else %}false{% endif %}">
-                                    <i class="fa fa-sliders"></i> {% translate "Team permissions" %}
-                                </button>
-                            </div>
-                            <div class="btn-group btn-group-sm">
-                                <button type="button"
-                                        class="btn btn-default btn-sm"
-                                        data-toggle="collapse"
-                                        data-target="#team-members-{{ panel.team.pk }}"
-                                        aria-expanded="{% if panel.is_members_open %}true{% else %}false{% endif %}">
-                                    <i class="fa fa-users"></i> {% translate "Members & API" %}
-                                </button>
-                            </div>
-                            {% if panel.can_delete %}
-                                <div class="btn-group btn-group-sm">
-                                    <a href="{% url 'eventyay_common:organizer.team.delete' organizer=request.organizer.slug team=panel.team.pk %}?next={{ request.get_full_path|urlencode }}"
-                                       class="btn btn-danger btn-sm">
-                                        <i class="fa fa-trash"></i> {% translate "Delete" %}
-                                    </a>
-                                </div>
-                            {% elif not panel.team.is_core_team %}
-                                {% translate "Cannot be deleted as only team left with management privileges" as team_delete_disabled_help %}
-                                <div class="btn-group btn-group-sm team-delete-disabled"
-                                     role="group"
-                                     data-toggle="tooltip"
-                                     data-placement="bottom"
-                                     title="{{ team_delete_disabled_help }}">
-                                    <span class="d-inline-block" tabindex="0">
-                                        <button type="button"
-                                                class="btn btn-danger btn-sm"
-                                                disabled
-                                                aria-describedby="team-delete-disabled-help-{{ panel.team.pk }}">
-                                            <i class="fa fa-trash"></i> {% translate "Delete" %}
-                                        </button>
-                                    </span>
-                                    <span id="team-delete-disabled-help-{{ panel.team.pk }}" class="sr-only">
-                                        {{ team_delete_disabled_help }}
-                                    </span>
-                                </div>
-                            {% endif %}
-                        </div>
-                    </div>
-                    <div id="team-permissions-{{ panel.team.pk }}"
-                         class="panel-collapse collapse {% if panel.is_permissions_open %}in{% endif %}"
-                         data-parent="#team-accordion-{{ panel.team.pk }}">
-                        <div class="panel-body">
-                            <form action="" method="post" class="team-permissions-form form-horizontal">
-                                {% csrf_token %}
-                                <input type="hidden" name="team_action" value="update">
-                                <input type="hidden" name="team_id" value="{{ panel.team.pk }}">
-                                {% if teams_return_next %}
-                                    <input type="hidden" name="next" value="{{ teams_return_next }}">
-                                {% endif %}
-                                {% bootstrap_form_errors panel.form %}
-                                {% include "eventyay_common/organizers/teams/_permissions_fieldsets.html" with form=panel.form %}
-                                <div class="form-group submit-group">
-                                    <button type="submit" class="btn btn-primary">
-                                        {% translate "Save permissions" %}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                    <div id="team-members-{{ panel.team.pk }}"
-                         class="panel-collapse collapse {% if panel.is_members_open %}in{% endif %}"
-                         data-parent="#team-accordion-{{ panel.team.pk }}">
-                        <div class="panel-body">
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <h4>{% translate "Members & invites" %}</h4>
-                                    <form action="" method="post" class="team-members-form">
-                                        {% csrf_token %}
-                                        <input type="hidden" name="team_action" value="members">
-                                        <input type="hidden" name="team_id" value="{{ panel.team.pk }}">
-                                        {% bootstrap_form_errors panel.invite_form %}
-                                        <table class="table table-condensed table-hover">
-                                            <thead>
-                                                <tr>
-                                                    <th>{% translate "Member" %}</th>
-                                                    <th class="text-right flip" width="150"></th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {% for member in panel.members %}
-                                                <tr>
-                                                    <td>
-                                                        {{ member.email }}
-                                                        {% if member.require_2fa %}
-                                                            <span class="fa fa-shield text-success" data-toggle="tooltip"
-                                                                  title="{% translate "Two-factor authentication enabled" %}"></span>
-                                                        {% else %}
-                                                            <span class="fa fa-shield disabled" data-toggle="tooltip"
-                                                                  title="{% translate "Two-factor authentication disabled" %}"></span>
-                                                        {% endif %}
-                                                        {% if member.pk in panel.accepted_invite_user_ids %}
-                                                            <span class="label label-success">{% translate "Accepted" %}</span>
-                                                        {% endif %}
-                                                    </td>
-                                                    <td class="text-right flip">
-                                                        <button type="submit" name="remove-member" value="{{ member.id }}"
-                                                                class="btn btn-delete btn-sm btn-block">
-                                                            <i class="fa fa-times"></i> {% translate "Remove" %}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                                {% empty %}
-                                                <tr>
-                                                    <td colspan="2" class="text-muted">
-                                                        {% translate "No members yet." %}
-                                                    </td>
-                                                </tr>
-                                                {% endfor %}
-                                                {% for invite in panel.invites %}
-                                                <tr>
-                                                    <td>
-                                                        {{ invite.email }}
-                                                        {% if invite.is_open %}
-                                                            {% blocktranslate trimmed with expires=invite.expires|date:'SHORT_DATETIME_FORMAT' asvar pending_title %}
-                                                                Invited, pending response until {{ expires }}
-                                                            {% endblocktranslate %}
-                                                            <span class="fa fa-envelope-o" data-toggle="tooltip" title="{{ pending_title }}"></span>
-                                                            <button type="submit" name="resend-invite" value="{{ invite.id }}"
-                                                                    data-toggle="tooltip" title="{% translate "Resend invite" %}"
-                                                                    class="btn-invisible">
-                                                                <span class="fa fa-repeat"></span>
-                                                            </button>
-                                                            {% if invite.reminder_sent %}
-                                                                <div>
-                                                                    <small class="text-muted">{% translate "Follow-up reminder sent" %}</small>
-                                                                </div>
-                                                            {% endif %}
-                                                        {% else %}
-                                                            <span class="label {{ invite.display_state_css_class }}">{{ invite.display_state_label }}</span>
-                                                            <button type="submit" name="resend-invite" value="{{ invite.id }}"
-                                                                    class="btn btn-default btn-xs">
-                                                                <span class="fa fa-repeat"></span> {% translate "Send new invitation" %}
-                                                            </button>
-                                                        {% endif %}
-                                                    </td>
-                                                    <td class="text-right flip">
-                                                        <button type="submit" name="remove-invite" value="{{ invite.id }}"
-                                                                class="btn btn-delete btn-sm btn-block">
-                                                            <i class="fa fa-times"></i> {% translate "Remove" %}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                                {% endfor %}
-                                            </tbody>
-                                            <tfoot>
-                                                <tr>
-                                                    <td>
-                                                        {% bootstrap_field panel.invite_form.user layout='inline' %}
-                                                        <small class="text-muted">
-                                                            {% blocktrans trimmed %}
-                                                                Enter an email address to invite a user. Everyone receives an invitation
-                                                                email and joins the team after accepting it. The invitation is valid for 48 hours.
-                                                            {% endblocktrans %}
-                                                        </small>
-                                                    </td>
-                                                    <td class="text-right flip">
-                                                        <button type="submit" class="btn btn-primary btn-sm btn-block">
-                                                            <i class="fa fa-plus"></i> {% translate "Add" %}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            </tfoot>
-                                        </table>
-                                    </form>
-                                </div>
-                                <div class="col-md-6">
-                                    <h4>{% translate "API tokens" %}</h4>
-                                    <p class="help-block">
-                                        {% blocktrans trimmed %}
-                                            Team tokens inherit this team’s permissions across every event
-                                            the team can access. They do not have a separate per-token scope.
-                                            For endpoint documentation, access levels, and event-scoped token
-                                            management, use each event’s API area. Token create/revoke here is
-                                            the same organiser-team capability shown on the event API page.
-                                        {% endblocktrans %}
-                                    </p>
-                                    <form action="" method="post" class="team-token-form">
-                                        {% csrf_token %}
-                                        <input type="hidden" name="team_action" value="tokens">
-                                        <input type="hidden" name="team_id" value="{{ panel.team.pk }}">
-                                        {% bootstrap_form_errors panel.token_form %}
-                                        <table class="table table-condensed table-hover">
-                                            <thead>
-                                                <tr>
-                                                    <th>{% translate "Name" %}</th>
-                                                    <th class="text-right flip" width="150"></th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {% for token in panel.tokens %}
-                                                <tr>
-                                                    <td>{{ token.name }}</td>
-                                                    <td class="text-right flip">
-                                                        <button type="submit" name="remove-token" value="{{ token.id }}"
-                                                                class="btn btn-delete btn-sm btn-block">
-                                                            <i class="fa fa-times"></i> {% translate "Remove" %}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                                {% empty %}
-                                                <tr>
-                                                    <td colspan="2" class="text-muted">
-                                                        {% translate "No tokens have been created yet." %}
-                                                    </td>
-                                                </tr>
-                                                {% endfor %}
-                                            </tbody>
-                                            <tfoot>
-                                                <tr>
-                                                    <td>
-                                                        {% bootstrap_field panel.token_form.name layout='inline' %}
-                                                    </td>
-                                                    <td class="text-right flip">
-                                                        <button type="submit" class="btn btn-primary btn-sm btn-block">
-                                                            <i class="fa fa-plus"></i> {% translate "Add" %}
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            </tfoot>
-                                        </table>
-                                    </form>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                </div>
+                    {% include "eventyay_common/organizers/teams/_team_panel.html" %}
                 {% empty %}
                 <div class="alert alert-info">
                     {% translate "No teams exist yet. Click 'Create a team' to add your first team." %}
                 </div>
                 {% endfor %}
+                </div>
             </div>
     {% endif %}
 </div>
+
+<dialog id="team-token-created-dialog" class="pretix-confirm-dialog" aria-labelledby="team-token-created-title">
+    <div class="pretix-confirm-dialog__content">
+        <h4 class="pretix-confirm-dialog__title" id="team-token-created-title">{% translate "API token created" %}</h4>
+        <p>{% translate "Your new API token has been created successfully." %}</p>
+        <p><strong>{% translate "Token name:" %}</strong> <span data-team-token-name></span></p>
+        <p>
+            <strong>{% translate "API token:" %}</strong>
+            <code data-team-token-secret></code>
+            <button type="button" class="btn btn-default btn-xs" data-team-token-copy>
+                <span class="fa fa-copy" aria-hidden="true"></span> {% translate "Copy" %}
+            </button>
+        </p>
+        <p class="text-muted">{% translate "Please copy this token and store it in a safe place. For security reasons, you will not be able to view it again after closing this dialog." %}</p>
+        <div class="pretix-confirm-dialog__actions text-right">
+            <button type="button" class="btn btn-primary" data-team-token-close>{% translate "Close" %}</button>
+        </div>
+    </div>
+</dialog>
+{% if can_manage_teams %}
+    <script type="module" src="{% static 'eventyay-common/js/organizerTeams.js' %}"></script>
+{% endif %}
 {% endblock %}

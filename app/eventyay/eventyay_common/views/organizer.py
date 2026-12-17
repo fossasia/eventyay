@@ -258,7 +258,7 @@ class OrganizerTeamsView(UpdateView, OrganizerPermissionRequiredMixin):
                         'tokens',
                         'limit_events',
                     )
-                    .order_by('name')
+                    .order_by('-is_core_team', 'name')
                 )
         return self._team_queryset
 
