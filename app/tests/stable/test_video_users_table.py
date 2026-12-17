@@ -348,6 +348,15 @@ def test_row_contains_admin_fields_but_no_private_profile_keys(event):
 
 
 @pytest.mark.django_db
+def test_row_contains_the_name_of_the_linked_account(event):
+    User.objects.create_user(email='grace@example.invalid', password='x', fullname='Grace Hopper')
+    make_video_user(event, 'Amazing Grace', token_id=encode_email('grace@example.invalid'))
+
+    (row,) = table(event)['results']
+    assert (row['profile']['display_name'], row['account_name']) == ('Amazing Grace', 'Grace Hopper')
+
+
+@pytest.mark.django_db
 def test_only_visible_users_of_this_event_are_listed(event, organizer):
     other_event = Event.objects.create(organizer=organizer, name='Other', slug='other', date_from=now())
     make_video_user(other_event, 'other event', show_publicly=True)

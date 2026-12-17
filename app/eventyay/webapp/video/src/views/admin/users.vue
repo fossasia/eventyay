@@ -38,9 +38,11 @@
 					@keydown.enter.self.prevent="goToUser(user)"
 				)
 					.id(:title="user.id") {{ user.id }}
-					.name(:title="user.profile.display_name || ''")
+					.name(:title="userIdentityTitle(user)")
 						avatar.avatar(:user="user", :size="24")
-						span.display-name {{ user.profile.display_name || '–' }}
+						.identity
+							.display-name {{ user.profile.display_name || '–' }}
+							.account-name(v-if="showsAccountName(user)") {{ user.account_name }}
 						.ui-badge(v-for="badge in user.badges", :key="badge") {{ badge }}
 					.organization(:title="user.organization || ''") {{ user.organization || '–' }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
@@ -306,8 +308,19 @@ export default {
 		goToUser(user) {
 			this.$router.push({ name: 'admin:user', params: { userId: user.id } })
 		},
+		userIdentityTitle(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			if (account && account !== display) return `${display} (${account})`
+			return display
+		},
+		showsAccountName(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			return Boolean(account && account !== display)
+		},
 		userRowAriaLabel(user) {
-			const name = user.profile?.display_name
+			const name = this.userIdentityTitle(user)
 			return name ? `User ${name}` : `User ${user.id}`
 		},
 		promptUserAction(user, action) {
@@ -432,9 +445,14 @@ export default {
 			gap: 8px
 			.avatar
 				flex: none
-			.display-name
+			.identity
 				min-width: 0
+				line-height: 1.3
+			.display-name, .account-name
 				ellipsis()
+			.account-name
+				color: $clr-secondary-text-light
+				font-size: 11px
 			.ui-badge
 				flex: none
 
