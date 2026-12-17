@@ -108,7 +108,18 @@
         {% if can_edit_speaker and can_link_sessions %}
             {% include "orga/speaker/includes/session_options.html" %}
         {% endif %}
-        {% include "orga/includes/submit_row.html" %}
+        <div class="submit-group panel">
+            <span></span>
+            <span>
+                <a href="{{ form.instance.orga_urls.base }}" class="btn btn-lg btn-outline-info mr-2">
+                    {{ phrases.base.cancel }}
+                </a>
+                <button type="submit" class="btn btn-success btn-lg">
+                    <i class="fa fa-check"></i>
+                    {{ phrases.base.save }}
+                </button>
+            </span>
+        </div>
 
     </form>
 

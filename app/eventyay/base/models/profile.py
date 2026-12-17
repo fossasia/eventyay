@@ -134,6 +134,7 @@ class SpeakerProfile(PretalxModel):
     class orga_urls(EventUrls):
         """URL patterns for organizer panel views of this speaker profile."""
         base = '{self.event.orga_urls.speakers}{self.user.code}/'
+        edit = '{base}edit/'
         password_reset = '{self.event.orga_urls.speakers}{self.user.code}/reset'
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'

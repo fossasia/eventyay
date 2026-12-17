@@ -1,0 +1,109 @@
+{% extends 'orga/base.html' %}
+
+{% load i18n %}
+{% load rules %}
+{% load staff_session %}
+
+{% block extra_title %}{{ profile.get_display_name }} :: {% endblock extra_title %}
+
+{% block alternate_link %}
+  <link rel="alternate" type="application/json" title="{{ request.event.name }} API" href="{{ request.event.api_urls.speakers.full }}{{ profile.code }}">
+{% endblock alternate_link %}
+
+{% block content %}
+  {% has_event_perm 'base.update_speakerprofile' request.user request profile as can_edit_speaker %}
+  {% has_event_perm 'base.send_queuedmail' request.user request request.event as can_send_mails %}
+  {% has_event_perm 'base.mark_arrived_speakerprofile' request.user request request.event as can_mark_speaker %}
+  {% has_event_perm 'base.orga_view_speaker_emails' request.user request request.event as can_view_speaker_emails %}
+  {% blocktranslate asvar proposal_title trimmed count count=submissions.count %}
+    proposal
+  {% plural %}
+    proposals
+  {% endblocktranslate %}
+
+  <nav id="event-nav" class="header-nav">
+    <div class="navigation">
+      <div class="navigation-title">
+        <h2 class="d-flex align-items-baseline">
+          {% include 'orga/includes/user_name.html' with speaker_profile=profile lightbox=True %}
+          <span class="ml-2">
+            ({{ submissions.count }} {{ proposal_title }})
+          </span>
+        </h2>
+      </div>
+      {% include 'orga/event/component_link.html' %}
+    </div>
+  </nav>
+
+  {% if can_mark_speaker and accepted_submissions.exists %}
+    <div class="mb-3 speaker-header-actions d-flex justify-content-end">
+      {% include 'orga/includes/mark_speakers_arrived.html' with speaker=profile %}
+    </div>
+  {% endif %}
+
+  <div class="alert alert-info col-md-9 flip offset-md-3">
+    <span>
+      <h5>
+        {{ proposal_title|capfirst }}
+      </h5>
+      <ul>
+        {% for submission in submissions %}
+          <li>
+            <a href="{{ submission.orga_urls.base }}">
+              {{ submission.title }}
+              ({% include 'cfp/event/fragment_state.html' with state=submission.state %}{% if submission.pending_state %}, {% translate 'pending' %}{% include 'cfp/event/fragment_state.html' with state=submission.pending_state %}{% endif %})
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </span>
+  </div>
+
+  <div class="card mb-3 speaker-detail-card">
+    <div class="card-body">
+      <div class="speaker-details">
+        <div class="submission-detail">
+          <strong class="submission-detail-label">{% translate 'Name' %}</strong>
+          <div class="submission-detail-value">{{ profile.get_display_name }}</div>
+        </div>
+        {% if can_view_speaker_emails %}
+          <div class="submission-detail">
+            <strong class="submission-detail-label">{% translate 'E-Mail' %}</strong>
+            <div class="submission-detail-value">{{ profile.user.email|default:'—' }}</div>
+          </div>
+        {% endif %}
+      </div>
+      {% include 'orga/includes/submission_speaker_details.html' with speaker=speaker_details %}
+    </div>
+  </div>
+
+  <h3>{% translate 'Emails' %}</h3>
+  {% if mails %}
+    {% include 'common/mail_log.html' %}
+  {% else %}
+    {% translate 'No mails were sent to this speaker yet.' %}
+  {% endif %}
+
+  {% if can_edit_speaker or can_send_mails %}
+    <div class="submit-group panel mt-3">
+      <span></span>
+      <span class="d-flex flex-wrap justify-content-end">
+        {% if can_edit_speaker %}
+          <a href="{{ profile.orga_urls.password_reset }}" class="btn btn-info btn-lg flip">{{ phrases.base.password_reset_heading }}</a>
+        {% endif %}
+        {% if can_send_mails %}
+          <a class="btn btn-outline-info btn-lg ml-2" href="{{ request.event.orga_urls.compose_mails_sessions }}?speakers={{ profile.user.code }}">
+            <i class="fa fa-envelope"></i>
+            {% translate 'Send email' %}
+          </a>
+        {% endif %}
+        {% if can_edit_speaker %}
+          <a href="{{ profile.orga_urls.edit }}" class="btn btn-info btn-lg ml-2">
+            <i class="fa fa-edit"></i>
+            {{ phrases.base.edit }}
+          </a>
+        {% endif %}
+      </span>
+    </div>
+  {% endif %}
+{% endblock content %}

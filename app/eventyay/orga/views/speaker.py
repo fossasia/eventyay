@@ -21,7 +21,7 @@ from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
 from eventyay.agenda.views.utils import clear_schedule_caches
-from eventyay.base.models import Answer, SpeakerProfile, User, Voucher
+from eventyay.base.models import Answer, SpeakerProfile, TalkQuestionTarget, User, Voucher
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
 from eventyay.base.models.mail import MailTemplateRoles
@@ -68,6 +68,7 @@ from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
 from eventyay.orga.forms.submission import SubmissionForm
+from eventyay.orga.utils.speakers import SubmissionSpeaker
 from eventyay.person.forms import (
     SpeakerFilterForm,
     SpeakerInformationForm,
@@ -692,21 +693,8 @@ class SpeakerCreate(
         )
 
 
-class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
-    template_name = 'orga/speaker/form.html'
-    form_class = SpeakerProfileForm
-    model = User
-    permission_required = 'base.orga_list_speakerprofile'
-    write_permission_required = 'base.update_speakerprofile'
-
-    def get_success_url(self) -> str:
-        return self.profile.orga_urls.base
-
-    def get_social_links_profile(self):
-        return self.profile
-
-    def get_session_speaker(self):
-        return self.profile.user
+class SpeakerContextMixin:
+    """Provide read-only proposal and mail context for speaker views."""
 
     @context
     @cached_property
@@ -719,13 +707,36 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
     @context
     @cached_property
     def accepted_submissions(self, **kwargs):
-        qs = self.submissions.filter(state__in=SubmissionStates.accepted_states)
-        return qs
+        return self.submissions.filter(state__in=SubmissionStates.accepted_states)
 
     @context
     @cached_property
     def mails(self):
         return self.object.mails.filter(sent__isnull=False, event=self.request.event).order_by('-sent')
+
+
+class SpeakerDetail(
+    SpeakerContextMixin,
+    SpeakerSessionMixin,
+    SpeakerSocialLinksMixin,
+    SpeakerViewMixin,
+    ActionFromUrl,
+    CreateOrUpdateView,
+):
+    template_name = 'orga/speaker/form.html'
+    form_class = SpeakerProfileForm
+    model = User
+    permission_required = 'base.update_speakerprofile'
+    write_permission_required = 'base.update_speakerprofile'
+
+    def get_success_url(self) -> str:
+        return self.profile.orga_urls.base
+
+    def get_social_links_profile(self):
+        return self.profile
+
+    def get_session_speaker(self):
+        return self.profile.user
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -779,6 +790,56 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
             and self.request.user.has_perm('base.list_review', self.request.event)
         )
         return kwargs
+
+
+class SpeakerDetailView(SpeakerContextMixin, SpeakerViewMixin, DetailView):
+    """Read-only organizer view for a speaker profile."""
+
+    template_name = 'orga/speaker/detail.html'
+    model = User
+    http_method_names = ['get', 'head', 'options']
+    permission_required = 'base.orga_list_speakerprofile'
+
+    @context
+    @cached_property
+    def speaker_details(self) -> SubmissionSpeaker:
+        """Collect read-only speaker profile fields, links, and custom answers."""
+        event = self.request.event
+        profile = self.profile
+        with scope(event=event):
+            answers = (
+                Answer.objects.filter(
+                    person=self.object,
+                    question__event=event,
+                    question__active=True,
+                    question__target=TalkQuestionTarget.SPEAKER,
+                )
+                .select_related('question')
+                .prefetch_related('options')
+                .order_by('question__position')
+            )
+            if is_only_reviewer(self.request.user, event):
+                answers = answers.filter(question__is_visible_to_reviewers=True)
+            active_profile = None if (profile and profile.removed_at) else profile
+            social_links = (
+                tuple(active_profile.social_links.all())
+                if event.cfp.request_social_links and active_profile
+                else ()
+            )
+            show_avatar_meta = bool(event.cfp.request_avatar and active_profile)
+            return SubmissionSpeaker(
+                user=self.object,
+                profile=active_profile,
+                email='',
+                name=profile.get_display_name() if profile else self.object.get_display_name(),
+                avatar_thumbnail_url=active_profile.preview_photo_url('default') if active_profile else '',
+                avatar_url=active_profile.get_photo_url() if active_profile else '',
+                avatar_source=active_profile.photo_source if show_avatar_meta else '',
+                avatar_license=active_profile.photo_license if show_avatar_meta else '',
+                answers=tuple(answers),
+                social_links=social_links,
+                other_submissions=(),
+            )
 
 
 class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):

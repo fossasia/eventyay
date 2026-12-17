@@ -3,6 +3,7 @@
 {% load staff_session %}
 
 {% has_event_perm "base.update_submission" request.user request submission as can_edit_speakers %}
+{% has_event_perm "base.update_speakerprofile" request.user request request.event as can_edit_speaker_profiles %}
 {% has_event_perm "base.send_queuedmail" request.user request request.event as can_send_mails %}
 {% has_event_perm "base.mark_arrived_speakerprofile" request.user request request.event as can_mark_speaker %}
 {% has_event_perm "base.orga_view_speaker_emails" request.user request request.event as can_view_speaker_emails %}
@@ -33,10 +34,12 @@
                         {% translate "Send email" %}
                     </a>
                 {% endif %}
-                <a href="{% url 'orga:speakers.view' organizer=request.event.organizer.slug event=request.event.slug code=speaker.user.code %}"
-                   class="btn btn-info mr-2 mb-2">
-                    <i class="fa fa-edit"></i> {{ phrases.base.edit }}
-                </a>
+                {% if can_edit_speaker_profiles %}
+                    <a href="{% url 'orga:speakers.edit' organizer=request.event.organizer.slug event=request.event.slug code=speaker.user.code %}"
+                       class="btn btn-info mr-2 mb-2">
+                        <i class="fa fa-edit"></i> {{ phrases.base.edit }}
+                    </a>
+                {% endif %}
                     <form method="post" action="{{ submission.orga_urls.delete_speaker }}" class="d-inline mb-2">
                     {% csrf_token %}
                     <input type="hidden" name="id" value="{{ speaker.user.id }}">
