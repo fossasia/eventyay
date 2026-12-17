@@ -5,11 +5,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from bs4 import BeautifulSoup
+from django.conf import settings
 from django.db import connection
 from django.test import Client, RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django_redis import get_redis_connection
 from django_scopes import scope
 
 from eventyay.base.models import (
@@ -930,12 +932,15 @@ def test_ticket_availability_sales_channels_series_quotas_bundles_and_now_dt(org
         )
         q_main = Quota.objects.create(event=ev_bundle, name='QMain', size=5)
         q_main.products.add(p_main)
+        q_main.rebuild_cache(now_dt=now_dt)
         q_addon = Quota.objects.create(event=ev_bundle, name='QAddon', size=1)
         q_addon.products.add(p_addon)
+        q_addon.rebuild_cache(now_dt=now_dt)
         ProductBundle.objects.create(base_product=p_main, bundled_product=p_addon, count=2)
         assert [b['key'] for b in ev_bundle.get_overview_statuses(now_dt=now_dt)] == ['published']
         q_addon.size = 2
         q_addon.save()
+        q_addon.rebuild_cache(now_dt=now_dt)
         assert 'on_sale' in [b['key'] for b in ev_bundle.get_overview_statuses(now_dt=now_dt)]
 
     with scope(organizer=organizer, event=ev_long_series):
@@ -991,3 +996,274 @@ def test_ticket_availability_sales_channels_series_quotas_bundles_and_now_dt(org
     form = EventFilterForm(data=req.GET, request=req, organizer=organizer)
     assert form.is_valid(), form.errors
     assert 'no-web-channel' not in set(form.filter_qs(organizer.events.all()).values_list('slug', flat=True))
+
+
+@pytest.mark.django_db
+def test_overview_statuses_do_not_mutate_inactive_date_quotas(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        series = Event.objects.create(
+            organizer=organizer,
+            name='Series Inactive Quotas',
+            slug='series-inactive-quotas',
+            date_from=now_dt + timedelta(days=1),
+            date_to=now_dt + timedelta(days=10),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+        single = Event.objects.create(
+            organizer=organizer,
+            name='Single Valid Quota',
+            slug='single-valid-quota',
+            date_from=now_dt + timedelta(days=1),
+            date_to=now_dt + timedelta(days=2),
+            has_subevents=False,
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=series):
+        se_inactive = series.subevents.create(
+            name='Inactive Date',
+            date_from=now_dt + timedelta(days=2),
+            date_to=now_dt + timedelta(days=3),
+            active=False,
+        )
+        se_active = series.subevents.create(
+            name='Active Date',
+            date_from=now_dt + timedelta(days=4),
+            date_to=now_dt + timedelta(days=5),
+            active=True,
+        )
+
+        p_plain = Product.objects.create(event=series, name='Plain', default_price=Decimal('10.00'))
+        q_plain_inactive = Quota.objects.create(
+            event=series, subevent=se_inactive, name='Plain Inactive', size=0, close_when_sold_out=True, closed=False
+        )
+        q_plain_inactive.products.add(p_plain)
+        q_plain_active = Quota.objects.create(
+            event=series, subevent=se_active, name='Plain Active', size=5
+        )
+        q_plain_active.products.add(p_plain)
+
+        p_tiered = Product.objects.create(event=series, name='Tiered', default_price=Decimal('15.00'))
+        v_tier = ProductVariation.objects.create(product=p_tiered, value='Standard', position=1, active=True)
+        q_var_inactive = Quota.objects.create(
+            event=series, subevent=se_inactive, name='Var Inactive', size=0, close_when_sold_out=True, closed=False
+        )
+        q_var_inactive.variations.add(v_tier)
+
+        p_bundled = Product.objects.create(
+            event=series, name='Bundled', default_price=Decimal('5.00'), require_bundling=True
+        )
+        q_bundled_inactive = Quota.objects.create(
+            event=series, subevent=se_inactive, name='Bundled Inactive', size=0, close_when_sold_out=True, closed=False
+        )
+        q_bundled_inactive.products.add(p_bundled)
+        q_bundled_active = Quota.objects.create(
+            event=series, subevent=se_active, name='Bundled Active', size=5
+        )
+        q_bundled_active.products.add(p_bundled)
+        ProductBundle.objects.create(base_product=p_plain, bundled_product=p_bundled, count=1)
+
+        p_bundled_var_host = Product.objects.create(
+            event=series, name='Bundled Var Host', default_price=Decimal('20.00')
+        )
+        v_bundled = ProductVariation.objects.create(product=p_bundled, value='BV', position=1, active=True)
+        q_bundled_var_inactive = Quota.objects.create(
+            event=series,
+            subevent=se_inactive,
+            name='Bundled Var Inactive',
+            size=0,
+            close_when_sold_out=True,
+            closed=False,
+        )
+        q_bundled_var_inactive.variations.add(v_bundled)
+        ProductBundle.objects.create(
+            base_product=p_bundled_var_host, bundled_product=p_bundled, bundled_variation=v_bundled, count=1
+        )
+
+    with scope(organizer=organizer, event=single):
+        p_single = Product.objects.create(event=single, name='Single Ticket', default_price=Decimal('10.00'))
+        q_single = Quota.objects.create(event=single, subevent=None, name='Single Q', size=5)
+        q_single.products.add(p_single)
+
+    assert 'on_sale' in [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)]
+    assert 'on_sale' in [b['key'] for b in single.get_overview_statuses(now_dt=now_dt)]
+
+    for q in (q_plain_inactive, q_var_inactive, q_bundled_inactive, q_bundled_var_inactive):
+        q.refresh_from_db()
+        assert q.closed is False
+
+
+@pytest.mark.django_db
+def test_overview_statuses_zero_count_bundle_and_bundle_capacity(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Zero Count Bundle',
+            slug='zero-count-bundle',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        p_main = Product.objects.create(event=event, name='Main', default_price=Decimal('20.00'))
+        p_addon = Product.objects.create(
+            event=event, name='Addon', default_price=Decimal('5.00'), require_bundling=True
+        )
+        q_main = Quota.objects.create(event=event, name='QMain', size=5)
+        q_main.products.add(p_main)
+        bundle = ProductBundle.objects.create(base_product=p_main, bundled_product=p_addon, count=0)
+
+        # Configured bundle with no quota membership still makes parent ineligible.
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # Zero-count bundle with zero-capacity quota keeps parent eligible.
+        q_addon = Quota.objects.create(event=event, name='QAddon', size=0)
+        q_addon.products.add(p_addon)
+        q_addon.rebuild_cache(now_dt=now_dt)
+        assert 'on_sale' in [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)]
+
+        # Positive-count bundle with insufficient capacity makes parent unavailable.
+        bundle.count = 2
+        bundle.save()
+        q_addon.size = 1
+        q_addon.save()
+        q_addon.rebuild_cache(now_dt=now_dt)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # Positive-count bundle with sufficient capacity makes parent eligible.
+        q_addon.size = 2
+        q_addon.save()
+        q_addon.rebuild_cache(now_dt=now_dt)
+        assert 'on_sale' in [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)]
+
+
+@pytest.mark.django_db
+def test_overview_statuses_respect_hidden_if_available(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        ev_plain = Event.objects.create(
+            organizer=organizer,
+            name='Hidden Plain',
+            slug='hidden-plain',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+        ev_tiered = Event.objects.create(
+            organizer=organizer,
+            name='Hidden Tiered',
+            slug='hidden-tiered',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=ev_plain):
+        q_hiding_plain = Quota.objects.create(event=ev_plain, name='Hiding Plain', size=1)
+        q_hiding_plain.rebuild_cache(now_dt=now_dt)
+        p_plain = Product.objects.create(
+            event=ev_plain,
+            name='Late Bird Plain',
+            default_price=Decimal('25.00'),
+            hidden_if_available=q_hiding_plain,
+        )
+        q_plain = Quota.objects.create(event=ev_plain, name='Plain Q', size=5)
+        q_plain.products.add(p_plain)
+        q_plain.rebuild_cache(now_dt=now_dt)
+
+        assert [b['key'] for b in ev_plain.get_overview_statuses(now_dt=now_dt)] == ['published']
+        q_hiding_plain.size = 0
+        q_hiding_plain.save()
+        q_hiding_plain.rebuild_cache(now_dt=now_dt)
+        assert 'on_sale' in [b['key'] for b in ev_plain.get_overview_statuses(now_dt=now_dt)]
+
+    with scope(organizer=organizer, event=ev_tiered):
+        q_hiding_tiered = Quota.objects.create(event=ev_tiered, name='Hiding Tiered', size=1)
+        q_hiding_tiered.rebuild_cache(now_dt=now_dt)
+        p_tiered = Product.objects.create(
+            event=ev_tiered,
+            name='Late Bird Tiered',
+            default_price=Decimal('30.00'),
+            hidden_if_available=q_hiding_tiered,
+        )
+        v_tiered = ProductVariation.objects.create(product=p_tiered, value='VIP', position=1, active=True)
+        q_tiered = Quota.objects.create(event=ev_tiered, name='Tiered Q', size=5)
+        q_tiered.variations.add(v_tiered)
+        q_tiered.rebuild_cache(now_dt=now_dt)
+
+        assert [b['key'] for b in ev_tiered.get_overview_statuses(now_dt=now_dt)] == ['published']
+        q_hiding_tiered.size = 0
+        q_hiding_tiered.save()
+        q_hiding_tiered.rebuild_cache(now_dt=now_dt)
+        assert 'on_sale' in [b['key'] for b in ev_tiered.get_overview_statuses(now_dt=now_dt)]
+
+
+@pytest.mark.django_db
+def test_overview_statuses_inactive_hidden_if_available_not_mutated(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        series = Event.objects.create(
+            organizer=organizer,
+            name='Series Inactive Hiding',
+            slug='series-inactive-hiding',
+            date_from=now_dt + timedelta(days=2),
+            date_to=now_dt + timedelta(days=10),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=series):
+        se_inactive = series.subevents.create(
+            name='Inactive Date',
+            date_from=now_dt + timedelta(days=3),
+            date_to=now_dt + timedelta(days=4),
+            active=False,
+        )
+        se_active = series.subevents.create(
+            name='Active Date',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            active=True,
+        )
+        q_hiding_inactive = Quota.objects.create(
+            event=series,
+            subevent=se_inactive,
+            name='Inactive Hiding',
+            size=5,
+            close_when_sold_out=True,
+            closed=False,
+        )
+        q_hiding_inactive.rebuild_cache(now_dt=now_dt)
+        p_guarded = Product.objects.create(
+            event=series,
+            name='Guarded Ticket',
+            default_price=Decimal('15.00'),
+            hidden_if_available=q_hiding_inactive,
+        )
+        q_active = Quota.objects.create(event=series, subevent=se_active, name='Active Q', size=5)
+        q_active.products.add(p_guarded)
+        q_active.rebuild_cache(now_dt=now_dt)
+
+        # Available inactive-date hiding quota still hides the product (matches public shop).
+        assert [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # Sold-out inactive-date close_when_sold_out hiding quota must not be mutated to closed=True.
+        q_hiding_inactive.size = 0
+        q_hiding_inactive.save()
+        if settings.HAS_REDIS:
+            get_redis_connection('redis').hdel(
+                f'quotas:{series.pk}:availabilitycache', str(q_hiding_inactive.pk)
+            )
+        assert 'on_sale' in [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)]
+        q_hiding_inactive.refresh_from_db()
+        assert q_hiding_inactive.closed is False

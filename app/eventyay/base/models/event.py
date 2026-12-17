@@ -167,7 +167,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
     products = list(
         Product.objects.filter_available(channel='web', now_dt=now_dt)
         .filter(event_id__in=events_by_id.keys())
-        .select_related('event')
+        .select_related('event', 'hidden_if_available__event', 'hidden_if_available__subevent')
         .prefetch_related(
             'quotas__event',
             'quotas__subevent',
@@ -198,42 +198,77 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
             ).values_list('subevent_id', 'variation_id')
         )
 
+    active_subevent_ids_by_event: dict[int, set[int]] = {
+        eid: {se.pk for se in ses} for eid, ses in active_subevents_by_event.items()
+    }
+
+    def _is_valid_quota_for_event(q: 'Quota', event_obj: 'Event') -> bool:
+        if event_obj.has_subevents:
+            return q.subevent_id is not None and q.subevent_id in active_subevent_ids_by_event.get(event_obj.pk, ())
+        return q.subevent_id is None
+
     products_by_event = defaultdict(list)
     all_quotas = []
+    readonly_hiding_quotas = []
     variation_quotas_by_subevent: dict[tuple[int, int | None], list[Quota]] = defaultdict(list)
     for product in products:
         products_by_event[product.event_id].append(product)
+        if product.hidden_if_available_id:
+            if _is_valid_quota_for_event(product.hidden_if_available, product.event):
+                all_quotas.append(product.hidden_if_available)
+            else:
+                readonly_hiding_quotas.append(product.hidden_if_available)
         variations = list(product.variations.all())
         if not variations:
-            all_quotas.extend(product.quotas.all())
+            for q in product.quotas.all():
+                if _is_valid_quota_for_event(q, product.event):
+                    all_quotas.append(q)
         else:
             for variation in variations:
-                var_quotas = list(variation.quotas.all())
-                all_quotas.extend(var_quotas)
-                for q in var_quotas:
-                    if q.subevent_id is not None and (not product.event.has_subevents or not q.subevent.active):
-                        continue
-                    variation_quotas_by_subevent[(variation.pk, q.subevent_id)].append(q)
+                if not variation.active:
+                    continue
+                for q in variation.quotas.all():
+                    if _is_valid_quota_for_event(q, product.event):
+                        all_quotas.append(q)
+                        variation_quotas_by_subevent[(variation.pk, q.subevent_id)].append(q)
         for bundle in product.bundles.all():
+            if bundle.count <= 0:
+                continue
             if bundle.bundled_variation_id:
-                all_quotas.extend(bundle.bundled_variation.quotas.all())
+                for q in bundle.bundled_variation.quotas.all():
+                    if _is_valid_quota_for_event(q, product.event):
+                        all_quotas.append(q)
             elif bundle.bundled_product_id:
-                all_quotas.extend(bundle.bundled_product.quotas.all())
+                for q in bundle.bundled_product.quotas.all():
+                    if _is_valid_quota_for_event(q, product.event):
+                        all_quotas.append(q)
 
     quota_cache = {}
-    quota_availability_cache = {}
     if all_quotas:
         unique_quotas = list({q.pk: q for q in all_quotas}.values())
         qa = QuotaAvailability(early_out=True)
         qa.queue(*unique_quotas)
         qa.compute(now_dt=now_dt, allow_cache=True)
-        quota_cache = qa.results
-        quota_availability_cache = {q.pk: res for q, res in quota_cache.items()}
+        quota_cache.update(qa.results)
+    if readonly_hiding_quotas:
+        class _ReadOnlyQuotaAvailability(QuotaAvailability):
+            def _close(self, quotas):
+                pass
+
+        unique_readonly = list({q.pk: q for q in readonly_hiding_quotas if q not in quota_cache}.values())
+        if unique_readonly:
+            qa_readonly = _ReadOnlyQuotaAvailability(early_out=True)
+            qa_readonly.queue(*unique_readonly)
+            qa_readonly.compute(now_dt=now_dt, allow_cache=True)
+            quota_cache.update(qa_readonly.results)
+    quota_availability_cache = {q.pk: res for q, res in quota_cache.items()}
 
     def _quotas_ok(quotacounter: Counter) -> bool:
         if not quotacounter:
             return False
         for q, required_count in quotacounter.items():
+            if required_count <= 0:
+                continue
             if q.closed:
                 return False
             if q.size is None:
@@ -250,7 +285,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
     def _group_quotas_by_subevent(quotas_iter, event_obj):
         by_subevent = defaultdict(list)
         for q in quotas_iter:
-            if q.subevent_id is not None and (not event_obj.has_subevents or not q.subevent.active):
+            if not _is_valid_quota_for_event(q, event_obj):
                 continue
             by_subevent[q.subevent_id].append(q)
         return by_subevent
@@ -302,6 +337,10 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
     for event_id, event_obj in events_by_id.items():
         best_state = ''
         for product in products_by_event.get(event_id, ()):
+            if product.hidden_if_available_id:
+                hiding_avail = quota_cache.get(product.hidden_if_available, (Quota.AVAILABILITY_GONE, 0))
+                if hiding_avail[0] == Quota.AVAILABILITY_OK:
+                    continue
             variations = list(product.variations.all())
             if not variations:
                 for sub_obj in _candidate_subevents(product.quotas.all(), event_obj, product):
