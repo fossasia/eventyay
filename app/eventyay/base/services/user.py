@@ -164,7 +164,9 @@ def _unresolved_hash_tokens(token_ids, ticket_by_token):
 
 
 def video_contact_email_from_profile(profile):
-    return ((profile or {}).get("contact_email") or "").strip()
+    # Profiles can come from a signed token, so the value may not be text.
+    contact_email = (profile or {}).get("contact_email")
+    return contact_email.strip() if isinstance(contact_email, str) else ""
 
 
 def video_display_name_from_profile(profile):
@@ -914,12 +916,15 @@ def update_user(
         save_fields = []
         if "profile" in data and not isinstance(data["profile"], dict):
             raise ConsumerException("user.profile.invalid", "Profile must be an object.")
-        if "profile" in data and not isinstance(data["profile"].get("fields", {}), dict):
-            raise ConsumerException("user.profile.invalid", "Profile fields must be an object.")
         if "profile" in data:
+            stored = user.profile if isinstance(user.profile, dict) else {}
+            # Clients send the whole profile back, so an invalid value stored by
+            # older code must not block saving the other values.
+            fields = data["profile"].get("fields", {})
+            if not isinstance(fields, dict) and ("fields" not in stored or fields != stored["fields"]):
+                raise ConsumerException("user.profile.invalid", "Profile fields must be an object.")
             # Server-only keys are set from the ticket, never by the client.
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
-            stored = user.profile if isinstance(user.profile, dict) else {}
             profile.update({k: v for k, v in stored.items() if k in PRIVATE_PROFILE_KEYS})
             data = {**data, "profile": profile}
         if "profile" in data and data["profile"] != user.profile:
@@ -1381,25 +1386,17 @@ def _buyer_email_spellings(event_id, emails):
     }
 
 
-def account_email_search_q(event_id, search_term):
-    """Match users without a stored email by the platform account email their row shows."""
+def account_email_search_q(search_term):
+    """Match users without a stored email by the platform account email their row shows.
+
+    The queryset must be annotated with ``contact_email`` and ``token_upper``.
+    """
     with scopes_disabled():
-        legacy_tokens = {
-            token.upper()
-            for token in User.objects.filter(
-                event_id=event_id, deleted=False, type=User.UserType.PERSON, token_id__isnull=False
-            )
-            .annotate(profile_email=profile_text("contact_email"))
-            .filter(Q(profile_email__isnull=True), Q(email__isnull=True) | Q(email=""))
-            .values_list("token_id", flat=True)
-            if _is_email_hash_uid_token(token)
-        }
-        tokens = set()
-        if legacy_tokens:
-            account_emails = User.objects.filter(event__isnull=True, email__icontains=search_term)
-            for email in account_emails.values_list("email", flat=True).iterator(chunk_size=2000):
-                tokens.update(legacy_tokens.intersection(_order_email_hash_keys(email)))
-    return Q(token_upper__in=tokens)
+        account_emails = User.objects.filter(
+            event__isnull=True, email__icontains=search_term
+        ).values_list("email", flat=True)
+        tokens = {token for email in account_emails for token in _order_email_hash_keys(email)}
+    return Q(contact_email__isnull=True, token_upper__in=tokens)
 
 
 def paid_ticket_search_q(event_id, search_term):
@@ -1512,7 +1509,7 @@ def list_users_table(
             | Q(organization__icontains=search)
             | admin_user_search_q(search)
             | paid_ticket_search_q(event_id, search)
-            | account_email_search_q(event_id, search)
+            | account_email_search_q(search)
         )
 
     ordering = USER_TABLE_ORDER_FIELDS[order_by]

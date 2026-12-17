@@ -11,7 +11,12 @@ from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, Order, OrderPosition, Product, User
-from eventyay.base.services.user import latest_paid_ticket_rows_by_email, list_users, list_users_table
+from eventyay.base.services.user import (
+    latest_paid_ticket_rows_by_email,
+    list_users,
+    list_users_table,
+    update_user,
+)
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.exceptions import ConsumerException
@@ -212,6 +217,27 @@ def test_row_with_a_profile_that_is_not_an_object_does_not_break_the_table(event
     result = table(event, order_by='id', order='asc')
     assert ids(result) == [broken.pk, fine.pk]
     assert result['results'][0]['profile'] == {}
+
+
+@pytest.mark.django_db
+def test_row_with_a_contact_email_that_is_not_text_uses_the_next_email(event):
+    without_email = User.objects.create(event=event, profile={'contact_email': 5})
+    with_email = User.objects.create(event=event, profile={'contact_email': ['x']}, email='grace@example.invalid')
+
+    rows = {int(row['id']): row['email'] for row in table(event)['results']}
+    assert rows == {without_email.pk: '', with_email.pk: 'grace@example.invalid'}
+
+
+@pytest.mark.django_db
+def test_invalid_stored_profile_fields_do_not_block_other_changes(event):
+    user = User.objects.create(event=event, profile={'display_name': 'Old', 'fields': None})
+
+    update_user(event.id, user.pk, data={'profile': {'display_name': 'New', 'fields': None}}, serialize=False)
+    user.refresh_from_db()
+    assert user.profile == {'display_name': 'New', 'fields': None}
+
+    with pytest.raises(ConsumerException):
+        update_user(event.id, user.pk, data={'profile': {'display_name': 'New', 'fields': 1}}, serialize=False)
 
 
 @pytest.mark.django_db
