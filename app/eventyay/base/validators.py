@@ -81,7 +81,22 @@ class OrganizerSlugBanlistValidator(BanlistValidator):
         'upcoming',
         'video',
         'zoom',
+        # Answered by the web server before Django, see deployment/nginx/enext-direct.
+        'e',
+        'phpmyadmin',
+        'wp-admin',
+        'ws',
     ]
+
+    def __call__(self, value):
+        # Organizer pages are found case-insensitively, and the web server blocks scanner paths
+        # such as /WP-Admin/ in any case.
+        if value.lower() in self.banlist:
+            raise ValidationError(
+                _('This field has an invalid value: %(value)s.'),
+                code='invalid',
+                params={'value': value},
+            )
 
 
 @deconstructible

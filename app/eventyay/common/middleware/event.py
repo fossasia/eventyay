@@ -1,4 +1,5 @@
 import logging
+import re
 import traceback
 import zoneinfo
 from contextlib import suppress
@@ -9,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.db.models import OuterRef, Subquery
 from django.http import Http404
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import redirect
 from django.urls import resolve
 from django.utils import timezone, translation
 from django.utils.translation.trans_real import language_code_re, parse_accept_lang_header
@@ -18,6 +19,7 @@ from django_scopes import scope, scopes_disabled
 from eventyay.base.models import Event, Organizer
 from eventyay.base.models import User
 from eventyay.base.models import Schedule
+from eventyay.base.models.room import AnonymousInvite
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_language_cookie_name,
@@ -30,6 +32,22 @@ from eventyay.talk_rules.agenda import agenda_page_allowed_without_talks_publish
 
 
 logger = logging.getLogger(__name__)
+
+# Anonymous room invite links are /<token>/, the same path as an organizer page.
+ANONYMOUS_INVITE_TOKEN = re.compile(r'[a-km-np-zA-HJ-NP-Z1-9]{6}')
+
+
+def _anonymous_invite_redirect(token):
+    """Redirect an anonymous room invite link to the standalone anonymous view of its room."""
+    try:
+        invite = AnonymousInvite.objects.select_related('event__organizer').get(
+            short_token=token,
+            expires__gte=timezone.now(),
+        )
+    except AnonymousInvite.DoesNotExist:
+        raise Http404('Invalid or expired anonymous room link')
+    event = invite.event
+    return redirect(f'/{event.organizer.slug}/{event.slug}/video/standalone/{invite.room_id}/anonymous#invite={token}')
 
 
 def _request_is_wip_preview(url, request):
@@ -130,7 +148,15 @@ class EventPermissionMiddleware:
 
         organizer_slug = url.kwargs.get('organizer')
         if organizer_slug:
-            request.organizer = get_object_or_404(Organizer, slug__iexact=organizer_slug)
+            try:
+                request.organizer = Organizer.objects.get(slug__iexact=organizer_slug)
+            except Organizer.DoesNotExist:
+                # Organizer pages win over invite links, so a link is only looked up when no
+                # organizer has this short form. This needs the database, which URL resolution
+                # must not use: under ASGI it runs inside the event loop.
+                if url.view_name == 'presale:organizer.index' and ANONYMOUS_INVITE_TOKEN.fullmatch(organizer_slug):
+                    return _anonymous_invite_redirect(organizer_slug)
+                raise Http404('No Organizer matches the given query.')
 
         event_slug = url.kwargs.get('event')
         if event_slug:

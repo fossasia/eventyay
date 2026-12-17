@@ -1,12 +1,16 @@
 import re
 from collections.abc import Iterable, Iterator
+from datetime import timedelta
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.test import AsyncClient
 from django.urls import URLPattern, URLResolver, get_resolver, resolve
+from django.utils.timezone import now
 
 from eventyay.base.forms.organizer_request import validate_request_slug
 from eventyay.base.models import Organizer
+from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.validators import EventSlugBanlistValidator, OrganizerSlugBanlistValidator
 from eventyay.control.forms.organizer_forms import OrganizerUpdateForm
 
@@ -48,10 +52,21 @@ def test_event_short_forms_exclude_organizer_paths():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('slug', ['common', 'page', 'pricing', 'video'])
+@pytest.mark.parametrize(
+    'slug',
+    ['common', 'page', 'pricing', 'video', 'e', 'ws', 'wp-admin', 'phpmyadmin'],
+)
 def test_reserved_short_forms_cannot_be_requested(slug):
     with pytest.raises(ValidationError):
         validate_request_slug(slug)
+
+
+@pytest.mark.parametrize('slug', ['Common', 'WP-Admin', 'PhpMyAdmin'])
+def test_organizer_short_forms_are_reserved_in_any_case(slug):
+    # Create a new organizer and the admin forms accept upper-case short forms, and the web server
+    # blocks scanner paths such as /WP-Admin/ in any case.
+    with pytest.raises(ValidationError):
+        Organizer._meta.get_field('slug').run_validators(slug)
 
 
 @pytest.mark.django_db
@@ -59,12 +74,68 @@ def test_unreserved_short_form_can_be_requested():
     assert validate_request_slug('example-community') == 'example-community'
 
 
+INVITE_TOKEN = 'Ab3dEf'
+
+
+@pytest.fixture
+def invite(room):
+    return AnonymousInvite.objects.create(
+        short_token=INVITE_TOKEN,
+        event=room.event,
+        room=room,
+        expires=now() + timedelta(days=1),
+    )
+
+
+def room_url(invite):
+    event = invite.event
+    return (
+        f'/{event.organizer.slug}/{event.slug}/video/standalone/{invite.room_id}/anonymous#invite={invite.short_token}'
+    )
+
+
+def test_invite_links_share_the_organizer_route():
+    # Resolving the path must not query the database, so the invite is looked up later.
+    assert resolve(f'/{INVITE_TOKEN}/').view_name == 'presale:organizer.index'
+
+
 @pytest.mark.django_db
-def test_organizer_pages_take_precedence_over_invite_links():
-    assert resolve('/abcdef/').url_name == 'anonymous.invite.redirect'
-    assert resolve('/abcdef').func.view_class is resolve('/abcdef/').func.view_class
-    Organizer.objects.create(name='Token-shaped', slug='abcdef')
-    assert resolve('/abcdef/').view_name == 'presale:organizer.index'
+def test_invite_link_redirects_to_its_room(client, invite):
+    response = client.get(f'/{INVITE_TOKEN}/')
+    assert response.status_code == 302
+    assert response['Location'] == room_url(invite)
+
+    response = client.get(f'/{INVITE_TOKEN}')
+    assert response.status_code == 301
+    assert response['Location'] == f'/{INVITE_TOKEN}/'
+
+
+@pytest.mark.django_db
+def test_unknown_and_expired_invite_links_are_not_found(client, invite):
+    assert client.get('/Zz9yXw/').status_code == 404
+
+    invite.expires = now() - timedelta(minutes=1)
+    invite.save()
+    assert client.get(f'/{INVITE_TOKEN}/').status_code == 404
+
+
+@pytest.mark.django_db
+def test_organizer_pages_take_precedence_over_invite_links(client, invite):
+    Organizer.objects.create(name='Token-shaped', slug=INVITE_TOKEN.lower())
+
+    # Organizer pages match the short form case-insensitively, like before.
+    response = client.get(f'/{INVITE_TOKEN}/')
+    assert response.status_code == 302
+    assert response['Location'] == f'/{INVITE_TOKEN.lower()}/'
+
+
+@pytest.mark.django_db
+@pytest.mark.asyncio
+async def test_invite_shaped_paths_work_under_asgi():
+    # Under ASGI, URL resolution runs inside the event loop, where a database query
+    # raises SynchronousOnlyOperation.
+    response = await AsyncClient().get('/Zz9yXw/')
+    assert response.status_code == 404
 
 
 @pytest.mark.django_db
