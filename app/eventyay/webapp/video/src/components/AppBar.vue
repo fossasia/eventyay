@@ -110,8 +110,7 @@ const PROFILE_MENU_ITEM_DEFS = [
 	{ key: 'sessions', icon: 'fa fa-sticky-note-o', externalPath: 'common/sessions/' },
 	{ key: 'events', icon: 'fa fa-calendar', externalPath: 'common/events/' },
 	{ key: 'organizers', icon: 'fa fa-users', externalPath: 'common/organizers/' },
-	{ key: 'profile', icon: 'fa fa-id-card', route: { name: 'preferences' }, separatorBefore: true },
-	{ key: 'account', icon: 'fa fa-user-circle', externalPath: 'common/account/' },
+	{ key: 'account', icon: 'fa fa-user-circle', externalPath: 'common/account/', separatorBefore: true },
 	{ key: 'adminMode', icon: 'fa fa-id-card', action: 'startAdminSession', adminModeInactiveOnly: true },
 	{ key: 'admin', icon: 'fa fa-cog', externalPath: 'admin/', staffSessionOnly: true },
 	{ key: 'logout', icon: 'fa fa-sign-out', action: 'logout', separatorBefore: true }
