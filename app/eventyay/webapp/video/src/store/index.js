@@ -357,7 +357,16 @@ export default new Vuex.Store({
 			state.reconnecting = api.reconnect() !== false
 		},
 		async updateUser({state, dispatch}, update) {
+			const revisionAtStart = state.user?.profile_revision
 			await api.call('user.update', update)
+			// Another tab published a newer account profile while this save was in flight.
+			if (
+				revisionAtStart != null &&
+				state.user?.profile_revision != null &&
+				state.user.profile_revision !== revisionAtStart
+			) {
+				return
+			}
 			for (const [key, value] of Object.entries(update)) {
 				state.user[key] = value
 			}

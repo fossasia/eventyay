@@ -12,14 +12,16 @@ from eventyay.base.models import Event, Room, RoomView
 from eventyay.base.models.auth import User, public_profile
 from eventyay.base.models.orders import Order
 from eventyay.base.services.user import (
+    _apply_public_identity,
     get_public_users,
     get_user,
     publish_video_public_profile,
     publish_video_visibility,
     sync_video_user_with_account_profile,
+    update_user,
+    video_broadcast_payload,
     video_visibility_room_messages,
     video_visibility_room_targets,
-    update_user,
 )
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.common.signals import user_dashboard_links
@@ -348,6 +350,29 @@ def test_moderators_see_the_account_name(event):
 
 
 @pytest.mark.django_db
+def test_moderators_do_not_treat_a_ticket_email_as_the_account(event):
+    """A contact email can name an account the token does not belong to."""
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='ticket-owner@example.com',
+            password='x',
+            fullname='Ticket Owner',
+        )
+        persona = _video_user(
+            event,
+            'ticket-buyer-1',
+            'Ticket Nick',
+            account.email,
+            show_publicly=True,
+        )
+
+        admin_rows = fetch_users(event.id, ids=[persona.id], include_admin_info=True)
+
+        assert admin_rows[0]['email'] == account.email
+        assert admin_rows[0]['account_name'] == ''
+
+
+@pytest.mark.django_db
 def test_moderator_profile_edit_stays_on_this_event(event, organizer):
     with scopes_disabled():
         account = User.objects.create_user(
@@ -410,6 +435,88 @@ def test_moderator_profile_edit_stays_on_this_event(event, organizer):
         assert 'video_display_name_override' not in here.profile
         assert there.profile['display_name'] == 'Own Name'
         assert account.profile.get('display_name') == 'Own Name'
+
+
+@pytest.mark.django_db
+def test_sync_reloads_a_persona_before_writing_the_account_profile(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='reload@example.com',
+            password='x',
+            fullname='Reload Name',
+        )
+        persona = _video_user(event, encode_email(account.email), 'Public Nick', account.email)
+        sync_video_user_with_account_profile(persona, account)
+        stale = User.objects.get(pk=persona.pk)
+        update_user(
+            event.id,
+            persona.id,
+            data={'profile': {'display_name': 'Moderator Edit'}},
+            is_admin=True,
+            serialize=False,
+        )
+
+        _apply_public_identity(
+            stale,
+            {
+                'display_name': 'Public Nick',
+                'avatar': {'identicon': 'a'},
+                'show_publicly': True,
+            },
+        )
+
+        persona.refresh_from_db()
+        assert persona.profile['display_name'] == 'Moderator Edit'
+        assert persona.profile['video_display_name_override'] is True
+
+
+@pytest.mark.django_db
+def test_moderator_update_carries_the_profile_revision(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='revision@example.com',
+            password='x',
+            fullname='Revision Name',
+        )
+        persona = _video_user(event, encode_email(account.email), 'Public Nick', account.email)
+        sync_video_user_with_account_profile(persona, account)
+        account.refresh_from_db()
+        edited = update_user(
+            event.id,
+            persona.id,
+            data={'profile': {'display_name': 'Moderator Edit'}},
+            is_admin=True,
+            serialize=False,
+        )
+        payload = video_broadcast_payload(edited, edited.serialize_public())
+
+        assert payload['profile']['display_name'] == 'Moderator Edit'
+        assert payload['profile_revision'] == account.profile['video_profile_revision']
+
+
+@pytest.mark.django_db
+def test_visibility_change_accepts_a_non_object_account_profile(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='shaped@example.com',
+            password='x',
+            fullname='Shaped Name',
+            profile=['not-a-profile'],
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Shaped Nick',
+            account.email,
+            show_publicly=True,
+        )
+        persona.show_publicly = False
+        publish_video_visibility(persona)
+
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        assert persona.show_publicly is False
+        assert account.profile['video_show_publicly'] is False
 
 
 @pytest.mark.django_db
@@ -743,3 +850,5 @@ def test_sync_preserves_explicit_account_visibility_when_promoting_name(event):
     account.refresh_from_db()
     assert persona.show_publicly is False
     assert account.profile['video_show_publicly'] is False
+    assert persona.profile['display_name'] == 'Legacy Public Name'
+    assert account.profile['display_name'] == 'Legacy Public Name'

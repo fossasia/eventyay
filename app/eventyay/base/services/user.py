@@ -612,11 +612,21 @@ def _resolve_admin_fields_for_users(event_id, users_data):
                 email = (fields.get("email") or "").strip().lower()
                 if email and email in email_to_wikimedia:
                     fields["wikimedia_username"] = email_to_wikimedia[email]
-    account_names = resolve_account_names_by_email(
-        [fields.get("email") for fields in admin_fields_by_id.values()]
+    account_tokens = []
+    for user_row in users_data:
+        token = _video_token_base(user_row.get("token_id"))
+        if _is_email_hash_uid_token(token):
+            account_tokens.append(token)
+    account_by_token = (
+        resolve_account_fields_by_token_ids(account_tokens) if account_tokens else {}
     )
-    for fields in admin_fields_by_id.values():
-        email = (fields.get("email") or "").strip().lower()
+    verified_email_by_id = {
+        user_row["id"]: _account_email_for_admin_row(user_row, account_by_token)
+        for user_row in users_data
+    }
+    account_names = resolve_account_names_by_email(verified_email_by_id.values())
+    for user_id, fields in admin_fields_by_id.items():
+        email = verified_email_by_id.get(user_id, "")
         fields["account_name"] = account_names.get(email, "")
     return admin_fields_by_id
 
@@ -758,6 +768,27 @@ def get_public_users(
         )
         for u in users_data
     ]
+
+
+def _account_email_for_admin_row(user_row, account_by_token):
+    """Account address for a persona whose token is that account's email hash.
+
+    A ticket or contact address can match some other account. Moderators only
+    see an account name when the token identifies that account, which is the
+    same rule as linking the persona for profile sync.
+    """
+    token = _video_token_base(user_row.get("token_id"))
+    if not _is_email_hash_uid_token(token):
+        return ""
+    account = _ticket_lookup(account_by_token, token)
+    email = (account.get("email") or "").strip().lower()
+    if not email or token.upper() not in _account_email_token_ids(email):
+        return ""
+    profile = user_row.get("profile") if isinstance(user_row.get("profile"), dict) else {}
+    contact = video_contact_email_from_profile(profile)
+    if contact and contact.lower() != email:
+        return ""
+    return email
 
 
 def _video_token_base(token_id):
@@ -944,14 +975,21 @@ def _promote_public_identity(platform_user, siblings):
     }
 
 
+def _profile_dict(profile):
+    """Copy a JSON profile. Values that are not objects are treated as empty."""
+    if isinstance(profile, dict):
+        return dict(profile)
+    return {}
+
+
 def _store_canonical_public_identity(platform_user, identity):
-    profile = dict(platform_user.profile or {})
+    profile = _profile_dict(platform_user.profile)
     profile["display_name"] = identity["display_name"]
     if identity.get("show_publicly") is not None:
         profile["video_show_publicly"] = bool(identity["show_publicly"])
     if identity.get("avatar") is not None:
         profile["avatar"] = identity["avatar"]
-    stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    stored = _profile_dict(platform_user.profile)
     if profile == stored:
         return
     profile["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
@@ -960,7 +998,16 @@ def _store_canonical_public_identity(platform_user, identity):
 
 
 def _apply_public_identity(user, identity):
-    profile = dict(user.profile or {})
+    # Reload under the account lock. A moderator can save this persona after
+    # the sync read it, and the loaded profile would erase that edit.
+    if user.pk:
+        with scopes_disabled():
+            locked = User.objects.select_for_update().filter(pk=user.pk).first()
+        if locked is None:
+            return False
+        user.profile = locked.profile
+        user.show_publicly = locked.show_publicly
+    profile = _profile_dict(user.profile)
     name = identity["display_name"]
     avatar = identity.get("avatar")
     show = identity.get("show_publicly")
@@ -1155,7 +1202,7 @@ def publish_video_visibility(video_user):
         if platform_user is None:
             return video_user
         show = bool(video_user.show_publicly)
-        stored = dict(platform_user.profile or {})
+        stored = _profile_dict(platform_user.profile)
         if stored.get("video_show_publicly") is not show:
             stored["video_show_publicly"] = show
             stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
@@ -1554,6 +1601,9 @@ def update_user(
         if "profile" in save_fields and not is_admin:
             user = publish_video_public_profile(user)
 
+    # Cache the revision while this call is still synchronous. The live
+    # broadcast reads it so clients can order the update.
+    account_profile_revision_for_video_user(user)
     return (
         user.serialize_public(
             trait_badges_map=user.event.config.get("trait_badges_map")
@@ -1561,6 +1611,19 @@ def update_user(
         if serialize
         else user
     )
+
+
+def video_broadcast_payload(user, payload):
+    """Add the current profile revision to an update for this user's clients.
+
+    A client that already has a revision ignores profile fields when the update
+    does not carry one. Moderator edits keep the current revision, so that
+    value has to be sent with the update.
+    """
+    revision = getattr(user, "_account_profile_revision", None)
+    if revision is None:
+        return payload
+    return {**payload, "profile_revision": revision}
 
 
 
