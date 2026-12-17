@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
+from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
@@ -581,3 +582,42 @@ def test_organizer_remains_view_only_on_order_without_email(organizer, event):
     # Non-organizer signed-in users with the secret link keep existing behavior for emailless orders.
     buyer_client = client_for_user(buyer_user)
     assert buyer_client.get(eventreverse(event, 'presale:event.order.cancel', kwargs=kwargs)).status_code == 200
+
+
+@pytest.mark.django_db
+def test_read_only_organizer_sees_and_follows_view_order_as_user_link(organizer, event):
+    order, _position = create_order_fixture(organizer, event)
+    readonly_orga = User.objects.create_user('readonly-link-orga@example.com', 'testpass123')
+
+    with scope(organizer=organizer):
+        team = Team.objects.create(
+            organizer=organizer,
+            name='Read-Only Order Viewers',
+            all_events=True,
+            can_view_orders=True,
+            can_change_orders=False,
+        )
+        team.members.add(readonly_orga)
+
+    orga_client = client_for_user(readonly_orga)
+    backend_url = reverse(
+        'control:event.order',
+        kwargs={'organizer': organizer.slug, 'event': event.slug, 'code': order.code},
+    )
+    customer_url = eventreverse(event, 'presale:event.order', kwargs={'order': order.code, 'secret': order.secret})
+
+    backend_resp = orga_client.get(backend_url)
+    assert backend_resp.status_code == 200
+    backend_body = backend_resp.content.decode('utf-8')
+    assert 'View order as user' in backend_body
+    assert customer_url in backend_body
+    assert 'Mark as paid' not in backend_body
+    assert 'Cancel order' not in backend_body
+    assert 'Anonymize ticket data' not in backend_body
+
+    # Following the backend link succeeds in read-only mode.
+    customer_resp = orga_client.get(customer_url)
+    assert customer_resp.status_code == 200
+    customer_body = customer_resp.content.decode('utf-8')
+    assert 'View in backend' in customer_body
+    assert 'Cancel order' not in customer_body
