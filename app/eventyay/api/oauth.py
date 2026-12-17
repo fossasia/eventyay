@@ -27,7 +27,7 @@ class Validator(OAuth2Validator):
     def validate_code(self, client_id, code, client, request, *args, **kwargs):
         try:
             grant = Grant.objects.get(code=code, application=client)
-            if not grant.is_expired():
+            if not grant.is_expired() and getattr(grant.user, 'is_active', True):
                 request.scopes = grant.scope.split(' ')
                 request.user = grant.user
                 request.organizers = grant.organizers.all()
