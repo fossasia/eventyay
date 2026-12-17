@@ -357,7 +357,16 @@ export default new Vuex.Store({
 			state.reconnecting = api.reconnect() !== false
 		},
 		async updateUser({state, dispatch}, update) {
+			const revisionAtStart = state.user?.profile_revision
 			await api.call('user.update', update)
+			// Another tab published a newer account profile while this save was in flight.
+			if (
+				revisionAtStart != null &&
+				state.user?.profile_revision != null &&
+				state.user.profile_revision !== revisionAtStart
+			) {
+				return
+			}
 			for (const [key, value] of Object.entries(update)) {
 				state.user[key] = value
 			}
@@ -688,9 +697,21 @@ export default new Vuex.Store({
 			room.schedule_data = schedule_data
 		},
 		'api::user.updated'({state, dispatch}, update) {
+			if (
+				update?.profile_revision != null &&
+				state.user?.profile_revision != null &&
+				update.profile_revision < state.user.profile_revision
+			) {
+				return
+			}
+			let effectiveUpdate = update
+			if (state.user?.profile_revision != null && update?.profile_revision == null && update) {
+				const { profile, show_publicly, account_name, ...rest } = update
+				effectiveUpdate = rest
+			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
-			state.user = Object.assign({}, state.user, update)
-			dispatch('chat/updateUser', {id: state.user.id, update})
+			state.user = Object.assign({}, state.user, effectiveUpdate)
+			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
 		'api::room.viewer.added'({state}, {user}) {
 			if (!state.roomViewers) return
