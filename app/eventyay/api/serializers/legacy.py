@@ -34,6 +34,7 @@ from eventyay.talk_rules.orga import (
     is_reviewer_only_for_event,
 )
 from eventyay.talk_rules.submission import (
+    accepted_featured_submissions,
     are_featured_speakers_visible,
     are_featured_submissions_visible,
     get_request_team,
@@ -53,21 +54,26 @@ class LegacySubmitterSerializer(ModelSerializer):
         model = User
         fields = ('code', 'name', 'biography', 'avatar')
 
+    def submitter_is_organizer(self, request) -> bool:
+        return bool(self.event and request and request.user.has_perm('base.orga_list_submission', self.event))
+
     def get_biography(self, obj):
         request = self.context.get('request')
-        if self.event and request and request.user.has_perm('base.orga_list_submission', self.event):
-            return getattr(obj.profiles.filter(event=self.event).first(), 'biography', '')
-        if self.event and self.event.cfp.public_biography:
-            return getattr(obj.profiles.filter(event=self.event).first(), 'biography', '')
-        return ''
+        if not self.event:
+            return ''
+        if not self.submitter_is_organizer(request) and not self.event.cfp.public_biography:
+            return ''
+        return getattr(obj.profiles.filter(event=self.event).first(), 'biography', '')
 
     def get_avatar(self, obj):
         request = self.context.get('request')
-        if self.event and request and request.user.has_perm('base.orga_list_submission', self.event):
-            return obj.avatar_url
-        if self.event and self.event.cfp.request_avatar and self.event.cfp.public_avatar:
-            return obj.avatar_url
-        return None
+        if not self.event:
+            return None
+        if not self.submitter_is_organizer(request) and not (
+            self.event.cfp.request_avatar and self.event.cfp.public_avatar
+        ):
+            return None
+        return obj.avatar_url
 
 
 class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
@@ -104,15 +110,6 @@ class LegacySpeakerSerializer(ModelSerializer):
         )
         super().__init__(*args, **kwargs)
         self._featured_speakers_visible: bool | None = None
-        if self.event:
-            request = self.context.get('request')
-            is_public_view = bool(
-                not request
-                or not request.user.is_authenticated
-                or not request.user.has_perm('base.orga_list_speakerprofile', self.event)
-            )
-            if is_public_view and not self.event.cfp.public_biography:
-                self.fields.pop('biography', None)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -145,11 +142,7 @@ class LegacySpeakerSerializer(ModelSerializer):
             talks = obj.event.current_schedule.talks.all()
             return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
         if are_featured_submissions_visible(user, obj.event):
-            return obj.user.submissions.filter(
-                event=obj.event,
-                is_featured=True,
-                state__in=SubmissionStates.accepted_states,
-            ).values_list('code', flat=True)
+            return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)
         return []
 
     def answers_queryset(self, obj):
@@ -248,7 +241,7 @@ class I18nSlugRelatedField(SlugRelatedField):
     def to_representation(self, obj):
         value = getattr(obj, self.slug_field)
         if isinstance(value, LazyI18nString):
-            return value.data
+            return str(value)
         return value
 
 

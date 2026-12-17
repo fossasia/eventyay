@@ -302,9 +302,7 @@ def test_schedule_release_reveals_all_sessions_without_duplicates(client, featur
     assert resp_spk.status_code == 200
     spk_content = json.loads(resp_spk.text)
     spk_codes = [s['code'] for s in spk_content['results']]
-    assert len(spk_codes) == len(set(spk_codes))
-    # Featured speakers appear first
-    assert spk_content['results'][0]['is_featured'] is True
+    assert spk_codes == [featured_setup['user1'].code, featured_setup['user2'].code, featured_setup['user3'].code]
 
 
 @pytest.mark.django_db
@@ -334,6 +332,7 @@ def test_legacy_featured_api_pre_schedule(client, featured_setup):
     assert sub3.code not in codes
     for item in content['results']:
         assert item['is_featured'] is True
+        assert isinstance(item['submission_type'], str)
 
     # Speakers
     resp_spk = client.get(
@@ -485,11 +484,18 @@ def test_speaker_profile_without_user_does_not_crash(client, featured_setup):
     event = featured_setup['event']
     with scope(event=event):
         SpeakerProfile.objects.create(event=event, user=None, is_featured=True)
+        removed_user = User.objects.create_user(
+            email='removed@example.com',
+            password='testpass123',
+            fullname='Removed Speaker',
+        )
+        SpeakerProfile.objects.create(event=event, user=removed_user, is_featured=True, removed_at=now())
 
     resp = client.get(event.api_urls.speakers, follow=True)
     assert resp.status_code == 200
     content = json.loads(resp.text)
     assert all(s.get('code') for s in content['results'])
+    assert removed_user.code not in {s['code'] for s in content['results']}
 
 
 @pytest.mark.django_db

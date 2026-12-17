@@ -66,6 +66,7 @@ from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.talk_rules.submission import (
+    accepted_featured_submissions,
     are_featured_submissions_visible,
     can_list_submissions,
     get_request_team,
@@ -304,10 +305,7 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 )
                 return base_qs.filter(pk__in=talk_submission_ids)
             if are_featured_submissions_visible(self.request.user, self.event):
-                return base_qs.filter(
-                    is_featured=True,
-                    state__in=SubmissionStates.accepted_states,
-                )
+                return base_qs.filter(pk__in=accepted_featured_submissions(self.event))
             return Submission.objects.none()
         return base_qs
 

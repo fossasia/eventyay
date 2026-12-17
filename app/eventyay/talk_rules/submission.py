@@ -501,31 +501,37 @@ def submissions_for_user(event, user, eventpermset=None, team=None):
         )
 
     if are_featured_submissions_visible(user, event):
-        from eventyay.base.models import SubmissionStates
-
-        return event.submissions.filter(
-            is_featured=True,
-            state__in=SubmissionStates.accepted_states,
-        )
+        return accepted_featured_submissions(event)
 
     return event.submissions.none()
 
 
-def public_featured_speaker_profiles(event):
-    """Featured speakers returned before a schedule is public.
+def accepted_featured_submissions(event):
+    """Accepted featured sessions that may be public before a schedule is released."""
+    from eventyay.base.models import SubmissionStates
 
-    Accepted featured sessions contribute their speakers. A featured profile
-    with no submissions on this event is included too. Unaccepted proposals
-    stay hidden.
+    return event.submissions.filter(
+        is_featured=True,
+        state__in=SubmissionStates.accepted_states,
+    )
+
+
+def public_featured_speaker_profiles(event):
+    """Speakers shown with featured sessions before a schedule is public.
+
+    Speakers of accepted featured sessions are included. A featured profile with
+    no submissions on this event is included too. Removed profiles and speakers
+    whose only proposals are unaccepted stay hidden.
     """
     from django.db.models import F, OrderBy, Q
 
-    from eventyay.base.models import SpeakerProfile, SubmissionStates
+    from eventyay.base.models import SpeakerProfile
 
-    accepted_subs = event.submissions.filter(state__in=SubmissionStates.accepted_states)
+    featured_sessions = accepted_featured_submissions(event)
     return (
-        SpeakerProfile.objects.filter(
-            Q(event=event, is_featured=True, user__isnull=False, user__submissions__in=accepted_subs)
+        SpeakerProfile.objects.filter(removed_at__isnull=True)
+        .filter(
+            Q(event=event, user__isnull=False, user__submissions__in=featured_sessions)
             | (Q(event=event, is_featured=True, user__isnull=False) & ~Q(user__submissions__event=event))
         )
         .distinct()
