@@ -22,7 +22,25 @@ rsync -rltO --delete /home/app/web/eventyay/static.dist.backup/ /home/app/web/ev
 #python manage.py collectstatic --noinput
 # compress now runs at image build time (Dockerfile.prod)
 echo "============== running migrate ======================"
-python manage.py migrate
+# PostgreSQL can accept connections while it is still recovering after an unclean
+# shutdown, so retry a failed migrate before giving up. web has no restart policy.
+max_attempts=12
+case "${MIGRATE_ATTEMPTS:-}" in
+  '') ;;
+  *[!0-9]* | 0) echo "ignoring invalid MIGRATE_ATTEMPTS='$MIGRATE_ATTEMPTS', using $max_attempts" ;;
+  *) max_attempts=$MIGRATE_ATTEMPTS ;;
+esac
+attempt=1
+until python manage.py migrate; do
+  status=$?
+  if [ "$attempt" -ge "$max_attempts" ]; then
+    echo "migrate failed after $attempt attempts, exiting"
+    exit "$status"
+  fi
+  echo "migrate failed (attempt $attempt), retrying in 5 seconds"
+  attempt=$((attempt + 1))
+  sleep 5
+done
 # updatestyles only queues CSS jobs and refreshes widget JS, so it need not block startup.
 echo "============== updating widget scripts (background) ="
 python manage.py updatestyles &
