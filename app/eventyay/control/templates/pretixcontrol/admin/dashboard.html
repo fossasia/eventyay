@@ -124,50 +124,52 @@
                     <div class="panel-heading">
                         <h3 class="panel-title">{% trans "Users" %}</h3>
                     </div>
-                    <table class="table table-condensed table-hover">
-                        <tbody>
-                            <tr>
-                                <td>{% trans "Verified" %}</td>
-                                <td class="text-right">{{ users_verified|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Unverified" %}</td>
-                                <td class="text-right">{{ users_unverified|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "New users (last 24 hours)" %}</td>
-                                <td class="text-right">{{ users_new_24h|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "New users (last 7 days)" %}</td>
-                                <td class="text-right">{{ users_new_7d|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "New users (last 30 days)" %}</td>
-                                <td class="text-right">{{ users_new_30d|intcomma }}</td>
-                            </tr>
-                            <tr class="dashboard-divider">
-                                <td>{% trans "Active (last 30 days)" %}</td>
-                                <td class="text-right">{{ users_recently_active|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Staff / Administrators" %}</td>
-                                <td class="text-right">{{ users_staff|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Banned" %}</td>
-                                <td class="text-right">{{ users_banned|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Marked as spam" %}</td>
-                                <td class="text-right">{{ users_is_spam|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Deleted / anonymized" %}</td>
-                                <td class="text-right">{{ users_deleted|intcomma }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-condensed table-hover">
+                            <tbody>
+                                <tr>
+                                    <td>{% trans "Verified" %}</td>
+                                    <td class="text-right">{{ users_verified|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Unverified" %}</td>
+                                    <td class="text-right">{{ users_unverified|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "New users (last 24 hours)" %}</td>
+                                    <td class="text-right">{{ users_new_24h|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "New users (last 7 days)" %}</td>
+                                    <td class="text-right">{{ users_new_7d|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "New users (last 30 days)" %}</td>
+                                    <td class="text-right">{{ users_new_30d|intcomma }}</td>
+                                </tr>
+                                <tr class="dashboard-divider">
+                                    <td>{% trans "Active (last 30 days)" %}</td>
+                                    <td class="text-right">{{ users_recently_active|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Staff / Administrators" %}</td>
+                                    <td class="text-right">{{ users_staff|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Banned" %}</td>
+                                    <td class="text-right">{{ users_banned|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Marked as spam" %}</td>
+                                    <td class="text-right">{{ users_is_spam|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Deleted / anonymized" %}</td>
+                                    <td class="text-right">{{ users_deleted|intcomma }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                     <div class="panel-footer">
                         <a href="{% url 'eventyay_admin:admin.users' %}">{% trans "Manage users" %}</a>
                     </div>
@@ -178,50 +180,52 @@
                     <div class="panel-heading">
                         <h3 class="panel-title">{% trans "Events" %}</h3>
                     </div>
-                    <table class="table table-condensed table-hover">
-                        <tbody>
-                            <tr>
-                                <td>{% trans "Published" %}</td>
-                                <td class="text-right">{{ events_live|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Running now" %}</td>
-                                <td class="text-right">{{ events_running|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Draft" %}</td>
-                                <td class="text-right">{{ events_draft|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Past" %}</td>
-                                <td class="text-right">{{ events_past|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Event series" %}</td>
-                                <td class="text-right">{{ events_series|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Meetup events" %}</td>
-                                <td class="text-right">{{ events_meetup|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Featured events" %}</td>
-                                <td class="text-right">{{ events_featured|intcomma }}</td>
-                            </tr>
-                            <tr class="dashboard-divider">
-                                <td>{% trans "Events with open CfP" %}</td>
-                                <td class="text-right">{{ events_cfp_open_count|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Events with published schedule" %}</td>
-                                <td class="text-right">{{ events_with_schedule_count|intcomma }}</td>
-                            </tr>
-                            <tr>
-                                <td>{% trans "Organizers" %}</td>
-                                <td class="text-right">{{ organizers_total|intcomma }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-condensed table-hover">
+                            <tbody>
+                                <tr>
+                                    <td>{% trans "Published" %}</td>
+                                    <td class="text-right">{{ events_live|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Running now" %}</td>
+                                    <td class="text-right">{{ events_running|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Draft" %}</td>
+                                    <td class="text-right">{{ events_draft|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Past" %}</td>
+                                    <td class="text-right">{{ events_past|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Event series" %}</td>
+                                    <td class="text-right">{{ events_series|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Meetup events" %}</td>
+                                    <td class="text-right">{{ events_meetup|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Featured events" %}</td>
+                                    <td class="text-right">{{ events_featured|intcomma }}</td>
+                                </tr>
+                                <tr class="dashboard-divider">
+                                    <td>{% trans "Events with open CfP" %}</td>
+                                    <td class="text-right">{{ events_cfp_open_count|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Events with published schedule" %}</td>
+                                    <td class="text-right">{{ events_with_schedule_count|intcomma }}</td>
+                                </tr>
+                                <tr>
+                                    <td>{% trans "Organizers" %}</td>
+                                    <td class="text-right">{{ organizers_total|intcomma }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                     <div class="panel-footer">
                         <a href="{% url 'eventyay_admin:admin.events' %}">{% trans "Manage events" %}</a>
                     </div>
@@ -236,36 +240,38 @@
                             <h3 class="panel-title">{% trans "Revenue & Orders by Currency" %}</h3>
                         </div>
                         {% if orders_net_revenue %}
-                            <table class="table table-condensed table-hover event-table">
-                                <thead>
-                                    <tr>
-                                        <th>{% trans "Currency" %}</th>
-                                        <th class="text-right">{% trans "Gross Revenue" %}</th>
-                                        <th class="text-right">{% trans "Refunds Completed" %}</th>
-                                        <th class="text-right">{% trans "Net Revenue" %}</th>
-                                        <th class="text-right">{% trans "Paid" %}</th>
-                                        <th class="text-right">{% trans "Pending" %}</th>
-                                        <th class="text-right">{% trans "Cancelled" %}</th>
-                                        <th class="text-right">{% trans "Free Orders" %}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for rev in orders_net_revenue %}
+                            <div class="table-responsive">
+                                <table class="table table-condensed table-hover event-table">
+                                    <thead>
                                         <tr>
-                                            <td><strong>{{ rev.currency }}</strong></td>
-                                            <td class="text-right">{{ rev.gross|floatformat:2 }}</td>
-                                            <td class="text-right{% if rev.refunded > 0 %} text-danger{% endif %}">
-                                                {% if rev.refunded > 0 %}-{% endif %}{{ rev.refunded|floatformat:2 }}
-                                            </td>
-                                            <td class="text-right text-success"><strong>{{ rev.net|floatformat:2 }}</strong></td>
-                                            <td class="text-right">{{ rev.paid_count|intcomma }}</td>
-                                            <td class="text-right">{{ rev.pending_count|intcomma }}</td>
-                                            <td class="text-right">{{ rev.cancelled_count|intcomma }}</td>
-                                            <td class="text-right">{{ rev.free_count|intcomma }}</td>
+                                            <th>{% trans "Currency" %}</th>
+                                            <th class="text-right">{% trans "Gross Revenue" %}</th>
+                                            <th class="text-right">{% trans "Refunds Completed" %}</th>
+                                            <th class="text-right">{% trans "Net Revenue" %}</th>
+                                            <th class="text-right">{% trans "Paid" %}</th>
+                                            <th class="text-right">{% trans "Pending" %}</th>
+                                            <th class="text-right">{% trans "Cancelled" %}</th>
+                                            <th class="text-right">{% trans "Free Orders" %}</th>
                                         </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody>
+                                        {% for rev in orders_net_revenue %}
+                                            <tr>
+                                                <td><strong>{{ rev.currency }}</strong></td>
+                                                <td class="text-right">{{ rev.gross|floatformat:2 }}</td>
+                                                <td class="text-right{% if rev.refunded > 0 %} text-danger{% endif %}">
+                                                    {% if rev.refunded > 0 %}-{% endif %}{{ rev.refunded|floatformat:2 }}
+                                                </td>
+                                                <td class="text-right text-success"><strong>{{ rev.net|floatformat:2 }}</strong></td>
+                                                <td class="text-right">{{ rev.paid_count|intcomma }}</td>
+                                                <td class="text-right">{{ rev.pending_count|intcomma }}</td>
+                                                <td class="text-right">{{ rev.cancelled_count|intcomma }}</td>
+                                                <td class="text-right">{{ rev.free_count|intcomma }}</td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
                         {% else %}
                             <div class="panel-body text-muted">{% trans "No order or revenue data available." %}</div>
                         {% endif %}
@@ -299,42 +305,44 @@
                                 <h3 class="panel-title">{% trans "Recent Transactions" %}</h3>
                             </div>
                             {% if orders_recent_10 %}
-                                <table class="table table-condensed table-hover event-table">
-                                    <thead>
-                                        <tr>
-                                            <th>{% trans "Order Code" %}</th>
-                                            <th>{% trans "Event" %}</th>
-                                            <th>{% trans "Organizer" %}</th>
-                                            <th>{% trans "Status" %}</th>
-                                            <th class="text-right">{% trans "Total" %}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for o in orders_recent_10 %}
+                                <div class="table-responsive">
+                                    <table class="table table-condensed table-hover event-table">
+                                        <thead>
                                             <tr>
-                                                <td>
-                                                    <a href="{% url 'eventyay_admin:admin.orders' %}?query={{ o.code|urlencode }}">
-                                                        {{ o.code }}
-                                                    </a>
-                                                </td>
-                                                <td>{{ o.event.name }}</td>
-                                                <td>{{ o.event.organizer.name }}</td>
-                                                <td>
-                                                    {% if o.status == 'p' %}
-                                                        <span class="label label-success">{{ o.get_status_display }}</span>
-                                                    {% elif o.status == 'c' %}
-                                                        <span class="label label-danger">{{ o.get_status_display }}</span>
-                                                    {% elif o.status == 'n' %}
-                                                        <span class="label label-warning">{{ o.get_status_display }}</span>
-                                                    {% else %}
-                                                        <span class="label label-default">{{ o.get_status_display }}</span>
-                                                    {% endif %}
-                                                </td>
-                                                <td class="text-right">{{ o.total|floatformat:2 }} {{ o.event.currency }}</td>
+                                                <th>{% trans "Order Code" %}</th>
+                                                <th>{% trans "Event" %}</th>
+                                                <th>{% trans "Organizer" %}</th>
+                                                <th>{% trans "Status" %}</th>
+                                                <th class="text-right">{% trans "Total" %}</th>
                                             </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
+                                        </thead>
+                                        <tbody>
+                                            {% for o in orders_recent_10 %}
+                                                <tr>
+                                                    <td>
+                                                        <a href="{% url 'eventyay_admin:admin.orders' %}?query={{ o.code|urlencode }}">
+                                                            {{ o.code }}
+                                                        </a>
+                                                    </td>
+                                                    <td>{{ o.event.name }}</td>
+                                                    <td>{{ o.event.organizer.name }}</td>
+                                                    <td>
+                                                        {% if o.status == 'p' %}
+                                                            <span class="label label-success">{{ o.get_status_display }}</span>
+                                                        {% elif o.status == 'c' %}
+                                                            <span class="label label-danger">{{ o.get_status_display }}</span>
+                                                        {% elif o.status == 'n' %}
+                                                            <span class="label label-warning">{{ o.get_status_display }}</span>
+                                                        {% else %}
+                                                            <span class="label label-default">{{ o.get_status_display }}</span>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td class="text-right">{{ o.total|floatformat:2 }} {{ o.event.currency }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
                             {% else %}
                                 <div class="panel-body text-muted">{% trans "No recent transactions found." %}</div>
                             {% endif %}
@@ -351,26 +359,28 @@
                                 <h3 class="panel-title">{% trans "Top Events by Paid Orders" %}</h3>
                             </div>
                             {% if orders_top5_by_event %}
-                                <table class="table table-condensed table-hover event-table">
-                                    <thead>
-                                        <tr>
-                                            <th>{% trans "Event" %}</th>
-                                            <th class="text-right">{% trans "Paid Orders" %}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for e in orders_top5_by_event %}
+                                <div class="table-responsive">
+                                    <table class="table table-condensed table-hover event-table">
+                                        <thead>
                                             <tr>
-                                                <td>
-                                                    <a href="{% url 'eventyay_admin:admin.orders' %}?query={{ e.event__slug|urlencode }}">
-                                                        {{ e.event__name }}
-                                                    </a>
-                                                </td>
-                                                <td class="text-right">{{ e.count|intcomma }}</td>
+                                                <th>{% trans "Event" %}</th>
+                                                <th class="text-right">{% trans "Paid Orders" %}</th>
                                             </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
+                                        </thead>
+                                        <tbody>
+                                            {% for e in orders_top5_by_event %}
+                                                <tr>
+                                                    <td>
+                                                        <a href="{% url 'eventyay_admin:admin.orders' %}?query={{ e.event__slug|urlencode }}">
+                                                            {{ e.event__name }}
+                                                        </a>
+                                                    </td>
+                                                    <td class="text-right">{{ e.count|intcomma }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
                             {% else %}
                                 <div class="panel-body text-muted">{% trans "No event order data." %}</div>
                             {% endif %}
@@ -382,22 +392,24 @@
                                 <h3 class="panel-title">{% trans "Payment Providers" %}</h3>
                             </div>
                             {% if orders_top5_by_provider %}
-                                <table class="table table-condensed table-hover event-table">
-                                    <thead>
-                                        <tr>
-                                            <th>{% trans "Provider" %}</th>
-                                            <th class="text-right">{% trans "Paid Orders" %}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for p in orders_top5_by_provider %}
+                                <div class="table-responsive">
+                                    <table class="table table-condensed table-hover event-table">
+                                        <thead>
                                             <tr>
-                                                <td><strong>{{ p.provider }}</strong></td>
-                                                <td class="text-right">{{ p.count|intcomma }}</td>
+                                                <th>{% trans "Provider" %}</th>
+                                                <th class="text-right">{% trans "Paid Orders" %}</th>
                                             </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
+                                        </thead>
+                                        <tbody>
+                                            {% for p in orders_top5_by_provider %}
+                                                <tr>
+                                                    <td><strong>{{ p.provider }}</strong></td>
+                                                    <td class="text-right">{{ p.count|intcomma }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
                             {% else %}
                                 <div class="panel-body text-muted">{% trans "No provider data." %}</div>
                             {% endif %}
@@ -414,46 +426,48 @@
                         <div class="panel-heading">
                             <h3 class="panel-title">{% trans "Submissions & Speakers" %}</h3>
                         </div>
-                        <table class="table table-condensed table-hover">
-                            <tbody>
-                                <tr>
-                                    <td>{% trans "Total proposals" %}</td>
-                                    <td class="text-right">{{ sessions_total|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Total submitted (non-draft)" %}</td>
-                                    <td class="text-right">{{ sessions_total_submitted|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Submitted (pending review)" %}</td>
-                                    <td class="text-right">{{ sessions_submitted|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Accepted" %}</td>
-                                    <td class="text-right">{{ sessions_accepted|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Confirmed" %}</td>
-                                    <td class="text-right">{{ sessions_confirmed|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Rejected" %}</td>
-                                    <td class="text-right">{{ sessions_rejected|intcomma }}</td>
-                                </tr>
-                                <tr class="dashboard-divider">
-                                    <td>{% trans "Total speakers" %}</td>
-                                    <td class="text-right">{{ speakers_total|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Confirmed speakers" %}</td>
-                                    <td class="text-right">{{ speakers_confirmed|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Unconfirmed speakers" %}</td>
-                                    <td class="text-right">{{ speakers_unconfirmed|intcomma }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover">
+                                <tbody>
+                                    <tr>
+                                        <td>{% trans "Total proposals" %}</td>
+                                        <td class="text-right">{{ sessions_total|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Total submitted (non-draft)" %}</td>
+                                        <td class="text-right">{{ sessions_total_submitted|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Submitted (pending review)" %}</td>
+                                        <td class="text-right">{{ sessions_submitted|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Accepted" %}</td>
+                                        <td class="text-right">{{ sessions_accepted|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Confirmed" %}</td>
+                                        <td class="text-right">{{ sessions_confirmed|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Rejected" %}</td>
+                                        <td class="text-right">{{ sessions_rejected|intcomma }}</td>
+                                    </tr>
+                                    <tr class="dashboard-divider">
+                                        <td>{% trans "Total speakers" %}</td>
+                                        <td class="text-right">{{ speakers_total|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Confirmed speakers" %}</td>
+                                        <td class="text-right">{{ speakers_confirmed|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Unconfirmed speakers" %}</td>
+                                        <td class="text-right">{{ speakers_unconfirmed|intcomma }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
                         <div class="panel-footer">
                             <a href="{% url 'eventyay_admin:admin.submissions' %}">{% trans "View submissions" %}</a>
                         </div>
@@ -467,28 +481,30 @@
                             <h3 class="panel-title">{% trans "Recent Proposals (Submitted)" %}</h3>
                         </div>
                         {% if sessions_recent_submissions %}
-                            <table class="table table-condensed table-hover event-table">
-                                <thead>
-                                    <tr>
-                                        <th>{% trans "Proposal" %}</th>
-                                        <th>{% trans "Event" %}</th>
-                                        <th>{% trans "Submitted on" %}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for submission in sessions_recent_submissions %}
+                            <div class="table-responsive">
+                                <table class="table table-condensed table-hover event-table">
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <a href="{% url 'eventyay_admin:admin.submissions' %}?query={{ submission.code|urlencode }}">
-                                                    {{ submission.title }}
-                                                </a>
-                                            </td>
-                                            <td>{{ submission.event.name }}</td>
-                                            <td>{{ submission.created|date:"d M Y" }}</td>
+                                            <th>{% trans "Proposal" %}</th>
+                                            <th>{% trans "Event" %}</th>
+                                            <th>{% trans "Submitted on" %}</th>
                                         </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody>
+                                        {% for submission in sessions_recent_submissions %}
+                                            <tr>
+                                                <td>
+                                                    <a href="{% url 'eventyay_admin:admin.submissions' %}?query={{ submission.code|urlencode }}">
+                                                        {{ submission.title }}
+                                                    </a>
+                                                </td>
+                                                <td>{{ submission.event.name }}</td>
+                                                <td>{{ submission.created|date:"d M Y" }}</td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
                         {% else %}
                             <div class="panel-body text-muted">{% trans "No recent submissions." %}</div>
                         {% endif %}
@@ -508,28 +524,30 @@
                         <h3 class="panel-title">{% trans "Upcoming Events" %}</h3>
                     </div>
                     {% if events_upcoming %}
-                        <table class="table table-condensed table-hover event-table">
-                            <thead>
-                                <tr>
-                                    <th>{% trans "Event" %}</th>
-                                    <th>{% trans "Organizer" %}</th>
-                                    <th>{% trans "Date" %}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for event in events_upcoming %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover event-table">
+                                <thead>
                                     <tr>
-                                        <td>
-                                            <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
-                                                {{ event.name }}
-                                            </a>
-                                        </td>
-                                        <td>{{ event.organizer.name }}</td>
-                                        <td>{{ event.date_from|date:"d M Y" }}</td>
+                                        <th>{% trans "Event" %}</th>
+                                        <th>{% trans "Organizer" %}</th>
+                                        <th>{% trans "Date" %}</th>
                                     </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    {% for event in events_upcoming %}
+                                        <tr>
+                                            <td>
+                                                <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
+                                                    {{ event.name }}
+                                                </a>
+                                            </td>
+                                            <td>{{ event.organizer.name }}</td>
+                                            <td>{{ event.date_from|date:"d M Y" }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     {% else %}
                         <div class="panel-body text-muted">{% trans "No upcoming events." %}</div>
                     {% endif %}
@@ -546,34 +564,36 @@
                         <h3 class="panel-title">{% trans "Recently Created Events" %}</h3>
                     </div>
                     {% if events_recent %}
-                        <table class="table table-condensed table-hover event-table">
-                            <thead>
-                                <tr>
-                                    <th>{% trans "Event" %}</th>
-                                    <th>{% trans "Organizer" %}</th>
-                                    <th>{% trans "Status" %}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for event in events_recent %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover event-table">
+                                <thead>
                                     <tr>
-                                        <td>
-                                            <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
-                                                {{ event.name }}
-                                            </a>
-                                        </td>
-                                        <td>{{ event.organizer.name }}</td>
-                                        <td>
-                                            {% if event.live %}
-                                                <span class="label label-success">{% trans "Live" %}</span>
-                                            {% else %}
-                                                <span class="label label-default">{% trans "Draft" %}</span>
-                                            {% endif %}
-                                        </td>
+                                        <th>{% trans "Event" %}</th>
+                                        <th>{% trans "Organizer" %}</th>
+                                        <th>{% trans "Status" %}</th>
                                     </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    {% for event in events_recent %}
+                                        <tr>
+                                            <td>
+                                                <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
+                                                    {{ event.name }}
+                                                </a>
+                                            </td>
+                                            <td>{{ event.organizer.name }}</td>
+                                            <td>
+                                                {% if event.live %}
+                                                    <span class="label label-success">{% trans "Live" %}</span>
+                                                {% else %}
+                                                    <span class="label label-default">{% trans "Draft" %}</span>
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     {% else %}
                         <div class="panel-body text-muted">{% trans "No events found." %}</div>
                     {% endif %}
@@ -591,34 +611,36 @@
                             <h3 class="panel-title">{% trans "Events Needing Setup" %}</h3>
                         </div>
                         {% if events_pending_setup_list %}
-                            <table class="table table-condensed table-hover event-table">
-                                <thead>
-                                    <tr>
-                                        <th>{% trans "Event" %}</th>
-                                        <th>{% trans "Organizer" %}</th>
-                                        <th class="text-right">{% trans "Status" %}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for event in events_pending_setup_list %}
+                            <div class="table-responsive">
+                                <table class="table table-condensed table-hover event-table">
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
-                                                    {{ event.name }}
-                                                </a>
-                                            </td>
-                                            <td>{{ event.organizer.name }}</td>
-                                            <td class="text-right">
-                                                {% if not event.has_products %}
-                                                    <span class="label label-danger">{% trans "No Tickets" %}</span>
-                                                {% else %}
-                                                    <span class="label label-default">{% trans "No Payment Method" %}</span>
-                                                {% endif %}
-                                            </td>
+                                            <th>{% trans "Event" %}</th>
+                                            <th>{% trans "Organizer" %}</th>
+                                            <th class="text-right">{% trans "Status" %}</th>
                                         </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody>
+                                        {% for event in events_pending_setup_list %}
+                                            <tr>
+                                                <td>
+                                                    <a href="{% url 'eventyay_admin:admin.events' %}?query={{ event.slug|urlencode }}">
+                                                        {{ event.name }}
+                                                    </a>
+                                                </td>
+                                                <td>{{ event.organizer.name }}</td>
+                                                <td class="text-right">
+                                                    {% if not event.has_products %}
+                                                        <span class="label label-danger">{% trans "No Tickets" %}</span>
+                                                    {% else %}
+                                                        <span class="label label-default">{% trans "No Payment Method" %}</span>
+                                                    {% endif %}
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
                         {% else %}
                             <div class="panel-body text-muted">{% trans "No events currently need setup." %}</div>
                         {% endif %}
@@ -642,44 +664,46 @@
                             <div class="panel-heading">
                                 <h3 class="panel-title">{% trans "API & Webhook Integrations" %}</h3>
                             </div>
-                            <table class="table table-condensed table-hover">
-                                <tbody>
-                                    <tr>
-                                        <td>{% trans "Active API Tokens" %}</td>
-                                        <td class="text-right">{{ active_tokens|intcomma }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "Active OAuth Applications" %}</td>
-                                        <td class="text-right">{{ active_oauth_apps|intcomma }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "Active Webhooks" %}</td>
-                                        <td class="text-right">{{ active_webhooks_count|intcomma }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "Webhook calls (last 24 hours)" %}</td>
-                                        <td class="text-right">{{ webhook_calls_24h|intcomma }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "Failed webhook calls (last 24 hours)" %}</td>
-                                        <td class="text-right">{{ webhook_failed_24h|intcomma }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "Webhook Delivery Success Rate" %}</td>
-                                        <td class="text-right">
-                                            {% if webhook_success_rate is not None %}
-                                                <span class="config-status-ok">{{ webhook_success_rate }}%</span>
-                                            {% else %}
-                                                <span class="text-muted">{% trans "No calls yet" %}</span>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td>{% trans "API Version" %}</td>
-                                        <td class="text-right">v1 ({{ api_version }})</td>
-                                    </tr>
-                                </tbody>
-                            </table>
+                            <div class="table-responsive">
+                                <table class="table table-condensed table-hover">
+                                    <tbody>
+                                        <tr>
+                                            <td>{% trans "Active API Tokens" %}</td>
+                                            <td class="text-right">{{ active_tokens|intcomma }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "Active OAuth Applications" %}</td>
+                                            <td class="text-right">{{ active_oauth_apps|intcomma }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "Active Webhooks" %}</td>
+                                            <td class="text-right">{{ active_webhooks_count|intcomma }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "Webhook calls (last 24 hours)" %}</td>
+                                            <td class="text-right">{{ webhook_calls_24h|intcomma }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "Failed webhook calls (last 24 hours)" %}</td>
+                                            <td class="text-right">{{ webhook_failed_24h|intcomma }}</td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "Webhook Delivery Success Rate" %}</td>
+                                            <td class="text-right">
+                                                {% if webhook_success_rate is not None %}
+                                                    <span class="config-status-ok">{{ webhook_success_rate }}%</span>
+                                                {% else %}
+                                                    <span class="text-muted">{% trans "No calls yet" %}</span>
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td>{% trans "API Version" %}</td>
+                                            <td class="text-right">v1 ({{ api_version }})</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     {% endif %}
                 </div>
@@ -704,38 +728,40 @@
                         <div class="panel-heading">
                             <h3 class="panel-title">{% trans "System Operations & Queues" %}</h3>
                         </div>
-                        <table class="table table-condensed table-hover">
-                            <tbody>
-                                {% if celery_enabled %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover">
+                                <tbody>
+                                    {% if celery_enabled %}
+                                        <tr>
+                                            <td>{% trans "Active Celery tasks (in progress)" %}</td>
+                                            <td class="text-right">
+                                                {% if celery_depth_unavailable %}
+                                                    <span class="label label-warning">{% trans "Unavailable" %}</span>
+                                                {% else %}
+                                                    {{ celery_depth|intcomma }}
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                    {% endif %}
                                     <tr>
-                                        <td>{% trans "Active Celery tasks (in progress)" %}</td>
-                                        <td class="text-right">
-                                            {% if celery_depth_unavailable %}
-                                                <span class="label label-warning">{% trans "Unavailable" %}</span>
-                                            {% else %}
-                                                {{ celery_depth|intcomma }}
-                                            {% endif %}
-                                        </td>
+                                        <td>{% trans "Scheduled tasks run (last 24 hours)" %}</td>
+                                        <td class="text-right">{{ scheduled_tasks_run_24h|intcomma }}</td>
                                     </tr>
-                                {% endif %}
-                                <tr>
-                                    <td>{% trans "Scheduled tasks run (last 24 hours)" %}</td>
-                                    <td class="text-right">{{ scheduled_tasks_run_24h|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Failed payment attempts (last 24 hours)" %}</td>
-                                    <td class="text-right">{{ payments_failed_24h|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Open refund requests pending" %}</td>
-                                    <td class="text-right">{{ refunds_pending_count|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Active Check-in Devices & Scanners" %}</td>
-                                    <td class="text-right">{{ active_devices_count|intcomma }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
+                                    <tr>
+                                        <td>{% trans "Failed payment attempts (last 24 hours)" %}</td>
+                                        <td class="text-right">{{ payments_failed_24h|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Open refund requests pending" %}</td>
+                                        <td class="text-right">{{ refunds_pending_count|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Active Check-in Devices & Scanners" %}</td>
+                                        <td class="text-right">{{ active_devices_count|intcomma }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 {% endif %}
             </div>
@@ -760,24 +786,26 @@
                                     {% trans "No SSO providers configured." %}
                                 </div>
                             {% else %}
-                                <table class="table table-condensed table-hover">
-                                    <tbody>
-                                        {% for provider in sso_providers %}
-                                            <tr>
-                                                <td>{% trans "Connected accounts:" %} <strong>{% firstof provider.name provider.provider|capfirst %}</strong></td>
-                                                <td class="text-right">{{ provider.count|intcomma }}</td>
+                                <div class="table-responsive">
+                                    <table class="table table-condensed table-hover">
+                                        <tbody>
+                                            {% for provider in sso_providers %}
+                                                <tr>
+                                                    <td>{% trans "Connected accounts:" %} <strong>{% firstof provider.name provider.provider|capfirst %}</strong></td>
+                                                    <td class="text-right">{{ provider.count|intcomma }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                            <tr class="dashboard-divider">
+                                                <td>{% trans "Users with multiple connections" %}</td>
+                                                <td class="text-right">{{ sso_multi_conn_users|intcomma }}</td>
                                             </tr>
-                                        {% endfor %}
-                                        <tr class="dashboard-divider">
-                                            <td>{% trans "Users with multiple connections" %}</td>
-                                            <td class="text-right">{{ sso_multi_conn_users|intcomma }}</td>
-                                        </tr>
-                                        <tr>
-                                            <td>{% trans "Recent SSO logins (7 days)" %}</td>
-                                            <td class="text-right">{{ sso_recent_logins|intcomma }}</td>
-                                        </tr>
-                                    </tbody>
-                                </table>
+                                            <tr>
+                                                <td>{% trans "Recent SSO logins (7 days)" %}</td>
+                                                <td class="text-right">{{ sso_recent_logins|intcomma }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
                             {% endif %}
                         </div>
                     {% endif %}
@@ -803,33 +831,35 @@
                         <div class="panel-heading">
                             <h3 class="panel-title">{% trans "Email/Notification Status" %}</h3>
                         </div>
-                        <table class="table table-condensed table-hover">
-                            <tbody>
-                                <tr>
-                                    <td>{% trans "Emails sent (last 24 hours)" %}</td>
-                                    <td class="text-right">{{ email_sent_today|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Emails sent (last 7 days)" %}</td>
-                                    <td class="text-right">{{ email_sent_week|intcomma }}</td>
-                                </tr>
-                                <tr>
-                                    <td>{% trans "Unsent/failed emails" %}</td>
-                                    <td class="text-right">{{ email_unsent_count|intcomma }}</td>
-                                </tr>
-                                {% if email_smtp_warning %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover">
+                                <tbody>
                                     <tr>
-                                        <td>
-                                            <span class="label label-warning">{% trans "SMTP Warning" %}</span>
-                                            &nbsp;&nbsp;{% trans "SMTP is not fully configured." %}
-                                        </td>
-                                        <td class="text-right">
-                                            <a href="{% url 'eventyay_admin:admin.global.settings' %}#tab-email-open">{% trans "Configure" %}</a>
-                                        </td>
+                                        <td>{% trans "Emails sent (last 24 hours)" %}</td>
+                                        <td class="text-right">{{ email_sent_today|intcomma }}</td>
                                     </tr>
-                                {% endif %}
-                            </tbody>
-                        </table>
+                                    <tr>
+                                        <td>{% trans "Emails sent (last 7 days)" %}</td>
+                                        <td class="text-right">{{ email_sent_week|intcomma }}</td>
+                                    </tr>
+                                    <tr>
+                                        <td>{% trans "Unsent/failed emails" %}</td>
+                                        <td class="text-right">{{ email_unsent_count|intcomma }}</td>
+                                    </tr>
+                                    {% if email_smtp_warning %}
+                                        <tr>
+                                            <td>
+                                                <span class="label label-warning">{% trans "SMTP Warning" %}</span>
+                                                &nbsp;&nbsp;{% trans "SMTP is not fully configured." %}
+                                            </td>
+                                            <td class="text-right">
+                                                <a href="{% url 'eventyay_admin:admin.global.settings' %}#tab-email-open">{% trans "Configure" %}</a>
+                                            </td>
+                                        </tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 {% endif %}
             </div>
@@ -848,45 +878,47 @@
                         <div class="panel-heading">
                             <h3 class="panel-title">{% trans "Configuration Status" %}</h3>
                         </div>
-                        <table class="table table-condensed table-hover">
-                            <thead>
-                                <tr>
-                                    <th>{% trans "Component / Integration" %}</th>
-                                    <th>{% trans "Status" %}</th>
-                                    <th class="text-right">{% trans "Action" %}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td>{% trans "SMTP / Email" %}</td>
-                                    <td>
-                                        {% if config_smtp_ok %}
-                                            <span class="config-status-ok">{% trans "Configured" %}</span>
-                                        {% else %}
-                                            <span class="config-status-warn">{% trans "Not configured" %}</span>
-                                        {% endif %}
-                                    </td>
-                                    <td class="text-right">
-                                        <a href="{% url 'eventyay_admin:admin.global.settings' %}#tab-email-open">{% trans "Configure" %}</a>
-                                    </td>
-                                </tr>
-                                {% if config_sso_ok is not None %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover">
+                                <thead>
                                     <tr>
-                                        <td>{% trans "SSO / Social Authentication" %}</td>
+                                        <th>{% trans "Component / Integration" %}</th>
+                                        <th>{% trans "Status" %}</th>
+                                        <th class="text-right">{% trans "Action" %}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>{% trans "SMTP / Email" %}</td>
                                         <td>
-                                            {% if config_sso_ok %}
+                                            {% if config_smtp_ok %}
                                                 <span class="config-status-ok">{% trans "Configured" %}</span>
                                             {% else %}
                                                 <span class="config-status-warn">{% trans "Not configured" %}</span>
                                             {% endif %}
                                         </td>
                                         <td class="text-right">
-                                            <a href="{% url 'plugins:socialauth:admin.global.social.auth.settings' %}#tab-0-0-open">{% trans "Configure" %}</a>
+                                            <a href="{% url 'eventyay_admin:admin.global.settings' %}#tab-email-open">{% trans "Configure" %}</a>
                                         </td>
                                     </tr>
-                                {% endif %}
-                            </tbody>
-                        </table>
+                                    {% if config_sso_ok is not None %}
+                                        <tr>
+                                            <td>{% trans "SSO / Social Authentication" %}</td>
+                                            <td>
+                                                {% if config_sso_ok %}
+                                                    <span class="config-status-ok">{% trans "Configured" %}</span>
+                                                {% else %}
+                                                    <span class="config-status-warn">{% trans "Not configured" %}</span>
+                                                {% endif %}
+                                            </td>
+                                            <td class="text-right">
+                                                <a href="{% url 'plugins:socialauth:admin.global.social.auth.settings' %}#tab-0-0-open">{% trans "Configure" %}</a>
+                                            </td>
+                                        </tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 {% endif %}
             </div>
@@ -901,22 +933,24 @@
                         <h3 class="panel-title">{% trans "Enabled Periodic Tasks" %}</h3>
                     </div>
                     {% if periodic_tasks %}
-                        <table class="table table-condensed table-hover event-table">
-                            <thead>
-                                <tr>
-                                    <th>{% trans "Task Name" %}</th>
-                                    <th class="text-right">{% trans "Last Run" %}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for task in periodic_tasks %}
+                        <div class="table-responsive">
+                            <table class="table table-condensed table-hover event-table">
+                                <thead>
                                     <tr>
-                                        <td>{{ task.display_name }}</td>
-                                        <td class="text-right">{{ task.formatted_last_run_at }}</td>
+                                        <th>{% trans "Task Name" %}</th>
+                                        <th class="text-right">{% trans "Last Run" %}</th>
                                     </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    {% for task in periodic_tasks %}
+                                        <tr>
+                                            <td>{{ task.display_name }}</td>
+                                            <td class="text-right">{{ task.formatted_last_run_at }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
                     {% else %}
                         <div class="panel-body text-muted">{% trans "No enabled periodic tasks." %}</div>
                     {% endif %}
