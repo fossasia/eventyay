@@ -37,7 +37,7 @@ def voucher_group_setup(settings):
     team.members.add(user)
     client = Client(HTTP_HOST='testserver')
     client.force_login(user)
-    with scope(organizer=organizer):
+    with scope(organizer=organizer, event=event):
         yield client, event
 
 
