@@ -9,6 +9,7 @@ from redis.asyncio.lock import Lock
 from sentry_sdk import capture_exception
 
 from eventyay.base.models import JanusServer, User
+from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
 from eventyay.base.services import turn
 from eventyay.base.services.janus import (
     JanusError,
@@ -19,8 +20,8 @@ from eventyay.base.services.janus import (
     videoroom_kick,
     videoroom_moderate,
 )
-from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
 from eventyay.base.services.user import get_public_user
+from eventyay.base.video_public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
 from eventyay.features.live.channels import GROUP_ROOM, GROUP_USER
@@ -608,9 +609,10 @@ class JanusCallModule(BaseModule):
         await self.consumer.send_success(room_data)
 
     async def _add_pending_admission(self):
+        display_name, _, anonymous = attendee_visible_join_identity(self.consumer.user)
         pending_user = {
             "id": str(self.consumer.user.pk),
-            "display_name": self.consumer.user.profile.get("display_name") or "",
+            "display_name": display_name or ("Anonymous attendee" if anonymous else ""),
             "joined_at": int(time.time()),
         }
         async with aredis(self._waiting_room_key(self.room.pk)) as redis:
@@ -666,25 +668,28 @@ class JanusCallModule(BaseModule):
                         state = None
                 else:
                     state = None
+                display_name, _, anonymous = attendee_visible_join_identity(user)
+                visible_name = display_name or ("Anonymous attendee" if anonymous else "")
                 if not state:
                     state = {
                         "raised": True,
                         "raised_at": int(time.time()),
-                        "display_name": user.profile.get("display_name") or "",
+                        "display_name": visible_name,
                     }
                 else:
                     state["raised"] = True
-                    state["display_name"] = user.profile.get("display_name") or ""
+                    state["display_name"] = visible_name
                 await redis.hset(redis_key, user_id, json.dumps(state))
                 await redis.expire(redis_key, 3600 * 24)
                 return state
 
             await redis.hdel(redis_key, user_id)
             await redis.expire(redis_key, 3600 * 24)
+            display_name, _, anonymous = attendee_visible_join_identity(user)
             return {
                 "raised": False,
                 "raised_at": None,
-                "display_name": user.profile.get("display_name") or "",
+                "display_name": display_name or ("Anonymous attendee" if anonymous else ""),
             }
 
     async def _raised_hands(self, room_id):
@@ -776,17 +781,21 @@ class JanusCallModule(BaseModule):
 
     async def _get_or_create_janus_room(self, redis_key, audiobridge=False, user=None):
         user = user or self.consumer.user
-        display_name = (
-            (user.profile or {}).get("display_name")
-            or getattr(user, "fullname", None)
-            or (user.email.split("@")[0] if getattr(user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(user, "profile") and isinstance(user.profile, dict):
-            if not user.profile.get("display_name"):
-                user.profile["display_name"] = display_name
-        elif not getattr(user, "profile", None):
-            user.profile = {"display_name": display_name}
+        display_name, _, anonymous = attendee_visible_join_identity(user)
+        if not display_name and not anonymous:
+            display_name = (
+                getattr(user, "fullname", None)
+                or (user.email.split("@")[0] if getattr(user, "email", None) else None)
+                or "Attendee"
+            )
+        if not display_name:
+            display_name = "Anonymous attendee" if anonymous else "Attendee"
+        if not anonymous:
+            if hasattr(user, "profile") and isinstance(user.profile, dict):
+                if not user.profile.get("display_name"):
+                    user.profile["display_name"] = display_name
+            elif not getattr(user, "profile", None):
+                user.profile = {"display_name": display_name}
 
         cache_key = f"januscall:{redis_key}"
         user_secret_token = hashlib.sha256(

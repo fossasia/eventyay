@@ -4,6 +4,7 @@ from django.core import signing
 from django.urls import reverse
 
 from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
+from eventyay.base.video_public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException
@@ -22,8 +23,11 @@ class ZoomModule(BaseModule):
         module_required="call.zoom",
     )
     async def room_url(self, body):
-        if not self.consumer.user.profile.get("display_name"):
+        display_name, _, anonymous = attendee_visible_join_identity(self.consumer.user)
+        if not display_name and not anonymous:
             raise ConsumerException("bbb.join.missing_profile")
+        if not display_name:
+            display_name = "Anonymous attendee"
 
         raw_meeting = (self.module_config.get("meeting_number") or "").strip()
         if not raw_meeting:
@@ -67,7 +71,7 @@ class ZoomModule(BaseModule):
             {
                 "mn": int(meeting_number),
                 "pw": password,
-                "un": self.consumer.user.profile.get("display_name"),
+                "un": display_name,
                 "ho": bool(False),
                 "ui": str(self.consumer.user.pk),
                 "dc": self.module_config.get("disable_chat", False),

@@ -5,8 +5,22 @@
 		h1 {{ $t('Preferences') }}
 	scrollbars(y)
 		.inputs
-			p.preferences-public-profile
-				a(:href="publicProfileUrl") {{ $t('Edit your public profile in account settings') }}
+			.avatar-wrapper
+				avatar(:user="{profile}", :size="128")
+				bunt-button#btn-change-avatar(@click="showChangeAvatar = true") {{ $t('change avatar') }}
+			template(v-if="usesAccountPublicProfile")
+				p.preferences-public-profile
+					a(:href="publicProfileUrl") {{ $t('Edit your public profile in account settings') }}
+			template(v-else)
+				bunt-input.display-name(name="displayName", :label="`${$t('Display name')} *`", v-model.trim="profile.display_name", :validation="v$.profile.display_name")
+				h2 {{ $t('Profile Visibility') }}
+				p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are completely hidden.') }}
+				bunt-switch#switch-show-publicly(
+					name="showPublicly",
+					:label="showPublicly ? $t('Public – visible to other attendees') : $t('Private – hidden from attendee lists')",
+					:model-value="showPublicly",
+					@update:modelValue="toggleVisibility"
+				)
 			template(v-if="languages")
 				h2 {{ $t('Interface Language') }}
 				bunt-select#select-interface-language(name="interface-language", v-model="interfaceLanguage", :options="languages", option-value="code", option-label="nativeLabel", :placeholder="$t('Select Language')")
@@ -19,6 +33,13 @@
 				bunt-switch(name="notificationSettings.playSounds", :label="$t('Play a sound for notifications')", v-model="notificationSettings.playSounds")
 	.ui-form-actions
 		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
+	transition(name="prompt")
+		prompt.change-avatar-prompt(v-if="showChangeAvatar", @close="showChangeAvatar = false")
+			.content
+				change-avatar(ref="avatar", v-model="profile.avatar", :profile="profile", @blockSave="blockSave = $event")
+				.actions
+					bunt-button#btn-cancel(@click="showChangeAvatar = false") {{ $t('cancel') }}
+					bunt-button#btn-upload(:loading="savingAvatar", :disabled="blockSave", @click="uploadAvatar") {{ $t('save') }}
 </template>
 <script>
 // TODO communicate language change to other tabs?
@@ -27,23 +48,48 @@ import { cloneDeep } from 'lodash'
 import { useVuelidate } from '@vuelidate/core'
 import config from 'config'
 import { resolveLanguageOptions, resolveCurrentLanguage } from 'locales'
+import Avatar from 'components/Avatar'
+import Prompt from 'components/Prompt'
+import ChangeAvatar from 'components/profile/ChangeAvatar'
+import { required } from 'lib/validators'
+
 export default {
+	components: { Avatar, Prompt, ChangeAvatar },
 	setup:() => ({v$: useVuelidate()}),
 	data() {
 		return {
+			profile: null,
 			interfaceLanguage: null,
 			notificationSettings: cloneDeep(this.$store.state.notifications.settings),
+			showChangeAvatar: false,
+			savingAvatar: false,
+			blockSave: false,
 			saving: false
 		}
 	},
 	validations() {
-		return {}
+		if (this.usesAccountPublicProfile) {
+			return {}
+		}
+		return {
+			profile: {
+				display_name: {
+					required: required(this.$t('Display name cannot be empty'))
+				}
+			}
+		}
 	},
 	computed: {
 		...mapState(['user', 'world']),
 		...mapState('notifications', {
 			notificationPermission: 'permission'
 		}),
+		usesAccountPublicProfile() {
+			return Boolean((this.user?.account_name || '').trim())
+		},
+		showPublicly() {
+			return !!this.$store.state.user?.show_publicly
+		},
 		publicProfileUrl() {
 			try {
 				const { protocol, host } = window.location
@@ -79,7 +125,13 @@ export default {
 		}
 	},
 	created() {
+		this.profile = Object.assign({}, this.user.profile)
 		this.interfaceLanguage = this.resolveInitialLanguage()
+		if (!this.profile.avatar || (!this.profile.avatar.url && !this.profile.avatar.identicon)) {
+			this.profile.avatar = {
+				identicon: this.user.id
+			}
+		}
 	},
 	methods: {
 		resolveInitialLanguage() {
@@ -88,8 +140,26 @@ export default {
 				this.$store?.state?.userLocale || this.$i18n?.language || this.$i18n?.resolvedLanguage || config.defaultLocale || config.locale || 'en'
 			)
 		},
+		async toggleVisibility(value) {
+			await this.$store.dispatch('setProfileVisibility', value)
+		},
+		async uploadAvatar() {
+			this.savingAvatar = true
+			try {
+				await this.$refs.avatar.update()
+				await this.$store.dispatch('updateUser', {profile: Object.assign({}, this.user.profile, {avatar: this.profile.avatar})})
+				this.showChangeAvatar = false
+			} finally {
+				this.savingAvatar = false
+			}
+		},
 		async save() {
+			this.v$.$touch()
+			if (this.v$.$invalid) return
 			this.saving = true
+			if (!this.usesAccountPublicProfile) {
+				await this.$store.dispatch('updateUser', {profile: this.profile})
+			}
 			this.$store.dispatch('notifications/updateSettings', this.notificationSettings)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
 			try {

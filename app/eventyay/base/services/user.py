@@ -19,14 +19,18 @@ from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
+from eventyay.base.video_public_profile import (
+    VISIBILITY_ANONYMOUS,
+    profile_for_public_display,
+)
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
-from eventyay.features.live.channels import GROUP_USER
+from eventyay.features.live.channels import GROUP_ROOM_VIEWERS, GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
 
 
@@ -733,8 +737,6 @@ def get_public_users(
         else {}
     )
 
-    from eventyay.base.video_public_profile import profile_for_public_display
-
     return [
         dict(
             id=str(u["id"]),
@@ -1245,10 +1247,20 @@ def publish_video_visibility(video_user):
         revision = int(stored.get("video_profile_revision") or 0)
         changed_personas = []
         for user in _account_personas(platform_user, video_user):
+            profile = _profile_dict(user.profile)
+            fields = []
+            if profile.get("video_public_visibility") != desired:
+                profile["video_public_visibility"] = desired
+                user.profile = profile
+                fields.append("profile")
             if user.id != video_user.id and bool(user.show_publicly) != show:
                 user.show_publicly = show
-                user.save(update_fields=["show_publicly"])
+                fields.append("show_publicly")
                 changed_personas.append(user)
+            elif user.id == video_user.id:
+                video_user.profile = user.profile
+            if fields:
+                user.save(update_fields=fields)
             _schedule_persona_refresh(user, account_name, revision=revision)
         video_user._visibility_changed_personas = changed_personas
     return video_user
@@ -1348,11 +1360,67 @@ def save_account_public_profile(platform_user, *, display_name, visibility):
             return platform_user
         profile = _profile_dict(platform_user.profile)
         avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+        personas = _account_personas(platform_user)
+        if avatar is None and personas:
+            promoted = _promote_public_identity(platform_user, personas)
+            avatar = promoted.get("avatar") if isinstance(promoted.get("avatar"), dict) else None
         if avatar is not None:
             identity["avatar"] = avatar
+        previous_show = {user.id: bool(user.show_publicly) for user in personas}
         _store_canonical_public_identity(platform_user, identity)
-        _fanout_public_identity(platform_user, identity, notify_all=True)
+        ordered = _fanout_public_identity(
+            platform_user,
+            identity,
+            personas=personas,
+            notify_all=True,
+        )
+        on_commit(lambda: _notify_public_profile_rooms(ordered, previous_show))
     return platform_user
+
+
+def _notify_public_profile_rooms(personas, previous_show):
+    """Refresh attendee room lists after an account public-profile save."""
+    layer = get_channel_layer()
+    if layer is None:
+        return
+    for persona in personas:
+        with scopes_disabled():
+            room_ids = list(
+                RoomView.objects.filter(user=persona, end__isnull=True)
+                .values_list("room_id", flat=True)
+                .distinct()
+            )
+        if not room_ids:
+            continue
+        currently_shown = bool(persona.show_publicly)
+        was_shown = bool(previous_show.get(persona.id, currently_shown))
+        config = persona.event.config if persona.event_id and persona.event is not None else {}
+        trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
+        for room_id in room_ids:
+            try:
+                if currently_shown:
+                    async_to_sync(layer.group_send)(
+                        GROUP_ROOM_VIEWERS.format(id=room_id),
+                        {
+                            "type": "room.viewer.added",
+                            "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+                            "_show_publicly": True,
+                            "_room": str(room_id),
+                        },
+                    )
+                elif was_shown:
+                    async_to_sync(layer.group_send)(
+                        GROUP_ROOM_VIEWERS.format(id=room_id),
+                        {
+                            "type": "room.viewer.removed",
+                            "user_id": str(persona.id),
+                            "_show_publicly": False,
+                            "_visibility_changed": True,
+                            "_room": str(room_id),
+                        },
+                    )
+            except (RedisError, ChannelFull, OSError):
+                logger.warning("Could not notify room %s of a public profile change", room_id)
 
 
 def publish_video_public_profile(video_user, include_visibility=False):
@@ -1990,6 +2058,8 @@ def list_users(
 
     if search_term:
         conditions = [(Q(profile__display_name__icontains=search_term))]
+        if not include_admin_info:
+            qs = qs.exclude(profile__video_public_visibility=VISIBILITY_ANONYMOUS)
         search_fields = search_fields or []
         for field in search_fields:
             conditions.append(
@@ -2050,7 +2120,11 @@ def list_users(
                 (
                     dict(
                         id=str(u["id"]),
-                        profile=public_profile(u["profile"]),
+                        profile=profile_for_public_display(
+                            u["profile"],
+                            u["id"],
+                            include_admin_info=include_admin_info,
+                        ),
                         pretalx_id=u["pretalx_id"],
                         inactive=u["last_login"] is None
                         or u["last_login"] < now() - timedelta(hours=36),

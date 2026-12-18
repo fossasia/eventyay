@@ -228,7 +228,12 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        visibility = resolve_video_public_visibility(self.request.user.profile)
+        form = ctx.get('form')
+        visibility = None
+        if form is not None:
+            visibility = form['visibility'].value() or form.fields['visibility'].initial
+        if visibility not in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
+            visibility = resolve_video_public_visibility(self.request.user.profile)
         ctx['preview_is_anonymous'] = visibility == VISIBILITY_ANONYMOUS
         ctx['visibility_public'] = VISIBILITY_PUBLIC
         ctx['visibility_anonymous'] = VISIBILITY_ANONYMOUS
