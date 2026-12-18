@@ -1,7 +1,11 @@
+from datetime import timedelta
 from urllib.parse import parse_qs, unquote_plus, urlparse
 
 import pytest
+from django.utils import timezone
 from django_scopes import scope
+
+from eventyay.base.models import Event
 
 
 @pytest.mark.django_db
@@ -35,8 +39,7 @@ def test_organizer_ical_includes_event_url_and_name(client, organizer, event):
     assert event.slug in content
 
 
-@pytest.mark.django_db
-def _feed_query(location):
+def feed_query(location):
     parsed = urlparse(location)
     if 'cid' in parse_qs(parsed.query):
         cid = parse_qs(parsed.query)['cid'][0]
@@ -52,7 +55,7 @@ def test_calendar_redirect_keeps_locale_and_metadata_filters(client, organizer, 
         follow=False,
     )
     assert response.status_code == 302
-    query = _feed_query(response['Location'])
+    query = feed_query(response['Location'])
     assert query['locale'] == ['de']
     assert query['attr[track]'] == ['A']
     assert 'style' not in query
@@ -62,7 +65,7 @@ def test_calendar_redirect_keeps_locale_and_metadata_filters(client, organizer, 
     assert 'page' not in query
 
 
-def _publish(event):
+def publish_event(event):
     with scope(event=event):
         event.is_public = True
         event.live = True
@@ -71,7 +74,20 @@ def _publish(event):
 
 @pytest.mark.django_db
 def test_organizer_views_show_add_to_calendar_and_event_rows(client, organizer, event):
-    _publish(event)
+    publish_event(event)
+    now = timezone.now()
+    past_event = Event.objects.create(
+        organizer=organizer,
+        name='Past Event',
+        slug='pastevent',
+        date_from=now - timedelta(days=30),
+        date_to=now - timedelta(days=28),
+        currency='USD',
+        locale='en',
+        is_public=True,
+        live=True,
+        email='test@example.com',
+    )
     base = f'/{organizer.slug}/'
     upcoming = client.get(base)
     assert upcoming.status_code == 200
@@ -91,8 +107,11 @@ def test_organizer_views_show_add_to_calendar_and_event_rows(client, organizer, 
 
     past = client.get(f'{base}?old=1')
     assert past.status_code == 200
-    assert 'Past events' in past.content.decode()
-    assert 'Add to Calendar' in past.content.decode()
+    past_html = past.content.decode()
+    assert 'Past events' in past_html
+    assert 'Add to Calendar' in past_html
+    assert past_event.name in past_html
+    assert 'organizer-event-list-logo' in past_html
 
     for style in ('week', 'calendar'):
         view = client.get(f'{base}?style={style}')
@@ -100,11 +119,13 @@ def test_organizer_views_show_add_to_calendar_and_event_rows(client, organizer, 
         page = view.content.decode()
         assert 'Add to Calendar' in page
         assert 'google-calendar' in page
+        assert 'webcal' in page
+        assert 'events/ical/' in page
 
 
 @pytest.mark.django_db
 def test_organizer_event_row_shows_logo(client, organizer, event):
-    _publish(event)
+    publish_event(event)
     with scope(event=event):
         event.settings.event_logo_image = 'https://cdn.example.com/event-logo.png'
         event.save()
@@ -113,6 +134,16 @@ def test_organizer_event_row_shows_logo(client, organizer, event):
     html = response.content.decode()
     logo_html = html.split('organizer-event-list-logo', 1)[1].split('</div>', 1)[0]
     assert 'https://cdn.example.com/event-logo.png' in logo_html
+
+
+@pytest.mark.django_db
+def test_organizer_feed_links_preserve_persisted_session_filters(client, organizer, event):
+    publish_event(event)
+    client.get(f'/{organizer.slug}/?attr[track]=A&attr_persist=1')
+    week_view = client.get(f'/{organizer.slug}/?style=week')
+    assert week_view.status_code == 200
+    page = week_view.content.decode()
+    assert 'attr%5Btrack%5D=A' in page
 
 
 @pytest.mark.django_db
@@ -125,3 +156,5 @@ def test_organizer_ical_handles_missing_timezone(client, organizer, event):
     response = client.get(f'/{organizer.slug}/events/ical/?locale=en')
     assert response.status_code == 200
     assert b'BEGIN:VCALENDAR' in response.content
+    json_response = client.get(f'/{organizer.slug}/events/export/schedule.json/')
+    assert json_response.status_code == 200

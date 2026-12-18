@@ -758,7 +758,8 @@ class OrganizerCalendarExportRedirectView(OrganizerViewMixin, View):
     def get(self, request, export_target, *args, **kwargs):
         ics_url = _organizer_ical_url(request)
         if export_target == 'google-calendar':
-            google_cid = ics_url.replace('https://', 'http://')
+            parsed = urlparse(ics_url)
+            google_cid = urlunparse(('http',) + parsed[1:]) if parsed.scheme == 'https' else ics_url
             return HttpResponseRedirect(
                 f'https://calendar.google.com/calendar/r?{urlencode({"cid": google_cid})}'
             )

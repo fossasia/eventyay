@@ -1,7 +1,7 @@
 import datetime
 from urllib.parse import urlparse
-
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 import vobject
 from django.conf import settings
 from django.utils.formats import date_format
