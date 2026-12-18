@@ -103,7 +103,7 @@ Requirements:
 
 .. note::
 
-   If you set up Eventyay with Docker before, remove the old containers and volumes first. Otherwise the new code can run on an old database and fail with errors such as ``column ... does not exist``. See `Database issues in Docker`_ and `Reset PostgreSQL and Redis together`_.
+   If the web container fails after you pull new code, for example with ``column ... does not exist``, see `Database issues in Docker`_ before you remove any volume. Removing a volume deletes all local data, so back up the database first.
 
 Steps:
 
@@ -493,11 +493,11 @@ Developing plugins locally
 
 If you are developing plugins, use the ``plugins`` directory in the root of this repository. Docker creates it on the first start, owned by root (see the note below). This directory is gitignored and can contain local plugin checkouts. Each plugin is its own Git repository, so run ``git`` commands for a plugin inside that plugin's folder.
 
-Some plugins are already installed with core, at fixed versions from ``app/uv.lock``: ``eventyay-stripe``, ``eventyay-business``, ``eventyay-exhibition``, ``eventyay-teamshifts``, ``eventyay-interpretation``, ``eventyay-hubspot``, ``eventyay-socialmedia`` and ``eventyay-veditor``. You only need to clone one of these into ``plugins/`` to test unreleased plugin code or a plugin pull request. The local checkout replaces the bundled version while it is there.
+Some plugins are already installed with core, at fixed versions from ``app/uv.lock``: ``eventyay-stripe``, ``eventyay-business``, ``eventyay-exhibition``, ``eventyay-teamshifts``, ``eventyay-interpretation``, ``eventyay-hubspot``, ``eventyay-socialmedia`` and ``eventyay-veditor``. You only need to clone one of these into ``plugins/`` to test unreleased plugin code or a plugin pull request. The local checkout replaces the bundled version while it is there. After cloning a plugin into ``plugins/``, restart the services so the plugin is installed: ``docker compose restart web worker beat``.
 
 ``eventyay-loungemesh`` is not installed with core. Core already contains the server-side Loungemesh integration (models, services and video server settings). The plugin is currently a small shell that appears as "Flowspace" in the event's Plugins settings and has no code of its own yet. Clone it into ``plugins/`` only to test changes to that plugin repository.
 
-``eventyay-checkin`` is not a Python plugin and is not installed with core. It is a separate check-in web app for kiosk stations. Without a local checkout, core links to the hosted app at ``https://access.eventyay.com/``. Clone it into ``plugins/`` only to test changes to the check-in app itself.
+``eventyay-checkin`` is not a Python plugin and is not installed with core. It is a separate check-in web app for kiosk stations. In the Docker dev setup (``EVY_NPM_DEV=1`` and ``EVY_PLUGIN_DEV_MODE=1``), core links to the local check-in app on port ``8085`` as soon as the ``plugins/eventyay-checkin`` folder exists, even when it is empty. Docker creates that empty folder on the first start, so the link does not work until you clone the repository into it. To use the hosted app at ``https://access.eventyay.com/`` instead, set ``EVY_NPM_DEV=0`` or ``EVY_PLUGIN_DEV_MODE=0`` in ``.env.dev`` and run ``docker compose restart web worker beat``. Clone ``eventyay-checkin`` only to test changes to the check-in app itself.
 
 Example:
 
@@ -512,7 +512,7 @@ Example:
 
 Local plugin development is controlled by two flags in ``.env.dev``:
 
-* ``EVY_PLUGIN_DEV_MODE=1`` (default): scans ``./plugins/`` and installs Python plugins in editable mode so code changes reflect instantly. If ``EVY_NPM_DEV=1`` and ``./plugins/eventyay-checkin`` exists, its Vite dev server runs on port ``8085``.
+* ``EVY_PLUGIN_DEV_MODE=1`` (default): scans ``./plugins/`` and installs Python plugins in editable mode so code changes reflect instantly. If ``EVY_NPM_DEV=1`` and ``./plugins/eventyay-checkin`` contains a ``package.json``, its Vite dev server runs on port ``8085``.
 * ``EVY_PLUGIN_DEV_MODE=0``: skips editable installs and uses locked image dependencies.
 * ``EVY_NPM_DEV=1`` (set in ``deployment/env.dev.sample``): starts Vite HMR dev servers on ports ``8080``, ``8082``, ``8880`` for live frontend changes.
 * ``EVY_NPM_DEV=0``: serves pre-built static assets instead.
