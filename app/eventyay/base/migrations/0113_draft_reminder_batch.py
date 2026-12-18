@@ -12,7 +12,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0110_user_default_speaker_profile'),
+        ('base', '0112_other_question_options'),
     ]
 
     operations = [
