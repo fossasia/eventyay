@@ -1360,6 +1360,7 @@ ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
 # Sign the user in when they confirm their email in the browser they signed up
 # in, so they continue to the page they signed up from (e.g. checkout).
+# ConfirmEmailView sends this login through process_login, like the login form.
 ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 # Prefer Jinja2 templates for django-allauth
 ACCOUNT_TEMPLATE_EXTENSION = 'jinja'
