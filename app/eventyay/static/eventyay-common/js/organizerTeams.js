@@ -1,7 +1,21 @@
+import { initEventTrackSelectors } from '../../common/js/eventTrackSelector.js';
+import { initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
+
 const PANEL_HEADER = 'X-Team-Panel-Update';
+const teamRequestSeq = new Map();
+const teamAppliedSeq = new Map();
+const tokenDialogQueue = [];
+let activeTokenDialog = false;
 
 function getTeamPanelRoot(teamId) {
     return document.getElementById(`team-accordion-${teamId}`);
+}
+
+function getGenericErrorText() {
+    return (
+        document.getElementById('organizer-team-panels')?.dataset.genericError ||
+        'Something went wrong. Please try again.'
+    );
 }
 
 function updateSectionToggleStyles(root) {
@@ -57,6 +71,22 @@ function showPanelMessage(root, message) {
     flash.hidden = false;
 }
 
+function reinitPanelWidgets(root) {
+    if (!root) {
+        return;
+    }
+    bindPanelCollapseHandlers(root);
+    bindDynamicForms(root);
+    if (typeof window.initTeamPanelWidgets === 'function') {
+        window.initTeamPanelWidgets(root);
+    }
+    if (typeof window.initTeamshiftsRoleToggles === 'function') {
+        window.initTeamshiftsRoleToggles(root);
+    }
+    initAllTrackLimits(root);
+    initEventTrackSelectors(root);
+}
+
 async function confirmDestructiveAction(button) {
     const message = button.dataset.confirmMessage;
     if (!message || typeof window.showConfirmDialog !== 'function') {
@@ -74,7 +104,7 @@ async function confirmDestructiveAction(button) {
 }
 
 async function submitPanelForm(form, submitter) {
-    const teamId = form.querySelector('[name="team_id"]')?.value;
+    const teamId = form.querySelector('[name="team_id"]')?.value || '';
     const createTokenBtn = form.querySelector('[data-team-create-token]');
     if (createTokenBtn?.disabled) {
         return;
@@ -82,6 +112,9 @@ async function submitPanelForm(form, submitter) {
     if (createTokenBtn) {
         createTokenBtn.disabled = true;
     }
+
+    const seq = (teamRequestSeq.get(teamId) || 0) + 1;
+    teamRequestSeq.set(teamId, seq);
 
     try {
         const formData = new FormData(form);
@@ -104,24 +137,22 @@ async function submitPanelForm(form, submitter) {
         }
 
         const data = await response.json();
-        const root = getTeamPanelRoot(data.team_id || teamId);
-        if (root && data.html) {
-            const scrollY = window.scrollY;
-            root.outerHTML = data.html;
-            const refreshed = getTeamPanelRoot(data.team_id || teamId);
-            bindPanelCollapseHandlers(refreshed);
-            bindDynamicForms(refreshed);
-            if (typeof window.initTeamPanelWidgets === 'function') {
-                window.initTeamPanelWidgets(refreshed);
+        const targetTeamId = String(data.team_id || teamId);
+        const applied = teamAppliedSeq.get(targetTeamId) || 0;
+        if (seq > applied) {
+            const root = getTeamPanelRoot(targetTeamId);
+            if (root && data.html) {
+                teamAppliedSeq.set(targetTeamId, seq);
+                const scrollY = window.scrollY;
+                root.outerHTML = data.html;
+                const refreshed = getTeamPanelRoot(targetTeamId);
+                reinitPanelWidgets(refreshed);
+                showPanelMessage(refreshed, data.message);
+                window.scrollTo({ top: scrollY });
             }
-            if (typeof window.initTeamshiftsRoleToggles === 'function') {
-                window.initTeamshiftsRoleToggles(refreshed);
-            }
-            showPanelMessage(refreshed, data.message);
-            window.scrollTo({ top: scrollY });
-            if (data.created_token) {
-                openTokenDialog(data.created_token);
-            }
+        }
+        if (data.created_token) {
+            enqueueTokenDialog(data.created_token);
         }
     } finally {
         if (createTokenBtn?.isConnected) {
@@ -130,116 +161,137 @@ async function submitPanelForm(form, submitter) {
     }
 }
 
-function openTokenDialog(token) {
-  const dialog = document.getElementById('team-token-created-dialog');
-  const nameEl = dialog?.querySelector('[data-team-token-name]');
-  const secretEl = dialog?.querySelector('[data-team-token-secret]');
-  if (!dialog || !nameEl || !secretEl) {
-    return;
-  }
-  nameEl.textContent = token.name || '';
-  secretEl.textContent = token.secret || '';
-  dialog.dataset.tokenSecret = token.secret || '';
-  const statusEl = dialog.querySelector('[data-team-token-copy-status]');
-  if (statusEl) {
-    statusEl.hidden = true;
-    statusEl.textContent = '';
-  }
-
-  const onBackdrop = (event) => {
-    if (event.target === dialog) {
-      event.preventDefault();
-      event.stopPropagation();
+function enqueueTokenDialog(token) {
+    tokenDialogQueue.push(token);
+    if (!activeTokenDialog) {
+        showNextTokenDialog();
     }
-  };
+}
 
-  const onCancel = (event) => {
-    event.preventDefault();
-  };
-  dialog.addEventListener('click', onBackdrop);
-  dialog.addEventListener('cancel', onCancel);
-  dialog.showModal();
-
-  const closeDialog = () => {
-    dialog.removeEventListener('click', onBackdrop);
-    dialog.removeEventListener('cancel', onCancel);
-    secretEl.textContent = '';
-    delete dialog.dataset.tokenSecret;
-    dialog.close();
-  };
-
-  dialog.querySelector('[data-team-token-close]')?.addEventListener(
-    'click',
-    closeDialog,
-    { once: true },
-  );
-
-  const copyBtn = dialog.querySelector('[data-team-token-copy]');
-  if (copyBtn && copyBtn.dataset.copyBound !== '1') {
-    copyBtn.dataset.copyBound = '1';
-    copyBtn.addEventListener('click', async () => {
-      const secret = dialog.dataset.tokenSecret;
-      const status = dialog.querySelector('[data-team-token-copy-status]');
-      const showStatus = (copied) => {
-        if (!status) {
-          return;
-        }
-        status.hidden = false;
-        status.textContent = copied ? status.dataset.copySuccess : status.dataset.copyError;
-      };
-      if (!secret || !navigator.clipboard) {
-        showStatus(false);
+function showNextTokenDialog() {
+    if (activeTokenDialog || tokenDialogQueue.length === 0) {
         return;
-      }
-      try {
-        await navigator.clipboard.writeText(secret);
-        showStatus(true);
-      } catch (error) {
-        console.error('Could not copy the API token', error);
-        showStatus(false);
-      }
-    });
-  }
+    }
+    const dialog = document.getElementById('team-token-created-dialog');
+    const nameEl = dialog?.querySelector('[data-team-token-name]');
+    const secretEl = dialog?.querySelector('[data-team-token-secret]');
+    if (!dialog || !nameEl || !secretEl) {
+        tokenDialogQueue.length = 0;
+        return;
+    }
+    if (dialog.open) {
+        return;
+    }
+
+    const token = tokenDialogQueue.shift();
+    activeTokenDialog = true;
+    nameEl.textContent = token.name || '';
+    secretEl.textContent = token.secret || '';
+    dialog.dataset.tokenSecret = token.secret || '';
+    const statusEl = dialog.querySelector('[data-team-token-copy-status]');
+    if (statusEl) {
+        statusEl.hidden = true;
+        statusEl.textContent = '';
+    }
+
+    const onBackdrop = (event) => {
+        if (event.target === dialog) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    };
+
+    const onCancel = (event) => {
+        event.preventDefault();
+    };
+    dialog.addEventListener('click', onBackdrop);
+    dialog.addEventListener('cancel', onCancel);
+    dialog.showModal();
+
+    const closeDialog = () => {
+        dialog.removeEventListener('click', onBackdrop);
+        dialog.removeEventListener('cancel', onCancel);
+        secretEl.textContent = '';
+        delete dialog.dataset.tokenSecret;
+        dialog.close();
+        activeTokenDialog = false;
+        if (tokenDialogQueue.length > 0) {
+            showNextTokenDialog();
+        }
+    };
+
+    dialog.querySelector('[data-team-token-close]')?.addEventListener(
+        'click',
+        closeDialog,
+        { once: true },
+    );
+
+    const copyBtn = dialog.querySelector('[data-team-token-copy]');
+    if (copyBtn && copyBtn.dataset.copyBound !== '1') {
+        copyBtn.dataset.copyBound = '1';
+        copyBtn.addEventListener('click', async () => {
+            const secret = dialog.dataset.tokenSecret;
+            const status = dialog.querySelector('[data-team-token-copy-status]');
+            const showStatus = (copied) => {
+                if (!status) {
+                    return;
+                }
+                status.hidden = false;
+                status.textContent = copied ? status.dataset.copySuccess : status.dataset.copyError;
+            };
+            if (!secret || !navigator.clipboard) {
+                showStatus(false);
+                return;
+            }
+            try {
+                await navigator.clipboard.writeText(secret);
+                showStatus(true);
+            } catch (error) {
+                console.error('Could not copy the API token', error);
+                showStatus(false);
+            }
+        });
+    }
 }
 
 function bindDynamicForms(scope) {
-  const container = scope || document;
-  for (const form of container.querySelectorAll('.team-panel-dynamic-form')) {
-    if (form.dataset.ajaxBound === '1') {
-      continue;
-    }
-    form.dataset.ajaxBound = '1';
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const submitter = event.submitter;
-      if (
-        submitter &&
-        (submitter.name === 'remove-member' ||
-          submitter.name === 'remove-invite' ||
-          submitter.name === 'remove-token')
-      ) {
-        const ok = await confirmDestructiveAction(submitter);
-        if (!ok) {
-          return;
+    const container = scope || document;
+    for (const form of container.querySelectorAll('.team-panel-dynamic-form')) {
+        if (form.dataset.ajaxBound === '1') {
+            continue;
         }
-      }
-      try {
-        await submitPanelForm(form, submitter);
-      } catch (error) {
-        const teamId = form.querySelector('[name="team_id"]')?.value;
-        console.error('Team panel update failed', {
-          teamId,
-          action: submitter?.name || 'update',
-          error,
+        form.dataset.ajaxBound = '1';
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const submitter = event.submitter;
+            if (
+                submitter &&
+                (submitter.name === 'remove-member' ||
+                    submitter.name === 'remove-invite' ||
+                    submitter.name === 'remove-token')
+            ) {
+                const ok = await confirmDestructiveAction(submitter);
+                if (!ok) {
+                    return;
+                }
+            }
+            try {
+                await submitPanelForm(form, submitter);
+            } catch (error) {
+                const teamId = form.querySelector('[name="team_id"]')?.value;
+                console.error('Team panel update failed', {
+                    teamId,
+                    action: submitter?.name || 'update',
+                    error,
+                });
+                const root = getTeamPanelRoot(teamId);
+                showPanelMessage(root, {
+                    level: 'error',
+                    text: getGenericErrorText(),
+                });
+            }
         });
-        const root = getTeamPanelRoot(teamId);
-        showPanelMessage(root, {
-          level: 'error',
-          text: 'Something went wrong. Please try again.',
-        });
-      }
-    });
-  }
+    }
 }
 
 document.querySelectorAll('[data-team-panel-root]').forEach(bindPanelCollapseHandlers);

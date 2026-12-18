@@ -39,7 +39,8 @@
                     </div>
                 </div>
 
-                <div id="organizer-team-panels">
+                <div id="organizer-team-panels"
+                     data-generic-error="{% translate 'Something went wrong. Please try again.' %}">
                 {% for panel in team_panels %}
                     {% include "eventyay_common/organizers/teams/_team_panel.html" %}
                 {% empty %}

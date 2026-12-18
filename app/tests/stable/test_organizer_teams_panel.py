@@ -89,6 +89,9 @@ def test_teams_panel_creates_token_from_suggested_name(organizer_client, organiz
     assert payload['created_token']['name'] == suggested
     assert payload['created_token']['secret'] == token.token
     assert payload['message']['level'] != 'error'
+    next_suggested = suggest_team_api_token_name(team)
+    assert next_suggested != suggested
+    assert next_suggested in payload['html']
 
 
 @pytest.mark.django_db
@@ -101,6 +104,46 @@ def test_teams_page_shows_pending_invitation_label(organizer_client, organizer, 
     html = response.content.decode()
     assert 'Pending' in html
     assert 'fa-envelope-o' not in html
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_ajax_creates_invitation_and_updates_pending_count(organizer_client, organizer, team):
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    response = organizer_client.post(
+        url,
+        {
+            'team_action': 'members',
+            'team_id': team.pk,
+            f'team-{team.pk}-invite-user': 'new-invitee@example.com',
+        },
+        HTTP_X_TEAM_PANEL_UPDATE='1',
+        HTTP_ACCEPT='application/json',
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.content)
+    with scopes_disabled():
+        assert team.invites.filter(email='new-invitee@example.com').exists()
+    assert payload['message']['level'] != 'error'
+    assert 'new-invitee@example.com' in payload['html']
+    assert '1 invite pending' in payload['html']
+    assert 'Pending' in payload['html']
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_non_fragment_empty_invite_shows_error_message(organizer_client, organizer, team):
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    response = organizer_client.post(
+        url,
+        {
+            'team_action': 'members',
+            'team_id': team.pk,
+            f'team-{team.pk}-invite-user': '',
+        },
+    )
+    assert response.status_code == 200
+    assert 'Your changes could not be saved.' in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -138,8 +181,44 @@ def test_teams_panel_ajax_removes_member_invite_and_token(organizer_client, orga
     assert token_response.status_code == 200
     assert json.loads(token_response.content)['message']['level'] != 'error'
 
+    stale_member_response = organizer_client.post(
+        url,
+        {'team_action': 'members', 'team_id': team.pk, 'remove-member': other.pk},
+        **headers,
+    )
+    assert stale_member_response.status_code == 200
+    assert json.loads(stale_member_response.content)['message']['level'] == 'error'
+
+    stale_resend_response = organizer_client.post(
+        url,
+        {'team_action': 'members', 'team_id': team.pk, 'resend-invite': invite.pk},
+        **headers,
+    )
+    assert stale_resend_response.status_code == 200
+    assert json.loads(stale_resend_response.content)['message']['level'] == 'error'
+
     with scopes_disabled():
         assert not team.members.filter(pk=other.pk).exists()
         assert not team.invites.filter(pk=invite.pk).exists()
         token.refresh_from_db()
         assert token.active is False
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_renders_confirmation_metadata_and_dialogs(organizer_client, organizer, team, user):
+    with scopes_disabled():
+        other = User.objects.create_user('confirm-member@example.com', 'x')
+        team.members.add(other)
+        team.invites.create(email='confirm-invite@example.com')
+        team.tokens.create(name='Confirm_token')
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    response = organizer_client.get(url)
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert 'id="pretix-confirm-dialog"' in html
+    assert 'id="team-token-created-dialog"' in html
+    assert html.count('data-confirm-class="btn-danger"') >= 3
+    assert 'data-confirm-title="Remove team member"' in html
+    assert 'data-confirm-title="Remove invitation"' in html
+    assert 'data-confirm-title="Revoke API token"' in html
