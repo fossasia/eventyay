@@ -128,11 +128,13 @@ def get_speaker_detail(
     event = profile.event
     speaker = profile.user
     limit_answers = for_reviewers if answers_for_reviewers is None else answers_for_reviewers
+    show_social_links = bool(hasattr(event, 'cfp') and event.cfp.request_social_links)
     with scope(event=event):
         if profile.pk:
+            prefetch_fields = ('availabilities', 'social_links') if show_social_links else ('availabilities',)
             profile = (
                 SpeakerProfile.objects.filter(pk=profile.pk)
-                .prefetch_related('availabilities', 'social_links')
+                .prefetch_related(*prefetch_fields)
                 .first()
                 or profile
             )
@@ -167,7 +169,7 @@ def get_speaker_detail(
             avatar_source=profile.photo_source,
             avatar_license=profile.photo_license,
             answers=tuple(answers),
-            social_links=tuple(profile.social_links.all()) if profile.pk else (),
+            social_links=tuple(profile.social_links.all()) if (profile.pk and show_social_links) else (),
             other_submissions=tuple(
                 _with_viewer_url(sub, for_reviewers=for_reviewers) for sub in submissions
             ),

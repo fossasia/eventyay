@@ -121,6 +121,8 @@ def speaker_profile(event):
 def test_speaker_page_opens_read_only_with_ordered_actions(orga_client, event, speaker_profile):
     profile, submission = speaker_profile
     with scope(event=event):
+        event.cfp.fields['social_links'] = {'visibility': 'optional', 'public': True}
+        event.cfp.save(update_fields=['fields'])
         view_url = profile.orga_urls.base
         edit_url = profile.orga_urls.edit
         reset_url = profile.orga_urls.password_reset
@@ -154,6 +156,20 @@ def test_speaker_page_opens_read_only_with_ordered_actions(orga_client, event, s
     assert action_links[0]['href'] == reset_url
     assert f'?speakers={profile.user.code}' in action_links[1]['href']
     assert action_links[2]['href'] == edit_url
+
+
+@pytest.mark.django_db
+def test_speaker_page_hides_social_links_when_cfp_field_disabled(orga_client, event, speaker_profile):
+    profile, _submission = speaker_profile
+    with scope(event=event):
+        event.cfp.fields['social_links'] = {'visibility': 'do_not_ask', 'public': True}
+        event.cfp.save(update_fields=['fields'])
+        view_url = profile.orga_urls.base
+
+    response = orga_client.get(view_url)
+    assert response.status_code == 200
+    text = bs4.BeautifulSoup(response.content, 'html.parser').get_text()
+    assert 'https://www.linkedin.com/in/example/' not in text
 
 
 @pytest.mark.django_db
