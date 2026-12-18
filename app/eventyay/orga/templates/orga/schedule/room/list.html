@@ -46,12 +46,13 @@
                 {% for room in room_list %}
                     <tr dragsort-id="{{ room.pk }}">
                         <td class="dragsort-handle-column">
+                            {# blocktranslate already escapes the room name, so the labels must not be escaped again #}
                             {% if can_reorder %}
                                 {% blocktranslate trimmed with name=room.name asvar move_label %}Move {{ name }}{% endblocktranslate %}
-                                {# blocktranslate already escapes the room name, so the label must not be escaped again #}
                                 {% include 'common/includes/drag_handle.html' with label=move_label|safe %}
                             {% else %}
-                                {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% blocktranslate trimmed with name=room.name asvar locked_label %}{{ name }}: reordering is only available in the default sort order.{% endblocktranslate %}
+                                {% include 'common/includes/drag_handle.html' with disabled=True disabled_label=locked_label|safe %}
                             {% endif %}
                         </td>
                         <td>

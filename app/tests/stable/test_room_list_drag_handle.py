@@ -64,14 +64,25 @@ def test_room_list_uses_shared_drag_handle_in_leading_column(orga_client: Client
 
 
 @pytest.mark.django_db
-def test_room_list_drag_handle_label_names_the_room_without_double_escaping(orga_client: Client, event) -> None:
-    create_rooms(event, "Hall <A> & O'Neil")
+@pytest.mark.parametrize(
+    ('query', 'selector', 'label_template'),
+    [
+        ({}, 'button.dragsort-handle', 'Move {name}'),
+        ({'sort': 'name'}, 'span.dragsort-handle', '{name}: reordering is only available in the default sort order.'),
+    ],
+    ids=['active', 'disabled'],
+)
+def test_room_list_drag_handle_label_names_the_room_without_double_escaping(
+    orga_client: Client, event, query: dict[str, str], selector: str, label_template: str
+) -> None:
+    name = "Hall <A> & O'Neil"
+    create_rooms(event, name)
 
-    response = orga_client.get(rooms_url(event))
-    handle = BeautifulSoup(response.content, 'html.parser').select_one('tr[dragsort-id] button.dragsort-handle')
+    response = orga_client.get(rooms_url(event), query)
+    handle = BeautifulSoup(response.content, 'html.parser').select_one(f'tr[dragsort-id] {selector}')
 
     assert response.status_code == 200
-    assert handle['aria-label'] == "Move Hall <A> & O'Neil"
+    assert handle['aria-label'] == label_template.format(name=name)
     assert '<A>' not in response.content.decode()
 
 
@@ -88,10 +99,12 @@ def test_room_list_drag_handle_is_disabled_when_custom_sort_is_active(orga_clien
     assert 'dragsort-url' not in body
     rows = room_rows(response)
     assert len(rows) == 2
-    for row in rows:
+    for row, name in zip(rows, ('Alpha Room', 'Beta Room')):
         handle = row.select_one('.dragsort-handle')
         assert handle.name == 'span'
         assert handle['aria-disabled'] == 'true'
+        assert handle['aria-label'] == f'{name}: reordering is only available in the default sort order.'
+        assert handle['title'] == handle['aria-label']
         assert not row.select('[draggable], [tabindex], button.dragsort-button')
 
 
