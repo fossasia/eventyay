@@ -68,7 +68,7 @@ from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
 from eventyay.orga.forms.submission import SubmissionForm
-from eventyay.orga.utils.speakers import get_speaker_detail
+from eventyay.orga.utils.speakers import get_speaker_detail, viewer_is_reviewer_only
 from eventyay.person.forms import (
     SpeakerFilterForm,
     SpeakerInformationForm,
@@ -734,6 +734,7 @@ class SpeakerDetailView(SpeakerViewMixin, DetailView):
         return get_speaker_detail(
             self.profile,
             for_reviewers=is_only_reviewer(self.request.user, self.request.event),
+            answers_for_reviewers=viewer_is_reviewer_only(self.request.user, self.request.event),
             user=self.request.user,
             submissions=self.submissions,
         )

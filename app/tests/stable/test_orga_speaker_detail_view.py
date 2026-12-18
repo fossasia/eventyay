@@ -246,8 +246,8 @@ def test_speaker_links_open_read_only_view_and_submission_edit_opens_edit_form(
 
 
 @pytest.mark.django_db
-def test_reviewer_with_extra_permission_is_not_limited_as_reviewer_only(
-    organizer, review_client, event, speaker_profile
+def test_reviewer_with_extra_permission_uses_non_reviewer_list_but_hides_private_answers(
+    organizer, orga_client, review_client, event, speaker_profile
 ):
     profile, submission = speaker_profile
     reviewer_user = User.objects.create_user(
@@ -301,9 +301,15 @@ def test_reviewer_with_extra_permission_is_not_limited_as_reviewer_only(
     extra_perm_soup = bs4.BeautifulSoup(extra_perm_response.content, 'html.parser')
     extra_perm_text = extra_perm_soup.get_text()
     assert 'Public reviewer answer' in extra_perm_text
-    assert 'Secret private answer' in extra_perm_text
+    assert 'Secret private answer' not in extra_perm_text
     assert extra_perm_soup.select_one(f'a[href="{orga_sub_url}"]') is not None
     assert extra_perm_soup.select_one(f'a[href="{edit_url}"]') is None
+
+    orga_response = orga_client.get(view_url)
+    assert orga_response.status_code == 200
+    orga_text = bs4.BeautifulSoup(orga_response.content, 'html.parser').get_text()
+    assert 'Public reviewer answer' in orga_text
+    assert 'Secret private answer' in orga_text
 
 
 @pytest.mark.django_db

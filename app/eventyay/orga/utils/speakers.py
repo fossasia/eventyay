@@ -122,10 +122,12 @@ def get_speaker_detail(
     for_reviewers: bool,
     user: User,
     submissions=None,
+    answers_for_reviewers: bool | None = None,
 ) -> SubmissionSpeaker:
     """Collect the full speaker details for the organiser speaker read-only page."""
     event = profile.event
     speaker = profile.user
+    limit_answers = for_reviewers if answers_for_reviewers is None else answers_for_reviewers
     with scope(event=event):
         if profile.pk:
             profile = (
@@ -145,7 +147,7 @@ def get_speaker_detail(
             .prefetch_related('options')
             .order_by('question__position')
         )
-        if for_reviewers:
+        if limit_answers:
             answers = answers.filter(question__is_visible_to_reviewers=True)
 
         if submissions is None:
