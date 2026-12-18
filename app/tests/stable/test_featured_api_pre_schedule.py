@@ -776,3 +776,100 @@ def test_legacy_nested_avatar_uses_event_photo(client, featured_setup):
     nested = next(item for item in featured['speakers'] if item['code'] == user1.code)
     assert nested['avatar'] == alice['avatar'] == event_photo
     assert 'account' not in nested['avatar']
+
+
+@pytest.mark.django_db
+def test_legacy_nested_speaker_uses_event_display_name(client, featured_setup):
+    """Nested legacy speakers use the event profile name, including when the profile was removed."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    profile1 = featured_setup['profile1']
+    sub1 = featured_setup['sub1']
+    removed = User.objects.create_user(email='gone@example.com', password='pass', fullname='Account Name')
+    with scope(event=event):
+        profile1.display_name = 'Alice On Stage'
+        profile1.save()
+        SpeakerProfile.objects.create(event=event, user=removed, biography='Hidden biography.', removed_at=now())
+        sub1.speakers.add(removed)
+
+    client.logout()
+    submissions = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    featured = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    alice = next(item for item in featured['speakers'] if item['code'] == user1.code)
+    assert alice['name'] == 'Alice On Stage'
+    hidden = next(item for item in featured['speakers'] if item['code'] == removed.code)
+    assert not hidden.get('name')
+    assert not hidden.get('biography')
+
+
+@pytest.mark.django_db
+def test_legacy_restricted_reviewer_cannot_link_names_to_private_proposals(client, featured_setup):
+    """Name hiding keeps review-only proposal codes off the legacy speaker list and slotted talks unnamed."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    reviewer = User.objects.create_user(email='names@example.com', password='pass', fullname='Name Reviewer')
+    with scope(event=event):
+        phase, _ = ReviewPhase.objects.get_or_create(
+            event=event,
+            name='Review',
+            defaults={'is_active': True, 'can_see_speaker_names': True, 'proposal_visibility': 'all'},
+        )
+        phase.is_active = True
+        phase.can_see_speaker_names = True
+        phase.proposal_visibility = 'all'
+        phase.save()
+        event.__dict__.pop('active_review_phase', None)
+        team, _ = event.organizer.teams.get_or_create(
+            organizer=event.organizer,
+            name='Name Reviewers',
+            defaults={
+                'all_events': True,
+                'is_reviewer': True,
+                'can_change_submissions': False,
+                'force_hide_speaker_names': True,
+            },
+        )
+        team.all_events = True
+        team.is_reviewer = True
+        team.can_change_submissions = False
+        team.force_hide_speaker_names = True
+        team.save()
+        team.members.add(reviewer)
+        event.__dict__.pop('teams', None)
+        private = Submission.objects.create(
+            event=event,
+            submission_type=sub1.submission_type,
+            title='Still In Review',
+            state=SubmissionStates.SUBMITTED,
+            is_featured=False,
+        )
+        private.speakers.add(user1)
+        room = Room.objects.create(event=event, name='Hall', position=1)
+        event.feature_flags['show_schedule'] = True
+        event.talks_published = True
+        event.save()
+        event.release_schedule('v1')
+        TalkSlot.objects.create(
+            submission=sub1,
+            schedule=event.current_schedule,
+            room=room,
+            start=now(),
+            is_visible=True,
+        )
+
+    client.force_login(reviewer)
+    speakers = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    assert speakers.status_code == 200
+    alice = next(item for item in json.loads(speakers.text)['results'] if item['code'] == user1.code)
+    assert not alice.get('name')
+    assert private.code not in alice['submissions']
+
+    submissions = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    slotted = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    assert slotted.get('speakers') == []
+
+    client.logout()
+    public = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    public_alice = next(item for item in json.loads(public.text)['results'] if item['code'] == user1.code)
+    assert public_alice['name'] == user1.fullname

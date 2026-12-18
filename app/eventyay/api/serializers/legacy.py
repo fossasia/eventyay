@@ -42,7 +42,7 @@ from eventyay.talk_rules.submission import (
 
 
 class LegacySubmitterSerializer(ModelSerializer):
-    name = CharField(source='fullname', read_only=True)
+    name = SerializerMethodField()
     biography = SerializerMethodField()
     avatar = SerializerMethodField()
 
@@ -57,13 +57,28 @@ class LegacySubmitterSerializer(ModelSerializer):
     def submitter_is_organizer(self, request) -> bool:
         return bool(self.event and request and request.user.has_perm('base.orga_list_submission', self.event))
 
+    def get_name(self, obj):
+        if not self.event:
+            return obj.fullname
+        profile = obj.profiles.filter(event=self.event).first()
+        if profile is None:
+            return obj.fullname
+        request = self.context.get('request')
+        # Organizers still need a name after a profile is removed. Public callers do not.
+        if self.submitter_is_organizer(request):
+            return profile.public_name or obj.fullname
+        return profile.public_name
+
     def get_biography(self, obj):
         request = self.context.get('request')
         if not self.event:
             return ''
-        if not self.submitter_is_organizer(request) and not self.event.cfp.public_biography:
+        profile = obj.profiles.filter(event=self.event).first()
+        if not self.submitter_is_organizer(request) and (
+            not self.event.cfp.public_biography or (profile is not None and profile.removed_at)
+        ):
             return ''
-        return getattr(obj.profiles.filter(event=self.event).first(), 'biography', '')
+        return getattr(profile, 'biography', '')
 
     def get_avatar(self, obj):
         request = self.context.get('request')
@@ -126,6 +141,8 @@ class LegacySpeakerSerializer(ModelSerializer):
             )
             if is_public_view and not event.cfp.public_biography:
                 data.pop('biography', None)
+            if self.reviewer_name_is_hidden(request, event):
+                data.pop('name', None)
         return data
 
     @staticmethod
@@ -133,11 +150,39 @@ class LegacySpeakerSerializer(ModelSerializer):
         if obj.event.cfp.request_avatar and obj.event.cfp.public_avatar:
             return obj.avatar_url
 
+    def reviewer_name_is_hidden(self, request, event) -> bool:
+        """Reviewers who must not see names still hit this serializer when that permission is denied."""
+        user = getattr(request, 'user', None)
+        if not request or not user or not user.is_authenticated or not event:
+            return False
+        if user.has_perm('base.orga_list_speakerprofile', event):
+            return False
+        if not user.has_perm('base.orga_list_submission', event):
+            return False
+        return bool(
+            enforces_hide_speaker_names(user, event)
+            or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
+        )
+
+    def public_submission_codes(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if obj.event.current_schedule and obj.event.get_feature_flag('show_schedule'):
+            talks = obj.event.current_schedule.talks.all()
+            return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
+        if are_featured_submissions_visible(user, obj.event):
+            return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)
+        return []
+
     def get_submissions(self, obj):
+        request = self.context.get('request')
+        # The view context queryset includes review-only proposals. Do not attach those
+        # codes to a speaker when this caller is not allowed to see speaker names.
+        if self.reviewer_name_is_hidden(request, obj.event):
+            return self.public_submission_codes(obj)
         submissions = self.context.get('submissions')
         if submissions is not None:
             return submissions.filter(speakers__in=[obj.user]).values_list('code', flat=True)
-        request = self.context.get('request')
         user = getattr(request, 'user', None)
         if request and request.user.has_perm('base.orga_list_submission', obj.event):
             return obj.user.submissions.filter(event=obj.event).values_list('code', flat=True)
@@ -324,7 +369,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             and obj.is_featured
             and obj.state in SubmissionStates.accepted_states
         )
-        if has_slots or self.can_view_speakers or is_featured_visible:
+        if (has_slots and not hide_speaker_names_for_reviewer) or self.can_view_speakers or is_featured_visible:
             speakers = self.speaker_serializer_class(
                 obj.speakers.all(),
                 many=True,
