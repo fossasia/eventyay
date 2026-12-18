@@ -50,8 +50,11 @@ python manage.py migrate
 python manage.py compilemessages -i .venv
 python manage.py updatestyles
 
-# Rebuild compressed assets if missing in development environment
 if [ "$EVY_RUNNING_ENVIRONMENT" = "development" ]; then
+  # Redis can retain bundle URLs after the static volume has been replaced.
+  export EVY_COMPRESS_LOCAL_CACHE=1
+
+  # Rebuild compressed assets if missing.
   CACHE_DIR="/usr/src/app/eventyay/static.dist/CACHE"
   if [ ! -d "$CACHE_DIR/css" ] || [ -z "$(ls -A "$CACHE_DIR/css" 2>/dev/null)" ]; then
     echo "Compressed assets missing in $CACHE_DIR — running collectstatic and compress..."
