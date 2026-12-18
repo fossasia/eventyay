@@ -145,6 +145,14 @@ def test_organizer_feed_links_preserve_persisted_session_filters(client, organiz
     page = week_view.content.decode()
     assert 'attr%5Btrack%5D=A' in page
 
+    client.get(f'/{organizer.slug}/?attr[track]=B&attr_persist=1')
+    redirect_resp = client.get(
+        f'/{organizer.slug}/events/export/google-calendar/?attr[track]=A&locale=en',
+        follow=False,
+    )
+    assert redirect_resp.status_code == 302
+    assert feed_query(redirect_resp['Location'])['attr[track]'] == ['A']
+
 
 @pytest.mark.django_db
 def test_organizer_ical_handles_missing_timezone(client, organizer, event):

@@ -326,9 +326,9 @@ def filter_qs_by_attr(qs, request, use_session=True):
     return qs
 
 
-def organizer_calendar_feed_query(request):
+def organizer_calendar_feed_query(request, *, use_session=True):
     """Locale plus metadata filters. Year, month, style, and paging stay off the feed."""
-    attrs = request_attr_filters(request, use_session=True, persist=False)
+    attrs = request_attr_filters(request, use_session=use_session, persist=False)
     params = [(f'attr[{name}]', value) for name, value in attrs.items()]
     requested = request.GET.get('locale')
     if requested in dict(settings.LANGUAGES):

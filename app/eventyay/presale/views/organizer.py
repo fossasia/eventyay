@@ -750,7 +750,7 @@ class WeekCalendarView(OrganizerViewMixin, EventListMixin, TemplateView):
 
 def _organizer_ical_url(request):
     ical_path = eventreverse(request.organizer, 'presale:organizer.ical')
-    ical_path = f'{ical_path}?{organizer_calendar_feed_query(request)}'
+    ical_path = f'{ical_path}?{organizer_calendar_feed_query(request, use_session=False)}'
     return request.build_absolute_uri(ical_path)
 
 
