@@ -557,6 +557,7 @@ details.dropdown .dropdown-content-se::after {
 }
 
 #locale-dropdown .language-enforce-bar {
+  position: relative;
   flex-shrink: 0;
   width: 100%;
   display: flex;
@@ -622,7 +623,6 @@ details.dropdown .dropdown-content-se::after {
 }
 
 #locale-dropdown .language-enforce-help {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -642,8 +642,9 @@ details.dropdown .dropdown-content-se::after {
 #locale-dropdown .language-enforce-tooltip {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
-  width: 260px;
+  left: 12px;
+  right: auto;
+  width: min(260px, calc(100% - 24px));
   padding: 8px 10px;
   font-size: 12px;
   font-weight: 400;
