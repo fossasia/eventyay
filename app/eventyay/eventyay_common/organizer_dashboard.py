@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, TypedDict
 
@@ -13,7 +13,7 @@ from django.utils.formats import date_format
 from django.utils.timesince import timesince
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
-from django_scopes import scope, scopes_disabled
+from django_scopes import scopes_disabled
 
 from eventyay.base.models import (
     Device,
@@ -28,13 +28,13 @@ from eventyay.base.models import (
     SubmissionStates,
     TalkSlot,
     Team,
+    Track,
 )
 from eventyay.base.models.orders import CancellationRequest
 from eventyay.base.templatetags.money import money_filter
 from eventyay.common.permissions import is_admin_mode_active
 from eventyay.eventyay_common.navigation import get_organizer_navigation
 from eventyay.multidomain.urlreverse import build_absolute_uri
-from eventyay.talk_rules.submission import get_missing_reviews
 
 
 MAX_VISIBLE_ACTION_EVENTS = 4
@@ -45,6 +45,14 @@ class ActionEventItem(TypedDict):
     count: int
     count_label: str
     url: str
+
+
+class ActionLink(TypedDict):
+    label: str
+    url: str
+
+
+EventStatus = TypedDict('EventStatus', {'label': str, 'class': str})
 
 
 class ActionRequiredCard(TypedDict, total=False):
@@ -59,22 +67,22 @@ class ActionRequiredCard(TypedDict, total=False):
     visible_events: list[ActionEventItem]
     overflow_events: list[ActionEventItem]
     overflow_events_count: int
-    action_links: list[dict[str, str]]
+    action_links: list[ActionLink]
 
 
-def _is_hubspot_nav_item(item: dict) -> bool:
-    url = item.get('url', '')
+def _is_hubspot_nav_item(item: Mapping[str, object]) -> bool:
+    url = str(item.get('url', ''))
     label = str(item.get('label', '')).lower()
     return 'hubspot' in url or label == 'hubspot'
 
 
-def _is_social_media_nav_item(item: dict) -> bool:
-    url = item.get('url', '')
+def _is_social_media_nav_item(item: Mapping[str, object]) -> bool:
+    url = str(item.get('url', ''))
     label = str(item.get('label', '')).lower()
     return 'socialmedia' in url or 'social_media' in url or 'social-media' in url or label == 'social media accounts'
 
 
-def _event_status(event: Event, now) -> dict[str, str]:
+def _event_status(event: Event, now) -> EventStatus:
     end = event.date_to or event.date_from
     if not event.live:
         return {'label': _('Draft'), 'class': 'draft'}
@@ -169,18 +177,30 @@ def build_event_action_card(
     }
 
 
+TeamLimitEntry = tuple[Team, set[int], list[Track]]
+
+
 def _team_allowed_track_ids(
     *,
     event_id: int,
-    team_limits: list[tuple[Team, set[int], list[Any]]],
-    reviewers_only: bool,
+    team_limits: Sequence[TeamLimitEntry],
+    reviewers_only: bool = False,
+    managers_only: bool = False,
 ) -> set[int] | None:
     """Return allowed track IDs for an event from prefetched teams, or None if unlimited."""
     applicable = [
         (team, tracks)
         for team, limit_event_ids, tracks in team_limits
         if (team.all_events or event_id in limit_event_ids)
-        and (team.is_reviewer if reviewers_only else (team.is_reviewer or team.can_change_submissions))
+        and (
+            team.is_reviewer
+            if reviewers_only
+            else (
+                team.can_change_submissions
+                if managers_only
+                else (team.is_reviewer or team.can_change_submissions)
+            )
+        )
     ]
     if not applicable:
         return None
@@ -194,26 +214,59 @@ def _team_allowed_track_ids(
     }
 
 
-def build_action_required_cards(
+def _load_team_limits(organizer, user) -> tuple[list[Team], list[TeamLimitEntry]]:
+    """Fetch user teams for an organizer along with event and track limits."""
+    with scopes_disabled():
+        user_teams = list(
+            Team.objects.filter(organizer=organizer, members=user).prefetch_related(
+                'limit_events', 'limit_tracks'
+            )
+        )
+        team_limits: list[TeamLimitEntry] = [
+            (
+                team,
+                {ev.pk for ev in team.limit_events.all()},
+                list(team.limit_tracks.all()),
+            )
+            for team in user_teams
+        ]
+    return user_teams, team_limits
+
+
+def _warm_event_permission_cache(
+    user,
+    events: Sequence[Event],
+    team_limits: Sequence[TeamLimitEntry],
+) -> None:
+    """Populate user.event_permission_cache from prefetched organizer teams."""
+    cache = getattr(user, 'event_permission_cache', None)
+    if not isinstance(cache, dict):
+        return
+    for event in events:
+        if event.pk in cache:
+            continue
+        perms: set[str] = set()
+        for team, limit_event_ids, _tracks in team_limits:
+            if team.all_events or event.pk in limit_event_ids:
+                perms |= team.permission_set()
+        cache[event.pk] = perms
+
+
+def build_event_action_cards(
     *,
     request,
     organizer,
-    full_events: list[Event],
+    full_events: Sequence[Event],
     events_by_id: Mapping[int, Event],
     events_url: str,
-    devices_url: str,
-    teams_url: str,
-    settings_url: str,
-    device_count: int,
-    team_member_count: int,
-    can_settings: bool,
-    can_teams: bool,
-    change_order_event_ids: list[int],
-    settings_event_ids: list[int],
-    proposal_event_ids: list[int],
-    reviewer_event_ids: list[int],
+    change_order_event_ids: Sequence[int],
+    settings_event_ids: Sequence[int],
+    proposal_event_ids: Sequence[int],
+    reviewer_event_ids: Sequence[int],
+    team_limits: Sequence[TeamLimitEntry] | None = None,
+    manage_mail_event_ids: Sequence[int] | None = None,
 ) -> list[ActionRequiredCard]:
-    """Build permission-filtered actionable cards with per-event breakdowns."""
+    """Build event-scoped actionable cards using batched cross-event queries."""
     slug = organizer.slug
     admin_mode = is_admin_mode_active(request)
     cards: list[ActionRequiredCard] = []
@@ -223,24 +276,13 @@ def build_action_required_cards(
     proposal_id_set = set(proposal_event_ids)
     reviewer_id_set = set(reviewer_event_ids)
 
-    with scopes_disabled():
-        user_teams = (
-            list(
-                Team.objects.filter(organizer=organizer, members=request.user).prefetch_related(
-                    'limit_events', 'limit_tracks'
-                )
-            )
-            if not admin_mode and (proposal_id_set or reviewer_id_set)
-            else []
-        )
-        team_limits = [
-            (
-                team,
-                {ev.pk for ev in team.limit_events.all()},
-                list(team.limit_tracks.all()),
-            )
-            for team in user_teams
-        ]
+    if team_limits is None:
+        if not admin_mode and (proposal_id_set or reviewer_id_set or manage_mail_event_ids is None):
+            user_teams, team_limits = _load_team_limits(organizer, request.user)
+            if user_teams:
+                _warm_event_permission_cache(request.user, full_events, team_limits)
+        else:
+            team_limits = []
 
     def append_if_present(card: ActionRequiredCard | None) -> None:
         if card is not None:
@@ -267,131 +309,241 @@ def build_action_required_cards(
     has_past_draft = False
     now = timezone.now()
 
-    for event in full_events:
-        event_id = event.pk
-        can_change_orders = event_id in change_order_id_set
-        can_change_settings = event_id in settings_id_set
-        can_change_proposals = event_id in proposal_id_set
-        is_reviewer = event_id in reviewer_id_set
+    change_order_ids: list[int] = []
+    proposal_ids: list[int] = []
+    reviewer_ids: list[int] = []
+    mail_ids: list[int] = (
+        list(manage_mail_event_ids)
+        if manage_mail_event_ids is not None
+        else []
+    )
+    mail_id_set = set(mail_ids)
 
-        if can_change_settings and not event.live:
-            draft_counts[event_id] = 1
+    for event in full_events:
+        eid = event.pk
+        if eid in settings_id_set and not event.live:
+            draft_counts[eid] = 1
             end = event.date_to or event.date_from
             if end and end < now:
                 has_past_draft = True
+        if eid in change_order_id_set:
+            change_order_ids.append(eid)
+        if eid in proposal_id_set:
+            proposal_ids.append(eid)
+        if eid in reviewer_id_set:
+            reviewer_ids.append(eid)
+        if manage_mail_event_ids is None and (
+            admin_mode
+            or (
+                request.user.has_perm('base.list_queuedmail', event)
+                and request.user.has_perm('base.send_queuedmail', event)
+            )
+        ):
+            mail_ids.append(eid)
+            mail_id_set.add(eid)
 
-        if not (can_change_orders or can_change_proposals or is_reviewer):
-            continue
+    talk_ids = list(dict.fromkeys([*proposal_ids, *reviewer_ids]))
 
-        with scope(event=event):
-            if can_change_orders:
-                order_agg = Order.annotate_overpayments(event.orders).aggregate(
-                    approval=Count(
-                        'pk',
-                        filter=Q(status=Order.STATUS_PENDING, require_approval=True),
-                    ),
-                    overpaid=Count(
-                        'pk',
-                        filter=(
-                            Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
-                            | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
-                        ),
-                    ),
-                    pending_paid=Count(
-                        'pk',
-                        filter=Q(
-                            status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
-                            pending_sum_t__lte=0,
-                            require_approval=False,
-                        ),
-                    ),
+    with scopes_disabled():
+        if change_order_ids:
+            for row in (
+                Order.objects.filter(
+                    event_id__in=change_order_ids,
+                    status=Order.STATUS_PENDING,
+                    require_approval=True,
                 )
-                if count := order_agg['approval']:
-                    approval_counts[event_id] = count
-                if count := order_agg['overpaid']:
-                    overpaid_counts[event_id] = count
-                if count := order_agg['pending_paid']:
-                    pending_paid_counts[event_id] = count
+                .values('event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    approval_counts[row['event_id']] = row['total']
 
-                if count := OrderRefund.objects.filter(
-                    order__event=event,
+            annotated_orders = Order.annotate_overpayments(
+                Order.objects.filter(event_id__in=change_order_ids),
+                refunds=False,
+                results=False,
+                sums=True,
+            )
+            for row in (
+                annotated_orders.filter(
+                    Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
+                    | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
+                )
+                .values('event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    overpaid_counts[row['event_id']] = row['total']
+
+            for row in (
+                annotated_orders.filter(
+                    status__in=(Order.STATUS_EXPIRED, Order.STATUS_PENDING),
+                    pending_sum_t__lte=0,
+                    require_approval=False,
+                )
+                .values('event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    pending_paid_counts[row['event_id']] = row['total']
+
+            for row in (
+                OrderRefund.objects.filter(
+                    order__event_id__in=change_order_ids,
                     state__in=(
                         OrderRefund.REFUND_STATE_CREATED,
                         OrderRefund.REFUND_STATE_TRANSIT,
                         OrderRefund.REFUND_STATE_EXTERNAL,
                     ),
-                ).count():
-                    refund_counts[event_id] = count
+                )
+                .values('order__event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    refund_counts[row['order__event_id']] = row['total']
 
-                if count := CancellationRequest.objects.filter(order__event=event).count():
-                    cancellation_counts[event_id] = count
+            for row in (
+                CancellationRequest.objects.filter(order__event_id__in=change_order_ids)
+                .values('order__event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    cancellation_counts[row['order__event_id']] = row['total']
 
-            if can_change_proposals or is_reviewer:
-                allowed_tracks = (
+        if talk_ids:
+            active_phase_by_event: dict[int, tuple[bool, str]] = {}
+            for row in (
+                ReviewPhase.objects.filter(event_id__in=talk_ids, is_active=True)
+                .order_by('event_id', 'position', 'pk')
+                .values('event_id', 'can_review', 'proposal_visibility')
+            ):
+                active_phase_by_event.setdefault(
+                    row['event_id'],
+                    (bool(row['can_review']), row['proposal_visibility']),
+                )
+
+            manager_tracks_by_event = {
+                eid: (
                     None
                     if admin_mode
                     else _team_allowed_track_ids(
-                        event_id=event_id,
+                        event_id=eid,
                         team_limits=team_limits,
-                        reviewers_only=not can_change_proposals,
+                        managers_only=True,
                     )
                 )
-                has_open_review = ReviewPhase.objects.filter(
-                    event=event,
-                    is_active=True,
-                    can_review=True,
-                ).exists()
-                can_list_reviews = admin_mode or request.user.has_perm('base.list_review', event)
+                for eid in proposal_ids
+            }
 
-                if is_reviewer and has_open_review and can_list_reviews:
-                    if count := get_missing_reviews(event, request.user).count():
-                        review_counts[event_id] = count
-                        review_urls[event_id] = f'{event.orga_urls.reviews}?state=submitted'
-                elif can_change_proposals:
-                    submitted_qs = event.submissions.filter(
+            manager_review_pks: dict[int, set[int]] = {}
+            mgr_q = Q()
+            for eid in proposal_ids:
+                tracks = manager_tracks_by_event[eid]
+                if tracks is None:
+                    mgr_q |= Q(event_id=eid)
+                elif tracks:
+                    mgr_q |= Q(event_id=eid, track_id__in=tracks)
+            if mgr_q:
+                for eid, sub_id in (
+                    Submission.objects.filter(
                         state=SubmissionStates.SUBMITTED,
                         reviews__isnull=True,
                     )
-                    if allowed_tracks is not None:
-                        submitted_qs = (
-                            submitted_qs.filter(track_id__in=allowed_tracks)
-                            if allowed_tracks
-                            else submitted_qs.none()
-                        )
-                    if count := submitted_qs.count():
-                        review_counts[event_id] = count
-                        if can_list_reviews and ReviewPhase.objects.filter(event=event, is_active=True).exists():
-                            review_urls[event_id] = (
-                                f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
-                            )
-                        else:
-                            review_urls[event_id] = f'{event.orga_urls.submissions}?state=submitted'
+                    .filter(mgr_q)
+                    .values_list('event_id', 'pk')
+                ):
+                    manager_review_pks.setdefault(eid, set()).add(sub_id)
 
-            if can_change_proposals:
-                allowed_tracks = (
-                    None
-                    if admin_mode
-                    else _team_allowed_track_ids(
-                        event_id=event_id,
-                        team_limits=team_limits,
-                        reviewers_only=False,
-                    )
+            can_list_reviews_by_event: dict[int, bool] = {}
+            reviewer_review_pks: dict[int, set[int]] = {}
+            rev_q = Q()
+            for eid in talk_ids:
+                if eid not in active_phase_by_event:
+                    can_list_reviews_by_event[eid] = False
+                    continue
+                event_obj = events_by_id.get(eid)
+                can_list = bool(
+                    admin_mode
+                    or (event_obj is not None and request.user.has_perm('base.list_review', event_obj))
                 )
-
-                if admin_mode or request.user.has_perm('base.orga_update_submission', event):
-                    acc_qs = event.submissions.filter(state=SubmissionStates.ACCEPTED)
-                    if allowed_tracks is not None:
-                        acc_qs = (
-                            acc_qs.filter(track_id__in=allowed_tracks)
-                            if allowed_tracks
-                            else acc_qs.none()
+                can_list_reviews_by_event[eid] = can_list
+                can_review, visibility = active_phase_by_event[eid]
+                if eid in reviewer_id_set and can_review and can_list:
+                    rev_tracks = (
+                        None
+                        if admin_mode
+                        else _team_allowed_track_ids(
+                            event_id=eid,
+                            team_limits=team_limits,
+                            reviewers_only=True,
                         )
-                    if count := acc_qs.count():
-                        unconfirmed_counts[event_id] = count
+                    )
+                    if rev_tracks is not None and not rev_tracks:
+                        continue
+                    event_rev_q = Q(event_id=eid)
+                    if visibility == 'assigned':
+                        event_rev_q &= Exists(
+                            Submission.assigned_reviewers.through.objects.filter(
+                                submission_id=OuterRef('pk'),
+                                user_id=request.user.pk,
+                            )
+                        )
+                    if rev_tracks is not None:
+                        event_rev_q &= Q(track_id__in=rev_tracks)
+                    rev_q |= event_rev_q
 
-                if admin_mode or request.user.has_perm('base.release_schedule', event):
+            if rev_q:
+                for eid, sub_id in (
+                    Submission.objects.filter(state=SubmissionStates.SUBMITTED)
+                    .filter(rev_q)
+                    .exclude(speakers=request.user)
+                    .exclude(reviews__user=request.user)
+                    .values_list('event_id', 'pk')
+                ):
+                    reviewer_review_pks.setdefault(eid, set()).add(sub_id)
+
+            for eid in talk_ids:
+                rev_pks = reviewer_review_pks.get(eid, set())
+                mgr_pks = manager_review_pks.get(eid, set())
+                combined_pks = rev_pks | mgr_pks
+                if not combined_pks:
+                    continue
+                event_obj = events_by_id[eid]
+                review_counts[eid] = len(combined_pks)
+                if rev_pks:
+                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted'
+                elif can_list_reviews_by_event.get(eid) and eid in active_phase_by_event:
+                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&review-count=0,0'
+                else:
+                    review_urls[eid] = f'{event_obj.orga_urls.submissions}?state=submitted'
+
+            if proposal_ids:
+                acc_q = Q()
+                sched_q = Q()
+                for eid in proposal_ids:
+                    event_obj = events_by_id[eid]
+                    tracks = manager_tracks_by_event[eid]
+                    if tracks is not None and not tracks:
+                        continue
+                    track_q = Q(event_id=eid) if tracks is None else Q(event_id=eid, track_id__in=tracks)
+                    if admin_mode or request.user.has_perm('base.orga_update_submission', event_obj):
+                        acc_q |= track_q
+                    if admin_mode or request.user.has_perm('base.release_schedule', event_obj):
+                        sched_q |= track_q
+
+                if acc_q:
+                    for row in (
+                        Submission.objects.filter(state=SubmissionStates.ACCEPTED)
+                        .filter(acc_q)
+                        .values('event_id')
+                        .annotate(total=Count('pk'))
+                    ):
+                        if row['total']:
+                            unconfirmed_counts[row['event_id']] = row['total']
+
+                if sched_q:
                     has_visible_slot = TalkSlot.objects.filter(
-                        schedule__event=event,
+                        schedule__event_id=OuterRef('event_id'),
                         schedule__version__isnull=True,
                         is_visible=True,
                         submission_id=OuterRef('pk'),
@@ -399,28 +551,29 @@ def build_action_required_cards(
                     has_unplaced_slot = has_visible_slot.filter(
                         Q(start__isnull=True) | Q(room__isnull=True)
                     )
-                    unscheduled_qs = event.submissions.filter(
-                        state=SubmissionStates.CONFIRMED
-                    ).filter(Exists(has_unplaced_slot) | ~Exists(has_visible_slot))
-                    if allowed_tracks is not None:
-                        unscheduled_qs = (
-                            unscheduled_qs.filter(track_id__in=allowed_tracks)
-                            if allowed_tracks
-                            else unscheduled_qs.none()
-                        )
-                    if count := unscheduled_qs.count():
-                        unscheduled_counts[event_id] = count
+                    for row in (
+                        Submission.objects.filter(state=SubmissionStates.CONFIRMED)
+                        .filter(sched_q)
+                        .filter(Exists(has_unplaced_slot) | ~Exists(has_visible_slot))
+                        .values('event_id')
+                        .annotate(total=Count('pk'))
+                    ):
+                        if row['total']:
+                            unscheduled_counts[row['event_id']] = row['total']
 
-                if admin_mode or (
-                    request.user.has_perm('base.list_queuedmail', event)
-                    and request.user.has_perm('base.send_queuedmail', event)
-                ):
-                    if count := event.queued_mails.filter(
-                        sent__isnull=True,
-                        is_draft=False,
-                        is_system_notice=False,
-                    ).count():
-                        pending_mail_counts[event_id] = count
+        if mail_id_set:
+            for row in (
+                QueuedMail.objects.filter(
+                    event_id__in=mail_id_set,
+                    sent__isnull=True,
+                    is_draft=False,
+                    is_system_notice=False,
+                )
+                .values('event_id')
+                .annotate(total=Count('pk'))
+            ):
+                if row['total']:
+                    pending_mail_counts[row['event_id']] = row['total']
 
     append_if_present(
         build_event_action_card(
@@ -592,16 +745,26 @@ def build_action_required_cards(
             ),
             item_label_builder=lambda _c: _('Draft'),
             cta=_('Open Draft Event'),
-            multi_cta=_('Review Drafts'),
-            multi_url=(
-                f'{events_url}?status=draft&status=past'
-                if has_past_draft
-                else f'{events_url}?status=draft'
-            ),
+            multi_cta=None if has_past_draft else _('Review Drafts'),
+            multi_url=None if has_past_draft else f'{events_url}?status=draft',
         )
     )
 
-    integration_links: list[dict[str, str]] = []
+    return cards
+
+
+def build_integrations_card(
+    *,
+    devices_url: str,
+    teams_url: str,
+    settings_url: str,
+    device_count: int,
+    team_member_count: int,
+    can_settings: bool,
+    can_teams: bool,
+) -> ActionRequiredCard | None:
+    """Build the organizer-level integrations card when setup items are incomplete."""
+    integration_links: list[ActionLink] = []
     if device_count == 0 and can_settings:
         integration_links.append(
             {
@@ -616,24 +779,69 @@ def build_action_required_cards(
                 'url': teams_url,
             }
         )
-    if integration_links:
-        cards.append(
-            {
-                'title': _('Integrations need attention'),
-                'count': len(integration_links),
-                'description': _('Connect devices, invite teammates, or finish setup.'),
-                'icon': 'puzzle-piece',
-                'tone': 'info',
-                'url': integration_links[0]['url'] if len(integration_links) == 1 else settings_url,
-                'cta': (
-                    integration_links[0]['label']
-                    if len(integration_links) == 1
-                    else _('Manage Integrations')
-                ),
-                'action_links': integration_links if len(integration_links) > 1 else [],
-            }
-        )
+    if not integration_links:
+        return None
+    return {
+        'title': _('Integrations need attention'),
+        'count': len(integration_links),
+        'description': _('Connect devices, invite teammates, or finish setup.'),
+        'icon': 'puzzle-piece',
+        'tone': 'info',
+        'url': integration_links[0]['url'] if len(integration_links) == 1 else settings_url,
+        'cta': (
+            integration_links[0]['label']
+            if len(integration_links) == 1
+            else _('Manage Integrations')
+        ),
+        'action_links': integration_links if len(integration_links) > 1 else [],
+    }
 
+
+def build_action_required_cards(
+    *,
+    request,
+    organizer,
+    full_events: Sequence[Event],
+    events_by_id: Mapping[int, Event],
+    events_url: str,
+    devices_url: str,
+    teams_url: str,
+    settings_url: str,
+    device_count: int,
+    team_member_count: int,
+    can_settings: bool,
+    can_teams: bool,
+    change_order_event_ids: Sequence[int],
+    settings_event_ids: Sequence[int],
+    proposal_event_ids: Sequence[int],
+    reviewer_event_ids: Sequence[int],
+    team_limits: Sequence[TeamLimitEntry] | None = None,
+    manage_mail_event_ids: Sequence[int] | None = None,
+) -> list[ActionRequiredCard]:
+    """Build permission-filtered actionable cards with per-event breakdowns."""
+    cards = build_event_action_cards(
+        request=request,
+        organizer=organizer,
+        full_events=full_events,
+        events_by_id=events_by_id,
+        events_url=events_url,
+        change_order_event_ids=change_order_event_ids,
+        settings_event_ids=settings_event_ids,
+        proposal_event_ids=proposal_event_ids,
+        reviewer_event_ids=reviewer_event_ids,
+        team_limits=team_limits,
+        manage_mail_event_ids=manage_mail_event_ids,
+    )
+    if integrations_card := build_integrations_card(
+        devices_url=devices_url,
+        teams_url=teams_url,
+        settings_url=settings_url,
+        device_count=device_count,
+        team_member_count=team_member_count,
+        can_settings=can_settings,
+        can_teams=can_teams,
+    ):
+        cards.append(integrations_card)
     return cards
 
 
@@ -699,6 +907,25 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
             .values_list('pk', flat=True)
         )
 
+        admin_mode = is_admin_mode_active(request)
+        team_limits: list[TeamLimitEntry] = []
+        if not admin_mode and full_events:
+            user_teams, team_limits = _load_team_limits(organizer, request.user)
+            if user_teams:
+                _warm_event_permission_cache(request.user, full_events, team_limits)
+
+        list_mail_event_ids = [
+            e.pk
+            for e in full_events
+            if admin_mode or request.user.has_perm('base.list_queuedmail', e)
+        ]
+        manage_mail_event_ids = [
+            e.pk
+            for e in full_events
+            if e.pk in list_mail_event_ids
+            and (admin_mode or request.user.has_perm('base.send_queuedmail', e))
+        ]
+
         paid_orders = 0
         gross_revenue = Decimal('0')
         revenue_by_currency = []
@@ -725,8 +952,8 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
         emails_sent = 0
         emails_queued = 0
-        if proposal_event_ids:
-            mail_agg = QueuedMail.objects.filter(event_id__in=proposal_event_ids).aggregate(
+        if list_mail_event_ids:
+            mail_agg = QueuedMail.objects.filter(event_id__in=list_mail_event_ids).aggregate(
                 sent_count=Count('pk', filter=Q(sent__isnull=False)),
                 queued_count=Count('pk', filter=Q(sent__isnull=True)),
             )
@@ -944,39 +1171,28 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
     total_events = len(full_events)
 
-    has_open_reviews = False
-    if reviewer_event_ids and not (
-        live_count
-        or upcoming_count
-        or paid_orders
-        or confirmed_sessions
-        or analytics.get('has_orders')
-        or analytics.get('has_proposals')
-    ):
-        for event_id in reviewer_event_ids:
-            event = events_by_id.get(event_id)
-            if event is None:
-                continue
-            with scope(event=event):
-                if (
-                    ReviewPhase.objects.filter(
-                        event=event,
-                        is_active=True,
-                        can_review=True,
-                    ).exists()
-                    and get_missing_reviews(event, request.user).exists()
-                ):
-                    has_open_reviews = True
-                    break
+    event_action_cards = build_event_action_cards(
+        request=request,
+        organizer=organizer,
+        full_events=full_events,
+        events_by_id=events_by_id,
+        events_url=events_url,
+        change_order_event_ids=change_order_event_ids,
+        settings_event_ids=settings_event_ids,
+        proposal_event_ids=proposal_event_ids,
+        reviewer_event_ids=reviewer_event_ids,
+        team_limits=team_limits,
+        manage_mail_event_ids=manage_mail_event_ids,
+    )
 
     has_meaningful_data = bool(
-        live_count
+        event_action_cards
+        or live_count
         or upcoming_count
         or paid_orders
         or confirmed_sessions
         or analytics.get('has_orders')
         or analytics.get('has_proposals')
-        or has_open_reviews
     )
     is_onboarding = not has_meaningful_data
 
@@ -1029,12 +1245,8 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
     action_required: list[ActionRequiredCard] = []
     if not is_onboarding:
-        action_required = build_action_required_cards(
-            request=request,
-            organizer=organizer,
-            full_events=full_events,
-            events_by_id=events_by_id,
-            events_url=events_url,
+        action_required = list(event_action_cards)
+        if integrations_card := build_integrations_card(
             devices_url=devices_url,
             teams_url=teams_url,
             settings_url=settings_url,
@@ -1042,11 +1254,8 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
             team_member_count=team_member_count,
             can_settings=can_settings,
             can_teams=can_teams,
-            change_order_event_ids=change_order_event_ids,
-            settings_event_ids=settings_event_ids,
-            proposal_event_ids=proposal_event_ids,
-            reviewer_event_ids=reviewer_event_ids,
-        )
+        ):
+            action_required.append(integrations_card)
 
     organizer_tools = [
         {

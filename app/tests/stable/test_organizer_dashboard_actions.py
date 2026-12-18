@@ -2,10 +2,13 @@
 
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from bs4 import BeautifulSoup
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
@@ -602,7 +605,7 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
     )
 
     # Deactivate review phase -> fallback links directly to submissions workflow.
-    with scopes_disabled():
+    with scope(event=event):
         ReviewPhase.objects.filter(event=event).update(is_active=False)
     fallback_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
     assert fallback_resp.status_code == 200
@@ -658,9 +661,287 @@ def test_reviewer_only_on_draft_event_sees_open_reviews_and_respects_can_review(
     assert open_cards['Proposals requiring review']['count'] == 1
 
     # When can_review is False on active phase, reviewer cannot submit reviews so card is omitted.
-    with scopes_disabled():
+    with scope(event=event):
         ReviewPhase.objects.filter(event=event).update(can_review=False)
     closed_resp = client.get(f'{dashboard_url}?refresh=1')
     assert closed_resp.status_code == 200
     closed_cards = _cards_by_title(closed_resp.content.decode())
     assert 'Proposals requiring review' not in closed_cards
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_draft_only_organizer_and_past_draft_cta_excludes_published_past_events(
+    organizer_client, organizer, event, team
+):
+    now = timezone.now()
+    with scopes_disabled():
+        # Convert fixture event into a past draft and add a second past draft.
+        event.name = 'Past Draft One'
+        event.live = False
+        event.date_from = now - timedelta(days=10)
+        event.date_to = now - timedelta(days=8)
+        event.save()
+        Event.objects.create(
+            organizer=organizer,
+            name='Past Draft Two',
+            slug='past-draft-two',
+            date_from=now - timedelta(days=5),
+            date_to=now - timedelta(days=3),
+            live=False,
+            currency='USD',
+        )
+        team.can_change_event_settings = True
+        team.save()
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    draft_only_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert draft_only_resp.status_code == 200
+    assert draft_only_resp.context['is_onboarding'] is False
+    draft_only_cards = _cards_by_title(draft_only_resp.content.decode())
+    assert draft_only_cards['Draft events incomplete']['count'] == 2
+
+    # Add a published past event and ensure the CTA does not link to status=draft&status=past.
+    with scopes_disabled():
+        published_past = Event.objects.create(
+            organizer=organizer,
+            name='Published Past Event',
+            slug='published-past-event',
+            date_from=now - timedelta(days=20),
+            date_to=now - timedelta(days=18),
+            live=True,
+            currency='USD',
+        )
+
+    mixed_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert mixed_resp.status_code == 200
+    mixed_cards = _cards_by_title(mixed_resp.content.decode())
+    draft_card = mixed_cards['Draft events incomplete']
+    assert draft_card['count'] == 2
+    assert 'status=past' not in draft_card['cta_url']
+    cta_resp = organizer_client.get(draft_card['cta_url'])
+    assert cta_resp.status_code == 200
+    assert published_past.name not in cta_resp.content.decode()
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_queued_mail_permissions_and_stale_analytics_still_surface_actions(
+    client, organizer, event
+):
+    now = timezone.now()
+    with scopes_disabled():
+        # Past published event with 0 paid orders / 0 proposals so cached analytics stay empty.
+        event.name = 'Past Mail Event'
+        event.live = True
+        event.date_from = now - timedelta(days=10)
+        event.date_to = now - timedelta(days=8)
+        event.save()
+
+        mail_user = User.objects.create_user(
+            email='mail-only@example.com',
+            password='pass',
+            fullname='Mail Only',
+            locale='en',
+        )
+        mail_team = Team.objects.create(
+            organizer=organizer,
+            name='Mail Team',
+            all_events=True,
+            can_view_event_info=True,
+        )
+        mail_team.members.add(mail_user)
+
+        with scope(event=event):
+            QueuedMail.objects.create(
+                event=event,
+                to='attendee@example.com',
+                subject='Queued follow-up',
+                text='Hello',
+                is_draft=False,
+                is_system_notice=False,
+            )
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    client.force_login(mail_user)
+
+    def _mail_perm(self_user, perm, obj=None):
+        if perm in ('base.list_queuedmail', 'base.send_queuedmail') and obj == event:
+            return True
+        return False
+
+    with patch.object(User, 'has_perm', autospec=True, side_effect=_mail_perm):
+        # Warm analytics cache with empty stats first, then verify action cards still appear.
+        resp = client.get(f'{dashboard_url}?refresh=1')
+        assert resp.status_code == 200
+        assert resp.context['is_onboarding'] is False
+        cards = _cards_by_title(resp.content.decode())
+        assert cards['Pending emails']['count'] == 1
+
+        cached_resp = client.get(dashboard_url)
+        assert cached_resp.status_code == 200
+        assert cached_resp.context['is_onboarding'] is False
+        cached_cards = _cards_by_title(cached_resp.content.decode())
+        assert cached_cards['Pending emails']['count'] == 1
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_dual_role_manager_and_reviewer_combines_and_deduplicates_reviews(
+    client, organizer, event
+):
+    with scopes_disabled():
+        event.name = 'Dual Role Event'
+        event.live = True
+        event.build_initial_data()
+        event.save()
+
+        dual_user = User.objects.create_user(
+            email='dual@example.com',
+            password='pass',
+            fullname='Dual Role',
+            locale='en',
+        )
+        with scope(event=event):
+            track_a = Track.objects.create(event=event, name='Track A')
+            track_b = Track.objects.create(event=event, name='Track B')
+            phase = event.review_phases.first() or ReviewPhase.objects.create(event=event, name='Review')
+            phase.is_active = True
+            phase.can_review = True
+            phase.save()
+            sub_type = event.cfp.default_type
+            # Track A: reviewer-eligible proposal awaiting dual_user's review (even if another review exists).
+            sub_a = Submission.objects.create(
+                event=event,
+                title='Track A Proposal',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=sub_type,
+                track=track_a,
+                content_locale='en',
+            )
+            other_reviewer = User.objects.create_user(
+                email='other-rev@example.com',
+                password='pass',
+                fullname='Other Reviewer',
+                locale='en',
+            )
+            Review.objects.create(submission=sub_a, user=other_reviewer, score=4)
+            # Track B: unreviewed proposal outside reviewer tracks, managed by dual_user.
+            Submission.objects.create(
+                event=event,
+                title='Track B Proposal',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=sub_type,
+                track=track_b,
+                content_locale='en',
+            )
+
+        reviewer_team = Team.objects.create(
+            organizer=organizer,
+            name='Track A Reviewers',
+            all_events=False,
+            is_reviewer=True,
+        )
+        reviewer_team.limit_events.add(event)
+        reviewer_team.limit_tracks.add(track_a)
+        reviewer_team.members.add(dual_user)
+
+        manager_team = Team.objects.create(
+            organizer=organizer,
+            name='Track B Managers',
+            all_events=False,
+            can_change_submissions=True,
+        )
+        manager_team.limit_events.add(event)
+        manager_team.limit_tracks.add(track_b)
+        manager_team.members.add(dual_user)
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    client.force_login(dual_user)
+    resp = client.get(f'{dashboard_url}?refresh=1')
+    assert resp.status_code == 200
+    cards = _cards_by_title(resp.content.decode())
+    assert cards['Proposals requiring review']['count'] == 2
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_overpaid_order_with_open_refund_matches_order_filter_and_queries_scale_constantly(
+    organizer_client, organizer, event, team
+):
+    now = timezone.now()
+    with scopes_disabled():
+        event.name = 'Overpaid Event'
+        event.live = True
+        event.build_initial_data()
+        event.save()
+        team.can_change_orders = True
+        team.can_change_submissions = True
+        team.is_reviewer = True
+        team.save()
+
+        overpaid_order = Order.objects.create(
+            event=event,
+            code='OVERREF1',
+            status=Order.STATUS_PAID,
+            datetime=now,
+            total=Decimal('20.00'),
+            locale='en',
+        )
+        payment = OrderPayment.objects.create(
+            order=overpaid_order,
+            local_id=1,
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=Decimal('30.00'),
+            provider='manual',
+            payment_date=now,
+        )
+        # Open refund in CREATED state for partial amount keeps the order overpaid on both dashboard and order list.
+        with scope(event=event):
+            OrderRefund.objects.create(
+                order=overpaid_order,
+                payment=payment,
+                local_id=1,
+                state=OrderRefund.REFUND_STATE_CREATED,
+                source=OrderRefund.REFUND_SOURCE_ADMIN,
+                amount=Decimal('5.00'),
+                provider='manual',
+            )
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert resp.status_code == 200
+    cards = _cards_by_title(resp.content.decode())
+    assert cards['Overpaid orders']['count'] == 1
+    orders_resp = organizer_client.get(cards['Overpaid orders']['cta_url'])
+    assert orders_resp.status_code == 200
+    assert 'OVERREF1' in orders_resp.content.decode()
+
+    with CaptureQueriesContext(connection) as single_ctx:
+        single_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert single_resp.status_code == 200
+
+    # Adding more events must not grow action-card query count linearly per event.
+    with scopes_disabled():
+        extra_events = [
+            _create_live_event(organizer, f'Batch Event {idx}', f'batch-ev-{idx}', days_ahead=10 + idx)
+            for idx in range(1, 5)
+        ]
+        for idx, ev in enumerate(extra_events):
+            Order.objects.create(
+                event=ev,
+                code=f'BATCH{idx}',
+                status=Order.STATUS_PENDING,
+                require_approval=True,
+                datetime=now,
+                total=Decimal('10.00'),
+                locale='en',
+            )
+
+    with CaptureQueriesContext(connection) as multi_ctx:
+        multi_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
+    assert multi_resp.status_code == 200
+    multi_cards = _cards_by_title(multi_resp.content.decode())
+    assert multi_cards['Orders need approval']['count'] == 4
+    # 4 extra events should not add per-event action queries (only batched queries).
+    assert len(multi_ctx) <= len(single_ctx) + 2
