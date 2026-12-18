@@ -46,12 +46,22 @@ async def test_kiosk_list_adds_launch_token_for_managers():
             row['token'] = 'short-token'
         return rows
 
+    def run_without_database(fn):
+        async def wrapper(*args, **kwargs):
+            return fn(*args, **kwargs)
+
+        return wrapper
+
     with (
         patch(
             'eventyay.features.live.modules.auth.get_public_users',
             new=AsyncMock(return_value=users),
         ),
         patch('eventyay.features.live.modules.auth.attach_kiosk_launch_tokens', attach),
+        patch(
+            'eventyay.features.live.modules.auth.database_sync_to_async',
+            run_without_database,
+        ),
     ):
         await AuthModule(consumer).list({'type': User.UserType.KIOSK})
 
