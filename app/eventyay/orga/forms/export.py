@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from io import StringIO
 
 from defusedcsv import csv
@@ -15,6 +16,25 @@ from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import rich_text_to_plain_text
 
 
+def unique_export_header(label: str, existing_keys: Collection[str]) -> str:
+    """Return a column header that does not collide with keys already in the row."""
+    if label not in existing_keys:
+        return label
+    index = 2
+    while f'{label} ({index})' in existing_keys:
+        index += 1
+    return f'{label} ({index})'
+
+
+def convert_rich_text_value(value):
+    """Convert rich-text HTML values (or lists of them) to plain text, keeping None unchanged."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [rich_text_to_plain_text(item) for item in value if item is not None]
+    return rich_text_to_plain_text(value)
+
+
 class ExportForm(forms.Form):
     """Form for exporting data.
 
@@ -24,6 +44,7 @@ class ExportForm(forms.Form):
     As a side-note, the `get_object_attribute` method uses this convention: it looks for a method named
     `_get_{attribute}_value` and calls it if present, otherwise it accesses the attribute directly.
     """
+
     export_format = forms.ChoiceField(
         required=True,
         label=_('Export format'),
@@ -119,7 +140,7 @@ class ExportForm(forms.Form):
             return f"'{value}"
         return value
 
-    def get_data(self, queryset, fields, questions):
+    def get_data(self, queryset, fields, questions, *, convert_rich_text: bool = False):
         data = []
 
         for obj in queryset:
@@ -134,14 +155,15 @@ class ExportForm(forms.Form):
                 # This method mutates the input `obj`.
                 prepare_method(obj)
             for field in fields:
-                object_data[str(self.fields[field].label)] = self.get_object_attribute(obj, field)
+                value = self.get_object_attribute(obj, field)
+                if convert_rich_text and field in self.rich_text_fields:
+                    value = convert_rich_text_value(value)
+                object_data[str(self.fields[field].label)] = value
 
             for question in questions:
                 answer = self.get_answer(question, obj)
-                if answer:
-                    object_data[str(question.question)] = answer.answer_string
-                else:
-                    object_data[str(question.question)] = None
+                header = unique_export_header(str(question.question), object_data)
+                object_data[header] = answer.answer_string if answer else None
 
             if hasattr(self, 'get_additional_data'):
                 object_data.update(**self.get_additional_data(obj))
@@ -151,10 +173,11 @@ class ExportForm(forms.Form):
     def export_data(self):
         fields = [field_name for field_name in self.export_field_names if self.cleaned_data.get(field_name)]
         questions = [question for question in self.questions if self.cleaned_data.get(f'question_{question.pk}')]
-        data = self.get_data(self.get_queryset(), fields, questions)
+        is_csv = self.cleaned_data.get('export_format') == 'csv'
+        data = self.get_data(self.get_queryset(), fields, questions, convert_rich_text=is_csv)
         if not data:
             return
-        if self.cleaned_data.get('export_format') == 'csv':
+        if is_csv:
             return self.csv_export(data)
         return self.json_export(data)
 
@@ -164,11 +187,6 @@ class ExportForm(forms.Form):
             'comma': ', ',
         }
         delimiter = delimiters[self.cleaned_data.get('data_delimiter') or 'newline']
-        rich_text_labels = {
-            str(self.fields[field_name].label)
-            for field_name in self.rich_text_fields
-            if field_name in self.fields
-        }
 
         for row in data:
             for key, raw_value in row.items():
@@ -177,8 +195,6 @@ class ExportForm(forms.Form):
                     if isinstance(raw_value, list)
                     else raw_value
                 )
-                if key in rich_text_labels and value is not None:
-                    value = rich_text_to_plain_text(value)
                 row[key] = self._neutralize_formula(value)
 
         output = StringIO()

@@ -11,7 +11,18 @@ from django.urls import reverse
 from django.utils import timezone, translation
 from django_scopes import scope
 
-from eventyay.base.models import Event, Organizer, Review, SpeakerProfile, Submission, Team, User
+from eventyay.base.models import (
+    Answer,
+    Event,
+    Organizer,
+    Review,
+    SpeakerProfile,
+    Submission,
+    TalkQuestion,
+    TalkQuestionVariant,
+    Team,
+    User,
+)
 from eventyay.orga.forms.review import ReviewExportForm
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
@@ -156,6 +167,17 @@ def test_schedule_csv_export_converts_rich_text_fields_with_list_and_link(event,
         )
         plain_submission.speakers.add(user)
 
+        indented_submission = Submission.objects.create(
+            event=event,
+            title='Indented Markdown Talk',
+            submission_type=event.cfp.default_type,
+            abstract='    code\n',
+            description='  padded plain text  ',
+            notes='<strong>Inline API</strong> note with <a href="https://example.com/api">docs</a>',
+            internal_notes='<strong>x</strong>',
+        )
+        indented_submission.speakers.add(user)
+
         form = ScheduleExportForm(
             event=event,
             data={
@@ -171,12 +193,22 @@ def test_schedule_csv_export_converts_rich_text_fields_with_list_and_link(event,
         assert form.is_valid(), form.errors
         rows = {row['Proposal title']: row for row in _parse_csv(form.export_data())}
 
+        json_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'json',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'notes': 'on',
+            },
+        )
+        assert json_form.is_valid(), json_form.errors
+        json_rows = {row['Proposal title']: row for row in json.loads(json_form.export_data().content.decode('utf-8'))}
+
     rich_row = rows['Rich Talk']
     assert rich_row['Abstract'] == (
-        'At Sabi, we ran 1,200 AI agents.\n\n'
-        '- First point\n'
-        '- Second point\n\n'
-        'See slides (https://example.com/slides).'
+        'At Sabi, we ran 1,200 AI agents.\n\n- First point\n- Second point\n\nSee slides (https://example.com/slides).'
     )
     assert rich_row['Description'] == 'Line one\nLine two\n\nSecond paragraph.'
     assert rich_row['Notes'] == 'Need HDMI adapter.'
@@ -187,6 +219,17 @@ def test_schedule_csv_export_converts_rich_text_fields_with_list_and_link(event,
     assert plain_row['Description'] == 'Plain text stays unchanged'
     assert plain_row['Notes'] == ''
     assert plain_row['Internal notes'] == ''
+
+    indented_row = rows['Indented Markdown Talk']
+    assert indented_row['Abstract'] == '    code\n'
+    assert indented_row['Description'] == '  padded plain text  '
+    assert indented_row['Notes'] == 'Inline API note with docs (https://example.com/api)'
+    assert indented_row['Internal notes'] == 'x'
+
+    assert json_rows['Rich Talk']['Abstract'].startswith('<p>At Sabi,')
+    assert json_rows['Indented Markdown Talk']['Notes'] == (
+        '<strong>Inline API</strong> note with <a href="https://example.com/api">docs</a>'
+    )
 
 
 @pytest.mark.django_db
@@ -295,9 +338,7 @@ def test_review_csv_export_converts_review_text_html_and_preserves_plain_and_emp
         assert form.is_valid(), form.errors
         rows = {row['Proposal title']: row for row in _parse_csv(form.export_data())}
 
-    assert rows['HTML Review Talk']['Text'] == (
-        'Strong proposal.\n\n- Great scope\n- Clear demo (https://example.com)'
-    )
+    assert rows['HTML Review Talk']['Text'] == ('Strong proposal.\n\n- Great scope\n- Clear demo (https://example.com)')
     assert rows['Plain Review Talk']['Text'] == '**Solid** talk, plain text.'
     assert rows['Empty Review Talk']['Text'] == ''
 
@@ -345,6 +386,123 @@ def test_import_export_view_offers_and_exports_review_link(client, organizer, ev
     assert rows[0]['Proposal title'] == 'Session via View'
     assert rows[0]['Abstract'] == 'Intro with bold text.'
     assert rows[0]['Review page link'] == (
-        f'https://events.example.org/orga/event/{organizer.slug}/{event.slug}'
-        f'/submissions/{submission.code}/reviews/'
+        f'https://events.example.org/orga/event/{organizer.slug}/{event.slug}/submissions/{submission.code}/reviews/'
     )
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://talks.example.org')
+def test_schedule_export_colliding_question_titles_preserve_built_in_fields(organizer, event, user):
+    with scope(event=event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Collision Talk',
+            abstract='<p>Built-in <strong>abstract</strong></p>',
+            submission_type=event.cfp.default_type,
+        )
+        submission.speakers.add(user)
+
+        q_review = TalkQuestion.objects.create(
+            event=event,
+            question='Review page link',
+            variant=TalkQuestionVariant.STRING,
+            target='submission',
+        )
+        q_abstract = TalkQuestion.objects.create(
+            event=event,
+            question='Abstract',
+            variant=TalkQuestionVariant.STRING,
+            target='submission',
+        )
+        Answer.objects.create(question=q_review, submission=submission, answer='Custom review note')
+        Answer.objects.create(question=q_abstract, submission=submission, answer='<p>example</p>')
+
+        expected_url = (
+            f'https://talks.example.org/orga/event/{organizer.slug}/{event.slug}/submissions/{submission.code}/reviews/'
+        )
+
+        # Custom question named "Abstract" selected without built-in abstract must stay untouched.
+        question_only_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                f'question_{q_abstract.pk}': 'on',
+            },
+        )
+        assert question_only_form.is_valid(), question_only_form.errors
+        question_only_rows = _parse_csv(question_only_form.export_data())
+        assert question_only_rows[0]['Abstract'] == '<p>example</p>'
+
+        # Both built-in fields and colliding custom questions selected: neither overwrites nor converts the other.
+        both_csv_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'review_link': 'on',
+                f'question_{q_abstract.pk}': 'on',
+                f'question_{q_review.pk}': 'on',
+            },
+        )
+        assert both_csv_form.is_valid(), both_csv_form.errors
+        both_csv_rows = _parse_csv(both_csv_form.export_data())
+        assert both_csv_rows[0]['Abstract'] == 'Built-in abstract'
+        assert both_csv_rows[0]['Abstract (2)'] == '<p>example</p>'
+        assert both_csv_rows[0]['Review page link'] == expected_url
+        assert both_csv_rows[0]['Review page link (2)'] == 'Custom review note'
+
+        both_json_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'json',
+                'target': ['all'],
+                'title': 'on',
+                'review_link': 'on',
+                f'question_{q_review.pk}': 'on',
+            },
+        )
+        assert both_json_form.is_valid(), both_json_form.errors
+        both_json_rows = json.loads(both_json_form.export_data().content.decode('utf-8'))
+        assert both_json_rows[0]['Review page link'] == expected_url
+        assert both_json_rows[0]['Review page link (2)'] == 'Custom review note'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_matches_rich_text_by_field_name_under_translation(event, user):
+    with scope(event=event), translation.override('de'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Translated Talk',
+            abstract='<p>Built-in <strong>text</strong></p>',
+            submission_type=event.cfp.default_type,
+        )
+        submission.speakers.add(user)
+
+        translated_abstract_label = str(ScheduleExportForm(event=event).fields['abstract'].label)
+        q_translated = TalkQuestion.objects.create(
+            event=event,
+            question=translated_abstract_label,
+            variant=TalkQuestionVariant.STRING,
+            target='submission',
+        )
+        Answer.objects.create(question=q_translated, submission=submission, answer='<p>raw question</p>')
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                f'question_{q_translated.pk}': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = _parse_csv(form.export_data())
+
+    assert rows[0][translated_abstract_label] == 'Built-in text'
+    assert rows[0][f'{translated_abstract_label} (2)'] == '<p>raw question</p>'

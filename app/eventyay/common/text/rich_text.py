@@ -8,14 +8,17 @@ from html.parser import HTMLParser
 
 from django.utils.html import strip_tags
 
+
 # Zero-width / format characters that look empty but survive str.strip().
-_INVISIBLE_CHARS_RE = re.compile(
-    '[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]'
-)
+_INVISIBLE_CHARS_RE = re.compile('[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]')
 # Block tags produced by the rich-text editor, which always wraps content in them.
-# Text without any of them is treated as plain text, even if it mentions inline tags like <a>.
 _RICH_TEXT_TAG_RE = re.compile(
-    r'</?(?:p|br|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tr|td|th)(?:\s[^<>]*)?/?>',
+    r'</?(?:p|br|hr|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tr|td|th)(?:\s[^<>]*)?/?>',
+    re.IGNORECASE,
+)
+# Inline HTML tags recognized only when paired with a closing tag, so prose mentioning e.g. <a> stays untouched.
+_INLINE_OPEN_TAG_RE = re.compile(
+    r'<(a|abbr|acronym|b|code|del|em|i|mark|s|small|span|strong|sub|sup|u|script|style)(?:\s[^<>]*)?>',
     re.IGNORECASE,
 )
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
@@ -64,6 +67,8 @@ class PlainTextHTMLParser(HTMLParser):
             self.skip_depth += 1
         elif tag == 'br':
             self.parts.append('\n')
+        elif tag == 'hr':
+            self.parts.append('\n\n')
         elif tag in LIST_TAGS:
             if not self.lists:
                 self.parts.append('\n\n')
@@ -120,6 +125,21 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
+def has_rich_text_markup(value: str) -> bool:
+    """Return True when value contains block HTML tags or paired inline HTML tags."""
+    if _RICH_TEXT_TAG_RE.search(value):
+        return True
+    checked_tags: set[str] = set()
+    for match in _INLINE_OPEN_TAG_RE.finditer(value):
+        tag = match.group(1).lower()
+        if tag in checked_tags:
+            continue
+        checked_tags.add(tag)
+        if re.search(rf'</{tag}\s*>', value[match.end() :], re.IGNORECASE):
+            return True
+    return False
+
+
 def rich_text_to_plain_text(value) -> str:
     """Convert rich-text HTML to plain text, keeping paragraphs, line breaks, lists and link targets.
 
@@ -129,8 +149,8 @@ def rich_text_to_plain_text(value) -> str:
     if value is None:
         return ''
     value = str(value)
-    if not _RICH_TEXT_TAG_RE.search(value):
-        return value.strip()
+    if not has_rich_text_markup(value):
+        return value
     parser = PlainTextHTMLParser()
     parser.feed(value)
     parser.close()
