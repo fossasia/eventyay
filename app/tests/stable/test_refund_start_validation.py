@@ -8,6 +8,7 @@ from django.test import override_settings
 from django_scopes import scope
 
 from eventyay.base.models import Order
+from eventyay.control.forms.orders import OrderRefundForm
 
 
 GENERIC_ERROR = 'You need to specify an amount for a partial refund.'
@@ -201,6 +202,21 @@ def test_full_refund_ignores_partial_amount(organizer_client, paid_order, amount
     assert response.status_code == 200
     assert not response.context['start_form'].errors
     assert response.context['refund_amount'] == Decimal('10.00')
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('mode', ['', 'invalid'])
+def test_invalid_mode_does_not_report_partial_amount_error(paid_order, mode):
+    form = OrderRefundForm(
+        data={'start-mode': mode, 'start-partial_amount': 'not-a-number', 'start-action': 'do_nothing'},
+        order=paid_order,
+        prefix='start',
+    )
+
+    assert not form.is_valid()
+    assert 'mode' in form.errors
+    assert 'partial_amount' not in form.errors
 
 
 @pytest.mark.django_db

@@ -12,6 +12,7 @@ from kombu.exceptions import OperationalError as KombuOperationalError
 
 from eventyay.base.models import Event, OrderRefund, OrderRefundBatch, OrderRefundBatchItem, Team
 from eventyay.base.services.bulk_refunds import create_bulk_refund_batch, process_bulk_refund_batch
+from eventyay.control.forms.orders import OrderBulkRefundForm
 from eventyay.control.views.orders import OrderBulkRefundView
 from tests.testutils.bulk_refunds import create_paid_order, create_unpaid_order, enable_refund_methods
 
@@ -106,6 +107,40 @@ def test_form_enforces_refund_settings_and_amount_validation(organizer_client, e
         response, _payload = confirm(organizer_client, event, [order.code], **data)
         assert response.status_code == 200, data
     assert batches(event) == []
+
+
+@pytest.mark.parametrize(('mode', 'extra'), [('full', {}), ('percentage', {'percentage': '50'})])
+def test_non_partial_mode_ignores_invalid_partial_amount(organizer_client, event, mode, extra):
+    enable_refund_methods(event, 'manual')
+    order = create_paid_order(event, code='NONPART', amount='50.00')
+
+    response, _ = confirm(
+        organizer_client,
+        event,
+        [order.code],
+        mode=mode,
+        partial_amount='not-a-number',
+        refund_method='manual',
+        **extra,
+    )
+
+    assert response.status_code == 302
+    (batch,) = batches(event)
+    assert response['Location'].endswith(detail_url(event, batch))
+    assert batch.partial_amount is None
+
+
+@pytest.mark.parametrize('mode', ['', 'invalid'])
+def test_bulk_refund_invalid_mode_does_not_report_partial_amount_error(event, mode):
+    enable_refund_methods(event, 'manual')
+    form = OrderBulkRefundForm(
+        data={'mode': mode, 'partial_amount': 'not-a-number', 'refund_method': 'manual'},
+        event=event,
+    )
+
+    assert not form.is_valid()
+    assert 'mode' in form.errors
+    assert 'partial_amount' not in form.errors
 
 
 def test_confirming_the_preview_creates_a_batch_and_shows_its_results(organizer_client, event):
