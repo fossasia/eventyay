@@ -36,6 +36,7 @@
 <script>
 import { createPopper } from '@popperjs/core'
 import { normalizeAudioTranslationSource } from 'lib/validators'
+import { languageStreamLabel } from '../interpretation-streams'
 
 let dropdownId = 0
 
@@ -76,7 +77,7 @@ export default {
 		languages: {
 			immediate: true,
 			handler(newLanguages) {
-				this.languageOptions = newLanguages.map(entry => entry.language)
+					this.languageOptions = newLanguages.map(languageStreamLabel)
 				this.syncSelectedLanguage()
 			}
 		},
@@ -99,7 +100,9 @@ export default {
 	methods: {
 		syncSelectedLanguage() {
 			const fallback = this.languageOptions.includes('Original') ? 'Original' : null
-			const nextLanguage = this.languageOptions.includes(this.selectedLanguage) ? this.selectedLanguage : fallback
+			const matchingEntry = this.languages.find(entry => languageStreamLabel(entry) === this.selectedLanguage)
+				|| this.languages.find(entry => entry.language === this.selectedLanguage)
+			const nextLanguage = matchingEntry ? languageStreamLabel(matchingEntry) : fallback
 			if (this.internalSelectedLanguage === nextLanguage) return
 			this.isSyncingSelection = true
 			this.internalSelectedLanguage = nextLanguage
@@ -108,11 +111,11 @@ export default {
 			})
 		},
 		sendLanguageChange() {
-			const selected = this.languages.find(item => item.language === this.internalSelectedLanguage)
-			const audioSource = normalizeAudioTranslationSource(selected?.url || selected?.youtube_id)
+			const selected = this.languages.find(item => languageStreamLabel(item) === this.internalSelectedLanguage)
+			const audioSource = normalizeAudioTranslationSource(selected?.whep_url || selected?.whip_url || selected?.url || selected?.youtube_id)
 			const useVideo = selected?.use_video || false
 
-			this.$emit('languageChanged', { ...(selected || {}), url: audioSource, useVideo })
+			this.$emit('languageChanged', { ...(selected || {}), url: audioSource || selected?.url || null, useVideo })
 		},
 		async toggleMenu() {
 			if (this.menuOpen) {

@@ -48,6 +48,8 @@ import { normalizeYoutubeVideoId } from 'lib/validators';
 import { isDomainBlocked, getUrlDomain } from 'lib/iframeConsent';
 import IframeBlocker from 'components/IframeBlocker';
 import { WhepClient } from 'lib/webrtc/whep';
+import { AudioScheduler } from 'lib/audio-scheduler';
+import { parseTtsFrame } from 'lib/tts-parser';
 import {
 	getStagePlaybackMode,
 	PLAYBACK_MODE_SCHEDULE_DRIVEN,
@@ -129,6 +131,11 @@ let iframeInitInProgress = false;
 const whepAudioEl = ref(null);
 const translationIframeEl = ref(null);
 let whepClient = null;
+let ttsWebSocket = null;
+let ttsReconnectTimeout = null;
+let ttsReconnectAttempts = 0;
+let ttsScheduler = null;
+let ttsUrl = null;
 
 // Template refs
 const livestream = ref(null);
@@ -151,6 +158,7 @@ function applyInterpretationVolume(vol) {
 	if (whepAudioEl.value) {
 		whepAudioEl.value.volume = safe;
 	}
+	ttsScheduler?.setVolume(safe);
 	const iframe = translationIframeEl.value;
 	if (iframe?.contentWindow) {
 		try {
@@ -447,16 +455,33 @@ watch(activeInterpretation, applyInterpretation);
 
 async function applyInterpretation(interpConfig) {
 	if (!props.room) return;
-	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
-	const isYouTube = streamType === STREAM_TYPE_YOUTUBE || module.value?.type === 'livestream.youtube';
 
 	const updateToken = ++interpretationUpdateToken;
 	disconnectWhepTranslation();
+	teardownTtsTranslation();
 
-	const audioSource = interpConfig?.url || interpConfig?.youtube_id || null;
+	const ttsSource = interpConfig?.tts_ws_url || null;
+	const audioSource = interpConfig?.whep_url || interpConfig?.whip_url || interpConfig?.url || interpConfig?.youtube_id || null;
 	const requestedUseVideo = interpConfig?.useVideo || false;
 	const translationVideoId = audioSource ? normalizeYoutubeVideoId(audioSource) : null;
 	const useVideo = requestedUseVideo && !!translationVideoId;
+
+	if (ttsSource) {
+		isPlayingTranslationVideo.value = false;
+		activeTranslationVideoId.value = null;
+		languageIframeUrl.value = null;
+		connectTtsTranslation(ttsSource, updateToken);
+		if (mainPlayerPaused.value) ttsScheduler?.suspend();
+		muteMainPlayer();
+		if (mainPlayerPaused.value) {
+			setTimeout(() => {
+				if (updateToken === interpretationUpdateToken && mainPlayerPaused.value) pauseTranslationAudio();
+			}, 600);
+		} else {
+			resumeTranslationAudio();
+		}
+		return;
+	}
 
 	if (useVideo) {
 		if (isPlayingTranslationVideo.value && iframeEl.value && activeTranslationVideoId.value === translationVideoId) return;
@@ -546,6 +571,7 @@ onBeforeUnmount(() => {
 	stageSizeObserver?.disconnect();
 	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
+	teardownTtsTranslation();
 	if (whepClient) {
 		disconnectWhepTranslation();
 	}
@@ -556,7 +582,11 @@ onBeforeUnmount(() => {
 });
 
 function hasAudioOnlyInterpretation() {
-	return Boolean(activeInterpretation.value?.url && !activeInterpretation.value?.useVideo);
+	const interpretation = activeInterpretation.value;
+	return Boolean(
+		(interpretation?.url || interpretation?.tts_ws_url || interpretation?.whep_url || interpretation?.whip_url) &&
+		!interpretation?.useVideo
+	);
 }
 
 function muteMainPlayer() {
@@ -751,6 +781,81 @@ function disconnectWhepTranslation() {
 	whepClient = null;
 }
 
+function connectTtsTranslation(url, updateToken) {
+	ttsUrl = url;
+	ttsReconnectAttempts = 0;
+	ttsScheduler = new AudioScheduler();
+	ttsScheduler.setVolume(interpretationVolume.value);
+	openTtsWebSocket(url, updateToken);
+}
+
+function openTtsWebSocket(url, updateToken) {
+	if (updateToken !== interpretationUpdateToken || !url) return;
+	let socket;
+	try {
+		socket = new WebSocket(url);
+	} catch (error) {
+		console.error('Failed to create AI interpretation WebSocket', {roomId: props.room?.id, error});
+		scheduleTtsReconnect(updateToken);
+		return;
+	}
+	ttsWebSocket = socket;
+	socket.binaryType = 'arraybuffer';
+	socket.onopen = () => {
+		if (ttsWebSocket !== socket) return;
+		ttsReconnectAttempts = 0;
+	};
+	socket.onmessage = async (event) => {
+		if (ttsWebSocket !== socket || updateToken !== interpretationUpdateToken) return;
+		try {
+			const frame = await parseTtsFrame(event.data);
+			if (ttsWebSocket !== socket || updateToken !== interpretationUpdateToken) return;
+			await ttsScheduler?.schedule(frame.audio);
+		} catch (error) {
+			console.error('Failed to parse or schedule AI interpretation audio frame', {roomId: props.room?.id, error});
+		}
+	};
+	socket.onerror = (error) => {
+		console.error('AI interpretation WebSocket failed', {roomId: props.room?.id, error});
+		socket.close();
+	};
+	socket.onclose = () => {
+		if (ttsWebSocket !== socket) return;
+		ttsWebSocket = null;
+		scheduleTtsReconnect(updateToken);
+	};
+}
+
+function scheduleTtsReconnect(updateToken) {
+	if (updateToken !== interpretationUpdateToken || ttsReconnectTimeout || !ttsUrl || ttsReconnectAttempts >= 5) return;
+	const delay = Math.min(1000 * (2 ** ttsReconnectAttempts), 10000);
+	ttsReconnectAttempts += 1;
+	ttsReconnectTimeout = setTimeout(() => {
+		ttsReconnectTimeout = null;
+		openTtsWebSocket(ttsUrl, updateToken);
+	}, delay);
+}
+
+function teardownTtsTranslation() {
+	if (ttsReconnectTimeout) {
+		clearTimeout(ttsReconnectTimeout);
+		ttsReconnectTimeout = null;
+	}
+	ttsUrl = null;
+	if (ttsWebSocket) {
+		const socket = ttsWebSocket;
+		ttsWebSocket = null;
+		socket.onopen = null;
+		socket.onmessage = null;
+		socket.onerror = null;
+		socket.onclose = null;
+		socket.close();
+	}
+	const scheduler = ttsScheduler;
+	ttsScheduler = null;
+	scheduler?.destroy().catch(error => console.warn('Failed to tear down AI interpretation audio', error));
+}
+
 function unmuteYouTubePlayer() {
 	if (!iframeEl.value || !iframeEl.value.contentWindow) return;
 	try {
@@ -768,6 +873,7 @@ function unmuteYouTubePlayer() {
 }
 
 function pauseTranslationAudio() {
+	ttsScheduler?.suspend();
 	if (whepAudioEl.value && !whepAudioEl.value.paused) {
 		whepAudioEl.value.pause();
 	}
@@ -775,6 +881,7 @@ function pauseTranslationAudio() {
 }
 
 function resumeTranslationAudio() {
+	ttsScheduler?.resume();
 	if (whepAudioEl.value && whepAudioEl.value.srcObject) {
 		whepAudioEl.value.play().catch(e =>
 			console.warn('Failed to resume WHEP interpretation audio:', e)
@@ -811,7 +918,7 @@ function resumeYouTubeTranslationIframe() {
 
 function onMainPlayerPlaybackChanged(isPlaying) {
 	mainPlayerPaused.value = !isPlaying;
-	if (!activeInterpretation.value?.url) return;
+	if (!activeInterpretation.value?.url && !activeInterpretation.value?.tts_ws_url && !activeInterpretation.value?.whep_url && !activeInterpretation.value?.whip_url) return;
 	if (isPlaying) {
 		resumeTranslationAudio();
 	} else {

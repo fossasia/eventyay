@@ -110,7 +110,12 @@ export function normalizeAudioTranslationSource(audioSource) {
 export function isUsableAudioTranslationEntry(entry) {
 	if (!entry?.language) return false
 	if (entry.language === 'Original') return true
-	return !!normalizeAudioTranslationSource(entry.url || entry.youtube_id)
+	return !!(
+		normalizeAudioTranslationSource(entry.url || entry.youtube_id) ||
+		normalizeAudioTranslationSource(entry.tts_ws_url) ||
+		normalizeAudioTranslationSource(entry.whep_url) ||
+		normalizeAudioTranslationSource(entry.whip_url)
+	)
 }
 
 export function youtubeid(message) {

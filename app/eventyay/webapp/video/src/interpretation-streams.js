@@ -9,6 +9,19 @@ export function isUsableLanguageStreamEntry(entry) {
 	return isUsableAudioTranslationEntry(entry)
 }
 
+export function languageStreamKind(entry) {
+	const declaredType = [entry?.stream_type, entry?.source_type, entry?.provider, entry?.engine, entry?.source, entry?.type]
+		.find(value => typeof value === 'string')?.toLowerCase()
+	if (entry?.tts_ws_url || entry?.is_ai || declaredType?.includes('ai') || declaredType?.includes('tts')) return 'AI'
+	if (entry?.whep_url || entry?.whip_url || entry?.is_human || declaredType?.includes('human') || entry?.url?.includes('/whep')) return 'Human'
+	return null
+}
+
+export function languageStreamLabel(entry) {
+	const kind = languageStreamKind(entry)
+	return kind ? `${entry.language} (${kind})` : entry.language
+}
+
 export function roomUsesPluginLanguageStreams(room) {
 	return Boolean(room?.interpretation_use_plugin_streams)
 }

@@ -139,7 +139,7 @@ import AudioTranslationDropdown from 'components/AudioTranslationDropdown'
 import LiveCaptions from 'components/LiveCaptions'
 import UpcomingStreamCountdown from 'components/UpcomingStreamCountdown'
 import { isUsableAudioTranslationEntry, normalizeAudioTranslationSource } from 'lib/validators'
-import { firstCaptionLanguage, pluginLanguageStreams, roomUsesPluginLanguageStreams } from '../../interpretation-streams'
+import { firstCaptionLanguage, languageStreamLabel, pluginLanguageStreams, roomUsesPluginLanguageStreams } from '../../interpretation-streams'
 import { fetchListenerToken } from 'lib/interpretation-api'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
@@ -274,7 +274,7 @@ export default {
 			return Number(this.$store.state.captionTextSize) || 13
 		},
 		hasInterpretationActive() {
-			return Boolean(this.currentInterpretation?.url || (this.selectedPluginLanguage && this.selectedPluginLanguage !== 'Original'))
+			return Boolean(this.currentInterpretation?.url || this.currentInterpretation?.tts_ws_url || this.currentInterpretation?.whep_url || this.currentInterpretation?.whip_url || (this.selectedPluginLanguage && this.selectedPluginLanguage !== 'Original'))
 		},
 		currentInterpretation() {
 			if (!this.room?.id) return null
@@ -290,7 +290,8 @@ export default {
 			return (this.pluginLanguages || []).filter(entry => isUsableAudioTranslationEntry(entry))
 		},
 		selectedPluginLanguage() {
-			return this.getLanguageForTranslation(this.currentInterpretation, this.interpretationLanguages) || 'Original'
+			const selected = this.getLanguageStreamForTranslation(this.currentInterpretation, this.interpretationLanguages)
+			return selected ? languageStreamLabel(selected) : 'Original'
 		},
 		selectedCcWsUrl() {
 			if (!this.ccEnabled) return null
@@ -497,7 +498,7 @@ export default {
 			if (finalConfig && finalConfig.language === 'Original') {
 				finalConfig = null;
 			}
-			if (finalConfig && !finalConfig.url && !finalConfig.youtube_id) {
+			if (finalConfig && !finalConfig.url && !finalConfig.youtube_id && !finalConfig.tts_ws_url && !finalConfig.whep_url && !finalConfig.whip_url) {
 				finalConfig = null;
 			}
 			this.$store.commit('updateInterpretationAudio', {
@@ -513,25 +514,32 @@ export default {
 			this.clearStaleTranslation()
 		},
 		getLanguageForTranslation(translationConfig, languages) {
-			if (!translationConfig?.url || !languages?.length) return 'Original'
-			const matchingLanguage = languages.find(entry => (
+			return this.getLanguageStreamForTranslation(translationConfig, languages)?.language || null
+		},
+		getLanguageStreamForTranslation(translationConfig, languages) {
+			if (!translationConfig || !languages?.length) return null
+			const fields = ['tts_ws_url', 'whep_url', 'whip_url', 'url', 'youtube_id']
+			const selectedSource = fields.map(field => translationConfig[field]).find(Boolean)
+			if (!selectedSource) return languages.find(entry => entry.language === translationConfig.language) || null
+			const normalizedSource = normalizeAudioTranslationSource(selectedSource)
+			return languages.find(entry => (
 				entry.language !== 'Original' &&
-				normalizeAudioTranslationSource(entry.url || entry.youtube_id) === translationConfig.url &&
-				!!entry.use_video === !!translationConfig.useVideo
-			))
-			return matchingLanguage?.language || null
+				fields.some(field => normalizeAudioTranslationSource(entry[field]) === normalizedSource) &&
+				!!entry.use_video === !!(translationConfig.useVideo ?? translationConfig.use_video)
+			)) || null
 		},
 		clearStaleTranslation() {
 			if (!this.room?.id || !this.currentInterpretation) return
+			const matchingStream = this.getLanguageStreamForTranslation(this.currentInterpretation, this.pluginLanguages)
+			if (this.showPluginLanguageDropdown && matchingStream) return
 			const selectedLang = this.activeTranslationConfig?.language
 				|| this.currentInterpretation?.language
 				|| this.selectedPluginLanguage
-			const matchesPlugin = this.getLanguageForTranslation(this.currentInterpretation, this.pluginLanguages)
 			const sameLang = selectedLang && selectedLang !== 'Original'
 				? this.pluginLanguages.find(l => l.language === selectedLang)
 				: null
-			const audioSource = normalizeAudioTranslationSource(sameLang?.url || sameLang?.youtube_id)
-			if (!this.showPluginLanguageDropdown || !matchesPlugin || (audioSource && audioSource !== this.currentInterpretation.url)) {
+			const audioSource = normalizeAudioTranslationSource(sameLang?.tts_ws_url || sameLang?.whep_url || sameLang?.whip_url || sameLang?.url || sameLang?.youtube_id)
+			if (!this.showPluginLanguageDropdown || !matchingStream) {
 				if (sameLang) {
 					if (audioSource) {
 						this.updateActiveTranslation({
