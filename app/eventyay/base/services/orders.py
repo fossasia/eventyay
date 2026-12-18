@@ -224,6 +224,8 @@ def extend_order(order: Order, new_date: datetime, force: bool = False, user: Us
     see if this is actually still possible. If ``force`` is set to ``True``, the result of this check
     will be ignored.
     """
+    if order.status not in (Order.STATUS_PENDING, Order.STATUS_EXPIRED):
+        raise OrderError(_('This action is only allowed for pending orders.'))
     if new_date < now():
         raise OrderError(_('The new expiry date needs to be in the future.'))
 
