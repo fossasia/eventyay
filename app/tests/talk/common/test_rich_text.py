@@ -37,6 +37,8 @@ def test_is_empty_rich_text(value, expected):
         ('`<strong>x</strong>`', '`<strong>x</strong>`'),
         ('``Use `<p>hi</p>` here``', '``Use `<p>hi</p>` here``'),
         ('```html\n<p>Example</p>\n<strong>x</strong>\n```', '```html\n<p>Example</p>\n<strong>x</strong>\n```'),
+        ('Use `<strong>x</strong>` and <strong>y</strong>', 'Use `<strong>x</strong>` and y'),
+        ('<p>Intro</p>\n```html\n<p>Example</p>\n```\n<p>Outro</p>', 'Intro\n\n```html\n<p>Example</p>\n```\n\nOutro'),
         ('<strong>x</strong>', 'x'),
         ('<em>Hello</em> <a href="https://example.com">docs</a>', 'Hello docs (https://example.com)'),
         ('First<hr>Second', 'First\n\nSecond'),

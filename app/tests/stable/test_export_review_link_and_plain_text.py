@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -590,6 +591,15 @@ def test_schedule_csv_export_preserves_html_examples_in_markdown_code_while_conv
         )
         inline_html_talk.speakers.add(user)
 
+        mixed_talk = Submission.objects.create(
+            event=event,
+            title='Mixed Code And HTML Talk',
+            submission_type=event.cfp.default_type,
+            abstract='Use `<strong>x</strong>` and <strong>y</strong>',
+            description='<p>Intro</p>\n```html\n<p>Example</p>\n```\n<p>Outro</p>',
+        )
+        mixed_talk.speakers.add(user)
+
         form = ScheduleExportForm(
             event=event,
             data={
@@ -606,3 +616,35 @@ def test_schedule_csv_export_preserves_html_examples_in_markdown_code_while_conv
     assert rows['Markdown Code Talk']['Abstract'] == 'Use `<strong>x</strong>` in docs'
     assert rows['Markdown Code Talk']['Description'] == '```html\n<p>Example</p>\n<strong>x</strong>\n```'
     assert rows['Inline HTML Talk']['Abstract'] == 'x'
+    assert rows['Mixed Code And HTML Talk']['Abstract'] == 'Use `<strong>x</strong>` and y'
+    assert rows['Mixed Code And HTML Talk']['Description'] == 'Intro\n\n```html\n<p>Example</p>\n```\n\nOutro'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_handles_large_unclosed_fences_in_linear_time(event, user):
+    unclosed_fences = '~~~x\n~~~x\n' * 2500
+    with scope(event=event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Unclosed Fences Talk',
+            submission_type=event.cfp.default_type,
+            abstract=unclosed_fences,
+        )
+        submission.speakers.add(user)
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        started = time.monotonic()
+        rows = _parse_csv(form.export_data())
+        elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0
+    assert rows[0]['Abstract'] == unclosed_fences

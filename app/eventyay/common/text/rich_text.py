@@ -21,10 +21,9 @@ _INLINE_OPEN_TAG_RE = re.compile(
     r'<(a|abbr|acronym|b|code|del|em|i|mark|s|small|span|strong|sub|sup|u|script|style)(?:\s[^<>]*)?>',
     re.IGNORECASE,
 )
-_MARKDOWN_FENCE_RE = re.compile(
-    r'^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$',
-    re.MULTILINE,
-)
+_FENCE_OPEN_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+_FENCE_CLOSE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
+_BACKTICK_RUN_RE = re.compile(r'`+')
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
 _LIST_MARKER_SPACING_RE = re.compile(r'^(\s*(?:- |\d+\. ))\s+')
 _WHITESPACE_RE = re.compile(r'\s+')
@@ -129,64 +128,122 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
-def strip_markdown_code(value: str) -> str:
-    """Remove Markdown fenced code blocks and inline code spans before HTML tag inspection."""
-    text = _MARKDOWN_FENCE_RE.sub('', value)
-    if '`' not in text:
-        return text
-    parts: list[str] = []
-    index = 0
-    length = len(text)
-    while index < length:
-        if text[index] != '`':
-            next_tick = text.find('`', index)
-            if next_tick == -1:
-                parts.append(text[index:])
-                break
-            parts.append(text[index:next_tick])
-            index = next_tick
-            continue
-        tick_end = index
-        while tick_end < length and text[tick_end] == '`':
-            tick_end += 1
-        fence = text[index:tick_end]
-        search_from = tick_end
-        closing_index = -1
-        while True:
-            candidate = text.find(fence, search_from)
-            if candidate == -1:
-                break
-            after_candidate = candidate + len(fence)
-            # Match an exact-length closing backtick run, just like CommonMark code spans.
-            if text[candidate - 1] != '`' and (after_candidate == length or text[after_candidate] != '`'):
-                closing_index = candidate
-                break
-            search_from = after_candidate
-            while search_from < length and text[search_from] == '`':
-                search_from += 1
-        if closing_index == -1:
-            parts.append(fence)
-            index = tick_end
+def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
+    """Return character ranges of Markdown fenced code blocks in linear time."""
+    if '```' not in value and '~~~' not in value:
+        return []
+    ranges: list[tuple[int, int]] = []
+    open_fence: tuple[str, int, int] | None = None
+    offset = 0
+    for line in value.splitlines(keepends=True):
+        stripped = line.rstrip('\r\n')
+        line_end = offset + len(line)
+        if open_fence is None:
+            match = _FENCE_OPEN_RE.match(stripped)
+            if match:
+                fence, info = match.groups()
+                if not (fence[0] == '`' and '`' in info):
+                    open_fence = (fence[0], len(fence), offset)
         else:
-            parts.append(' ')
-            index = closing_index + len(fence)
-    return ''.join(parts)
+            match = _FENCE_CLOSE_RE.match(stripped)
+            if match:
+                fence = match.group(1)
+                if fence[0] == open_fence[0] and len(fence) >= open_fence[1]:
+                    ranges.append((open_fence[2], offset + len(stripped)))
+                    open_fence = None
+        offset = line_end
+    return ranges
 
 
-def has_rich_text_markup(value: str) -> bool:
+def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int) -> list[tuple[int, int]]:
+    """Return character ranges of matched inline backtick code spans in a non-fenced segment."""
+    if '`' not in value[seg_start:seg_end]:
+        return []
+    runs = [(m.start(), m.end()) for m in _BACKTICK_RUN_RE.finditer(value, seg_start, seg_end)]
+    if len(runs) < 2:
+        return []
+    by_length: dict[int, list[int]] = {}
+    for idx, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(idx)
+    next_cursor = dict.fromkeys(by_length, 0)
+    ranges: list[tuple[int, int]] = []
+    idx = 0
+    while idx < len(runs):
+        start, end = runs[idx]
+        length = end - start
+        positions = by_length[length]
+        cursor = next_cursor[length]
+        while cursor < len(positions) and positions[cursor] <= idx:
+            cursor += 1
+        next_cursor[length] = cursor
+        if cursor < len(positions):
+            close_idx = positions[cursor]
+            if '\n\n' not in value[end : runs[close_idx][0]]:
+                ranges.append((start, runs[close_idx][1]))
+                next_cursor[length] = cursor + 1
+                idx = close_idx + 1
+                continue
+        idx += 1
+    return ranges
+
+
+def find_markdown_code_ranges(value: str) -> list[tuple[int, int]]:
+    """Return sorted, non-overlapping ranges of Markdown fenced blocks and inline code spans."""
+    fenced_ranges = find_fenced_code_ranges(value)
+    if '`' not in value:
+        return fenced_ranges
+    all_ranges: list[tuple[int, int]] = []
+    pos = 0
+    for f_start, f_end in fenced_ranges:
+        all_ranges.extend(find_inline_code_ranges_in_segment(value, pos, f_start))
+        all_ranges.append((f_start, f_end))
+        pos = f_end
+    all_ranges.extend(find_inline_code_ranges_in_segment(value, pos, len(value)))
+    return all_ranges
+
+
+def protect_markdown_code(value: str) -> tuple[str, dict[str, str]]:
+    """Replace Markdown code regions with unique placeholders so HTML parsing leaves them untouched."""
+    ranges = find_markdown_code_ranges(value)
+    if not ranges:
+        return value, {}
+    marker = '\ue002'
+    while marker in value:
+        marker += '\ue002'
+    replacements: dict[str, str] = {}
+    parts: list[str] = []
+    pos = 0
+    for idx, (start, end) in enumerate(ranges):
+        token = f'{marker}{idx}\ue003'
+        while token in value:
+            token += '\ue003'
+        replacements[token] = value[start:end]
+        parts.append(value[pos:start])
+        parts.append(token)
+        pos = end
+    parts.append(value[pos:])
+    return ''.join(parts), replacements
+
+
+def has_html_markup(value: str) -> bool:
     """Return True when value contains block HTML tags or paired inline HTML tags."""
-    probe = strip_markdown_code(value)
-    if _RICH_TEXT_TAG_RE.search(probe):
+    if _RICH_TEXT_TAG_RE.search(value):
         return True
     checked_tags: set[str] = set()
-    for match in _INLINE_OPEN_TAG_RE.finditer(probe):
+    for match in _INLINE_OPEN_TAG_RE.finditer(value):
         tag = match.group(1).lower()
         if tag in checked_tags:
             continue
         checked_tags.add(tag)
-        if re.search(rf'</{tag}\s*>', probe[match.end() :], re.IGNORECASE):
+        if re.search(rf'</{tag}\s*>', value[match.end() :], re.IGNORECASE):
             return True
     return False
+
+
+def has_rich_text_markup(value: str) -> bool:
+    """Return True when value contains block or paired inline HTML outside Markdown code."""
+    protected, _ = protect_markdown_code(value)
+    return has_html_markup(protected)
 
 
 def rich_text_to_plain_text(value) -> str:
@@ -198,10 +255,11 @@ def rich_text_to_plain_text(value) -> str:
     if value is None:
         return ''
     value = str(value)
-    if not has_rich_text_markup(value):
+    protected, code_tokens = protect_markdown_code(value)
+    if not has_html_markup(protected):
         return value
     parser = PlainTextHTMLParser()
-    parser.feed(value)
+    parser.feed(protected)
     parser.close()
     text = ''.join(parser.parts).replace('\xa0', ' ')
     lines = []
@@ -216,4 +274,7 @@ def rich_text_to_plain_text(value) -> str:
             lines.append(_LIST_MARKER_SPACING_RE.sub(r'\1', line.rstrip()))
         else:
             lines.append(line.strip())
-    return _EXTRA_BLANK_LINES_RE.sub('\n\n', '\n'.join(lines)).strip()
+    result = _EXTRA_BLANK_LINES_RE.sub('\n\n', '\n'.join(lines)).strip()
+    for token, original in code_tokens.items():
+        result = result.replace(token, original)
+    return result
