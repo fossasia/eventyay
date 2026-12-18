@@ -349,7 +349,7 @@ def test_video_app_bar_moves_admin_mode_into_dropdown_and_adds_dashboard_link():
     assert 'props.showUser && isPlatformAuthenticated.value' in source
 
     admin_mode_entry = (
-        "{ key: 'adminMode', icon: 'adminMode', action: 'startAdminSession', adminModeInactiveOnly: true }"
+        "{ key: 'adminMode', icon: 'fa fa-id-card', action: 'startAdminSession', adminModeInactiveOnly: true }"
     )
     assert admin_mode_entry in source
     account_idx = source.index("key: 'account'")
