@@ -7,6 +7,7 @@ import html
 import re
 import uuid
 from collections import deque
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 from django.utils.html import strip_tags
@@ -47,6 +48,7 @@ _ANY_RECOGNIZED_TAG_RE = re.compile(
 )
 _FENCE_OPEN_RE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
 _FENCE_CLOSE_RE = re.compile(r' {0,3}(`{3,}|~{3,})[ \t]*$')
+_BLANK_LINE_RE = re.compile(r'\r?\n\r?\n')
 _RAW_HTML_BLOCK_TAG_RE = re.compile(
     rf'<(pre|script|style){_HTML_ATTRS}>|</(pre|script|style)\s*>',
     re.IGNORECASE,
@@ -296,49 +298,66 @@ def is_backslash_escaped(value: str, pos: int) -> bool:
     return backslashes % 2 == 1
 
 
+@dataclass
+class _RawHtmlScanState:
+    matched_opens: list[tuple[int, int]]
+    raw_idx: int = 0
+    active_close_end: int = -1
+    ranges: list[tuple[int, int]] = field(default_factory=list)
+    para_start: int = 0
+    cached_para_start: int = -1
+    para_spans: list[tuple[int, int]] = field(default_factory=list)
+    para_span_idx: int = 0
+
+
 def _consume_line_raw_html_opens(
-    trimmed_line: str,
+    value: str,
     offset: int,
+    trimmed_end: int,
     line_end: int,
-    matched_raw_opens: list[tuple[int, int]],
-    raw_idx: int,
-    active_raw_close_end: int,
-    raw_html_ranges: list[tuple[int, int]],
+    state: _RawHtmlScanState,
     *,
     activate: bool,
-) -> tuple[int, int]:
+) -> None:
     """Advance raw-HTML open pointer past this line, activating opens outside fences and inline code."""
-    num_raw = len(matched_raw_opens)
-    while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < offset:
-        raw_idx += 1
+    matched_opens = state.matched_opens
+    num_raw = len(matched_opens)
+    while state.raw_idx < num_raw and matched_opens[state.raw_idx][0] < offset:
+        state.raw_idx += 1
     if not activate:
-        while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < line_end:
-            raw_idx += 1
-        return raw_idx, active_raw_close_end
+        while state.raw_idx < num_raw and matched_opens[state.raw_idx][0] < line_end:
+            state.raw_idx += 1
+        return
 
-    trimmed_end = offset + len(trimmed_line)
-    inline_spans: list[tuple[int, int]] | None = None
-    span_idx = 0
-    while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < trimmed_end:
-        raw_open_start, raw_close_end = matched_raw_opens[raw_idx]
-        raw_idx += 1
+    while state.raw_idx < num_raw and matched_opens[state.raw_idx][0] < trimmed_end:
+        raw_open_start, raw_close_end = matched_opens[state.raw_idx]
+        state.raw_idx += 1
         if raw_close_end <= line_end:
             continue
-        if '`' in trimmed_line:
-            if inline_spans is None:
-                inline_spans = find_inline_code_ranges_in_segment(trimmed_line, 0, len(trimmed_line))
-            rel_pos = raw_open_start - offset
-            while span_idx < len(inline_spans) and inline_spans[span_idx][1] <= rel_pos:
-                span_idx += 1
-            if span_idx < len(inline_spans) and inline_spans[span_idx][0] <= rel_pos < inline_spans[span_idx][1]:
-                continue
-        if raw_close_end > active_raw_close_end:
-            if raw_html_ranges and raw_open_start <= raw_html_ranges[-1][1]:
-                raw_html_ranges[-1] = (raw_html_ranges[-1][0], raw_close_end)
+        if state.cached_para_start != state.para_start:
+            blank_match = _BLANK_LINE_RE.search(value, offset)
+            para_end = blank_match.start() if blank_match else len(value)
+            state.para_spans = (
+                find_inline_code_ranges_in_segment(value, state.para_start, para_end)
+                if '`' in value[state.para_start : para_end]
+                else []
+            )
+            state.cached_para_start = state.para_start
+            state.para_span_idx = 0
+        para_spans = state.para_spans
+        while state.para_span_idx < len(para_spans) and para_spans[state.para_span_idx][1] <= raw_open_start:
+            state.para_span_idx += 1
+        if (
+            state.para_span_idx < len(para_spans)
+            and para_spans[state.para_span_idx][0] <= raw_open_start < para_spans[state.para_span_idx][1]
+        ):
+            continue
+        if raw_close_end > state.active_close_end:
+            if state.ranges and raw_open_start <= state.ranges[-1][1]:
+                state.ranges[-1] = (state.ranges[-1][0], raw_close_end)
             else:
-                raw_html_ranges.append((raw_open_start, raw_close_end))
-            active_raw_close_end = raw_close_end
-    return raw_idx, active_raw_close_end
+                state.ranges.append((raw_open_start, raw_close_end))
+            state.active_close_end = raw_close_end
 
 
 def find_fenced_code_and_raw_html_ranges(value: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -346,10 +365,7 @@ def find_fenced_code_and_raw_html_ranges(value: str) -> tuple[list[tuple[int, in
     if '```' not in value and '~~~' not in value:
         return [], []
     ranges: list[tuple[int, int]] = []
-    raw_html_ranges: list[tuple[int, int]] = []
-    matched_raw_opens = find_matched_raw_html_opens(value)
-    raw_idx = 0
-    active_raw_close_end = -1
+    raw_state = _RawHtmlScanState(matched_opens=find_matched_raw_html_opens(value))
     # (fence_char, fence_len, start_offset, container_steps)
     open_fence: tuple[str, int, int, tuple[tuple[str, int], ...]] | None = None
     offset = 0
@@ -364,6 +380,7 @@ def find_fenced_code_and_raw_html_ranges(value: str) -> tuple[list[tuple[int, in
                 # Container (blockquote or list item) ended before this line.
                 ranges.append((open_fence[2], last_content_end))
                 open_fence = None
+                raw_state.para_start = offset
             else:
                 match = _FENCE_CLOSE_RE.match(trimmed_line, close_pos)
                 if match:
@@ -372,43 +389,42 @@ def find_fenced_code_and_raw_html_ranges(value: str) -> tuple[list[tuple[int, in
                         ranges.append((open_fence[2], trimmed_end))
                         open_fence = None
                         last_content_end = trimmed_end
-                        if matched_raw_opens:
-                            raw_idx, active_raw_close_end = _consume_line_raw_html_opens(
-                                trimmed_line,
+                        raw_state.para_start = line_end
+                        if raw_state.matched_opens:
+                            _consume_line_raw_html_opens(
+                                value,
                                 offset,
+                                trimmed_end,
                                 line_end,
-                                matched_raw_opens,
-                                raw_idx,
-                                active_raw_close_end,
-                                raw_html_ranges,
+                                raw_state,
                                 activate=False,
                             )
                         offset = line_end
                         continue
-        if open_fence is None and offset >= active_raw_close_end:
+        if open_fence is None and offset >= raw_state.active_close_end:
             content_pos, steps = parse_markdown_container_prefix(trimmed_line)
             match = _FENCE_OPEN_RE.match(trimmed_line, content_pos)
             if match:
                 fence, info = match.groups()
                 if not (fence[0] == '`' and '`' in info):
                     open_fence = (fence[0], len(fence), offset, steps)
-        if matched_raw_opens:
-            raw_idx, active_raw_close_end = _consume_line_raw_html_opens(
-                trimmed_line,
+        if raw_state.matched_opens:
+            _consume_line_raw_html_opens(
+                value,
                 offset,
+                trimmed_end,
                 line_end,
-                matched_raw_opens,
-                raw_idx,
-                active_raw_close_end,
-                raw_html_ranges,
+                raw_state,
                 activate=open_fence is None,
             )
+        if trimmed_line == '':
+            raw_state.para_start = line_end
         if trimmed_line.strip():
             last_content_end = trimmed_end
         offset = line_end
     if open_fence is not None:
         ranges.append((open_fence[2], len(value)))
-    return ranges, raw_html_ranges
+    return ranges, raw_state.ranges
 
 
 def find_tag_excluded_runs(value: str, seg_start: int, seg_end: int, runs: list[tuple[int, int]]) -> set[int]:

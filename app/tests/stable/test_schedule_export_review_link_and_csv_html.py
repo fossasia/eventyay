@@ -477,6 +477,15 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
             'Use <pre> for code:\n\n```html\n<pre>\nhello\n</pre>\n```',
             'Use <pre> for code:\n\n```html\n<pre>\nhello\n</pre>\n```',
         ),
+        ('Use `<pre>\nx\n</pre>`', 'Use `<pre>\nx\n</pre>`'),
+        (
+            'Use `<pre>\nx\n</pre>`\n\n```python\ny = 1\n```',
+            'Use `<pre>\nx\n</pre>`\n\n```python\ny = 1\n```',
+        ),
+        (
+            '<p>Intro</p>\n\nUse `<pre>\nx\n</pre>`\n\n```python\ny = 1\n```',
+            'Intro\n\nUse `<pre>\nx\n</pre>` ```python\ny = 1\n```',
+        ),
         ('<style>\n```\nbody {}\n</style><p>Hello</p>', 'Hello'),
         ('<p>&#xE010;0&#xE011;</p><p>`x`</p>', '\ue0100\ue011\n\n`x`'),
         ('<p title="`">Hello `world`.</p>', 'Hello `world`.'),
