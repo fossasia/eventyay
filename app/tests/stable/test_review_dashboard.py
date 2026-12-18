@@ -10,6 +10,7 @@ from eventyay.base.models import (
     TalkQuestionTarget,
     TalkQuestionVariant,
     Team,
+    User,
 )
 from eventyay.talk_rules.submission import can_be_reviewed, has_reviewer_access
 
@@ -177,3 +178,44 @@ def test_dashboard_preserves_scores_and_review_access(
     filtered = organizer_client.get(url, {'track': other_track.pk})
     assert filtered.status_code == 200
     assert list(filtered.context['submissions']) == [outside]
+
+
+def test_review_count_sort_groups_checkmark_rows(organizer_client, dashboard_event, user):
+    """Equal review counts keep the Reviews-column checkmark at the high end."""
+    event = dashboard_event
+    organizer_team = user.teams.get(organizer=event.organizer)
+    organizer_team.can_change_submissions = True
+    organizer_team.save(update_fields=['can_change_submissions'])
+    other = User.objects.create_user(
+        email='other-reviewer@example.com',
+        password='testpass123',
+        fullname='Other Reviewer',
+    )
+
+    with scope(event=event):
+        submission_type = event.cfp.default_type
+
+        def proposal(code):
+            return event.submissions.create(
+                code=code,
+                title=code,
+                submission_type=submission_type,
+                state=SubmissionStates.SUBMITTED,
+            )
+
+        proposal('NONE')
+        reviewed = proposal('REVIEW')
+        speaker_row = proposal('SPEAK')
+        proposal('HIGH')
+        speaker_row.speakers.add(user)
+        Review.objects.create(submission=reviewed, user=user)
+        Review.objects.create(submission=event.submissions.get(code='HIGH'), user=other, score=2)
+
+    url = dashboard_url(event)
+    high_to_low = organizer_client.get(url, {'sort': 'count'})
+    assert high_to_low.status_code == 200
+    assert [row.code for row in high_to_low.context['submissions']] == ['HIGH', 'SPEAK', 'REVIEW', 'NONE']
+
+    low_to_high = organizer_client.get(url, {'sort': '-count'})
+    assert low_to_high.status_code == 200
+    assert [row.code for row in low_to_high.context['submissions']] == ['NONE', 'REVIEW', 'SPEAK', 'HIGH']
