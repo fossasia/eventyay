@@ -166,6 +166,7 @@ def compute_backtick_scopes(
     scopes: list[tuple[int, int]] = []
     para_id = 0
     stack: list[tuple[str, int]] = []
+    open_counts: dict[str, int] = {}
     current_node = 0
     next_node_id = 1
     run_idx = 0
@@ -188,15 +189,17 @@ def compute_backtick_scopes(
         tag = match.group(2).lower()
         if not is_closing:
             stack.append((tag, current_node))
+            open_counts[tag] = open_counts.get(tag, 0) + 1
             current_node = next_node_id
             next_node_id += 1
+        elif open_counts.get(tag, 0) > 0:
+            matched_pos = next(i for i in range(len(stack) - 1, -1, -1) if stack[i][0] == tag)
+            _, current_node = stack[matched_pos]
+            for popped_tag, _ in stack[matched_pos:]:
+                open_counts[popped_tag] -= 1
+            del stack[matched_pos:]
         else:
-            matched_pos = next((i for i in range(len(stack) - 1, -1, -1) if stack[i][0] == tag), None)
-            if matched_pos is not None:
-                _, current_node = stack[matched_pos]
-                del stack[matched_pos:]
-            else:
-                para_id += 1
+            para_id += 1
 
     while run_idx < num_runs:
         scopes.append((para_id, current_node))

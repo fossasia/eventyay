@@ -677,3 +677,33 @@ def test_schedule_csv_export_keeps_paragraph_boundaries_and_entity_tokens_intact
 
     assert rows[0]['Abstract'] == 'Use `a\n\nb`'
     assert rows[0]['Description'] == '\ue0020\ue003\n\n`<x>`'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_handles_many_unmatched_closing_tags_in_linear_time(event, user):
+    payload = '`a`' + ('<div>' * 5000) + ('</p>' * 5000) + '`b`'
+    with scope(event=event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Unmatched Closing Tags Talk',
+            submission_type=event.cfp.default_type,
+            abstract=payload,
+        )
+        submission.speakers.add(user)
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        started = time.monotonic()
+        rows = _parse_csv(form.export_data())
+        elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0
+    assert rows[0]['Abstract'] == '`a`\n\n`b`'
