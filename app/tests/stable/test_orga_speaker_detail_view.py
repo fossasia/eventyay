@@ -246,10 +246,10 @@ def test_speaker_links_open_read_only_view_and_submission_edit_opens_edit_form(
 
 
 @pytest.mark.django_db
-def test_reviewer_with_extra_permission_cannot_see_private_speaker_answers(
-    organizer, orga_client, event, speaker_profile
+def test_reviewer_with_extra_permission_is_not_limited_as_reviewer_only(
+    organizer, review_client, event, speaker_profile
 ):
-    profile, _submission = speaker_profile
+    profile, submission = speaker_profile
     reviewer_user = User.objects.create_user(
         email='reviewer-orders@example.org',
         fullname='Reviewer With Orders',
@@ -284,18 +284,26 @@ def test_reviewer_with_extra_permission_cannot_see_private_speaker_answers(
         Answer.objects.create(question=private_q, person=profile.user, answer='Secret private answer')
         Answer.objects.create(question=public_q, person=profile.user, answer='Public reviewer answer')
         view_url = profile.orga_urls.base
+        edit_url = profile.orga_urls.edit
+        review_sub_url = submission.orga_urls.reviews
+        orga_sub_url = submission.orga_urls.base
 
-    reviewer_response = reviewer_client.get(view_url)
-    assert reviewer_response.status_code == 200
-    reviewer_text = bs4.BeautifulSoup(reviewer_response.content, 'html.parser').get_text()
-    assert 'Public reviewer answer' in reviewer_text
-    assert 'Secret private answer' not in reviewer_text
+    only_reviewer_response = review_client.get(view_url)
+    assert only_reviewer_response.status_code == 200
+    only_reviewer_soup = bs4.BeautifulSoup(only_reviewer_response.content, 'html.parser')
+    only_reviewer_text = only_reviewer_soup.get_text()
+    assert 'Public reviewer answer' in only_reviewer_text
+    assert 'Secret private answer' not in only_reviewer_text
+    assert only_reviewer_soup.select_one(f'a[href="{review_sub_url}"]') is not None
 
-    orga_response = orga_client.get(view_url)
-    assert orga_response.status_code == 200
-    orga_text = bs4.BeautifulSoup(orga_response.content, 'html.parser').get_text()
-    assert 'Public reviewer answer' in orga_text
-    assert 'Secret private answer' in orga_text
+    extra_perm_response = reviewer_client.get(view_url)
+    assert extra_perm_response.status_code == 200
+    extra_perm_soup = bs4.BeautifulSoup(extra_perm_response.content, 'html.parser')
+    extra_perm_text = extra_perm_soup.get_text()
+    assert 'Public reviewer answer' in extra_perm_text
+    assert 'Secret private answer' in extra_perm_text
+    assert extra_perm_soup.select_one(f'a[href="{orga_sub_url}"]') is not None
+    assert extra_perm_soup.select_one(f'a[href="{edit_url}"]') is None
 
 
 @pytest.mark.django_db
