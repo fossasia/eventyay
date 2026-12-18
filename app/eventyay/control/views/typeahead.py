@@ -42,6 +42,25 @@ def wants_exact_short_match(request):
     return request.GET.get('exact_short') == '1'
 
 
+def case_spellings(char):
+    """Every spelling of ``char`` reachable through lower, upper and title case.
+
+    Following each mapping until nothing new appears covers titlecase letters
+    (``ǆ``, ``ǅ``, ``Ǆ``) and letters with more than one lower case form (``σ``,
+    ``ς``, ``Σ``), not only the plain lower/upper pair.
+    """
+    spellings = {char}
+    pending = [char]
+    while pending:
+        current = pending.pop()
+        for variant in (current.lower(), current.upper(), current.title()):
+            if variant not in spellings:
+                spellings.add(variant)
+                if len(variant) == 1:
+                    pending.append(variant)
+    return spellings
+
+
 def i18n_exact_q(field, query):
     """Case-insensitive exact match on any language value of an I18nCharField.
 
@@ -50,10 +69,11 @@ def i18n_exact_q(field, query):
     like ``en`` from matching. Plain string values are matched directly.
 
     Non-ASCII letters are stored as escapes (``Ä`` as ``\\u00c4``), which the
-    database cannot compare case-insensitively, so every upper/lower case
-    spelling of the query is tried. Callers only use this for short queries.
+    database cannot compare case-insensitively, so every case spelling of the
+    query is tried (see :func:`case_spellings`). Callers only use this for short
+    queries.
     """
-    spellings = {''.join(chars) for chars in product(*({c.lower(), c.upper()} for c in query))}
+    spellings = {''.join(chars) for chars in product(*(case_spellings(c) for c in query))}
     match = Q(**{f'{field}__iexact': query})
     for spelling in spellings:
         match |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})

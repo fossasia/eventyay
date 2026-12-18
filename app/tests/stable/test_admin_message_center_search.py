@@ -116,6 +116,25 @@ def test_event_typeahead_short_query_ignores_case_of_non_ascii_letters(admin_ses
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('stored', 'query'),
+    [
+        ('ǅ', 'ǆ'),  # titlecase name, lower case query
+        ('ǅ', 'Ǆ'),  # titlecase name, upper case query
+        ('ǆ', 'ǅ'),  # lower case name, titlecase query
+        ('Σ', 'ς'),  # final sigma finds capital sigma
+        ('σ', 'ς'),  # and the other lower case sigma
+    ],
+)
+def test_event_typeahead_short_query_matches_every_case_form(admin_session_client, stored, query):
+    organizer = make_organizer('Organiser', 'organiser')
+    event = make_event(organizer, {'en': stored}, 'case-forms')
+
+    response = admin_session_client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
+    assert select2_ids(response) == {event.pk}
+
+
+@pytest.mark.django_db
 def test_event_typeahead_short_query_does_not_match_language_codes(admin_session_client):
     organizer = make_organizer('Organiser', 'organiser')
     make_event(organizer, {'en': 'Conference', 'de': 'Konferenz'}, 'conference')
