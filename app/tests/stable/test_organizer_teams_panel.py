@@ -218,6 +218,7 @@ def test_teams_panel_renders_confirmation_metadata_and_dialogs(organizer_client,
     html = response.content.decode()
     assert 'id="pretix-confirm-dialog"' in html
     assert 'id="team-token-created-dialog"' in html
+    assert 'team-token-dialog__secret' in html
     assert html.count('data-confirm-class="btn-danger"') >= 3
     assert 'data-confirm-title="Remove team member"' in html
     assert 'data-confirm-title="Remove invitation"' in html

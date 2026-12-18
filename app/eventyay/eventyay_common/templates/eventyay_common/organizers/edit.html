@@ -53,18 +53,23 @@
     {% endif %}
 </div>
 
-<dialog id="team-token-created-dialog" class="pretix-confirm-dialog" aria-labelledby="team-token-created-title">
+<dialog id="team-token-created-dialog" class="pretix-confirm-dialog team-token-dialog" aria-labelledby="team-token-created-title">
     <div class="pretix-confirm-dialog__content">
         <h4 class="pretix-confirm-dialog__title" id="team-token-created-title">{% translate "API token created" %}</h4>
         <p>{% translate "Your new API token has been created successfully." %}</p>
-        <p><strong>{% translate "Token name:" %}</strong> <span data-team-token-name></span></p>
-        <p>
-            <strong>{% translate "API token:" %}</strong>
-            <code data-team-token-secret></code>
-            <button type="button" class="btn btn-default btn-xs" data-team-token-copy>
-                <span class="fa fa-copy" aria-hidden="true"></span> {% translate "Copy" %}
-            </button>
+        <p class="team-token-dialog__field">
+            <strong>{% translate "Token name:" %}</strong>
+            <span class="team-token-dialog__name" data-team-token-name></span>
         </p>
+        <div class="team-token-dialog__field">
+            <strong>{% translate "API token:" %}</strong>
+            <div class="team-token-dialog__secret-row">
+                <code class="team-token-dialog__secret" data-team-token-secret></code>
+                <button type="button" class="btn btn-default btn-xs team-token-dialog__copy" data-team-token-copy>
+                    <span class="fa fa-copy" aria-hidden="true"></span> {% translate "Copy" %}
+                </button>
+            </div>
+        </div>
         <p data-team-token-copy-status hidden
            data-copy-success="{% translate 'Copied.' %}"
            data-copy-error="{% translate 'Could not copy the token. Select it and copy it manually.' %}"></p>
