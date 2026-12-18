@@ -131,8 +131,6 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
             submission.score_category_ids = global_category_ids | category_ids_by_track[submission.track_id]
             submission.can_update_score = submission.reviewer_has_access and can_be_reviewed(user, submission)
             reviews = [review for review in submission.reviews.all() if review.user_id == user.pk]
-            # The Reviews cell draws a check when this user reviewed the proposal,
-            # or when they are a speaker and cannot review it.
             submission.shows_review_tick = bool(reviews) or any(
                 speaker.pk == user.pk for speaker in submission.speakers.all()
             )
@@ -211,7 +209,6 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
             'default': ('is_assigned', 'state', 'current_score', 'code'),
             'score': ('current_score', 'state', 'code'),
             'my_score': ('user_score', 'current_score', 'state', 'code'),
-            # Equal counts keep the checkmark at the high end, so high-to-low lists it first.
             'count': ('review_nonnull_count', 'shows_review_tick', 'code'),
         }
         ordering = self.request.GET.get('sort') or 'default'

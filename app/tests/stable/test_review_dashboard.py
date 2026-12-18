@@ -181,7 +181,6 @@ def test_dashboard_preserves_scores_and_review_access(
 
 
 def test_review_count_sort_groups_checkmark_rows(organizer_client, dashboard_event, user):
-    """Equal review counts keep the Reviews-column checkmark at the high end."""
     event = dashboard_event
     organizer_team = user.teams.get(organizer=event.organizer)
     organizer_team.can_change_submissions = True
