@@ -24,6 +24,10 @@ _INLINE_OPEN_TAG_RE = re.compile(
 _FENCE_OPEN_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 _FENCE_CLOSE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
 _BACKTICK_RUN_RE = re.compile(r'`+')
+_BOUNDARY_TOKEN_RE = re.compile(
+    r'\n\n|<(/?)(p|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tr|td|th)(?:\s[^<>]*)?>',
+    re.IGNORECASE,
+)
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
 _LIST_MARKER_SPACING_RE = re.compile(r'^(\s*(?:- |\d+\. ))\s+')
 _WHITESPACE_RE = re.compile(r'\s+')
@@ -155,6 +159,51 @@ def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
     return ranges
 
 
+def compute_backtick_scopes(
+    value: str, seg_start: int, seg_end: int, runs: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Assign a (paragraph_id, block_node_id) scope to each backtick run in linear time."""
+    scopes: list[tuple[int, int]] = []
+    para_id = 0
+    stack: list[tuple[str, int]] = []
+    current_node = 0
+    next_node_id = 1
+    run_idx = 0
+    num_runs = len(runs)
+
+    for match in _BOUNDARY_TOKEN_RE.finditer(value, seg_start, seg_end):
+        boundary_pos = match.start()
+        while run_idx < num_runs and runs[run_idx][0] < boundary_pos:
+            scopes.append((para_id, current_node))
+            run_idx += 1
+        if run_idx == num_runs:
+            return scopes
+        token = match.group(0)
+        if token == '\n\n':
+            para_id += 1
+            continue
+        if token.endswith('/>'):
+            continue
+        is_closing = bool(match.group(1))
+        tag = match.group(2).lower()
+        if not is_closing:
+            stack.append((tag, current_node))
+            current_node = next_node_id
+            next_node_id += 1
+        else:
+            matched_pos = next((i for i in range(len(stack) - 1, -1, -1) if stack[i][0] == tag), None)
+            if matched_pos is not None:
+                _, current_node = stack[matched_pos]
+                del stack[matched_pos:]
+            else:
+                para_id += 1
+
+    while run_idx < num_runs:
+        scopes.append((para_id, current_node))
+        run_idx += 1
+    return scopes
+
+
 def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int) -> list[tuple[int, int]]:
     """Return character ranges of matched inline backtick code spans in a non-fenced segment."""
     if '`' not in value[seg_start:seg_end]:
@@ -162,27 +211,27 @@ def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int)
     runs = [(m.start(), m.end()) for m in _BACKTICK_RUN_RE.finditer(value, seg_start, seg_end)]
     if len(runs) < 2:
         return []
-    by_length: dict[int, list[int]] = {}
-    for idx, (start, end) in enumerate(runs):
-        by_length.setdefault(end - start, []).append(idx)
-    next_cursor = dict.fromkeys(by_length, 0)
+    scopes = compute_backtick_scopes(value, seg_start, seg_end, runs)
+    by_key: dict[tuple[int, tuple[int, int]], list[int]] = {}
+    for idx, ((start, end), scope_id) in enumerate(zip(runs, scopes, strict=True)):
+        by_key.setdefault((end - start, scope_id), []).append(idx)
+    next_cursor = dict.fromkeys(by_key, 0)
     ranges: list[tuple[int, int]] = []
     idx = 0
     while idx < len(runs):
         start, end = runs[idx]
-        length = end - start
-        positions = by_length[length]
-        cursor = next_cursor[length]
+        key = (end - start, scopes[idx])
+        positions = by_key[key]
+        cursor = next_cursor[key]
         while cursor < len(positions) and positions[cursor] <= idx:
             cursor += 1
-        next_cursor[length] = cursor
+        next_cursor[key] = cursor
         if cursor < len(positions):
             close_idx = positions[cursor]
-            if '\n\n' not in value[end : runs[close_idx][0]]:
-                ranges.append((start, runs[close_idx][1]))
-                next_cursor[length] = cursor + 1
-                idx = close_idx + 1
-                continue
+            ranges.append((start, runs[close_idx][1]))
+            next_cursor[key] = cursor + 1
+            idx = close_idx + 1
+            continue
         idx += 1
     return ranges
 
@@ -202,27 +251,30 @@ def find_markdown_code_ranges(value: str) -> list[tuple[int, int]]:
     return all_ranges
 
 
-def protect_markdown_code(value: str) -> tuple[str, dict[str, str]]:
+def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[str] | None]:
     """Replace Markdown code regions with unique placeholders so HTML parsing leaves them untouched."""
     ranges = find_markdown_code_ranges(value)
     if not ranges:
-        return value, {}
+        return value, {}, None
+    decoded = html.unescape(value)
     marker = '\ue002'
-    while marker in value:
+    while marker in value or marker in decoded:
         marker += '\ue002'
+    end_marker = '\ue003'
+    while end_marker in value or end_marker in decoded:
+        end_marker += '\ue003'
     replacements: dict[str, str] = {}
     parts: list[str] = []
     pos = 0
     for idx, (start, end) in enumerate(ranges):
-        token = f'{marker}{idx}\ue003'
-        while token in value:
-            token += '\ue003'
+        token = f'{marker}{idx}{end_marker}'
         replacements[token] = value[start:end]
         parts.append(value[pos:start])
         parts.append(token)
         pos = end
     parts.append(value[pos:])
-    return ''.join(parts), replacements
+    restore_re = re.compile(rf'{re.escape(marker)}\d+{re.escape(end_marker)}')
+    return ''.join(parts), replacements, restore_re
 
 
 def has_html_markup(value: str) -> bool:
@@ -242,7 +294,7 @@ def has_html_markup(value: str) -> bool:
 
 def has_rich_text_markup(value: str) -> bool:
     """Return True when value contains block or paired inline HTML outside Markdown code."""
-    protected, _ = protect_markdown_code(value)
+    protected, _, _ = protect_markdown_code(value)
     return has_html_markup(protected)
 
 
@@ -255,7 +307,7 @@ def rich_text_to_plain_text(value) -> str:
     if value is None:
         return ''
     value = str(value)
-    protected, code_tokens = protect_markdown_code(value)
+    protected, code_tokens, restore_re = protect_markdown_code(value)
     if not has_html_markup(protected):
         return value
     parser = PlainTextHTMLParser()
@@ -275,6 +327,6 @@ def rich_text_to_plain_text(value) -> str:
         else:
             lines.append(line.strip())
     result = _EXTRA_BLANK_LINES_RE.sub('\n\n', '\n'.join(lines)).strip()
-    for token, original in code_tokens.items():
-        result = result.replace(token, original)
+    if restore_re is not None:
+        result = restore_re.sub(lambda match: code_tokens.get(match.group(0), match.group(0)), result)
     return result

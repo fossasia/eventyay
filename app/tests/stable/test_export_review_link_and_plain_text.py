@@ -648,3 +648,32 @@ def test_schedule_csv_export_handles_large_unclosed_fences_in_linear_time(event,
 
     assert elapsed < 2.0
     assert rows[0]['Abstract'] == unclosed_fences
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_keeps_paragraph_boundaries_and_entity_tokens_intact(event, user):
+    with scope(event=event), translation.override('en'):
+        boundary_talk = Submission.objects.create(
+            event=event,
+            title='Paragraph Boundary Talk',
+            submission_type=event.cfp.default_type,
+            abstract='<p>Use `a</p><p>b`</p>',
+            description='<p>&#57346;0&#57347;</p><p>`<x>`</p>',
+        )
+        boundary_talk.speakers.add(user)
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'description': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = _parse_csv(form.export_data())
+
+    assert rows[0]['Abstract'] == 'Use `a\n\nb`'
+    assert rows[0]['Description'] == '\ue0020\ue003\n\n`<x>`'
