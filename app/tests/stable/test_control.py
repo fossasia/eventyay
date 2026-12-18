@@ -141,6 +141,15 @@ class TestAdminPages:
         # Should load admin dashboard or redirect appropriately
         assert response.status_code in [200, 302]
 
+    def test_admin_dashboard_tables_are_responsive(self, admin_client, event):
+        response = admin_client.get(reverse('eventyay_admin:admin.dashboard'))
+        assert response.status_code == 200
+        page = BeautifulSoup(response.content, 'html.parser')
+        tables = page.select('.dashboard-panels .panel table.table')
+        assert tables
+        assert len(page.select('.dashboard-panels table.event-table')) >= 2
+        assert all('table-responsive' in table.parent.get('class', []) for table in tables)
+
 
 @pytest.fixture
 def admin_client(db, staff_client, staff_user):
