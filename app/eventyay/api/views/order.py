@@ -598,7 +598,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         cancellation_fee = request.data.get('cancellation_fee', None)
         if cancellation_fee:
             try:
-                cancellation_fee = float(Decimal(cancellation_fee))
+                cancellation_fee = Decimal(str(cancellation_fee))
             except:
                 cancellation_fee = None
 

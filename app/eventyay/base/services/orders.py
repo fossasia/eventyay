@@ -461,6 +461,8 @@ def _cancel_order(
             oauth_application = OAuthApplication.objects.get(pk=oauth_application)
         if isinstance(cancellation_fee, str):
             cancellation_fee = Decimal(cancellation_fee)
+        if cancellation_fee is not None and cancellation_fee < 0:
+            raise OrderError(_('The cancellation fee cannot be negative.'))
 
         if not order.cancel_allowed():
             raise OrderError(_('You cannot cancel this order.'))

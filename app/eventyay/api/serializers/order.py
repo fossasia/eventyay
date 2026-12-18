@@ -1843,6 +1843,7 @@ class OrderActionCancelSerializer(OrderActionSendEmailSerializer):
     cancellation_fee = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
+        min_value=Decimal('0.00'),
         required=False,
         allow_null=True,
         help_text="Optional cancellation fee to retain.",
