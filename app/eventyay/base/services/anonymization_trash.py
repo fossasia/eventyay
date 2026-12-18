@@ -14,7 +14,8 @@ from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Q
-from django.db.models.signals import post_delete
+from django.db.models.deletion import ProtectedError
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
@@ -261,6 +262,16 @@ def purge_expired_snapshots(sender, **kwargs) -> None:
             purge_snapshot(event_id, run_id)
         except OSError:
             logger.exception('Could not clean up the encrypted copy for anonymization run %s', run_id)
+
+
+@receiver(pre_delete, sender=EventAnonymizationRun)
+def protect_pending_file_deletions(sender, instance, **kwargs) -> None:
+    # Event-wide runs hold their own deletion journal, including expired cart uploads.
+    with scope(event=instance.event_id):
+        run = sender.objects.select_for_update().filter(pk=instance.pk)
+        pending = run.values_list('pending_file_deletions', flat=True)
+        if pending.first():
+            raise ProtectedError(_('Retry the pending file deletions before deleting this run.'), [instance])
 
 
 @receiver(post_delete, sender=EventAnonymizationRun)

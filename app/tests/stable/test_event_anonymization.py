@@ -3,11 +3,14 @@ from datetime import timedelta
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.anonymizer import ANONYMIZATION_VERSION, OrderContactAnonymizer
 from eventyay.base.models import (
+    CachedFile,
     CartPosition,
     Event,
     EventAnonymizationRun,
@@ -18,7 +21,9 @@ from eventyay.base.models import (
     User,
     WaitingListEntry,
 )
+from eventyay.base.models.event import AnonymizationFileDeletion
 from eventyay.base.models.waitinglist import WaitingListException
+from eventyay.base.services.anonymization_files import flush_deletions
 from eventyay.base.services.event_anonymization import anonymize_event, flush_pending_file_deletions
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.helpers.anonymization import ANONYMIZED_NAME, is_anonymized_email
@@ -233,25 +238,29 @@ def test_rescan_catches_late_order_below_checkpoint(event):
         assert run.status == run.Status.COMPLETED
 
 
-def test_pending_invoice_pdf_deletion_retries_until_deleted(event, monkeypatch):
+@pytest.mark.parametrize('kind', ['invoice', 'badge'])
+def test_pending_pdf_deletion_retries_until_deleted(event, monkeypatch, kind):
     event.date_from = event.date_to = now() - timedelta(days=20)
     event.save()
     with scope(event=event, organizer=event.organizer):
         order = make_order(event, 'INV1')
-        invoice = Invoice.objects.create(
-            order=order,
-            organizer=event.organizer,
-            event=event,
-            prefix='INV-',
-            invoice_no='0001',
-            full_invoice_no='INV-0001',
-            invoice_from='Org',
-            invoice_to='Alice',
-            invoice_to_name='Alice',
-        )
-        invoice.file.save('old-invoice.pdf', ContentFile(b'%PDF-1.4 old'), save=True)
-        old_name = invoice.file.name
-        storage = Invoice._meta.get_field('file').storage
+        if kind == 'badge':
+            pdf = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}.pdf')
+        else:
+            pdf = Invoice.objects.create(
+                order=order,
+                organizer=event.organizer,
+                event=event,
+                prefix='INV-',
+                invoice_no='0001',
+                full_invoice_no='INV-0001',
+                invoice_from='Org',
+                invoice_to='Alice',
+                invoice_to_name='Alice',
+            )
+        pdf.file.save('old.pdf', ContentFile(b'%PDF-1.4 old'), save=True)
+        old_name = pdf.file.name
+        storage = pdf.file.storage
         assert storage.exists(old_name)
 
         original_delete = storage.delete
@@ -270,6 +279,8 @@ def test_pending_invoice_pdf_deletion_retries_until_deleted(event, monkeypatch):
 
         run = EventAnonymizationRun.objects.get(event=event)
         assert run.status == run.Status.FAILED
+        if kind == 'badge':
+            assert not CachedFile.objects.filter(pk=pdf.pk).exists()
         assert old_name in run.pending_file_deletions
         assert storage.exists(old_name)
 
@@ -334,3 +345,26 @@ def test_stale_waiting_list_entry_cannot_restore_the_original_address(event):
         stored = WaitingListEntry.objects.get()
         assert is_anonymized_email(stored.email) and stored.voucher is None
 
+
+@pytest.mark.parametrize('event_wide', [True, False])
+def test_pending_file_deletions_survive_event_deletion_attempt(event, event_wide, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    with scope(event=event, organizer=event.organizer):
+        if event_wide:
+            run = EventAnonymizationRun.objects.create(
+                event=event, trigger='manual', status='failed', pending_file_deletions=['pending-badge.pdf']
+            )
+        else:
+            AnonymizationFileDeletion.objects.create(event=event, path='pending-badge.pdf')
+        event.delete_sub_objects()
+        with pytest.raises(ProtectedError), transaction.atomic():
+            event.delete()
+        if event_wide:
+            run.refresh_from_db()
+            assert run.pending_file_deletions == ['pending-badge.pdf']
+            flush_pending_file_deletions(run)
+        else:
+            assert AnonymizationFileDeletion.objects.filter(event=event).exists()
+            flush_deletions(event.pk)
+        event.delete()
+        assert event.pk is None

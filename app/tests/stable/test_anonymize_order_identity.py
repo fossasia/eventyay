@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.management import call_command
+from django.db import transaction
 from django.test import override_settings
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -33,8 +34,9 @@ from eventyay.base.models import (
     Team,
     User,
 )
+from eventyay.base.models.event import AnonymizationFileDeletion
 from eventyay.base.models.organizer import TeamAPIToken
-from eventyay.base.services.anonymization_files import flush_deletions
+from eventyay.base.services.anonymization_files import flush_deletions, retry_deletions
 from eventyay.base.services.anonymize import anonymize_order
 from eventyay.base.services.event_anonymization import anonymize_event, restore_snapshot
 from eventyay.base.services.mail import mail, mail_send_task
@@ -1323,3 +1325,46 @@ def test_badge_render_persists_existing_download(data, mocker):
         with badge.file.open('rb') as downloaded:
             assert downloaded.read() == b'%PDF sample'
         badge.delete()
+
+
+@pytest.mark.django_db
+def test_badge_deletion_retries_after_storage_failure(
+    data, rendered_invoices, django_capture_on_commit_callbacks, monkeypatch
+):
+    event, order = data['event'], data['order']
+    badge = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}.pdf')
+    badge.file.save('badge.pdf', ContentFile(b'%PDF Jane Doe'))
+    path = badge.file.name
+    delete = default_storage.delete
+
+    def fail_badge(name):
+        if name == path:
+            raise OSError('storage unavailable')
+        delete(name)
+
+    with event_scope(event):
+        pending = AnonymizationFileDeletion.objects.filter(event=event, path=path)
+        with monkeypatch.context() as patch:
+            patch.setattr(default_storage, 'delete', fail_badge)
+            with django_capture_on_commit_callbacks(execute=True):
+                anonymize_order(order)
+                assert not CachedFile.objects.filter(pk=badge.pk).exists()
+                assert pending.exists()
+        assert default_storage.exists(path) and pending.exists()
+        retry_deletions(sender=None)
+        assert not default_storage.exists(path) and not pending.exists()
+
+
+@pytest.mark.django_db
+def test_rollback_keeps_badge_download_and_file(data, rendered_invoices, django_capture_on_commit_callbacks):
+    event, order = data['event'], data['order']
+    badge = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}.pdf')
+    badge.file.save('badge.pdf', ContentFile(b'%PDF Jane Doe'))
+    with event_scope(event), django_capture_on_commit_callbacks(execute=True):
+        with transaction.atomic():
+            anonymize_order(order)
+            transaction.set_rollback(True)
+        badge.refresh_from_db()
+        assert default_storage.exists(badge.file.name)
+        assert not AnonymizationFileDeletion.objects.filter(path=badge.file.name).exists()
+    badge.delete()

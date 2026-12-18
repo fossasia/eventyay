@@ -1,5 +1,4 @@
 import logging
-from functools import partial
 
 from django.core.files.storage import default_storage
 from django.db import transaction
@@ -26,7 +25,15 @@ def flush_deletions(event_id: int, deletion_id: int | None = None) -> None:
 def queue_deletion(event: Event, path: str) -> None:
     # Persist the path in the same transaction that clears its last live reference.
     entry = AnonymizationFileDeletion.objects.create(event=event, path=path)
-    transaction.on_commit(partial(flush_deletions, event.pk, entry.pk))
+
+    def delete_after_commit():
+        try:
+            flush_deletions(event.pk, entry.pk)
+        except OSError:
+            # The transaction is already committed. Keep the journal row for the periodic retry.
+            logger.warning('File deletion %s for event %s will be retried', entry.pk, event.pk)
+
+    transaction.on_commit(delete_after_commit, robust=True)
 
 
 @receiver(periodic_task, dispatch_uid='anonymization.retry_file_deletions')

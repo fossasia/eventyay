@@ -69,5 +69,7 @@ If an event still has an unexpired encrypted copy, the data removed now is added
 original contents of the copy are kept. Expired cart uploads are permanently deleted, even when a copy exists.
 Run the command before copies expire if they should stay complete. If storage is unavailable, Eventyay retries
 queued deletions periodically. Running the command again also retries pending deletions.
+If an event-wide run failed while deleting files, resume that run. Event deletion is blocked until the
+pending files have been removed.
 
 See :ref:`user-anonymizing-ticketing-data` for the organizer flow.

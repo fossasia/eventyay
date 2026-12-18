@@ -652,8 +652,6 @@ class CachedTicketAnonymizer(BaseTicketingAnonymizer):
         # Ticket and badge files can print the attendee name. They are generated again on the next download.
         CachedTicket.objects.filter(order_position__order=order).delete()
         CachedCombinedTicket.objects.filter(order=order).delete()
-        # Badge PDFs downloaded from the backend are kept as cached files for a few days. Deleting a cached
-        # file removes its stored file at once, so this waits until the anonymization has committed.
         prefix = f'badges-v2-{self.event.pk}_{order.pk}_{order.code}'
         match = Q(filename=f'{prefix}.pdf') | Q(filename__startswith=f'{prefix}_')
         # Older filenames contain only a slug and order code. Leave ambiguous files to cache expiry.
@@ -663,15 +661,12 @@ class CachedTicketAnonymizer(BaseTicketingAnonymizer):
             slug=self.event.slug
         ).exclude(pk=self.event.pk).exists():
             match |= legacy_match
-        badge_files = list(CachedFile.objects.filter(match).values_list('pk', flat=True))
-        if badge_files:
-            transaction.on_commit(lambda: self.delete_badges(badge_files), robust=True)
-
-    @staticmethod
-    @transaction.atomic
-    def delete_badges(ids):
-        # Lock before collecting file names so post_delete also sees a concurrent render's final path.
-        for badge in CachedFile.objects.select_for_update().filter(pk__in=ids).order_by('pk'):
+        # Lock against concurrent renders and revoke downloads in the same transaction as the order.
+        for badge in CachedFile.objects.select_for_update().filter(match).order_by('pk'):
+            if badge.file:
+                queue_file_deletion(self, badge.file.name)
+                # post_delete uses this instance. Leave physical deletion to the journal after commit.
+                badge.file = None
             badge.delete()
 
 
