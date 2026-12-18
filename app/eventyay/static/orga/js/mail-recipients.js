@@ -217,6 +217,29 @@ const initRecipientPreview = () => {
         }
     }
 
+    let timer = null
+
+    const filterList = form.querySelector("[data-url-filter-list]")
+    if (filterList) {
+        filterList.addEventListener("click", (e) => {
+            const link = e.target.closest("[data-remove-filter]")
+            if (!link) return
+            e.preventDefault()
+            const keys = (link.dataset.removeFilter || "").split(",").filter(Boolean)
+            const url = new URL(window.location.href)
+            keys.forEach((key) => url.searchParams.delete(key))
+            if (window.history && window.history.replaceState) {
+                window.history.replaceState(null, "", url.toString())
+            }
+            const notice = link.closest("[data-url-filter]")
+            if (notice) notice.remove()
+            if (!filterList.querySelector("[data-url-filter]")) filterList.remove()
+            invalidateCount()
+            window.clearTimeout(timer)
+            refreshCount()
+        })
+    }
+
     const clearButton = document.querySelector("#clear-filters")
     if (clearButton) {
         clearButton.addEventListener("click", () => {
@@ -227,7 +250,6 @@ const initRecipientPreview = () => {
         })
     }
 
-    let timer = null
     form.addEventListener("change", (e) => {
         if (MESSAGE_FIELDS.test(e.target.name || "")) return
         invalidateCount()
