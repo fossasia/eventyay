@@ -1,11 +1,13 @@
 import { initEventTrackSelectors } from '../../common/js/eventTrackSelector.js';
-import { initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
+import { cleanupTrackLimits, initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
 
 const PANEL_HEADER = 'X-Team-Panel-Update';
 const teamRequestSeq = new Map();
 const teamAppliedSeq = new Map();
+const tokenCreateInFlight = new Set();
 const tokenDialogQueue = [];
 let activeTokenDialog = false;
+let tokenDialogSession = 0;
 
 function getTeamPanelRoot(teamId) {
     return document.getElementById(`team-accordion-${teamId}`);
@@ -105,12 +107,18 @@ async function confirmDestructiveAction(button) {
 
 async function submitPanelForm(form, submitter) {
     const teamId = form.querySelector('[name="team_id"]')?.value || '';
-    const createTokenBtn = form.querySelector('[data-team-create-token]');
-    if (createTokenBtn?.disabled) {
+    const isCreateToken =
+        form.classList.contains('team-token-form') &&
+        (!submitter || submitter.matches('[data-team-create-token]'));
+    const createTokenBtn = isCreateToken ? form.querySelector('[data-team-create-token]') : null;
+    if (isCreateToken && tokenCreateInFlight.has(teamId)) {
         return;
     }
-    if (createTokenBtn) {
-        createTokenBtn.disabled = true;
+    if (isCreateToken) {
+        tokenCreateInFlight.add(teamId);
+        if (createTokenBtn) {
+            createTokenBtn.disabled = true;
+        }
     }
 
     const seq = (teamRequestSeq.get(teamId) || 0) + 1;
@@ -144,19 +152,32 @@ async function submitPanelForm(form, submitter) {
             if (root && data.html) {
                 teamAppliedSeq.set(targetTeamId, seq);
                 const scrollY = window.scrollY;
+                cleanupTrackLimits(root);
                 root.outerHTML = data.html;
                 const refreshed = getTeamPanelRoot(targetTeamId);
                 reinitPanelWidgets(refreshed);
+                const refreshedBtn = refreshed?.querySelector('[data-team-create-token]');
+                if (refreshedBtn) {
+                    refreshedBtn.disabled = tokenCreateInFlight.has(targetTeamId);
+                }
                 showPanelMessage(refreshed, data.message);
                 window.scrollTo({ top: scrollY });
+            } else if (data.message?.level === 'error') {
+                showPanelMessage(root, data.message);
             }
+        } else if (data.message?.level === 'error') {
+            showPanelMessage(getTeamPanelRoot(targetTeamId), data.message);
         }
         if (data.created_token) {
             enqueueTokenDialog(data.created_token);
         }
     } finally {
-        if (createTokenBtn?.isConnected) {
-            createTokenBtn.disabled = false;
+        if (isCreateToken) {
+            tokenCreateInFlight.delete(teamId);
+            const currentBtn = getTeamPanelRoot(teamId)?.querySelector('[data-team-create-token]');
+            if (currentBtn) {
+                currentBtn.disabled = false;
+            }
         }
     }
 }
@@ -185,6 +206,7 @@ function showNextTokenDialog() {
 
     const token = tokenDialogQueue.shift();
     activeTokenDialog = true;
+    tokenDialogSession += 1;
     nameEl.textContent = token.name || '';
     secretEl.textContent = token.secret || '';
     dialog.dataset.tokenSecret = token.secret || '';
@@ -214,6 +236,7 @@ function showNextTokenDialog() {
         secretEl.textContent = '';
         delete dialog.dataset.tokenSecret;
         dialog.close();
+        tokenDialogSession += 1;
         activeTokenDialog = false;
         if (tokenDialogQueue.length > 0) {
             showNextTokenDialog();
@@ -232,8 +255,9 @@ function showNextTokenDialog() {
         copyBtn.addEventListener('click', async () => {
             const secret = dialog.dataset.tokenSecret;
             const status = dialog.querySelector('[data-team-token-copy-status]');
+            const session = tokenDialogSession;
             const showStatus = (copied) => {
-                if (!status) {
+                if (!status || session !== tokenDialogSession) {
                     return;
                 }
                 status.hidden = false;
