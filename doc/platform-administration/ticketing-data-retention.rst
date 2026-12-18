@@ -66,7 +66,8 @@ affected orders without changing anything. The command sends no email and change
 numbers. It skips events whose anonymization run is still in progress, and can be repeated safely.
 
 If an event still has an unexpired encrypted copy, the data removed now is added to that copy first, and the
-original contents of the copy are kept. Restoring the copy then brings everything back. Run the command before
-copies expire if they should stay complete.
+original contents of the copy are kept. Expired cart uploads are permanently deleted, even when a copy exists.
+Run the command before copies expire if they should stay complete. If storage is unavailable, Eventyay retries
+queued deletions periodically. Running the command again also retries pending deletions.
 
 See :ref:`user-anonymizing-ticketing-data` for the organizer flow.

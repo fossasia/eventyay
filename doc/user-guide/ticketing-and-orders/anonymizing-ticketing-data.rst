@@ -13,8 +13,8 @@ with redacted buyer fields.
 
 .. note::
 
-   **Only answers that cannot identify anyone are kept.** Yes/no answers and the options chosen in choice questions
-   stay, so your statistics keep working. Free-text, number, date, phone, URL and country answers are replaced by
+   **Selected options may identify people.** Yes/no answers and selected options stay for reporting.
+   Avoid using names or contact details as option labels. Free-text, number, date, phone, URL and country answers are replaced by
    ``█``, uploaded files are deleted, and text typed into an "Other" field is removed.
 
 What is anonymized and what stays

@@ -4,19 +4,20 @@ Apply the current anonymization rules to ticketing data that an older version al
 Orders record the version of the rules last applied to them, and completed event runs record the version
 applied to their event-level records. Anything older is anonymized again. Where the event still has a
 restorable encrypted copy, the data that the newer rules remove is added to that copy first, so restoring
-it brings back everything. The original contents of the copy are never replaced.
+it recovers the captured fields. Expired cart uploads are permanently removed.
+The original contents of the copy are never replaced.
 
 Nothing here sends email, triggers webhooks or changes amounts, taxes or invoice numbers.
 """
 
-import logging
 from dataclasses import dataclass, field
 
 from django.db import transaction
 from django_scopes import scope
 
 from eventyay.base.anonymizer import ANONYMIZATION_VERSION, apply_ticketing_anonymizers, snapshot_rows
-from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Order, QuestionAnswer
+from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Order
+from eventyay.base.services.anonymization_files import flush_deletions
 from eventyay.base.services.anonymization_trash import EVENT_PART, part_exists, snapshot_is_live, update_part
 from eventyay.base.services.anonymize import anonymize_order_mail_recipients
 from eventyay.base.services.event_anonymization import (
@@ -26,9 +27,6 @@ from eventyay.base.services.event_anonymization import (
     is_anonymization_run_stalled,
     snapshot_order,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -52,16 +50,7 @@ def needs_event_records(run: EventAnonymizationRun | None) -> bool:
     )
 
 
-def delete_files(storage, names: list[str]) -> None:
-    for name in names:
-        try:
-            storage.delete(name)
-        except OSError:
-            logger.exception('Could not delete the anonymized file %s', name)
-
-
 def reapply_order(event: Event, order_pk: int, anonymizers: dict) -> bool:
-    pending: list[str] = []
     with transaction.atomic():
         Event.objects.select_for_update().get(pk=event.pk)
         run = EventAnonymizationRun.objects.select_for_update().filter(event=event).first()
@@ -72,10 +61,9 @@ def reapply_order(event: Event, order_pk: int, anonymizers: dict) -> bool:
             return False
         if run and run.keep_trash and snapshot_is_live(run) and part_exists(run, order.pk):
             snapshot_order(run, order, anonymizers)
-        apply_ticketing_anonymizers(order, anonymizers, pending)
+        apply_ticketing_anonymizers(order, anonymizers)
         anonymize_order_mail_recipients(order)
         order.log_action('eventyay.event.order.anonymization.reapplied', data={'version': ANONYMIZATION_VERSION})
-    delete_files(QuestionAnswer._meta.get_field('file').storage, pending)
     return True
 
 
@@ -93,7 +81,7 @@ def reapply_event_records(event: Event) -> bool:
         new_groups = {'cart_answers': groups['cart_answers']}
         if run.keep_trash and snapshot_is_live(run):
             update_part(run, EVENT_PART, snapshot_rows(new_groups))
-        anonymize_cart_answers(new_groups)
+        anonymize_cart_answers(event, new_groups)
         carts, _ = groups['carts']
         for cart in carts.exclude(meta_info__isnull=True).exclude(meta_info='').iterator():
             cleaned = clean_cart_meta_info(cart.meta_info)
@@ -117,6 +105,7 @@ def reapply_ticketing_anonymization(event: Event, dry_run: bool = False) -> Reme
             result.order_codes = list(outdated_orders(event).order_by('pk').values_list('code', flat=True))
             result.event_records = needs_event_records(run)
             return result
+        flush_deletions(event.pk)
         anonymizers = event.get_ticketing_anonymizers()
         for pk in order_ids:
             if reapply_order(event, pk, anonymizers):

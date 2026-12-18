@@ -219,9 +219,9 @@ class OrderAnonymizeTest(SoupTest):
             assert self.invoice.shredded is False
             assert bool(self.invoice.file) is False
             assert self.invoice.invoice_to == 'Anonymized'
-            assert self.invoice.introductory_text == 'Hello John'
-            assert self.invoice.additional_text == 'Thank you'
-            assert self.invoice.payment_provider_text == 'Paid via bank transfer'
+            assert self.invoice.introductory_text == ''
+            assert self.invoice.additional_text == ''
+            assert self.invoice.payment_provider_text == ''
             assert self.invoice.invoice_no == '1001'
             assert self.invoice_line.gross_value == Decimal('23.00')
 

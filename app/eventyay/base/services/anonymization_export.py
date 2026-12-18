@@ -43,7 +43,10 @@ def check_json_size(event: Event, categories: list[str]) -> None:
     queries = {
         'contacts': (event.orders.all(), OrderPosition.all.filter(order__event=event)),
         'billing': (InvoiceAddress.objects.filter(order__event=event),),
-        'answers': (QuestionAnswer.objects.filter(orderposition__order__event=event),),
+        'answers': (
+            QuestionAnswer.objects.filter(orderposition__order__event=event),
+            OrderPosition.all.filter(order__event=event),
+        ),
         'waiting_list': (event.waitinglistentries.all(),),
     }
     for category in categories:

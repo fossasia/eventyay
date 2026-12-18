@@ -7,6 +7,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.core.management import call_command
 from django.test import override_settings
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -32,6 +33,7 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.models.organizer import TeamAPIToken
+from eventyay.base.services.anonymization_files import flush_deletions
 from eventyay.base.services.anonymize import anonymize_order
 from eventyay.base.services.event_anonymization import anonymize_event, restore_snapshot
 from eventyay.base.services.mail import mail, mail_send_task
@@ -132,7 +134,9 @@ def data(past_event, customer):
             invoice_to_city='Tech City',
             invoice_to_country='DE',
             invoice_to_vat_id='DE123456789',
-            introductory_text='Thanks for your order',
+            introductory_text='Thanks, Jane Doe',
+            additional_text='Jane Doe',
+            payment_provider_text='jane@example.org',
         )
         invoice.file.save('invoice.pdf', ContentFile(b'%PDF fake'))
         line = InvoiceLine.objects.create(
@@ -281,7 +285,7 @@ def test_invoice_keeps_number_and_amounts_but_loses_buyer(data, rendered_invoice
     refresh(data['event'], invoice, line)
 
     assert invoice.full_invoice_no == 'INV-00001'
-    assert invoice.introductory_text == 'Thanks for your order'
+    assert invoice.introductory_text == invoice.additional_text == invoice.payment_provider_text == ''
     assert not invoice.shredded
     assert invoice.invoice_to == 'Anonymized'
     assert invoice.invoice_to_name == 'Anonymized'
@@ -827,6 +831,8 @@ def make_answer(position, question_type, answer, **kwargs):
     ('question_type', 'answer', 'kept'),
     [
         (Question.TYPE_BOOLEAN, 'True', True),
+        (Question.TYPE_BOOLEAN, 'Jane Doe', False),
+        (Question.TYPE_CHOICE, 'Jane Doe', False),
         (Question.TYPE_CHOICE, 'Large', True),
         (Question.TYPE_CHOICE_DROPDOWN, 'Large', True),
         (Question.TYPE_CHOICE_MULTIPLE, 'Large, Small', True),
@@ -846,6 +852,9 @@ def make_answer(position, question_type, answer, **kwargs):
 def test_answers_are_kept_or_removed_by_question_type(data, rendered_invoices, question_type, answer, kept):
     with event_scope(data['event']):
         stored = make_answer(data['position'], question_type, answer)
+        if question_type in Question.OPTION_TYPES and kept:
+            for label in answer.split(', '):
+                stored.options.add(QuestionOption.objects.create(question=stored.question, answer=label))
     anonymize_order(data['order'])
     refresh(data['event'], stored)
     assert stored.answer == (answer if kept else '█')
@@ -929,7 +938,9 @@ def test_buyer_account_is_removed_from_logs_and_email_history(
     team = Team.objects.create(organizer=event.organizer, name='Orga', all_events=True, can_view_orders=True)
     team.members.add(orga)
     former = User.objects.create_user('former@example.com', 'former', fullname='Former Member')
-    team.log_action('eventyay.team.member.removed', data={'email': former.email, 'user': former.pk})
+    archived = Team.objects.create(organizer=event.organizer, name='Archived')
+    archived.log_action('eventyay.team.member.removed', data={'email': former.email, 'user': former.pk})
+    archived.delete()
     with event_scope(event):
         order.log_action('eventyay.event.order.email.order_changed', user=customer, data={'subject': 'Changed'})
         order.log_action('eventyay.event.order.changed.item', user=customer, data={'position': 1})
@@ -1053,12 +1064,14 @@ def test_badge_downloads_of_the_order_are_deleted_after_commit(
     from eventyay.base.models import CachedFile
 
     event, order = data['event'], data['order']
-    own = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}.pdf')
-    own_positions = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}_1.pdf')
-    other = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}0.pdf')
+    own = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}.pdf')
+    own_positions = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}_1.pdf')
+    legacy = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}.pdf')
+    other = CachedFile.objects.create(filename=f'badges-v2-{event.pk + 1}_{order.pk}_{order.code}.pdf')
     with django_capture_on_commit_callbacks(execute=True):
         anonymize_order(order)
-    remaining = set(CachedFile.objects.filter(pk__in=[own.pk, own_positions.pk, other.pk]).values_list('pk', flat=True))
+    ids = [own.pk, own_positions.pk, legacy.pk, other.pk]
+    remaining = set(CachedFile.objects.filter(pk__in=ids).values_list('pk', flat=True))
     assert remaining == {other.pk}
 
 
@@ -1244,3 +1257,20 @@ def test_rendered_badge_contains_no_identity(data, rendered_invoices):
     assert 'Johnny D.' in render()
     anonymize_order(data['order'])
     assert found(render(), (*IDENTITY, 'Head of Things')) == []
+
+
+@pytest.mark.django_db
+def test_failed_file_deletion_can_be_retried_after_commit(data, rendered_invoices, monkeypatch):
+    event = data['event']
+    name = data['invoice'].file.name
+    anonymize_order(data['order'])
+    with monkeypatch.context() as patch:
+        def unavailable(path):
+            raise OSError('Storage offline')
+
+        patch.setattr(default_storage, 'delete', unavailable)
+        with pytest.raises(OSError):
+            flush_deletions(event.pk)
+    assert default_storage.exists(name)
+    call_command('reapply_ticketing_anonymization', organizer=event.organizer.slug, event=event.slug)
+    assert not default_storage.exists(name)

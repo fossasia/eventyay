@@ -8,18 +8,23 @@ runs. Orders that were never anonymized, and orders restored from an encrypted c
 When an event still has a restorable encrypted copy, the data removed now is added to that copy first, so
 run this before the copies expire if they should stay complete. No email is sent and no amounts change.
 
+Expired cart uploads are deleted permanently, even with an encrypted copy.
+
 Usage::
 
     python manage.py reapply_ticketing_anonymization --dry-run
     python manage.py reapply_ticketing_anonymization --organizer myorg --event myevent
 """
 
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
 from django.db.models import Exists, OuterRef
 from django_scopes import scopes_disabled
 
 from eventyay.base.anonymizer import ANONYMIZATION_VERSION
 from eventyay.base.models import Event, EventAnonymizationRun, Order
+from eventyay.base.models.event import AnonymizationFileDeletion
 from eventyay.base.services.anonymization_remediation import reapply_ticketing_anonymization
 
 
@@ -36,7 +41,8 @@ class Command(BaseCommand):
             raise CommandError('--event requires --organizer.')
         with scopes_disabled():
             events = Event.objects.select_related('organizer').filter(
-                Exists(
+                Exists(AnonymizationFileDeletion.objects.filter(event=OuterRef('pk')))
+                | Exists(
                     Order.objects.filter(
                         event=OuterRef('pk'), is_anonymized=True, anonymization_version__lt=ANONYMIZATION_VERSION
                     )
@@ -67,9 +73,9 @@ class Command(BaseCommand):
             label = f'{event.organizer.slug}/{event.slug}'
             try:
                 result = reapply_ticketing_anonymization(event, dry_run=options['dry_run'])
-            except Exception as error:  # Keep going with other events, report at the end.
+            except (OSError, ValidationError, DatabaseError) as error:
                 failed.append(label)
-                self.stderr.write(f'{label}: failed with {type(error).__name__}: {error}')
+                self.stderr.write(f'{label}: failed with {type(error).__name__}')
                 continue
             if result.skipped:
                 self.stdout.write(f'{label}: skipped. {result.skipped}')

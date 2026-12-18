@@ -76,8 +76,8 @@ def anonymize_order(order: Order, user=None, auth=None) -> None:
     """
     Replaces the identity of the buyer and attendees of an order once its event has ended.
 
-    Nothing is deleted: positions, payments, invoices and check-ins stay and remain linked to an anonymous
-    buyer. Answers to questions stay only where their type cannot identify anyone. The user account that
+    Positions, payments, invoices and check-ins stay linked to an anonymous buyer. Checkbox answers and
+    selected options remain, including any personal data in their labels. The user account that
     placed the order is not changed, but it no longer sees the order because accounts are linked to orders
     by email address only. Running this again on an anonymized order applies the current rules.
     """

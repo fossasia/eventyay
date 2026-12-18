@@ -24,6 +24,7 @@ from eventyay.base.models import (
     EventAnonymizationRun,
     EventAnonymizationSnapshotPart,
     EventDataRetention,
+    Invoice,
     Order,
     OrderPosition,
     Product,
@@ -494,7 +495,6 @@ def test_scheduled_trash_respects_platform_settings_and_restore_disables_retenti
 
 
 def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker):
-    from eventyay.base.models import Invoice
     from eventyay.base.services.invoices import invoice_pdf_task
 
     with scope(event=ended_event, organizer=ended_event.organizer):
@@ -645,6 +645,9 @@ def test_answers_and_uploaded_files_are_restored_from_the_encrypted_copy(
         run = make_run(event)
         order = make_order(event)
         position, text, upload = make_attendee(event, order)
+        invoice = Invoice.objects.create(
+            organizer=event.organizer, event=event, order=order, invoice_no='0001', introductory_text='Hello Jane'
+        )
         stored_name = upload.file.name
 
         with django_capture_on_commit_callbacks(execute=True):
@@ -653,7 +656,10 @@ def test_answers_and_uploaded_files_are_restored_from_the_encrypted_copy(
         for record in (position, text, upload):
             record.refresh_from_db()
         assert position.job_title is None and text.answer == '█' and upload.answer == '█' and not upload.file
-        # The file stays until the copy is purged or restored, but is kept encrypted only.
+        invoice.refresh_from_db()
+        assert not invoice.introductory_text
+        assert not default_storage.exists(stored_name)
+        # Only the encrypted copy should remain.
         files = list(Path(trash_storage().path(run.snapshot_path)).iterdir())
         assert not any(b'Jane Doe' in path.read_bytes() for path in files)
 
@@ -664,7 +670,10 @@ def test_answers_and_uploaded_files_are_restored_from_the_encrypted_copy(
             record.refresh_from_db()
         assert not order.is_anonymized and order.anonymization_version == 0
         assert position.job_title == 'Head of Things' and text.answer == 'Jane Doe is vegan'
-        assert upload.answer == f'file://{stored_name}'
+        invoice.refresh_from_db()
+        assert invoice.introductory_text == 'Hello Jane'
+        assert upload.file.name != stored_name
+        assert upload.answer == f'file://{upload.file.name}'
         assert upload.file and upload.file.read() == b'%PDF Jane Doe CV'
 
 
@@ -840,10 +849,55 @@ def test_expired_cart_answers_and_form_data_are_removed(ended_event, settings, t
             question=Question.objects.create(event=event, question='Needs', type=Question.TYPE_TEXT),
             answer='Jane Doe is vegan',
         )
+        upload = QuestionAnswer.objects.create(
+            cartposition=cart,
+            question=Question.objects.create(event=event, question='CV', type=Question.TYPE_FILE),
+            answer='',
+        )
+        upload.file.save('cv.pdf', ContentFile(b'Jane Doe'), save=False)
+        name = upload.file.name
+        QuestionAnswer.objects.filter(pk=upload.pk).update(file=name, answer=f'file://{name}')
         run_anonymization(event)
+        upload.refresh_from_db()
+        assert not upload.file and upload.answer == '█'
+        assert not default_storage.exists(name)
         answer.refresh_from_db()
         cart.refresh_from_db()
         run.refresh_from_db()
         assert answer.answer == '█'
         assert 'Jane' not in (cart.meta_info or '')
         assert read_part(run, EVENT_PART)['cart_answers'][str(answer.pk)]['answer'] == 'Jane Doe is vegan'
+
+
+def test_restore_failure_removes_new_uploads(ended_event, settings, tmp_path, django_capture_on_commit_callbacks):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        order = make_order(event)
+        make_attendee(event, order)
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+        run.refresh_from_db()
+        trash_storage().delete(part_path(run, EVENT_PART))
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        before = {path for path in tmp_path.rglob('*') if path.is_file()}
+        with pytest.raises(ValidationError):
+            restore_snapshot(event, run.pk, admin)
+        assert {path for path in tmp_path.rglob('*') if path.is_file()} == before
+        order.refresh_from_db()
+        assert order.is_anonymized
+
+
+def test_missing_upload_aborts_encrypted_anonymization(ended_event, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        make_run(event)
+        order = make_order(event)
+        _, _, upload = make_attendee(event, order)
+        upload.file.storage.delete(upload.file.name)
+        with pytest.raises(FileNotFoundError):
+            run_anonymization(event)
+        order.refresh_from_db()
+        assert not order.is_anonymized

@@ -1,6 +1,7 @@
 import json
 import logging
 import threading
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from functools import partial
 
@@ -40,6 +41,7 @@ from eventyay.base.models import (
     WaitingListEntry,
 )
 from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS
+from eventyay.base.services.anonymization_files import queue_deletion
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
     SnapshotFiles,
@@ -253,7 +255,7 @@ def speaker_photo_rows(groups: SnapshotGroups) -> list[dict]:
     return list(profiles.values(*SPEAKER_PHOTO_FIELDS))
 
 
-def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
+def anonymize_event_records(event: Event, groups: SnapshotGroups) -> dict[str, int]:
     profiles, fields = groups['video_speaker_profiles']
     profiles.update(**dict.fromkeys(fields))
     users, _ = groups['video_users']
@@ -298,7 +300,7 @@ def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
             meta_info=clean_cart_meta_info(cart.meta_info),
         )
         cart_count += 1
-    anonymize_cart_answers(groups)
+    anonymize_cart_answers(event, groups)
     messages, _ = groups['messages']
     messages.exclude(bcc__isnull=True).exclude(bcc='').update(bcc='')
     recipients, _ = groups['recipients']
@@ -309,7 +311,7 @@ def anonymize_event_records(groups: SnapshotGroups) -> dict[str, int]:
     return {'video_users': video_count, 'waiting_list': waiting_count, 'carts': cart_count, 'recipients': mail_count}
 
 
-def anonymize_cart_answers(groups: SnapshotGroups) -> int:
+def anonymize_cart_answers(event: Event, groups: SnapshotGroups) -> int:
     answers, _ = groups['cart_answers']
     count = 0
     for answer in answers.select_related('question').prefetch_related('options').iterator(chunk_size=100):
@@ -317,8 +319,7 @@ def anonymize_cart_answers(groups: SnapshotGroups) -> int:
         values = {'answer': new_answer, 'other_answer': new_other}
         if answer.file:
             values['file'] = None
-            name, storage = answer.file.name, answer.file.storage
-            transaction.on_commit(lambda name=name, storage=storage: storage.delete(name), robust=True)
+            queue_deletion(event, answer.file.name)
         elif (new_answer, new_other) == (answer.answer, answer.other_answer):
             continue
         QuestionAnswer.objects.filter(pk=answer.pk).update(**values)
@@ -501,12 +502,22 @@ def anonymize_event(event: Event, trigger: str, user: int | None = None, *, run_
                     if unanonymized_orders(event).exists() or run.pending_file_deletions:
                         continue
                     groups = event_record_groups(locked_event, now())
+                    # Drain expired uploads before completing the run. Their text remains available
+                    # for the event snapshot. Failed storage operations resume from the run journal.
+                    uploads = groups['cart_answers'][0].exclude(file='').exclude(file__isnull=True)
+                    paths = list(uploads.select_for_update().values_list('file', flat=True))
+                    if paths:
+                        should_save_snapshot(run)
+                        run.pending_file_deletions = paths
+                        run.save(update_fields=['pending_file_deletions'])
+                        uploads.filter(file__in=paths).update(file=None)
+                        continue
                     if should_save_snapshot(run):
                         # The files stay until the copy expires, so a restore can bring them back.
                         save_part(run, EVENT_PART, snapshot_rows(groups))
                     else:
                         delete_speaker_photos_on_commit(speaker_photo_rows(groups))
-                    run.counts.update(anonymize_event_records(groups))
+                    run.counts.update(anonymize_event_records(locked_event, groups))
                     run.records_version = ANONYMIZATION_VERSION
                     run.status = run.Status.COMPLETED
                     run.finished = now()
@@ -566,7 +577,11 @@ def recover_stalled_anonymization_runs(sender, **kwargs) -> None:
 
 def restore_snapshot(event: Event, run_id: int, user: User) -> None:
     try:
-        with scope(event=event, organizer=event.organizer), event.lock(blocking=True, blocking_timeout=30):
+        with (
+            scope(event=event, organizer=event.organizer),
+            event.lock(blocking=True, blocking_timeout=30),
+            ExitStack() as rollback,
+        ):
             with transaction.atomic():
                 run = EventAnonymizationRun.objects.select_for_update().get(pk=run_id, event=event)
                 if run.status != run.Status.COMPLETED or run.restored_at or not snapshot_is_live(run):
@@ -589,7 +604,7 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                     if data.keys() - handlers.keys():
                         raise ValidationError(_('Install the plugins used to create this copy before restoring it.'))
                     for identifier, snapshot in data.items():
-                        handlers[identifier].snapshot_files = SnapshotFiles(run, order_id)
+                        handlers[identifier].snapshot_files = SnapshotFiles(run, order_id, rollback)
                         try:
                             handlers[identifier].restore(order, snapshot)
                         finally:
@@ -609,5 +624,6 @@ def restore_snapshot(event: Event, run_id: int, user: User) -> None:
                 ticketing_data_restored.send(sender=event, run=run)
                 event.log_action('eventyay.event.ticketing_data.restored', user=user, data={'run': run.pk})
                 transaction.on_commit(lambda: purge_snapshot(event.pk, run.pk), robust=True)
+            rollback.pop_all()
     except IntegrityError:
         raise ValidationError(_('Existing records conflict with the original ticketing data.')) from None

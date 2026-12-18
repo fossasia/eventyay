@@ -4,7 +4,7 @@ Ticketing anonymizers replace the identity of buyers and attendees on an order.
 Anonymization never deletes records: orders, positions, answers, payments, invoices and check-ins stay,
 so reports and statistics still add up. Only the data that tells *who* someone was is replaced, and the
 remaining data stays attached to an anonymous buyer or attendee. Answers to questions are kept only when
-their type guarantees that they cannot identify anyone (checkboxes and predefined options); every other
+they match a checkbox or selected option (whose label can itself identify someone); every other
 answer and uploaded file is removed.
 
 Plugins take part by returning a ``BaseTicketingAnonymizer`` subclass from the
@@ -12,7 +12,6 @@ Plugins take part by returning a ``BaseTicketingAnonymizer`` subclass from the
 """
 
 import json
-import logging
 import os
 import re
 
@@ -21,6 +20,7 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q, QuerySet, TextField
 from django.db.models.functions import Cast
+from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from django.utils.translation import gettext_lazy as _
 from phonenumber_field.modelfields import PhoneNumberField
@@ -40,13 +40,12 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.models.orders import generate_secret
+from eventyay.base.services.anonymization_files import queue_deletion
 from eventyay.base.services.invoices import invoice_pdf
 from eventyay.base.shredder import shred_log_fields
 from eventyay.base.signals import register_ticketing_anonymizers
 from eventyay.helpers.anonymization import ANONYMIZED_NAME, anonymized_email, is_anonymized_email
 
-
-logger = logging.getLogger(__name__)
 
 REDACTED = '█'
 
@@ -57,7 +56,8 @@ ANONYMIZATION_VERSION = 1
 ORDER_LOG_IDENTITY_FIELDS = (
     'old_email',
     'new_email',
-    'recipient',
+    'recipient', 'recipients', 'sender', 'email', 'name', 'fullname', 'first_name', 'last_name',
+    'phone', 'attachments', 'body', 'bcc', 'cc', 'reply_to', 'attendee_email', 'address',
     'message',
     'subject',
     'old_phone',
@@ -138,28 +138,32 @@ def anonymized_answer_values(answer: QuestionAnswer) -> tuple[str, str]:
     """The ``answer`` and ``other_answer`` an anonymized answer keeps."""
     if answer.question.type not in KEPT_ANSWER_TYPES:
         return REDACTED, ''
-    other = answer.other_answer
-    if not other:
-        return answer.answer, ''
-    # An "Other" answer is stored as the selected option labels followed by the free text.
-    labels = answer.answer
-    if labels.endswith(other):
-        labels = labels[: -len(other)].rstrip().rstrip(',').rstrip()
-    else:
-        labels = ', '.join(str(option) for option in answer.options.all())
-    return labels or REDACTED, ''
+    if answer.question.type == Question.TYPE_BOOLEAN:
+        return (answer.answer if answer.answer in {'True', 'False'} else REDACTED), ''
+    # Stored text may predate a question type change or include an arbitrary "Other" suffix.
+    labels = [str(option) for option in answer.options.all() if option.question_id == answer.question_id]
+    return ', '.join(labels) or REDACTED, ''
 
 
 def answer_file_key(answer_pk) -> str:
     return f'answer-{answer_pk}'
 
 
-def queue_file_deletion(anonymizer: 'BaseTicketingAnonymizer', name: str, storage) -> None:
+def queue_file_deletion(anonymizer: 'BaseTicketingAnonymizer', name: str) -> None:
     """Delete a stored file once the transaction has committed, so a rollback keeps it."""
     if anonymizer.pending_file_deletions is not None:
         anonymizer.pending_file_deletions.append(name)
     else:
-        transaction.on_commit(lambda: storage.delete(name), robust=True)
+        queue_deletion(anonymizer.event, name)
+
+
+@receiver(pre_delete, sender=Team)
+def record_deleted_team_members(sender, instance: Team, **kwargs) -> None:
+    # Team log entries have no organizer FK once the team disappears.
+    instance.organizer.log_action(
+        'eventyay.organizer.team.archived',
+        data={'team': instance.pk, 'members': list(instance.members.values_list('pk', flat=True))},
+    )
 
 
 def organizer_staff_user_ids(event: Event) -> set[int]:
@@ -170,6 +174,10 @@ def organizer_staff_user_ids(event: Event) -> set[int]:
     team_ids = list(Team.objects.filter(organizer_id=event.organizer_id).values_list('pk', flat=True))
     staff = set(User.objects.filter(Q(is_staff=True) | Q(teams__in=team_ids)).values_list('pk', flat=True))
     former_ids = set()
+    for entry in event.organizer.all_logentries().filter(action_type='eventyay.organizer.team.archived'):
+        history = entry.parsed_data
+        team_ids.append(history['team'])
+        former_ids.update(history['members'])
     former_emails = set()
     if team_ids:
         team_logs = LogEntry.all.filter(
@@ -426,12 +434,8 @@ class QuestionAnswerAnonymizer(BaseTicketingAnonymizer):
         data = super().snapshot(order)
         if self.snapshot_files is not None:
             for answer in self.answers(order).exclude(file='').exclude(file__isnull=True):
-                try:
-                    with answer.file.open('rb') as handle:
-                        content = handle.read()
-                except OSError:
-                    logger.warning('Could not keep a copy of the uploaded file of answer %s', answer.pk)
-                    continue
+                with answer.file.open('rb') as handle:
+                    content = handle.read()
                 self.snapshot_files.save(answer_file_key(answer.pk), content)
         return data
 
@@ -445,13 +449,14 @@ class QuestionAnswerAnonymizer(BaseTicketingAnonymizer):
                 continue
             content = self.snapshot_files.read(answer_file_key(pk))
             if content is None:
-                continue
+                raise ValidationError(_('The encrypted copy is missing an uploaded answer.'))
             answer = self.answers(order).filter(pk=pk).first()
             if answer is None:
                 continue
             # Saved under a new random name: the original file was deleted when the order was anonymized.
             answer.file.save(os.path.basename(name).split('.', 1)[-1], ContentFile(content), save=False)
-            QuestionAnswer.objects.filter(pk=answer.pk).update(file=answer.file.name)
+            self.snapshot_files.track_restore(answer.file)
+            QuestionAnswer.objects.filter(pk=answer.pk).update(file=answer.file.name, answer=f'file://{answer.file.name}')
 
     def anonymize_order(self, order: Order) -> None:
         for answer in self.answers(order).select_related('question').prefetch_related('options'):
@@ -462,7 +467,7 @@ class QuestionAnswerAnonymizer(BaseTicketingAnonymizer):
             values = {'answer': new_answer, 'other_answer': new_other}
             if old_file:
                 values['file'] = None
-                queue_file_deletion(self, old_file, answer.file.storage)
+                queue_file_deletion(self, old_file)
             # QuestionAnswer.save() would touch the order for every answer, so the row is updated directly.
             QuestionAnswer.objects.filter(pk=answer.pk).update(**values)
 
@@ -523,10 +528,12 @@ class InvoiceAddressAnonymizer(BaseTicketingAnonymizer):
 
 class InvoiceAnonymizer(BaseTicketingAnonymizer):
     identifier = 'invoices'
+    optional_groups = frozenset({'invoice_text'})
     verbose_name = _('Invoice buyer details')
 
     def snapshot_groups(self, order: Order) -> SnapshotGroups:
         return {
+            'invoice_text': (order.invoices.all(), ('introductory_text', 'additional_text', 'payment_provider_text')),
             'invoices': (
                 order.invoices.all(),
                 (
@@ -563,6 +570,7 @@ class InvoiceAnonymizer(BaseTicketingAnonymizer):
             invoice.invoice_to_beneficiary = None
             invoice.internal_reference = ''
             invoice.custom_field = None
+            invoice.introductory_text = invoice.additional_text = invoice.payment_provider_text = ''
             for line in invoice.lines.all():
                 # Fee lines carry neither a product nor an attendee. Their text comes from the organizer or the
                 # system and stays.
@@ -595,16 +603,16 @@ class InvoiceAnonymizer(BaseTicketingAnonymizer):
                     'invoice_to_beneficiary',
                     'internal_reference',
                     'custom_field',
+                    'introductory_text',
+                    'additional_text',
+                    'payment_provider_text',
                     'file',
                 ]
             )
-            if old_pdf and not invoice.shredded:
-                if self.pending_file_deletions is not None:
-                    self.pending_file_deletions.append(old_pdf)
-                else:
-                    invoice_file = invoice.file
-                    transaction.on_commit(lambda name=old_pdf, storage=invoice_file.storage: storage.delete(name))
-                invoice_pdf(invoice.pk)
+            if old_pdf:
+                queue_file_deletion(self, old_pdf)
+                if not invoice.shredded:
+                    invoice_pdf(invoice.pk)
 
 
 class PaymentInfoAnonymizer(BaseTicketingAnonymizer):
@@ -646,12 +654,16 @@ class CachedTicketAnonymizer(BaseTicketingAnonymizer):
         CachedCombinedTicket.objects.filter(order=order).delete()
         # Badge PDFs downloaded from the backend are kept as cached files for a few days. Deleting a cached
         # file removes its stored file at once, so this waits until the anonymization has committed.
-        prefix = f'badges_{self.event.slug}_{order.code}'
-        badge_files = list(
-            CachedFile.objects.filter(Q(filename=f'{prefix}.pdf') | Q(filename__startswith=f'{prefix}_')).values_list(
-                'pk', flat=True
-            )
-        )
+        prefix = f'badges-v2-{self.event.pk}_{order.pk}_{order.code}'
+        match = Q(filename=f'{prefix}.pdf') | Q(filename__startswith=f'{prefix}_')
+        # Older filenames contain only a slug and order code. Leave ambiguous files to cache expiry.
+        legacy = f'badges_{self.event.slug}_{order.code}'
+        legacy_match = Q(filename=f'{legacy}.pdf') | Q(filename__startswith=f'{legacy}_')
+        if CachedFile.objects.filter(legacy_match).exists() and not Event.objects.filter(
+            slug=self.event.slug
+        ).exclude(pk=self.event.pk).exists():
+            match |= legacy_match
+        badge_files = list(CachedFile.objects.filter(match).values_list('pk', flat=True))
         if badge_files:
             transaction.on_commit(lambda: CachedFile.objects.filter(pk__in=badge_files).delete(), robust=True)
 
@@ -682,12 +694,16 @@ class OrderLogAnonymizer(BaseTicketingAnonymizer):
         # Buyers who change or cancel their own order are recorded as the account that did it, and order
         # pages and the email history show that account's name. Accounts stay, so the reference to them is
         # removed instead. Organizer and administrator accounts stay recorded for the audit trail.
-        order.all_logentries().filter(event=self.event, user__isnull=False).exclude(
+        order.all_logentries().filter(event=self.event, user__isnull=False, is_orga_action=False).exclude(
             user_id__in=self.staff_user_ids
         ).update(user=None)
         for entry in order.all_logentries().filter(event=self.event):
             data = entry.parsed_data
             if not isinstance(data, dict):
+                continue
+            if '.email.' in entry.action_type:
+                # Plugins may add arbitrary headers or recipients to the message.
+                shred_log_fields(entry, banlist=tuple(data))
                 continue
             if any(field in data for field in ORDER_LOG_IDENTITY_FIELDS):
                 shred_log_fields(entry, banlist=ORDER_LOG_IDENTITY_FIELDS)

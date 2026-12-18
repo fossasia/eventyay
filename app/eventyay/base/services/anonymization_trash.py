@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -149,9 +150,14 @@ class SnapshotFiles:
     next to the order's part, so restoring can bring them back and purging the copy deletes them.
     """
 
-    def __init__(self, run: EventAnonymizationRun, order_id: int):
+    def __init__(self, run: EventAnonymizationRun, order_id: int, rollback: ExitStack | None = None):
         self.run = run
         self.order_id = order_id
+        self.rollback = rollback
+
+    def track_restore(self, file) -> None:
+        if self.rollback is not None:
+            self.rollback.callback(file.storage.delete, file.name)
 
     def path(self, key: str) -> str:
         return f'{self.run.snapshot_path}/{self.order_id}-{key}.fernet'

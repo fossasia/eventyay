@@ -4114,6 +4114,13 @@ class EventView(models.Model):
         indexes = [models.Index(fields=['start'])]
 
 
+class AnonymizationFileDeletion(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.CASCADE)
+    path = models.CharField(max_length=255)
+
+    objects = ScopedManager(event='event')
+
+
 class EventAnonymizationRun(models.Model):
     class Trigger(models.TextChoices):
         MANUAL = 'manual', _('Manual')
