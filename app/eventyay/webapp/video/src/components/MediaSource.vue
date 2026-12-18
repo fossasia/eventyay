@@ -1237,6 +1237,7 @@ defineExpose({ isPlaying });
 		height: auto
 		z-index: 2
 		pointer-events: none
+		.c-video-call-frame,
 		.vimeo-chromeless-play-control,
 		.iframe-error,
 		.iframe-consent-gate,
