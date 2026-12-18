@@ -128,7 +128,8 @@ export default {
 		...mapState(['streamingRoom']),
 		hasActiveInterpretation() {
 			if (!this.room?.id) return false
-			return Boolean(this.$store.state.interpretationStreamsByRoom?.[this.room.id]?.url)
+			const interpretation = this.$store.state.interpretationStreamsByRoom?.[this.room.id]
+			return Boolean(interpretation?.url || interpretation?.tts_ws_url || interpretation?.whep_url || interpretation?.whip_url)
 		},
 		seekable() {
 			return this.isLive === false || config.seekableLiveStreams

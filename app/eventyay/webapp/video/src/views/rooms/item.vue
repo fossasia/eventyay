@@ -535,9 +535,10 @@ export default {
 			const selectedLang = this.activeTranslationConfig?.language
 				|| this.currentInterpretation?.language
 				|| this.selectedPluginLanguage
-			const sameLang = selectedLang && selectedLang !== 'Original'
-				? this.pluginLanguages.find(l => l.language === selectedLang)
-				: null
+			const sameLanguageStreams = selectedLang && selectedLang !== 'Original'
+				? this.pluginLanguages.filter(stream => stream.language === selectedLang)
+				: []
+			const sameLang = sameLanguageStreams.length === 1 ? sameLanguageStreams[0] : null
 			const audioSource = normalizeAudioTranslationSource(sameLang?.tts_ws_url || sameLang?.whep_url || sameLang?.whip_url || sameLang?.url || sameLang?.youtube_id)
 			if (!this.showPluginLanguageDropdown || !matchingStream) {
 				if (sameLang) {
