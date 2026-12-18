@@ -22,6 +22,7 @@ from eventyay.base.models import (
     Review,
     ReviewPhase,
     Room,
+    Schedule,
     Submission,
     SubmissionStates,
     SubmissionType,
@@ -31,6 +32,7 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.models.orders import CancellationRequest
+from eventyay.eventyay_common.organizer_dashboard import _team_allowed_track_ids
 
 
 def _create_live_event(organizer, name: str, slug: str, days_ahead: int = 15) -> Event:
@@ -945,3 +947,171 @@ def test_overpaid_order_with_open_refund_matches_order_filter_and_queries_scale_
     assert multi_cards['Orders need approval']['count'] == 4
     # 4 extra events should not add per-event action queries (only batched queries).
     assert len(multi_ctx) <= len(single_ctx) + 2
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_reviewer_only_query_growth_remains_bounded_across_events(client, organizer, event):
+    with scopes_disabled():
+        event.name = 'Review Batch 0'
+        event.live = True
+        event.build_initial_data()
+        event.save()
+
+        reviewer_user = User.objects.create_user(
+            email='batch-reviewer@example.com',
+            password='pass',
+            fullname='Batch Reviewer',
+            locale='en',
+        )
+        reviewer_team = Team.objects.create(
+            organizer=organizer,
+            name='All Event Reviewers',
+            all_events=True,
+            is_reviewer=True,
+        )
+        reviewer_team.members.add(reviewer_user)
+
+        with scope(event=event):
+            phase = event.review_phases.first() or ReviewPhase.objects.create(event=event, name='Review')
+            phase.is_active = True
+            phase.can_review = True
+            phase.save()
+            Submission.objects.create(
+                event=event,
+                title='Review Batch Proposal 0',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=event.cfp.default_type,
+                content_locale='en',
+            )
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    client.force_login(reviewer_user)
+
+    warm = client.get(f'{dashboard_url}?refresh=1')
+    assert warm.status_code == 200
+    with CaptureQueriesContext(connection) as single_ctx:
+        single_resp = client.get(f'{dashboard_url}?refresh=1')
+    assert single_resp.status_code == 200
+    assert _cards_by_title(single_resp.content.decode())['Proposals requiring review']['count'] == 1
+
+    with scopes_disabled():
+        for idx in range(1, 5):
+            ev = _create_live_event(organizer, f'Review Batch {idx}', f'rev-batch-{idx}', days_ahead=10 + idx)
+            with scope(event=ev):
+                phase = ev.review_phases.first() or ReviewPhase.objects.create(event=ev, name='Review')
+                phase.is_active = True
+                phase.can_review = True
+                phase.save()
+                Submission.objects.create(
+                    event=ev,
+                    title=f'Review Batch Proposal {idx}',
+                    state=SubmissionStates.SUBMITTED,
+                    submission_type=ev.cfp.default_type,
+                    content_locale='en',
+                )
+
+    with CaptureQueriesContext(connection) as multi_ctx:
+        multi_resp = client.get(f'{dashboard_url}?refresh=1')
+    assert multi_resp.status_code == 200
+    assert _cards_by_title(multi_resp.content.decode())['Proposals requiring review']['count'] == 5
+    assert len(multi_ctx) <= len(single_ctx) + 2
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_duplicate_wip_schedule_and_uneditable_drafts_and_empty_team_track_access(
+    client, organizer, event
+):
+    now = timezone.now()
+    with scopes_disabled():
+        event.name = 'Editable Draft 1'
+        event.live = False
+        event.date_from = now + timedelta(days=20)
+        event.date_to = now + timedelta(days=21)
+        event.build_initial_data()
+        event.save()
+        draft_2 = Event.objects.create(
+            organizer=organizer,
+            name='Editable Draft 2',
+            slug='editable-draft-2',
+            date_from=now + timedelta(days=30),
+            date_to=now + timedelta(days=31),
+            live=False,
+            currency='USD',
+        )
+        readonly_draft = Event.objects.create(
+            organizer=organizer,
+            name='Readonly Draft 3',
+            slug='readonly-draft-3',
+            date_from=now + timedelta(days=40),
+            date_to=now + timedelta(days=41),
+            live=False,
+            currency='USD',
+        )
+
+        user = User.objects.create_user(
+            email='draft-and-sched@example.com',
+            password='pass',
+            fullname='Draft And Sched',
+            locale='en',
+        )
+        edit_team = Team.objects.create(
+            organizer=organizer,
+            name='Edit Two Drafts',
+            all_events=False,
+            can_change_event_settings=True,
+            can_change_submissions=True,
+        )
+        edit_team.limit_events.add(event, draft_2)
+        edit_team.members.add(user)
+
+        view_team = Team.objects.create(
+            organizer=organizer,
+            name='View Third Draft',
+            all_events=False,
+            can_view_orders=True,
+        )
+        view_team.limit_events.add(readonly_draft)
+        view_team.members.add(user)
+
+        with scope(event=event):
+            primary_wip = event.wip_schedule
+            duplicate_wip = Schedule.objects.create(event=event, version=None)
+            room = Room.objects.create(event=event, name='Room 1')
+            sub = Submission.objects.create(
+                event=event,
+                title='Placed Only On Duplicate',
+                state=SubmissionStates.CONFIRMED,
+                submission_type=event.cfp.default_type,
+                content_locale='en',
+            )
+            TalkSlot.objects.create(
+                schedule=duplicate_wip,
+                submission=sub,
+                room=room,
+                start=now + timedelta(days=20, hours=1),
+                end=now + timedelta(days=20, hours=2),
+                is_visible=True,
+            )
+
+    assert _team_allowed_track_ids(event_id=readonly_draft.pk, team_limits=[], managers_only=True) == set()
+    assert _team_allowed_track_ids(event_id=readonly_draft.pk, team_limits=[], reviewers_only=True) == set()
+
+    dashboard_url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    client.force_login(user)
+    resp = client.get(f'{dashboard_url}?refresh=1')
+    assert resp.status_code == 200
+    cards = _cards_by_title(resp.content.decode())
+
+    # Placed slot on duplicate unreleased schedule does not hide session from primary wip_schedule count.
+    assert cards['Unscheduled sessions']['count'] == 1
+    with scope(event=event):
+        assert Schedule.objects.filter(pk__in=[primary_wip.pk, duplicate_wip.pk]).count() == 2
+
+    # Uneditable third draft keeps CTA on per-event path instead of Review Drafts list.
+    draft_card = cards['Draft events incomplete']
+    assert draft_card['count'] == 2
+    assert 'status=draft' not in draft_card['cta_url']
+    assert draft_card['cta_text'] == 'Open Draft Event>'
+    assert {item['name'] for item in draft_card['events']} == {event.name, draft_2.name}

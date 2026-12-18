@@ -24,6 +24,7 @@ from eventyay.base.models import (
     OrderRefund,
     QueuedMail,
     ReviewPhase,
+    Schedule,
     Submission,
     SubmissionStates,
     TalkSlot,
@@ -203,7 +204,7 @@ def _team_allowed_track_ids(
         )
     ]
     if not applicable:
-        return None
+        return set()
     if any(not tracks for _, tracks in applicable):
         return None
     return {
@@ -307,6 +308,7 @@ def build_event_action_cards(
     pending_mail_counts: dict[int, int] = {}
     draft_counts: dict[int, int] = {}
     has_past_draft = False
+    has_uneditable_draft = False
     now = timezone.now()
 
     change_order_ids: list[int] = []
@@ -321,11 +323,14 @@ def build_event_action_cards(
 
     for event in full_events:
         eid = event.pk
-        if eid in settings_id_set and not event.live:
-            draft_counts[eid] = 1
-            end = event.date_to or event.date_from
-            if end and end < now:
-                has_past_draft = True
+        if not event.live:
+            if eid in settings_id_set:
+                draft_counts[eid] = 1
+                end = event.date_to or event.date_from
+                if not getattr(event, 'has_subevents', False) and end and end < now:
+                    has_past_draft = True
+            else:
+                has_uneditable_draft = True
         if eid in change_order_id_set:
             change_order_ids.append(eid)
         if eid in proposal_id_set:
@@ -454,6 +459,14 @@ def build_event_action_cards(
                 ):
                     manager_review_pks.setdefault(eid, set()).add(sub_id)
 
+            reviewer_or_manager_event_ids = {
+                eid
+                for team, limit_event_ids, _tracks in team_limits
+                if team.is_reviewer or team.can_change_submissions
+                for eid in (events_by_id if team.all_events else limit_event_ids)
+                if eid in events_by_id
+            }
+
             can_list_reviews_by_event: dict[int, bool] = {}
             reviewer_review_pks: dict[int, set[int]] = {}
             rev_q = Q()
@@ -461,11 +474,7 @@ def build_event_action_cards(
                 if eid not in active_phase_by_event:
                     can_list_reviews_by_event[eid] = False
                     continue
-                event_obj = events_by_id.get(eid)
-                can_list = bool(
-                    admin_mode
-                    or (event_obj is not None and request.user.has_perm('base.list_review', event_obj))
-                )
+                can_list = admin_mode or (eid in reviewer_or_manager_event_ids)
                 can_list_reviews_by_event[eid] = can_list
                 can_review, visibility = active_phase_by_event[eid]
                 if eid in reviewer_id_set and can_review and can_list:
@@ -520,6 +529,7 @@ def build_event_action_cards(
             if proposal_ids:
                 acc_q = Q()
                 sched_q = Q()
+                sched_event_ids: list[int] = []
                 for eid in proposal_ids:
                     event_obj = events_by_id[eid]
                     tracks = manager_tracks_by_event[eid]
@@ -530,6 +540,7 @@ def build_event_action_cards(
                         acc_q |= track_q
                     if admin_mode or request.user.has_perm('base.release_schedule', event_obj):
                         sched_q |= track_q
+                        sched_event_ids.append(eid)
 
                 if acc_q:
                     for row in (
@@ -542,9 +553,21 @@ def build_event_action_cards(
                             unconfirmed_counts[row['event_id']] = row['total']
 
                 if sched_q:
+                    wip_schedule_ids_by_event: dict[int, int] = {}
+                    for eid, sched_id in (
+                        Schedule.objects.filter(
+                            event_id__in=sched_event_ids,
+                            version__isnull=True,
+                        )
+                        .order_by('event_id', '-published', 'pk')
+                        .values_list('event_id', 'pk')
+                    ):
+                        wip_schedule_ids_by_event.setdefault(eid, sched_id)
+
+                    wip_schedule_ids = list(wip_schedule_ids_by_event.values())
                     has_visible_slot = TalkSlot.objects.filter(
+                        schedule_id__in=wip_schedule_ids,
                         schedule__event_id=OuterRef('event_id'),
-                        schedule__version__isnull=True,
                         is_visible=True,
                         submission_id=OuterRef('pk'),
                     )
@@ -731,6 +754,7 @@ def build_event_action_cards(
         )
     )
 
+    use_draft_list_cta = not (has_past_draft or has_uneditable_draft)
     append_if_present(
         build_event_action_card(
             title=_('Draft events incomplete'),
@@ -745,8 +769,8 @@ def build_event_action_cards(
             ),
             item_label_builder=lambda _c: _('Draft'),
             cta=_('Open Draft Event'),
-            multi_cta=None if has_past_draft else _('Review Drafts'),
-            multi_url=None if has_past_draft else f'{events_url}?status=draft',
+            multi_cta=_('Review Drafts') if use_draft_list_cta else None,
+            multi_url=f'{events_url}?status=draft' if use_draft_list_cta else None,
         )
     )
 
@@ -863,7 +887,17 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
         full_events = list(
             Event.objects.filter(pk__in=all_event_ids)
             .select_related('organizer')
-            .only('pk', 'name', 'slug', 'live', 'date_from', 'date_to', 'currency', 'organizer__slug')
+            .only(
+                'pk',
+                'name',
+                'slug',
+                'live',
+                'has_subevents',
+                'date_from',
+                'date_to',
+                'currency',
+                'organizer__slug',
+            )
         )
         events_by_id = {e.pk: e for e in full_events}
         live_count = 0
