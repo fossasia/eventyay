@@ -17965,8 +17965,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "아무 것도 하지 않고 주문을 그대로 유지합니다."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "환불 금액은 양수이며 {}보다 작아야 합니다."
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "환불 금액은 양수여야 하며 {} 이하여야 합니다."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

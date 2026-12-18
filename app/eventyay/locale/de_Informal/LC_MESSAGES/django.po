@@ -18551,8 +18551,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Tue nichts und belasse den Zustand der Bestellung wie gehabt."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "Der Rückbuchungsbetrag muss positiv und geringer als {} sein."
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "Der Rückbuchungsbetrag muss positiv sein und darf {} nicht überschreiten."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

@@ -18364,8 +18364,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Ne naredi ničesar in obdrži naročilo takšno, kot je."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "Znesek vračila mora biti pozitiven in manjši od {}."
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "Znesek vračila mora biti pozitiven in ne sme presegati {}."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."
