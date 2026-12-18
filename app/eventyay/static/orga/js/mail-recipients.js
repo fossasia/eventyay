@@ -152,12 +152,12 @@ const renderRecipients = (body, recipients) => {
             email.textContent = recipient.email
             item.append(email)
         }
-            ; (recipient.submissions || []).forEach((submission) => {
-                const line = document.createElement("div")
-                line.className = "text-muted"
-                line.textContent = `${submission.title} (${submission.state})`
-                item.appendChild(line)
-            })
+        ; (recipient.submissions || []).forEach((submission) => {
+            const line = document.createElement("div")
+            line.className = "text-muted"
+            line.textContent = `${submission.title} (${submission.state})`
+            item.appendChild(line)
+        })
         if (recipient.directly_selected) {
             const line = document.createElement("div")
             line.className = "text-muted"
@@ -224,6 +224,7 @@ const initRecipientPreview = () => {
         filterList.addEventListener("click", (e) => {
             const link = e.target.closest("[data-remove-filter]")
             if (!link) return
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
             e.preventDefault()
             const keys = (link.dataset.removeFilter || "").split(",").filter(Boolean)
             const url = new URL(window.location.href)
