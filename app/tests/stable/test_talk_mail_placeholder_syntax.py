@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.utils.safestring import mark_safe
 from django_scopes import scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
@@ -16,6 +17,7 @@ from eventyay.base.models import (
     SubmissionType,
     Team,
 )
+from eventyay.base.services.mail import format_html_email_body
 from eventyay.base.templatetags.rich_text import build_email_preview_context
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
@@ -424,6 +426,21 @@ def test_tiptap_mail_applies_format_spec_before_html_escaping(event, user):
     assert 'A&amp;a' not in mail.text
     assert '<strong>' in mail.text
     assert '**' not in mail.text
+
+
+def test_tiptap_mail_keeps_numeric_values_for_format_specs():
+    assert format_html_email_body('<p>{session_duration_minutes:03}</p>', {'session_duration_minutes': 30}) == (
+        '<p>030</p>'
+    )
+
+
+def test_tiptap_mail_keeps_trusted_html_across_str_conversion():
+    link = mark_safe('<a href="https://example.com/t.pdf">Download</a>')
+    context = {'download_tickets_pdf': link, 'name': '<b>Ana</b>'}
+
+    assert format_html_email_body('<p>{download_tickets_pdf!s}</p>', context) == f'<p>{link}</p>'
+    assert format_html_email_body('<p>{download_tickets_pdf!r}</p>', context).count('&lt;a') == 1
+    assert format_html_email_body('<p>{name!s}</p>', context) == '<p>&lt;b&gt;Ana&lt;/b&gt;</p>'
 
 
 @pytest.mark.django_db

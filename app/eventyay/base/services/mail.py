@@ -816,7 +816,7 @@ class _HtmlEmailPlaceholderValue:
     def __init__(
         self,
         key: str,
-        value: Any,
+        value: object,
         *,
         is_safe_html: bool | None = None,
         is_present: bool = True,
@@ -827,10 +827,10 @@ class _HtmlEmailPlaceholderValue:
             self.is_safe_html = isinstance(value, SafeString) and nh3.is_html(value)
         else:
             self.is_safe_html = is_safe_html
-        self.value = '' if value is None else str(value)
+        self.value = '' if value is None else value
 
     def __str__(self) -> str:
-        return self.value
+        return str(self.value)
 
     def __repr__(self) -> str:
         return repr(self.value)
@@ -852,7 +852,7 @@ class _HtmlEmailFormatter(Formatter):
             return _HtmlEmailPlaceholderValue(
                 value.key,
                 converted,
-                is_safe_html=False,
+                is_safe_html=value.is_safe_html and conversion == 's',
                 is_present=value.is_present,
             )
         return super().convert_field(value, conversion)
@@ -871,7 +871,7 @@ class _HtmlEmailFormatter(Formatter):
 _HTML_EMAIL_FORMATTER = _HtmlEmailFormatter()
 
 
-def format_html_email_body(body: str, context: Mapping[str, Any]) -> str:
+def format_html_email_body(body: str, context: Mapping[str, object]) -> str:
     """Format a Tiptap HTML email body, applying format specs before HTML escaping."""
     return _HTML_EMAIL_FORMATTER.vformat(escape_stray_braces(body), (), context)
 
