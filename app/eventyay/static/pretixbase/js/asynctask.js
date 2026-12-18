@@ -7,6 +7,20 @@ var async_task_is_download = false;
 var async_task_is_print = false;
 var async_task_is_long = false;
 var async_task_restored = false;
+var async_task_form = null;
+
+function _mark_async_form_clean(form) {
+    "use strict";
+    if (!form) {
+        return;
+    }
+    if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.markClean === "function") {
+        window.eventyayUnsavedChanges.markClean(form);
+    } else {
+        window.__eventyayUnsavedChangesQueue = window.__eventyayUnsavedChangesQueue || [];
+        window.__eventyayUnsavedChangesQueue.push({ type: "markClean", target: form });
+    }
+}
 
 function _restore_async_old_url_once() {
     "use strict";
@@ -47,6 +61,10 @@ function async_task_check_callback(data, jqXHR, status) {
     if (data.ready && data.redirect) {
         waitingDialog.hide();
         ajaxErrDialog.hide();
+        if (data.success !== false) {
+            _mark_async_form_clean(async_task_form);
+        }
+        async_task_form = null;
         if (async_task_is_download && data.success) {
             _restore_async_old_url_once();
         }
@@ -102,6 +120,7 @@ function async_task_check_error(jqXHR, textStatus, errorThrown) {
     var c = respdom.filter('.container');
     if (respdom.filter('form') && (respdom.filter('.has-error') || respdom.filter('.alert-danger'))) {
         // This is a failed form validation, let's just use it
+        async_task_form = null;
         $("body").data('ajaxing', false);
         waitingDialog.hide();
         $("body").html(jqXHR.responseText.substring(
@@ -112,12 +131,14 @@ function async_task_check_error(jqXHR, textStatus, errorThrown) {
         setup_collapsible_details($("body"));
     } else if (c.length > 0) {
         // This is some kind of 500/404/403 page, show it in an overlay
+        async_task_form = null;
         $("body").data('ajaxing', false);
         waitingDialog.hide();
         _restore_async_old_url_once();
         ajaxErrDialog.show(c.first().html());
     } else {
         if (jqXHR.status >= 400 && jqXHR.status < 500) {
+            async_task_form = null;
             $("body").data('ajaxing', false);
             waitingDialog.hide();
             alert(gettext('An error of type {code} occurred.').replace(/\{code\}/, jqXHR.status));
@@ -136,6 +157,10 @@ function async_task_callback(data, jqXHR, status) {
     ajaxErrDialog.hide();
     if (data.redirect) {
         waitingDialog.hide();
+        if (data.success !== false) {
+            _mark_async_form_clean(async_task_form || this);
+        }
+        async_task_form = null;
         if (async_task_is_download && data.success) {
             _restore_async_old_url_once();
         }
@@ -194,6 +219,7 @@ function async_task_callback(data, jqXHR, status) {
 
 function async_task_error(jqXHR, textStatus, errorThrown) {
     "use strict";
+    async_task_form = null;
     $("body").data('ajaxing', false);
     if (textStatus === "timeout") {
         alert(gettext("The request took too long. Please try again."));
@@ -242,11 +268,11 @@ $(function () {
     $("body").on('submit', 'form[data-asynctask]', function (e) {
         e.preventDefault();
         var $form = $(this);
-        $form.removeClass("dirty");  // Avoid problems with are-you-sure.js
         if ($("body").data('ajaxing')) {
             return;
         }
         async_task_id = null;
+        async_task_form = this;
         async_task_is_download = $form.is("[data-asynctask-download]");
         async_task_is_print = $form.is("[data-asynctask-print]");
         async_task_is_long = $form.is("[data-asynctask-long]");
