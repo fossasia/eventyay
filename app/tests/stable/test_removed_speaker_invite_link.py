@@ -209,6 +209,51 @@ def orga_user(db, organizer):
     return orga
 
 
+@pytest.mark.django_db
+def test_bulk_pending_decision_on_review_page_keeps_new_link(event, user, orga_user, monkeypatch):
+    """The review page loads each proposal, checks permission, then saves its
+    pending state. A speaker removed in between must not get the old link back."""
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk')
+        submission = Submission.objects.create(
+            title='Under review',
+            event=event,
+            submission_type=stype,
+            state=SubmissionStates.SUBMITTED,
+            content_locale='en',
+        )
+        submission.speakers.add(user)
+        co_speaker = User.objects.create_user(email='co2@example.org', password='co-pass-123')
+        submission.send_invite(to=co_speaker.email, _from=user).accept(user=co_speaker)
+        submission.speakers.add(co_speaker)
+        old_link = submission.urls.accept_invitation
+        old_token = submission.invitation_token
+        review_url = event.orga_urls.reviews
+
+    real_has_perm = User.has_perm
+    removed = []
+
+    def has_perm_then_remove(self, perm, obj=None):
+        if isinstance(obj, Submission) and perm == 'base.accept_submission' and not removed:
+            removed.append(True)
+            with scope(event=event):
+                Submission.all_objects.get(pk=obj.pk).remove_speaker(co_speaker)
+        return real_has_perm(self, perm, obj)
+
+    monkeypatch.setattr(User, 'has_perm', has_perm_then_remove)
+    response = _client_for(orga_user).post(review_url, {f's-{submission.code}': 'accept', 'pending': 'on'})
+    monkeypatch.setattr(User, 'has_perm', real_has_perm)
+
+    assert response.status_code == 200
+    assert removed
+    with scope(event=event):
+        submission.refresh_from_db()
+    assert submission.pending_state == SubmissionStates.ACCEPTED
+    assert submission.invitation_token != old_token
+    _accept(_client_for(co_speaker), co_speaker, old_link)
+    assert not _is_speaker(event, submission, co_speaker)
+
+
 def _client_for(person):
     from django.test import Client
 
