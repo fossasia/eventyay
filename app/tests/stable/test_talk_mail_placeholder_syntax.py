@@ -473,3 +473,19 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
     )
     assert unrelated_resp.status_code == 200
     assert '{full_submission_content}' in unrelated_resp.json()['html']
+
+
+@pytest.mark.django_db
+def test_new_submission_preview_applies_precision_before_compiling_markdown(orga_client, event):
+    """Preview truncates the raw Markdown sample before compiling it, as sent mail does."""
+    preview_url = f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/preview'
+    resp = orga_client.post(
+        f'{preview_url}?role={MailTemplateRoles.NEW_SUBMISSION}',
+        data=json.dumps({'html': '<p>{full_submission_content:.9}</p>'}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert resp.status_code == 200
+    preview_html = resp.json()['html']
+    assert '<strong>Title</strong>' in preview_html
+    assert 'Proposal' not in preview_html

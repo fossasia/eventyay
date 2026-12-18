@@ -359,6 +359,24 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
+class _MarkdownPreviewSample(str):
+    """Compiled Markdown preview sample that applies format specs to the raw Markdown first.
+
+    Matches sent mail, where ``{full_submission_content:.9}`` truncates the source
+    before compiling instead of cutting into the generated HTML.
+    """
+
+    def __new__(cls, raw: str):
+        sample = super().__new__(cls, markdown_compile_email(raw))
+        sample.raw = raw
+        return sample
+
+    def __format__(self, format_spec: str) -> str:
+        if not format_spec:
+            return str(self)
+        return markdown_compile_email(format(self.raw, format_spec))
+
+
 def build_email_preview_context(event, base_parameters: list[str], *, role: str | None = None):
     """Build sendmail preview context, keeping HTML placeholder samples intact."""
     from django.utils.translation import gettext
@@ -387,7 +405,7 @@ def build_email_preview_context(event, base_parameters: list[str], *, role: str 
         if is_placeholder_html_sample(sample):
             context_dict[key] = str(sample)
         elif key in MARKDOWN_PLACEHOLDERS:
-            context_dict[key] = markdown_compile_email(str(sample))
+            context_dict[key] = _MarkdownPreviewSample(str(sample))
         else:
             context_dict[key] = f'<span class="placeholder" title="{title}">{html.escape(str(sample))}</span>'
     return context_dict
