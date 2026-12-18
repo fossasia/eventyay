@@ -50,11 +50,12 @@ def test_invalid_partial_amount_shows_only_its_own_error(organizer_client, paid_
     response = _start(organizer_client, paid_order, amount)
     form = response.context['form']
     assert 'pretixcontrol/order/refund_start.html' in [t.name for t in response.templates]
-    assert any(expected in e for e in form.errors['partial_amount'])
+    assert expected in form.errors['partial_amount']
     assert GENERIC_ERROR not in form.non_field_errors()
     # The inline amount input does not render its own errors, so they must reach the visible banner.
     banner = response.content.decode().split('<div class="alert alert-danger', 1)[1].split('</div>', 1)[0]
     assert expected in banner
+    assert 'less than' not in banner
 
 
 @pytest.mark.django_db
