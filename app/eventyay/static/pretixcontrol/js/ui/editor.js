@@ -2024,7 +2024,26 @@ var editor = {
         }, "json");
     },
 
+    _register_unsaved_source: function () {
+        var source = {
+            id: "pdf-editor",
+            isDirty: function () {
+                return Boolean(editor.dirty);
+            },
+            markClean: function () {
+                editor.dirty = false;
+            }
+        };
+        if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.register === "function") {
+            window.eventyayUnsavedChanges.register(source);
+        } else {
+            window.__eventyayUnsavedChangesQueue = window.__eventyayUnsavedChangesQueue || [];
+            window.__eventyayUnsavedChangesQueue.push({ type: "register", target: source });
+        }
+    },
+
     init: function () {
+        editor._register_unsaved_source();
         editor.$pdfcv = $("#pdf-canvas");
         editor.pdf_url = editor.$pdfcv.attr("data-pdf-url");
         editor.$fcv = $("#fabric-canvas");

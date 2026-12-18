@@ -260,7 +260,8 @@
     {# The buttons above reference these forms via the HTML5 form= attribute.                             #}
     <form id="admin-test-email-form"
           action="{% url 'eventyay_admin:admin.global.settings.test_email' %}"
-          method="post">
+          method="post"
+          data-unsaved-ignore>
         {% csrf_token %}
     </form>
     <form id="admin-test-turnstile-form"

@@ -1,0 +1,556 @@
+/**
+ * Consolidated in-app navigation guard for edited forms and custom dirty sources.
+ *
+ * Baselines are captured lazily on the first user interaction inside each form so
+ * asynchronous widget setup never creates false positives, and values are compared
+ * dynamically on input/change and navigation checks so edit-then-restore returns clean.
+ */
+
+const QUEUE_KEY = '__eventyayUnsavedChangesQueue'
+const DIALOG_ID = 'unsaved-changes-dialog'
+const IGNORED_FIELD_TAGS = new Set(['BUTTON', 'FIELDSET', 'OBJECT', 'OUTPUT'])
+const IGNORED_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image'])
+
+const baselines = new WeakMap()
+const dirtyForms = new WeakSet()
+const customSources = new Map()
+let fallbackSourceSeq = 0
+let initialized = false
+let activeDialogPromise = null
+
+const translate = (msgid) => {
+    if (typeof window !== 'undefined' && typeof window.gettext === 'function') {
+        return window.gettext(msgid)
+    }
+    if (typeof globalThis !== 'undefined' && typeof globalThis.gettext === 'function') {
+        return globalThis.gettext(msgid)
+    }
+    return msgid
+}
+
+const isFormElement = (node) => Boolean(node && node.tagName && node.tagName.toUpperCase() === 'FORM')
+
+const isTrackableForm = (form) => {
+    if (!isFormElement(form)) {
+        return false
+    }
+    if (
+        form.hasAttribute('data-unsaved-ignore') ||
+        form.hasAttribute('data-asynctask') ||
+        form.hasAttribute('data-asynctask-download') ||
+        form.hasAttribute('data-import-task') ||
+        form.hasAttribute('data-confirm')
+    ) {
+        return false
+    }
+    if ((form.getAttribute('role') || '').toLowerCase() === 'search') {
+        return false
+    }
+    if (form.hasAttribute('data-unsaved-track')) {
+        return true
+    }
+    const method = (form.getAttribute('method') || form.method || 'get').toLowerCase()
+    return method === 'post'
+}
+
+const resolveFormFromTarget = (target) => {
+    if (!target || typeof target !== 'object') {
+        return null
+    }
+    if (isFormElement(target)) {
+        return target
+    }
+    if ('form' in target && isFormElement(target.form)) {
+        return target.form
+    }
+    if (typeof target.closest === 'function') {
+        const directForm = target.closest('form')
+        if (directForm) {
+            return directForm
+        }
+        const label = target.closest('label[for]')
+        if (label && label.htmlFor) {
+            const control = document.getElementById(label.htmlFor)
+            if (control && isFormElement(control.form)) {
+                return control.form
+            }
+        }
+    }
+    return null
+}
+
+const shouldSkipField = (field) => {
+    if (!field || !field.tagName) {
+        return true
+    }
+    const tagName = field.tagName.toUpperCase()
+    if (IGNORED_FIELD_TAGS.has(tagName)) {
+        return true
+    }
+    if (tagName === 'INPUT') {
+        const type = (field.type || 'text').toLowerCase()
+        if (IGNORED_INPUT_TYPES.has(type)) {
+            return true
+        }
+    }
+    if (field.hasAttribute?.('data-unsaved-ignore')) {
+        return true
+    }
+    if (typeof field.closest === 'function' && field.closest('[data-unsaved-ignore]')) {
+        return true
+    }
+    return false
+}
+
+const serializeFieldValue = (field) => {
+    const tagName = field.tagName.toUpperCase()
+    const type = (field.type || '').toLowerCase()
+    if (tagName === 'INPUT' && (type === 'checkbox' || type === 'radio')) {
+        return field.checked ? `1:${String(field.value ?? 'on')}` : '0'
+    }
+    if (tagName === 'SELECT' && field.multiple) {
+        const selected = []
+        const options = field.options || []
+        for (let i = 0; i < options.length; i += 1) {
+            if (options[i].selected) {
+                selected.push(String(options[i].value ?? ''))
+            }
+        }
+        return selected.join('\u0000')
+    }
+    if (tagName === 'INPUT' && type === 'file') {
+        const files = field.files || []
+        const tokens = []
+        for (let i = 0; i < files.length; i += 1) {
+            const file = files[i]
+            tokens.push(`${file.name}:${file.size}:${file.lastModified}`)
+        }
+        return tokens.join('\u0000')
+    }
+    return String(field.value ?? '')
+}
+
+const snapshotForm = (form) => {
+    const entries = []
+    const elements = form.elements || []
+    for (let i = 0; i < elements.length; i += 1) {
+        const field = elements[i]
+        if (shouldSkipField(field)) {
+            continue
+        }
+        const key = `${entries.length}:${field.name || field.id || field.type || field.tagName}`
+        entries.push([key, serializeFieldValue(field)])
+    }
+    return entries
+}
+
+const snapshotsEqual = (a, b) => {
+    if (!a || !b || a.length !== b.length) {
+        return false
+    }
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) {
+            return false
+        }
+    }
+    return true
+}
+
+const ensureBaseline = (form) => {
+    if (!isTrackableForm(form) || baselines.has(form)) {
+        return
+    }
+    baselines.set(form, snapshotForm(form))
+}
+
+const evaluateForm = (form) => {
+    if (!isTrackableForm(form)) {
+        dirtyForms.delete(form)
+        return false
+    }
+    const baseline = baselines.get(form)
+    if (!baseline) {
+        dirtyForms.delete(form)
+        return false
+    }
+    const dirty = !snapshotsEqual(baseline, snapshotForm(form))
+    if (dirty) {
+        dirtyForms.add(form)
+    } else {
+        dirtyForms.delete(form)
+    }
+    return dirty
+}
+
+const markClean = (target) => {
+    if (typeof target === 'string') {
+        const source = customSources.get(target)
+        if (source && typeof source.markClean === 'function') {
+            source.markClean()
+        }
+        return
+    }
+    if (isFormElement(target)) {
+        baselines.delete(target)
+        dirtyForms.delete(target)
+        return
+    }
+    if (target && typeof target.markClean === 'function') {
+        target.markClean()
+        return
+    }
+    if (!target && typeof document !== 'undefined') {
+        document.querySelectorAll('form').forEach((form) => {
+            baselines.delete(form)
+            dirtyForms.delete(form)
+        })
+        customSources.forEach((source) => {
+            if (typeof source.markClean === 'function') {
+                source.markClean()
+            }
+        })
+    }
+}
+
+const resetBaseline = (form) => {
+    if (!isFormElement(form)) {
+        return
+    }
+    if (!isTrackableForm(form)) {
+        baselines.delete(form)
+        dirtyForms.delete(form)
+        return
+    }
+    baselines.set(form, snapshotForm(form))
+    dirtyForms.delete(form)
+}
+
+const register = (source) => {
+    if (!source) {
+        return null
+    }
+    if (isFormElement(source)) {
+        if (!isTrackableForm(source) && !source.hasAttribute('data-unsaved-ignore')) {
+            source.setAttribute('data-unsaved-track', 'true')
+        }
+        return source
+    }
+    if (typeof source.isDirty === 'function') {
+        const key = source.id || `__source_${++fallbackSourceSeq}`
+        customSources.set(key, source)
+        return key
+    }
+    return null
+}
+
+const unregister = (targetOrId) => {
+    if (!targetOrId) {
+        return
+    }
+    if (typeof targetOrId === 'string') {
+        customSources.delete(targetOrId)
+        return
+    }
+    if (isFormElement(targetOrId)) {
+        baselines.delete(targetOrId)
+        dirtyForms.delete(targetOrId)
+        return
+    }
+    for (const [key, value] of customSources.entries()) {
+        if (value === targetOrId) {
+            customSources.delete(key)
+        }
+    }
+}
+
+const isDirty = (target) => {
+    if (typeof target === 'string') {
+        const source = customSources.get(target)
+        return Boolean(source && typeof source.isDirty === 'function' && source.isDirty())
+    }
+    if (isFormElement(target)) {
+        return evaluateForm(target)
+    }
+    if (target && typeof target.isDirty === 'function') {
+        return Boolean(target.isDirty())
+    }
+    return isAnyDirty()
+}
+
+const isAnyDirty = () => {
+    if (typeof document !== 'undefined') {
+        const forms = document.querySelectorAll('form')
+        for (let i = 0; i < forms.length; i += 1) {
+            if (baselines.has(forms[i]) && evaluateForm(forms[i])) {
+                return true
+            }
+        }
+    }
+    for (const source of customSources.values()) {
+        if (typeof source.isDirty === 'function' && source.isDirty()) {
+            return true
+        }
+    }
+    return false
+}
+
+const shouldIgnoreLink = (link) => {
+    if (link.hasAttribute('download') || link.hasAttribute('data-unsaved-allow')) {
+        return true
+    }
+    if (
+        link.hasAttribute('data-toggle') ||
+        link.hasAttribute('data-bs-toggle') ||
+        link.hasAttribute('data-dismiss') ||
+        link.hasAttribute('data-bs-dismiss') ||
+        link.hasAttribute('data-dialog-target') ||
+        link.hasAttribute('data-lightbox')
+    ) {
+        return true
+    }
+    const target = (link.getAttribute('target') || '').toLowerCase()
+    if (target && target !== '_self') {
+        return true
+    }
+    const rawHref = (link.getAttribute('href') || '').trim()
+    if (!rawHref || rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) {
+        return true
+    }
+    try {
+        const baseHref = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost/'
+        const dest = new URL(link.href || rawHref, baseHref)
+        const current = new URL(baseHref)
+        if (dest.protocol !== 'http:' && dest.protocol !== 'https:') {
+            return true
+        }
+        if (
+            dest.origin === current.origin &&
+            dest.pathname === current.pathname &&
+            dest.search === current.search
+        ) {
+            return true
+        }
+    } catch (error) {
+        console.debug('unsavedChanges: failed to inspect link destination', { href: rawHref, error })
+    }
+    return false
+}
+
+const showFallbackConfirmDialog = (options) => {
+    let dialog = document.getElementById(DIALOG_ID)
+    if (!dialog && document.body && typeof document.createElement === 'function') {
+        dialog = document.createElement('dialog')
+        dialog.id = DIALOG_ID
+        dialog.className = 'pretix-confirm-dialog orga-confirm-dialog'
+        dialog.setAttribute('aria-labelledby', `${DIALOG_ID}-title`)
+        dialog.setAttribute('aria-describedby', `${DIALOG_ID}-message`)
+
+        const content = document.createElement('div')
+        content.className = 'pretix-confirm-dialog__content'
+
+        const titleEl = document.createElement('h4')
+        titleEl.id = `${DIALOG_ID}-title`
+        titleEl.className = 'pretix-confirm-dialog__title orga-confirm-dialog-title'
+
+        const messageEl = document.createElement('p')
+        messageEl.id = `${DIALOG_ID}-message`
+        messageEl.className = 'pretix-confirm-dialog__message orga-confirm-dialog-message'
+
+        const actionsEl = document.createElement('div')
+        actionsEl.className = 'pretix-confirm-dialog__actions text-right orga-confirm-dialog-actions'
+
+        const cancelBtn = document.createElement('button')
+        cancelBtn.type = 'button'
+        cancelBtn.id = `${DIALOG_ID}-cancel`
+        cancelBtn.className = 'btn btn-default'
+
+        const confirmBtn = document.createElement('button')
+        confirmBtn.type = 'button'
+        confirmBtn.id = `${DIALOG_ID}-confirm`
+        confirmBtn.className = 'btn btn-danger'
+
+        actionsEl.append(cancelBtn, confirmBtn)
+        content.append(titleEl, messageEl, actionsEl)
+        dialog.append(content)
+        document.body.append(dialog)
+    }
+
+    if (!dialog || typeof dialog.showModal !== 'function') {
+        return Promise.resolve(window.confirm(options.message))
+    }
+
+    const titleEl = document.getElementById(`${DIALOG_ID}-title`)
+    const messageEl = document.getElementById(`${DIALOG_ID}-message`)
+    const confirmBtn = document.getElementById(`${DIALOG_ID}-confirm`)
+    const cancelBtn = document.getElementById(`${DIALOG_ID}-cancel`)
+
+    if (!titleEl || !messageEl || !confirmBtn || !cancelBtn) {
+        return Promise.resolve(window.confirm(options.message))
+    }
+
+    titleEl.textContent = options.title
+    messageEl.textContent = options.message
+    confirmBtn.textContent = options.confirmLabel
+    cancelBtn.textContent = options.cancelLabel
+
+    return new Promise((resolve) => {
+        const finish = (confirmed) => {
+            confirmBtn.removeEventListener('click', onConfirm)
+            cancelBtn.removeEventListener('click', onCancel)
+            dialog.removeEventListener('cancel', onCancel)
+            dialog.removeEventListener('click', onBackdropClick)
+            if (dialog.open) {
+                dialog.close()
+            }
+            resolve(confirmed)
+        }
+        const onConfirm = () => finish(true)
+        const onCancel = () => finish(false)
+        const onBackdropClick = (event) => {
+            if (event.target === dialog) {
+                finish(false)
+            }
+        }
+        confirmBtn.addEventListener('click', onConfirm)
+        cancelBtn.addEventListener('click', onCancel)
+        dialog.addEventListener('cancel', onCancel)
+        dialog.addEventListener('click', onBackdropClick)
+        dialog.showModal()
+        cancelBtn.focus()
+    })
+}
+
+const confirmLeave = () => {
+    if (activeDialogPromise) {
+        return activeDialogPromise
+    }
+    const options = {
+        title: translate('Unsaved changes'),
+        message: translate('You have unsaved changes!'),
+        confirmLabel: translate('Leave page'),
+        cancelLabel: translate('Stay on page'),
+        confirmClass: 'btn-danger',
+    }
+    const promptPromise =
+        typeof window !== 'undefined' && typeof window.showConfirmDialog === 'function'
+            ? window.showConfirmDialog(options)
+            : showFallbackConfirmDialog(options)
+
+    activeDialogPromise = Promise.resolve(promptPromise).finally(() => {
+        activeDialogPromise = null
+    })
+    return activeDialogPromise
+}
+
+const onInteractionStart = (event) => {
+    const form = resolveFormFromTarget(event.target)
+    if (form) {
+        ensureBaseline(form)
+    }
+}
+
+const onFormMutation = (event) => {
+    const form = resolveFormFromTarget(event.target)
+    if (form) {
+        evaluateForm(form)
+    }
+}
+
+const onFormSubmit = (event) => {
+    if (event.defaultPrevented) {
+        return
+    }
+    if (isFormElement(event.target)) {
+        markClean(event.target)
+    }
+}
+
+const onDocumentClick = (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return
+    }
+    const target = event.target
+    const link = target && typeof target.closest === 'function' ? target.closest('a[href]') : null
+    if (!link || shouldIgnoreLink(link)) {
+        return
+    }
+    if (!isAnyDirty()) {
+        return
+    }
+    event.preventDefault()
+    const destination = link.href
+    confirmLeave().then((leave) => {
+        if (leave && typeof window !== 'undefined' && window.location) {
+            window.location.assign(destination)
+        }
+    })
+}
+
+const drainQueue = () => {
+    if (typeof window === 'undefined') {
+        return
+    }
+    const queue = window[QUEUE_KEY]
+    if (!Array.isArray(queue) || queue.length === 0) {
+        return
+    }
+    const items = queue.splice(0, queue.length)
+    items.forEach((item) => {
+        if (!item) {
+            return
+        }
+        if (item.type === 'register') {
+            register(item.target)
+        } else if (item.type === 'markClean') {
+            markClean(item.target)
+        } else if (item.type === 'unregister') {
+            unregister(item.target)
+        } else {
+            register(item)
+        }
+    })
+}
+
+const api = {
+    register,
+    unregister,
+    markClean,
+    resetBaseline,
+    isDirty,
+    isAnyDirty,
+    confirmLeave,
+}
+
+const initUnsavedChanges = () => {
+    if (typeof window !== 'undefined') {
+        window.eventyayUnsavedChanges = api
+        drainQueue()
+    }
+    if (initialized || typeof document === 'undefined') {
+        return
+    }
+    initialized = true
+    // Capture-phase interaction listeners record the pre-edit baseline before
+    // any widget or click handler mutates field values.
+    document.addEventListener('pointerdown', onInteractionStart, true)
+    document.addEventListener('keydown', onInteractionStart, true)
+    document.addEventListener('focusin', onInteractionStart, true)
+    document.addEventListener('input', onFormMutation, true)
+    document.addEventListener('change', onFormMutation, true)
+    document.addEventListener('submit', onFormSubmit)
+    document.addEventListener('click', onDocumentClick)
+}
+
+initUnsavedChanges()
+
+export {
+    confirmLeave,
+    initUnsavedChanges,
+    isAnyDirty,
+    isDirty,
+    markClean,
+    register,
+    resetBaseline,
+    unregister,
+}
+export default api
