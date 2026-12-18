@@ -449,6 +449,12 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
         (r'\`<strong>escaped backticks</strong>\`', r'\`escaped backticks\`'),
         ('<p>`one</p><p>two`</p>', '`one\n\ntwo`'),
         ('<p>Use `&lt;tag&gt; &amp; value`.</p>', 'Use `<tag> & value`.'),
+        ('Use `<p>example</p>` in Markdown', 'Use `<p>example</p>` in Markdown'),
+        ('<section>One</section><section>Two</section>', 'One\n\nTwo'),
+        ('<p title="x<y">Hello</p>', 'Hello'),
+        ('<img src="https://example.org/a.png" alt="a < b">', 'a < b'),
+        ('```md\n> ```\n<p>Still inside fence</p>\n```', '```md\n> ```\n<p>Still inside fence</p>\n```'),
+        ('<p>&#xE010;0&#xE011;</p><p>`x`</p>', '\ue0100\ue011\n\n`x`'),
     ],
 )
 def test_rich_text_to_plain_text_inline_html_and_markdown_edge_cases(value, expected):

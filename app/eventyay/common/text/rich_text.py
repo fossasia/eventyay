@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import uuid
 from collections import deque
 from html.parser import HTMLParser
 
@@ -14,7 +15,9 @@ from django.utils.html import strip_tags
 _INVISIBLE_CHARS_RE = re.compile(
     '[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]'
 )
-# Block/container HTML tags that break inline Markdown code spans and are recognized when paired.
+# Quoted-aware HTML attribute sequence with mutually exclusive alternatives (linear-time, no backtracking).
+_HTML_ATTRS = r'(?:\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*)?'
+# Block/container HTML tags that separate paragraphs and break mismatched inline code spans.
 _BLOCK_HTML_TAGS = (
     'p|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tfoot|tr|td|th|'
     'section|article|aside|header|footer|nav|main|figure|figcaption|details|summary|dl|dt|dd'
@@ -23,26 +26,28 @@ _BLOCK_HTML_TAGS = (
 # so plain prose mentioning e.g. "Use <p> tags carefully" or "Use <a> tags carefully" stays untouched.
 _PAIRED_HTML_TAGS = (
     f'{_BLOCK_HTML_TAGS}|'
-    'a|abbr|acronym|b|big|center|cite|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var|script|style'
+    'a|abbr|acronym|b|big|center|cite|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|'
+    'strong|sub|sup|tt|u|var|script|style'
 )
-_PAIRED_OPEN_TAG_RE = re.compile(rf'<({_PAIRED_HTML_TAGS})(?:\s[^<>]*)?>', re.IGNORECASE)
+_PAIRED_OPEN_TAG_RE = re.compile(rf'<({_PAIRED_HTML_TAGS}){_HTML_ATTRS}>', re.IGNORECASE)
 _PAIRED_CLOSE_TAG_RE = re.compile(rf'</({_PAIRED_HTML_TAGS})\s*>', re.IGNORECASE)
 # Void HTML tags: self-closing (<br/>, <hr/>), with attributes (<img src=...>, <br class=...>),
 # or inline <br>/<hr> attached directly to surrounding text (not bare prose references like "Use <br> tags").
 _VOID_HTML_TAG_RE = re.compile(
-    r'<(?:br|hr)(?:\s[^<>]*|/)\s*>|<img\s[^<>]+>|(?<!\s)<(?:br|hr)>|<(?:br|hr)>(?!\s)',
+    r'<(?:br|hr)(?:\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*|/\s*)>|'
+    r'<img\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>|'
+    r'(?<!\s)<(?:br|hr)>|<(?:br|hr)>(?!\s)',
     re.IGNORECASE,
 )
-_FENCE_OPEN_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
-_FENCE_CLOSE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
+_FENCE_OPEN_RE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
+_FENCE_CLOSE_RE = re.compile(r' {0,3}(`{3,}|~{3,})[ \t]*$')
 _BACKTICK_RUN_RE = re.compile(r'`+')
-_PARAGRAPH_BREAK_RE = re.compile(
-    rf'\r?\n\r?\n|</?(?:{_BLOCK_HTML_TAGS}|hr)(?:\s[^<>]*)?/?>',
+_SCOPE_BOUNDARY_RE = re.compile(
+    rf'\r?\n\r?\n|<(/?)({_BLOCK_HTML_TAGS}){_HTML_ATTRS}>',
     re.IGNORECASE,
 )
-_MARKER_RUN_RE = re.compile(r'[\ue010\ue011](_*)')
-_MD_QUOTE_PREFIX_RE = re.compile(r'^ {0,3}> ?')
-_MD_LIST_PREFIX_RE = re.compile(r'^ {0,3}(?:[-*+]|\d{1,9}[.)]) +')
+_MD_QUOTE_PREFIX_RE = re.compile(r' {0,3}> ?')
+_MD_LIST_PREFIX_RE = re.compile(r' {0,3}(?:[-*+]|\d{1,9}[.)]) +')
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
 _LIST_MARKER_SPACING_RE = re.compile(r'^(\s*(?:- |\d+\. ))\s+')
 _WHITESPACE_RE = re.compile(r'\s+')
@@ -50,7 +55,33 @@ _EXTRA_BLANK_LINES_RE = re.compile(r'\n{3,}')
 # Private-use characters that mark preformatted text, whose indentation must be kept.
 PRE_START = '\ue000'
 PRE_END = '\ue001'
-BLOCK_TAGS = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'table'}
+BLOCK_TAGS = {
+    'p',
+    'div',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'blockquote',
+    'pre',
+    'table',
+    'section',
+    'article',
+    'aside',
+    'header',
+    'footer',
+    'nav',
+    'main',
+    'figure',
+    'figcaption',
+    'details',
+    'summary',
+    'dl',
+    'dt',
+    'dd',
+}
 LIST_TAGS = {'ul', 'ol'}
 SKIPPED_TAGS = {'script', 'style'}
 
@@ -151,25 +182,57 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
-def strip_markdown_container_prefix(line: str) -> str:
-    """Strip leading Markdown blockquote/list container prefixes in linear time."""
+def parse_markdown_container_prefix(line: str) -> tuple[int, int, int]:
+    """Scan leading Markdown blockquote/list prefixes without slicing in O(n) time.
+
+    Returns (content_start_pos, quote_depth, list_indent_width).
+    """
     pos = 0
     length = len(line)
+    quote_depth = 0
+    indent_width = 0
     while pos < length:
-        sub = line[pos:]
-        quote_match = _MD_QUOTE_PREFIX_RE.match(sub)
+        quote_match = _MD_QUOTE_PREFIX_RE.match(line, pos)
         if quote_match:
-            pos += quote_match.end()
+            quote_depth += 1
+            pos = quote_match.end()
             continue
-        list_match = _MD_LIST_PREFIX_RE.match(sub)
+        list_match = _MD_LIST_PREFIX_RE.match(line, pos)
         if list_match:
-            pos += list_match.end()
+            indent_width += list_match.end() - pos
+            pos = list_match.end()
             continue
-        if sub.startswith('    ') or sub.startswith('\t'):
-            pos += 4 if sub.startswith('    ') else 1
+        if line.startswith('    ', pos):
+            indent_width += 4
+            pos += 4
+            continue
+        if line[pos] == '\t':
+            indent_width += 4
+            pos += 1
             continue
         break
-    return line[pos:]
+    return pos, quote_depth, indent_width
+
+
+def consume_matching_container_prefix(line: str, quote_depth: int, indent_width: int) -> int | None:
+    """Strip only the opener's quote depth and up to its list indentation from a closing-fence line."""
+    pos = 0
+    for _ in range(quote_depth):
+        quote_match = _MD_QUOTE_PREFIX_RE.match(line, pos)
+        if not quote_match:
+            return None
+        pos = quote_match.end()
+    remaining_indent = indent_width
+    while remaining_indent > 0 and pos < len(line):
+        if line[pos] == ' ':
+            pos += 1
+            remaining_indent -= 1
+        elif line[pos] == '\t':
+            pos += 1
+            remaining_indent = max(0, remaining_indent - 4)
+        else:
+            break
+    return pos
 
 
 def is_backslash_escaped(value: str, pos: int) -> bool:
@@ -187,40 +250,95 @@ def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
     if '```' not in value and '~~~' not in value:
         return []
     ranges: list[tuple[int, int]] = []
-    open_fence: tuple[str, int, int] | None = None
+    # (fence_char, fence_len, start_offset, quote_depth, indent_width)
+    open_fence: tuple[str, int, int, int, int] | None = None
     offset = 0
     for line in value.splitlines(keepends=True):
-        stripped = strip_markdown_container_prefix(line.rstrip('\r\n'))
+        trimmed_line = line.rstrip('\r\n')
         line_end = offset + len(line)
         if open_fence is None:
-            match = _FENCE_OPEN_RE.match(stripped)
+            content_pos, quote_depth, indent_width = parse_markdown_container_prefix(trimmed_line)
+            match = _FENCE_OPEN_RE.match(trimmed_line, content_pos)
             if match:
                 fence, info = match.groups()
                 if not (fence[0] == '`' and '`' in info):
-                    open_fence = (fence[0], len(fence), offset)
+                    open_fence = (fence[0], len(fence), offset, quote_depth, indent_width)
         else:
-            match = _FENCE_CLOSE_RE.match(stripped)
-            if match:
-                fence = match.group(1)
-                if fence[0] == open_fence[0] and len(fence) >= open_fence[1]:
-                    ranges.append((open_fence[2], offset + len(line.rstrip('\r\n'))))
-                    open_fence = None
+            close_pos = consume_matching_container_prefix(trimmed_line, open_fence[3], open_fence[4])
+            if close_pos is not None:
+                match = _FENCE_CLOSE_RE.match(trimmed_line, close_pos)
+                if match:
+                    fence = match.group(1)
+                    if fence[0] == open_fence[0] and len(fence) >= open_fence[1]:
+                        ranges.append((open_fence[2], offset + len(trimmed_line)))
+                        open_fence = None
         offset = line_end
     if open_fence is not None:
         ranges.append((open_fence[2], len(value)))
     return ranges
 
 
+def compute_backtick_scopes(
+    value: str,
+    seg_start: int,
+    seg_end: int,
+    runs: list[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    """Assign (para_id, block_node_id) to each backtick run in strict O(n) time without stack scanning.
+
+    Balanced block HTML inside a code span (e.g. ``Use `<p>example</p>` ``) returns to the same
+    block node ID so the code span stays protected, while backticks spanning across separate HTML
+    paragraphs (e.g. ``<p>`one</p><p>two`</p>``) get distinct node IDs and will not pair.
+    """
+    scopes: list[tuple[int, int]] = []
+    para_id = 0
+    stack: list[tuple[str, int]] = []
+    current_node = 0
+    next_node_id = 1
+    run_idx = 0
+    num_runs = len(runs)
+
+    for match in _SCOPE_BOUNDARY_RE.finditer(value, seg_start, seg_end):
+        boundary_pos = match.start()
+        while run_idx < num_runs and runs[run_idx][0] < boundary_pos:
+            scopes.append((para_id, current_node))
+            run_idx += 1
+        if run_idx == num_runs:
+            return scopes
+        tag_name = match.group(2)
+        if tag_name is None:
+            para_id += 1
+            continue
+        if match.group(0).endswith('/>'):  # self-closing
+            continue
+        is_closing = bool(match.group(1))
+        tag = tag_name.lower()
+        if not is_closing:
+            stack.append((tag, current_node))
+            current_node = next_node_id
+            next_node_id += 1
+        elif stack and stack[-1][0] == tag:
+            _, current_node = stack.pop()
+        else:
+            para_id += 1
+
+    while run_idx < num_runs:
+        scopes.append((para_id, current_node))
+        run_idx += 1
+    return scopes
+
+
 def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int) -> list[tuple[int, int]]:
-    """Return non-overlapping inline backtick code spans within a paragraph segment in O(n) time."""
-    if '`' not in value[seg_start:seg_end]:
+    """Return non-overlapping inline backtick code spans in a non-fenced segment in O(n) time."""
+    if seg_start >= seg_end or '`' not in value[seg_start:seg_end]:
         return []
     runs = [(m.start(), m.end()) for m in _BACKTICK_RUN_RE.finditer(value, seg_start, seg_end)]
     if len(runs) < 2:
         return []
-    by_length: dict[int, deque[int]] = {}
-    for idx, (start, end) in enumerate(runs):
-        by_length.setdefault(end - start, deque()).append(idx)
+    scopes = compute_backtick_scopes(value, seg_start, seg_end, runs)
+    by_key: dict[tuple[tuple[int, int], int], deque[int]] = {}
+    for idx, ((start, end), scope_id) in enumerate(zip(runs, scopes)):
+        by_key.setdefault((scope_id, end - start), deque()).append(idx)
 
     ranges: list[tuple[int, int]] = []
     idx = 0
@@ -229,8 +347,8 @@ def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int)
         if is_backslash_escaped(value, start):
             idx += 1
             continue
-        length = end - start
-        queue = by_length[length]
+        key = (scopes[idx], end - start)
+        queue = by_key[key]
         while queue and queue[0] <= idx:
             queue.popleft()
         if queue:
@@ -243,7 +361,7 @@ def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int)
 
 
 def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[str] | None]:
-    """Replace Markdown fenced and inline code spans with collision-free placeholders in O(n) time."""
+    """Replace Markdown fenced and inline code spans with bounded collision-free placeholders."""
     if '`' not in value and '~~~' not in value:
         return value, {}, None
 
@@ -251,18 +369,26 @@ def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[s
     all_ranges: list[tuple[int, int]] = []
     cursor = 0
     for f_start, f_end in fenced_ranges:
-        all_ranges.extend(find_inline_code_ranges_in_paragraphs(value, cursor, f_start))
+        all_ranges.extend(find_inline_code_ranges_in_segment(value, cursor, f_start))
         all_ranges.append((f_start, f_end))
         cursor = f_end
-    all_ranges.extend(find_inline_code_ranges_in_paragraphs(value, cursor, len(value)))
+    all_ranges.extend(find_inline_code_ranges_in_segment(value, cursor, len(value)))
 
     if not all_ranges:
         return value, {}, None
 
-    max_pad = max((len(match.group(1)) for match in _MARKER_RUN_RE.finditer(value)), default=-1)
-    pad = '_' * (max_pad + 1) if max_pad >= 0 else ''
-    start_marker = f'\ue010{pad}'
-    end_marker = f'\ue011{pad}'
+    decoded_value = html.unescape(value)
+    while True:
+        nonce = uuid.uuid4().hex
+        start_marker = f'\ue010{nonce}_'
+        end_marker = f'_{nonce}\ue011'
+        if (
+            start_marker not in value
+            and end_marker not in value
+            and start_marker not in decoded_value
+            and end_marker not in decoded_value
+        ):
+            break
 
     parts: list[str] = []
     replacements: dict[str, str] = {}
@@ -276,19 +402,6 @@ def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[s
     parts.append(value[pos:])
     restore_re = re.compile(rf'{re.escape(start_marker)}\d+{re.escape(end_marker)}')
     return ''.join(parts), replacements, restore_re
-
-
-def find_inline_code_ranges_in_paragraphs(value: str, start: int, end: int) -> list[tuple[int, int]]:
-    """Find inline backtick spans without crossing blank-line or block-HTML boundaries."""
-    if start >= end or '`' not in value[start:end]:
-        return []
-    ranges: list[tuple[int, int]] = []
-    para_start = start
-    for brk in _PARAGRAPH_BREAK_RE.finditer(value, start, end):
-        ranges.extend(find_inline_code_ranges_in_segment(value, para_start, brk.start()))
-        para_start = brk.end()
-    ranges.extend(find_inline_code_ranges_in_segment(value, para_start, end))
-    return ranges
 
 
 def has_html_markup(value: str) -> bool:
