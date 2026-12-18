@@ -2,8 +2,8 @@ import { initEventTrackSelectors } from '../../common/js/eventTrackSelector.js';
 import { cleanupTrackLimits, initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
 
 const PANEL_HEADER = 'X-Team-Panel-Update';
-const teamRequestSeq = new Map();
-const teamAppliedSeq = new Map();
+const teamPendingQueues = new Map();
+const panelCollapseObservers = new WeakMap();
 const tokenCreateInFlight = new Set();
 const tokenDialogQueue = [];
 let activeTokenDialog = false;
@@ -52,6 +52,9 @@ function bindPanelCollapseHandlers(root) {
         if (!button || !root.contains(button)) {
             return;
         }
+        if (root.querySelector('.panel-collapse.collapsing')) {
+            return;
+        }
         const opening = button.getAttribute('aria-expanded') !== 'true';
         for (const toggle of root.querySelectorAll('.team-section-toggle')) {
             const active = opening && toggle === button;
@@ -59,7 +62,29 @@ function bindPanelCollapseHandlers(root) {
             toggle.classList.toggle('btn-default', !active);
         }
     });
+    if (typeof MutationObserver === 'function') {
+        const observer = new MutationObserver(() => {
+            if (!root.querySelector('.panel-collapse.collapsing')) {
+                updateSectionToggleStyles(root);
+            }
+        });
+        for (const collapse of root.querySelectorAll('.panel-collapse')) {
+            observer.observe(collapse, { attributes: true, attributeFilter: ['class'] });
+        }
+        panelCollapseObservers.set(root, observer);
+    }
     updateSectionToggleStyles(root);
+}
+
+function cleanupPanelObservers(root) {
+    if (!root) {
+        return;
+    }
+    const observer = panelCollapseObservers.get(root);
+    if (observer) {
+        observer.disconnect();
+        panelCollapseObservers.delete(root);
+    }
 }
 
 function showPanelMessage(root, message) {
@@ -105,6 +130,17 @@ async function confirmDestructiveAction(button) {
     return pending;
 }
 
+function enqueueTeamSubmission(teamId, task) {
+    const previous = teamPendingQueues.get(teamId) || Promise.resolve();
+    const run = previous.catch(() => {}).then(task);
+    teamPendingQueues.set(teamId, run);
+    return run.finally(() => {
+        if (teamPendingQueues.get(teamId) === run) {
+            teamPendingQueues.delete(teamId);
+        }
+    });
+}
+
 async function submitPanelForm(form, submitter) {
     const teamId = form.querySelector('[name="team_id"]')?.value || '';
     const isCreateToken =
@@ -121,37 +157,34 @@ async function submitPanelForm(form, submitter) {
         }
     }
 
-    const seq = (teamRequestSeq.get(teamId) || 0) + 1;
-    teamRequestSeq.set(teamId, seq);
+    const actionUrl = form.action || window.location.href;
+    const formData = new FormData(form);
+    if (submitter?.name) {
+        formData.append(submitter.name, submitter.value);
+    }
 
     try {
-        const formData = new FormData(form);
-        if (submitter?.name) {
-            formData.append(submitter.name, submitter.value);
-        }
+        await enqueueTeamSubmission(teamId, async () => {
+            const response = await fetch(actionUrl, {
+                method: 'POST',
+                headers: {
+                    [PANEL_HEADER]: '1',
+                    Accept: 'application/json',
+                },
+                body: formData,
+                credentials: 'same-origin',
+            });
 
-        const response = await fetch(form.action || window.location.href, {
-            method: 'POST',
-            headers: {
-                [PANEL_HEADER]: '1',
-                Accept: 'application/json',
-            },
-            body: formData,
-            credentials: 'same-origin',
-        });
+            if (!response.ok) {
+                throw new Error(`Team panel update failed (${response.status})`);
+            }
 
-        if (!response.ok) {
-            throw new Error(`Team panel update failed (${response.status})`);
-        }
-
-        const data = await response.json();
-        const targetTeamId = String(data.team_id || teamId);
-        const applied = teamAppliedSeq.get(targetTeamId) || 0;
-        if (seq > applied) {
+            const data = await response.json();
+            const targetTeamId = String(data.team_id || teamId);
             const root = getTeamPanelRoot(targetTeamId);
             if (root && data.html) {
-                teamAppliedSeq.set(targetTeamId, seq);
                 const scrollY = window.scrollY;
+                cleanupPanelObservers(root);
                 cleanupTrackLimits(root);
                 root.outerHTML = data.html;
                 const refreshed = getTeamPanelRoot(targetTeamId);
@@ -165,12 +198,10 @@ async function submitPanelForm(form, submitter) {
             } else if (data.message?.level === 'error') {
                 showPanelMessage(root, data.message);
             }
-        } else if (data.message?.level === 'error') {
-            showPanelMessage(getTeamPanelRoot(targetTeamId), data.message);
-        }
-        if (data.created_token) {
-            enqueueTokenDialog(data.created_token);
-        }
+            if (data.created_token) {
+                enqueueTokenDialog(data.created_token);
+            }
+        });
     } finally {
         if (isCreateToken) {
             tokenCreateInFlight.delete(teamId);
