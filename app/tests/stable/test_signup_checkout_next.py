@@ -267,3 +267,30 @@ def test_ordinary_login_with_second_factor_sets_sso_cookie(client, user):
     assert response.status_code == 302
     assert int(client.session['_auth_user_id']) == user.pk
     assert response.cookies['sso_token'].value
+
+
+@pytest.mark.parametrize('path', ['confirmation', 'ordinary login'])
+def test_account_suspended_before_second_factor_is_not_signed_in(client, event, ticket, user, path):
+    """An administrator may suspend the account between the first step and the
+    2FA code. The right code must then not sign it in or set the SSO cookie."""
+    if path == 'confirmation':
+        _checkout_url, confirmation_url, account, device = sign_up_user_with_authenticator(client, event, ticket)
+        twofa_url = client.post(confirmation_url, secure=True).url
+    else:
+        account = user
+        account.require_2fa = True
+        account.save(update_fields=['require_2fa'])
+        device = TOTPDevice.objects.create(user=account, confirmed=True, name='Authenticator')
+        twofa_url = client.post(
+            reverse('auth.login'), {'email': account.email, 'password': 'testpass123'}, secure=True
+        ).url
+    assert urlsplit(twofa_url).path == reverse('auth.login.2fa')
+    User.objects.filter(pk=account.pk).update(is_spam=True)
+
+    response = client.post(twofa_url, {'token': current_totp_code(device)}, secure=True)
+
+    assert response.status_code == 302
+    assert urlsplit(response.url).path == reverse('auth.login')
+    assert '_auth_user_id' not in client.session
+    assert 'sso_token' not in response.cookies
+    assert 'eventyay_auth_2fa_user' not in client.session

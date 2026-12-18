@@ -34,7 +34,7 @@ from oauth2_provider.views import AuthorizationView
 from webauthn.helpers import generate_challenge
 
 from eventyay.helpers.http import redirect_to_local_url
-from eventyay.base.auth import get_auth_backends
+from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
 from eventyay.base.forms.auth import (
     PASSWORD_COMPLEXITY_ERROR,
     LoginForm,
@@ -478,6 +478,13 @@ class Login2FAView(TemplateView):
             fail = True
         if fail:
             messages.error(request, _('Please try again.'))
+            return redirect('auth.login')
+        if self.user.is_spam:
+            # The account was suspended after the password step (or after confirming
+            # its email); a correct second factor must not sign it in.
+            request.session.pop('eventyay_auth_2fa_user', None)
+            request.session.pop('eventyay_auth_2fa_time', None)
+            messages.error(request, SPAM_ACCOUNT_ERROR)
             return redirect('auth.login')
         return super().dispatch(request, *args, **kwargs)
 
