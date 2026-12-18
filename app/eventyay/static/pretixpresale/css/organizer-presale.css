@@ -13,17 +13,17 @@ body.organizer-presale-page .presale-sticky-tabs-inner {
 
 body.organizer-presale-page .presale-tabs-scroll {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: 1 1 auto;
   min-width: 0;
   gap: 0.25rem;
-  overflow-x: auto;
+  overflow: visible;
 }
 
 body.organizer-presale-page .presale-sticky-tabs a.header-tab {
   font-size: 1rem;
   font-weight: 500;
-  padding: 8px 10px 4px;
+  padding: 10px 12px;
   white-space: nowrap;
   color: var(--color-header-navigation);
   text-decoration: none;
@@ -107,8 +107,11 @@ body.organizer-presale-page h2.content-header {
   position: relative;
 }
 
-.organizer-export-dropdown > summary {
+details.organizer-export-dropdown > summary {
   list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .organizer-export-dropdown > summary::-webkit-details-marker {
