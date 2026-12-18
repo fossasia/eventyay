@@ -506,3 +506,103 @@ def test_schedule_csv_export_matches_rich_text_by_field_name_under_translation(e
 
     assert rows[0][translated_abstract_label] == 'Built-in text'
     assert rows[0][f'{translated_abstract_label} (2)'] == '<p>raw question</p>'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_quotes_formula_injection_and_raw_get_data(event, user):
+    with scope(event=event), translation.override('en'):
+        submission = Submission.objects.create(
+            event=event,
+            title='Security Talk',
+            submission_type=event.cfp.default_type,
+            abstract='<p>Say "Hello, world"</p>',
+            description='<p>=SUM(A1:A2)</p>',
+            notes='<p>+cmd</p>',
+            internal_notes='<p>@mention</p>',
+        )
+        submission.speakers.add(user)
+
+        csv_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'description': 'on',
+                'notes': 'on',
+                'internal_notes': 'on',
+            },
+        )
+        assert csv_form.is_valid(), csv_form.errors
+
+        raw_get_data = csv_form.get_data(
+            csv_form.get_queryset(),
+            ['title', 'abstract', 'description', 'notes', 'internal_notes'],
+            [],
+        )
+        assert raw_get_data[0]['Abstract'] == '<p>Say "Hello, world"</p>'
+        assert raw_get_data[0]['Description'] == '<p>=SUM(A1:A2)</p>'
+
+        csv_response = csv_form.export_data()
+        raw_csv = csv_response.content.decode('utf-8')
+        assert '"Say ""Hello, world"""' in raw_csv
+
+        csv_rows = _parse_csv(csv_response)
+        assert csv_rows[0]['Abstract'] == 'Say "Hello, world"'
+        assert csv_rows[0]['Description'] == "'=SUM(A1:A2)"
+        assert csv_rows[0]['Notes'] == "'+cmd"
+        assert csv_rows[0]['Internal notes'] == "'@mention"
+
+        json_form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'json',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'description': 'on',
+            },
+        )
+        assert json_form.is_valid(), json_form.errors
+        json_rows = json.loads(json_form.export_data().content.decode('utf-8'))
+        assert json_rows[0]['Abstract'] == '<p>Say "Hello, world"</p>'
+        assert json_rows[0]['Description'] == '<p>=SUM(A1:A2)</p>'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_preserves_html_examples_in_markdown_code_while_converting_inline_html(event, user):
+    with scope(event=event), translation.override('en'):
+        code_talk = Submission.objects.create(
+            event=event,
+            title='Markdown Code Talk',
+            submission_type=event.cfp.default_type,
+            abstract='Use `<strong>x</strong>` in docs',
+            description='```html\n<p>Example</p>\n<strong>x</strong>\n```',
+        )
+        code_talk.speakers.add(user)
+
+        inline_html_talk = Submission.objects.create(
+            event=event,
+            title='Inline HTML Talk',
+            submission_type=event.cfp.default_type,
+            abstract='<strong>x</strong>',
+        )
+        inline_html_talk.speakers.add(user)
+
+        form = ScheduleExportForm(
+            event=event,
+            data={
+                'export_format': 'csv',
+                'target': ['all'],
+                'title': 'on',
+                'abstract': 'on',
+                'description': 'on',
+            },
+        )
+        assert form.is_valid(), form.errors
+        rows = {row['Proposal title']: row for row in _parse_csv(form.export_data())}
+
+    assert rows['Markdown Code Talk']['Abstract'] == 'Use `<strong>x</strong>` in docs'
+    assert rows['Markdown Code Talk']['Description'] == '```html\n<p>Example</p>\n<strong>x</strong>\n```'
+    assert rows['Inline HTML Talk']['Abstract'] == 'x'

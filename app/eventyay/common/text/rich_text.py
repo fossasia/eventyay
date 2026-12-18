@@ -21,6 +21,10 @@ _INLINE_OPEN_TAG_RE = re.compile(
     r'<(a|abbr|acronym|b|code|del|em|i|mark|s|small|span|strong|sub|sup|u|script|style)(?:\s[^<>]*)?>',
     re.IGNORECASE,
 )
+_MARKDOWN_FENCE_RE = re.compile(
+    r'^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$',
+    re.MULTILINE,
+)
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
 _LIST_MARKER_SPACING_RE = re.compile(r'^(\s*(?:- |\d+\. ))\s+')
 _WHITESPACE_RE = re.compile(r'\s+')
@@ -125,17 +129,62 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
+def strip_markdown_code(value: str) -> str:
+    """Remove Markdown fenced code blocks and inline code spans before HTML tag inspection."""
+    text = _MARKDOWN_FENCE_RE.sub('', value)
+    if '`' not in text:
+        return text
+    parts: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] != '`':
+            next_tick = text.find('`', index)
+            if next_tick == -1:
+                parts.append(text[index:])
+                break
+            parts.append(text[index:next_tick])
+            index = next_tick
+            continue
+        tick_end = index
+        while tick_end < length and text[tick_end] == '`':
+            tick_end += 1
+        fence = text[index:tick_end]
+        search_from = tick_end
+        closing_index = -1
+        while True:
+            candidate = text.find(fence, search_from)
+            if candidate == -1:
+                break
+            after_candidate = candidate + len(fence)
+            # Match an exact-length closing backtick run, just like CommonMark code spans.
+            if text[candidate - 1] != '`' and (after_candidate == length or text[after_candidate] != '`'):
+                closing_index = candidate
+                break
+            search_from = after_candidate
+            while search_from < length and text[search_from] == '`':
+                search_from += 1
+        if closing_index == -1:
+            parts.append(fence)
+            index = tick_end
+        else:
+            parts.append(' ')
+            index = closing_index + len(fence)
+    return ''.join(parts)
+
+
 def has_rich_text_markup(value: str) -> bool:
     """Return True when value contains block HTML tags or paired inline HTML tags."""
-    if _RICH_TEXT_TAG_RE.search(value):
+    probe = strip_markdown_code(value)
+    if _RICH_TEXT_TAG_RE.search(probe):
         return True
     checked_tags: set[str] = set()
-    for match in _INLINE_OPEN_TAG_RE.finditer(value):
+    for match in _INLINE_OPEN_TAG_RE.finditer(probe):
         tag = match.group(1).lower()
         if tag in checked_tags:
             continue
         checked_tags.add(tag)
-        if re.search(rf'</{tag}\s*>', value[match.end() :], re.IGNORECASE):
+        if re.search(rf'</{tag}\s*>', probe[match.end() :], re.IGNORECASE):
             return True
     return False
 

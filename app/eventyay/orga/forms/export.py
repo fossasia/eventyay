@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Collection
 from io import StringIO
+from typing import NamedTuple
 
 from defusedcsv import csv
 from django import forms
@@ -14,6 +15,13 @@ from i18nfield.utils import I18nJSONEncoder
 from eventyay.base.models import Event
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import rich_text_to_plain_text
+
+
+class ExportRow(NamedTuple):
+    code: str | None
+    field_values: tuple[tuple[str, object], ...]
+    question_values: tuple[tuple[str, object], ...]
+    additional_data: dict[str, object]
 
 
 def unique_export_header(label: str, existing_keys: Collection[str]) -> str:
@@ -33,6 +41,17 @@ def convert_rich_text_value(value):
     if isinstance(value, list):
         return [rich_text_to_plain_text(item) for item in value if item is not None]
     return rich_text_to_plain_text(value)
+
+
+def convert_csv_rich_text_fields(
+    field_values: tuple[tuple[str, object], ...],
+    rich_text_fields: Collection[str],
+) -> tuple[tuple[str, object], ...]:
+    """Convert configured rich-text fields to plain text by internal field name."""
+    return tuple(
+        (field_name, convert_rich_text_value(value) if field_name in rich_text_fields else value)
+        for field_name, value in field_values
+    )
 
 
 class ExportForm(forms.Form):
@@ -140,46 +159,67 @@ class ExportForm(forms.Form):
             return f"'{value}"
         return value
 
-    def get_data(self, queryset, fields, questions, *, convert_rich_text: bool = False):
-        data = []
-
+    def extract_export_rows(self, queryset, fields, questions) -> list[ExportRow]:
+        """Collect raw export values keyed by internal field names before display-header mapping."""
+        rows: list[ExportRow] = []
         for obj in queryset:
-            object_data = {}
             code = getattr(obj, 'code', None)
-            if code:
-                object_data['ID'] = code
             # TODO: Bad OOP design: The parent class has to know about the custom method `_prepare_object_data`
             # that the child class added. May fix in the future.
             prepare_method = getattr(self, '_prepare_object_data', None)
             if prepare_method:
                 # This method mutates the input `obj`.
                 prepare_method(obj)
-            for field in fields:
-                value = self.get_object_attribute(obj, field)
-                if convert_rich_text and field in self.rich_text_fields:
-                    value = convert_rich_text_value(value)
-                object_data[str(self.fields[field].label)] = value
+            field_values = tuple((field, self.get_object_attribute(obj, field)) for field in fields)
+            question_values = tuple(
+                (str(question.question), answer.answer_string if answer else None)
+                for question in questions
+                for answer in (self.get_answer(question, obj),)
+            )
+            additional_data = self.get_additional_data(obj) if hasattr(self, 'get_additional_data') else {}
+            rows.append(
+                ExportRow(
+                    code=code,
+                    field_values=field_values,
+                    question_values=question_values,
+                    additional_data=additional_data,
+                )
+            )
+        return rows
 
-            for question in questions:
-                answer = self.get_answer(question, obj)
-                header = unique_export_header(str(question.question), object_data)
-                object_data[header] = answer.answer_string if answer else None
-
-            if hasattr(self, 'get_additional_data'):
-                object_data.update(**self.get_additional_data(obj))
+    def assemble_export_rows(self, rows: list[ExportRow]) -> list[dict[str, object]]:
+        """Map extracted export rows to display headers without colliding with custom question titles."""
+        data: list[dict[str, object]] = []
+        for row in rows:
+            object_data: dict[str, object] = {}
+            if row.code:
+                object_data['ID'] = row.code
+            for field_name, value in row.field_values:
+                object_data[str(self.fields[field_name].label)] = value
+            for question_title, answer_value in row.question_values:
+                header = unique_export_header(question_title, object_data)
+                object_data[header] = answer_value
+            if row.additional_data:
+                object_data.update(**row.additional_data)
             data.append(object_data)
         return data
+
+    def get_data(self, queryset, fields, questions):
+        return self.assemble_export_rows(self.extract_export_rows(queryset, fields, questions))
 
     def export_data(self):
         fields = [field_name for field_name in self.export_field_names if self.cleaned_data.get(field_name)]
         questions = [question for question in self.questions if self.cleaned_data.get(f'question_{question.pk}')]
-        is_csv = self.cleaned_data.get('export_format') == 'csv'
-        data = self.get_data(self.get_queryset(), fields, questions, convert_rich_text=is_csv)
-        if not data:
+        rows = self.extract_export_rows(self.get_queryset(), fields, questions)
+        if not rows:
             return
-        if is_csv:
-            return self.csv_export(data)
-        return self.json_export(data)
+        if self.cleaned_data.get('export_format') == 'csv':
+            csv_rows = [
+                row._replace(field_values=convert_csv_rich_text_fields(row.field_values, self.rich_text_fields))
+                for row in rows
+            ]
+            return self.csv_export(self.assemble_export_rows(csv_rows))
+        return self.json_export(self.assemble_export_rows(rows))
 
     def csv_export(self, data):
         delimiters = {
