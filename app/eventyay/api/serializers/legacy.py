@@ -37,6 +37,8 @@ from eventyay.talk_rules.submission import (
     accepted_featured_submissions,
     are_featured_speakers_visible,
     are_featured_submissions_visible,
+    can_list_submissions,
+    can_see_stored_featured_speaker_flags,
     get_request_team,
 )
 
@@ -214,7 +216,7 @@ class LegacySpeakerSerializer(ModelSerializer):
     @extend_schema_field(bool)
     def get_is_featured(self, obj):
         request = self.context.get('request')
-        if request and request.user.has_perm('base.orga_list_speakerprofile', obj.event):
+        if request and can_see_stored_featured_speaker_flags(request, obj.event):
             return bool(obj.is_featured)
         if not self.public_featured_speakers_visible(obj.event):
             return False
@@ -223,7 +225,7 @@ class LegacySpeakerSerializer(ModelSerializer):
     @extend_schema_field(int | None)
     def get_featured_position(self, obj):
         request = self.context.get('request')
-        if request and request.user.has_perm('base.orga_list_speakerprofile', obj.event):
+        if request and can_see_stored_featured_speaker_flags(request, obj.event):
             return obj.position
         if not self.public_featured_speakers_visible(obj.event):
             return None
@@ -386,7 +388,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
         event = self.event or obj.event
-        if event and request and request.user.has_perm('base.orga_list_submission', event):
+        if event and request and can_list_submissions(request, event):
             return bool(obj.is_featured)
         if event and not self.featured_sessions_public(user, event):
             return False

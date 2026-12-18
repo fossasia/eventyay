@@ -24,7 +24,11 @@ from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
-from eventyay.talk_rules.submission import are_featured_speakers_visible, get_request_team
+from eventyay.talk_rules.submission import (
+    are_featured_speakers_visible,
+    can_see_stored_featured_speaker_flags,
+    get_request_team,
+)
 
 
 class SpeakerNameField(CharField):
@@ -199,7 +203,7 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     @extend_schema_field(bool)
     def get_is_featured(self, obj):
         request = self.context.get('request')
-        if self.event and request and request.user.has_perm('base.orga_list_speakerprofile', self.event):
+        if self.event and request and can_see_stored_featured_speaker_flags(request, self.event):
             return bool(obj.is_featured)
         if not self.public_featured_speakers_visible():
             return False
@@ -208,7 +212,7 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     @extend_schema_field(int | None)
     def get_featured_position(self, obj):
         request = self.context.get('request')
-        if self.event and request and request.user.has_perm('base.orga_list_speakerprofile', self.event):
+        if self.event and request and can_see_stored_featured_speaker_flags(request, self.event):
             return obj.position
         if not self.public_featured_speakers_visible():
             return None

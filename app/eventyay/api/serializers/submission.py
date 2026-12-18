@@ -263,7 +263,7 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     @extend_schema_field(bool)
     def get_is_featured(self, obj):
         request = self.context.get('request')
-        if self.event and request and request.user.has_perm('base.orga_list_submission', self.event):
+        if self.event and request and can_list_submissions(request, self.event):
             return bool(obj.is_featured)
         if not self.public_featured_sessions_visible():
             return False

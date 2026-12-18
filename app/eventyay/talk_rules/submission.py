@@ -466,6 +466,19 @@ def can_list_submissions(request, event):
     return get_request_team(request) is not None and 'can_change_submissions' in getattr(request, 'eventpermset', ())
 
 
+def can_see_stored_featured_speaker_flags(request, event):
+    """Speaker managers see stored featured flags when the public setting hides them.
+
+    Team API tokens authenticate as anonymous users. A token that can change
+    submissions has the same access as a speaker manager for these flags.
+    """
+    if not request or not event:
+        return False
+    if request.user.has_perm('base.orga_list_speakerprofile', event):
+        return True
+    return get_request_team(request) is not None and 'can_change_submissions' in getattr(request, 'eventpermset', ())
+
+
 def submissions_for_user(event, user, eventpermset=None, team=None):
     from eventyay.base.models import Submission
     from eventyay.talk_rules.agenda import can_view_wip_schedule

@@ -18,6 +18,7 @@ from eventyay.base.models import (
     SubmissionStates,
     SubmissionType,
     TalkSlot,
+    TeamAPIToken,
 )
 
 
@@ -873,3 +874,56 @@ def test_legacy_restricted_reviewer_cannot_link_names_to_private_proposals(clien
     public = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
     public_alice = next(item for item in json.loads(public.text)['results'] if item['code'] == user1.code)
     assert public_alice['name'] == user1.fullname
+
+
+@pytest.mark.django_db
+def test_team_token_sees_stored_featured_flags_when_public_setting_is_off(client, featured_setup):
+    """A team token with submission access sees stored featured flags when the public setting is off."""
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    sub3 = featured_setup['sub3']
+    user1 = featured_setup['user1']
+    with scope(event=event):
+        event.feature_flags['show_featured'] = 'never'
+        event.feature_flags['show_featured_speakers'] = 'never'
+        event.save()
+        team = event.organizer.teams.create(name='Submission API', can_change_submissions=True)
+        team.limit_events.add(event)
+        token = TeamAPIToken.objects.create(team=team, name='Submission API')
+    headers = {'Authorization': f'Token {token.token}'}
+
+    client.logout()
+    public = client.get(event.api_urls.submissions, follow=True)
+    assert json.loads(public.text)['count'] == 0
+
+    for version_headers in ({}, {'eventyay-version': LEGACY}):
+        response = client.get(event.api_urls.submissions, headers={**headers, **version_headers}, follow=True)
+        assert response.status_code == 200
+        by_code = {item['code']: item for item in json.loads(response.text)['results']}
+        assert by_code[sub1.code]['is_featured'] is True
+        assert by_code[sub3.code]['is_featured'] is False
+
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='Hall', position=1)
+        event.feature_flags['show_schedule'] = True
+        event.talks_published = True
+        event.save()
+        TalkSlot.objects.create(
+            submission=sub1,
+            schedule=event.wip_schedule,
+            room=room,
+            start=now(),
+            is_visible=True,
+        )
+        event.release_schedule('v1')
+
+    for version_headers in ({}, {'eventyay-version': LEGACY}):
+        public_speakers = client.get(event.api_urls.speakers, headers=version_headers, follow=True)
+        public_alice = next(item for item in json.loads(public_speakers.text)['results'] if item['code'] == user1.code)
+        assert public_alice['is_featured'] is False
+        assert public_alice['featured_position'] is None
+
+        token_speakers = client.get(event.api_urls.speakers, headers={**headers, **version_headers}, follow=True)
+        token_alice = next(item for item in json.loads(token_speakers.text)['results'] if item['code'] == user1.code)
+        assert token_alice['is_featured'] is True
+        assert token_alice['featured_position'] == 2
