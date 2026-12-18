@@ -101,6 +101,10 @@ Requirements:
 * Docker Compose plugin
 * Git
 
+.. note::
+
+   If you set up Eventyay with Docker before, remove the old containers and volumes first. Otherwise the new code can run on an old database and fail with errors such as ``column ... does not exist``. See `Database issues in Docker`_ and `Reset PostgreSQL and Redis together`_.
+
 Steps:
 
 .. code-block:: bash
@@ -113,7 +117,7 @@ Steps:
 
    docker compose up -d --build
 
-Wait for ``eventyay-next-web`` to finish initializing PostgreSQL and running startup migrations (check ``docker compose logs -f web`` until the server is listening). If you need to run migrations manually later (for example, after pulling new changes):
+Wait for ``eventyay-next-web`` to finish initializing PostgreSQL and running startup migrations (check ``docker compose logs -f web`` until the server is listening). Do not run migrations manually while the container is still starting. Both would try to create the same tables, and one fails with ``duplicate key value violates unique constraint``. Wait until the server is listening. If you need to run migrations manually later (for example, after pulling new changes):
 
 .. code-block:: bash
 
@@ -318,7 +322,7 @@ The root app ``Makefile`` installs and builds these frontend applications throug
 
 Check-in uses the separate ``eventyay-checkin`` plugin and is not built by the Makefile ``npminstall`` target.
 
-By default, Docker serves prebuilt frontend assets. To enable hot module replacement for frontend development, set this in ``.env.dev``:
+When ``EVY_NPM_DEV`` is not set, Docker serves prebuilt frontend assets. Note that ``deployment/env.dev.sample`` sets ``EVY_NPM_DEV=1``, so an ``.env.dev`` copied from the sample starts with hot module replacement enabled. To enable hot module replacement for frontend development, set this in ``.env.dev``:
 
 .. code-block:: bash
 
@@ -339,7 +343,7 @@ The container must be recreated, not only restarted, for the environment change 
 
    docker compose up -d --build web
 
-The default is:
+To use prebuilt assets instead, set:
 
 .. code-block:: bash
 
@@ -487,7 +491,13 @@ Eventyay discovers compatible plugins through installed Django apps and Python e
 Developing plugins locally
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-If you are developing plugins, create a directory named ``plugins`` in the root of this repository. This directory is gitignored and can contain local plugin checkouts.
+If you are developing plugins, use the ``plugins`` directory in the root of this repository. Docker creates it on the first start, owned by root (see the note below). This directory is gitignored and can contain local plugin checkouts. Each plugin is its own Git repository, so run ``git`` commands for a plugin inside that plugin's folder.
+
+Some plugins are already installed with core, at fixed versions from ``app/uv.lock``: ``eventyay-stripe``, ``eventyay-business``, ``eventyay-exhibition``, ``eventyay-teamshifts``, ``eventyay-interpretation``, ``eventyay-hubspot``, ``eventyay-socialmedia`` and ``eventyay-veditor``. You only need to clone one of these into ``plugins/`` to test unreleased plugin code or a plugin pull request. The local checkout replaces the bundled version while it is there.
+
+``eventyay-loungemesh`` is not installed with core. Core already contains the server-side Loungemesh integration (models, services and video server settings). The plugin is currently a small shell that appears as "Flowspace" in the event's Plugins settings and has no code of its own yet. Clone it into ``plugins/`` only to test changes to that plugin repository.
+
+``eventyay-checkin`` is not a Python plugin and is not installed with core. It is a separate check-in web app for kiosk stations. Without a local checkout, core links to the hosted app at ``https://access.eventyay.com/``. Clone it into ``plugins/`` only to test changes to the check-in app itself.
 
 Example:
 
@@ -504,7 +514,7 @@ Local plugin development is controlled by two flags in ``.env.dev``:
 
 * ``EVY_PLUGIN_DEV_MODE=1`` (default): scans ``./plugins/`` and installs Python plugins in editable mode so code changes reflect instantly. If ``EVY_NPM_DEV=1`` and ``./plugins/eventyay-checkin`` exists, its Vite dev server runs on port ``8085``.
 * ``EVY_PLUGIN_DEV_MODE=0``: skips editable installs and uses locked image dependencies.
-* ``EVY_NPM_DEV=1`` (default): starts Vite HMR dev servers on ports ``8080``, ``8082``, ``8880`` for live frontend changes.
+* ``EVY_NPM_DEV=1`` (set in ``deployment/env.dev.sample``): starts Vite HMR dev servers on ports ``8080``, ``8082``, ``8880`` for live frontend changes.
 * ``EVY_NPM_DEV=0``: serves pre-built static assets instead.
 
 .. note::
@@ -514,6 +524,23 @@ Local plugin development is controlled by two flags in ``.env.dev``:
       docker compose restart web worker beat
 
    No image rebuild is needed. Both flags have no effect when ``EVY_RUNNING_ENVIRONMENT`` is not ``development``.
+
+.. note::
+
+   If ``plugins/`` was created by Docker, it belongs to root and you cannot clone into it (``Permission denied``). Give it back to your user:
+
+   .. code-block:: bash
+
+      sudo chown -R $USER:$USER plugins
+
+   Docker also creates an empty ``plugins/eventyay-checkin/node_modules`` folder on the first start. ``git clone`` refuses to clone into a folder that is not empty. To clone ``eventyay-checkin`` after the first start, stop the stack, remove that empty folder, clone, and start again:
+
+   .. code-block:: bash
+
+      docker compose --profile video down
+      sudo rm -rf plugins/eventyay-checkin
+      git clone https://github.com/fossasia/eventyay-checkin.git plugins/eventyay-checkin
+      docker compose up -d
 
 Separate Eventyay components
 ----------------------------
