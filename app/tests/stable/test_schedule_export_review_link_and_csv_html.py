@@ -4,6 +4,7 @@ from datetime import timedelta
 from io import StringIO
 
 import pytest
+import vobject
 from django.db import connection
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -16,12 +17,16 @@ from eventyay.base.models import (
     Event,
     Organizer,
     Review,
+    Room,
+    Schedule,
     SpeakerProfile,
     Submission,
     TalkQuestion,
+    TalkSlot,
     Team,
     User,
 )
+from eventyay.base.templatetags.rich_text import rich_text_to_plain
 from eventyay.common.text.rich_text import rich_text_to_plain_text
 from eventyay.orga.forms.review import ReviewExportForm
 from eventyay.orga.forms.schedule import ScheduleExportForm
@@ -453,12 +458,57 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
         ('<section>One</section><section>Two</section>', 'One\n\nTwo'),
         ('<p title="x<y">Hello</p>', 'Hello'),
         ('<img src="https://example.org/a.png" alt="a < b">', 'a < b'),
+        ('<img/>', ''),
         ('```md\n> ```\n<p>Still inside fence</p>\n```', '```md\n> ```\n<p>Still inside fence</p>\n```'),
+        (
+            '-   > ```html\n    > <p>Inside</p>\n    > ```\n<p>After</p>',
+            '-   > ```html\n    > <p>Inside</p>\n    > ```\n\nAfter',
+        ),
+        ('> ```html\n> <p>Quoted</p>\n\n<p>After quote</p>', '> ```html\n> <p>Quoted</p>\n\nAfter quote'),
         ('<p>&#xE010;0&#xE011;</p><p>`x`</p>', '\ue0100\ue011\n\n`x`'),
+        ('<p title="`">Hello `world`.</p>', 'Hello `world`.'),
+        ('<p>Use `<div>` here</p>', 'Use `<div>` here'),
+        ('First <b>bold</b>.\n\nSecond paragraph.', 'First bold.\n\nSecond paragraph.'),
+        ('Line one <em>emphasis</em>\nLine two', 'Line one emphasis\nLine two'),
     ],
 )
 def test_rich_text_to_plain_text_inline_html_and_markdown_edge_cases(value, expected):
     assert rich_text_to_plain_text(value) == expected
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://conf.example.org')
+def test_ical_description_and_page_description_filter_remain_functional(organizer, event):
+    with scope(organizer=organizer, event=event):
+        sub = Submission.objects.create(
+            title='iCal Talk',
+            abstract='First <b>bold</b>.\n\nSecond paragraph &amp; <a href="https://example.org">slides</a>.',
+            event=event,
+            submission_type=event.cfp.default_type,
+        )
+        room = Room.objects.create(event=event, name='Main Hall')
+        schedule = Schedule.objects.create(event=event, version='1.0')
+        start = timezone.now()
+        slot = TalkSlot.objects.create(
+            submission=sub,
+            schedule=schedule,
+            room=room,
+            start=start,
+            end=start + timedelta(minutes=30),
+            is_visible=True,
+        )
+
+        calendar = vobject.iCalendar()
+        slot.build_ical(calendar)
+        assert calendar.vevent.description.value == (
+            'First bold.\n\nSecond paragraph & slides (https://example.org).'
+        )
+        assert '<' not in calendar.serialize()
+
+        # Page-description template filter continues producing clean single-line text
+        assert rich_text_to_plain('<p>First <strong>bold</strong>.</p><p>Second paragraph.</p>') == (
+            'First bold. Second paragraph.'
+        )
 
 
 @pytest.mark.django_db
