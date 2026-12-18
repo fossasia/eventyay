@@ -543,8 +543,11 @@ class Login2FAView(TemplateView):
             del request.session['eventyay_auth_2fa_user']
             del request.session['eventyay_auth_2fa_time']
             if 'next' in request.GET and url_has_allowed_host_and_scheme(request.GET.get('next'), allowed_hosts=None):
-                return redirect(request.GET.get('next'))
-            return redirect(reverse('eventyay_common:dashboard'))
+                response = redirect(request.GET.get('next'))
+            else:
+                response = redirect(reverse('eventyay_common:dashboard'))
+            # Same cookie a login without a second factor gets from set_cookie_after_logged_in.
+            return set_cookie_after_logged_in(request, response)
         else:
             log_event('core', 'auth.login', OUTCOME_FAILURE, error_code='2fa_failed', user_id=getattr(self.user, 'pk', None))
             messages.error(request, _('Invalid code, please try again.'))

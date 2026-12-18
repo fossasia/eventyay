@@ -10,7 +10,7 @@ from django_otp.plugins.otp_totp.models import TOTPDevice
 from django_scopes import scope
 
 from eventyay.base.models import CartPosition, Product, Quota, User
-from eventyay.common.consts import KEY_LONG_SESSION
+from eventyay.common.consts import KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
 
 
 pytestmark = pytest.mark.django_db
@@ -182,6 +182,24 @@ def test_abandoned_social_login_does_not_override_checkout(client, event, ticket
     assert 'oauth2_params' not in client.session
 
 
+def test_suspended_account_does_not_keep_abandoned_social_login(client, event, ticket):
+    checkout_url = start_checkout(client, event, ticket)
+    session = client.session
+    session['socialauth_next_url'] = '/common/account/general'
+    session['oauth2_params'] = {'client_id': 'abandoned'}
+    session[KEY_SOCIAL_KEEP_LOGGED_IN] = True
+    session.save()
+    confirmation_url = sign_up(client, 'new-buyer@example.com', checkout_url)
+    User.objects.filter(email='new-buyer@example.com').update(is_spam=True)
+
+    response = client.post(confirmation_url, secure=True)
+
+    assert urlsplit(response.url).path == reverse('auth.login')
+    assert '_auth_user_id' not in client.session
+    for key in ('socialauth_next_url', 'oauth2_params', KEY_SOCIAL_KEEP_LOGGED_IN):
+        assert key not in client.session
+
+
 def current_totp_code(device):
     return f'{TOTP(device.bin_key, device.step, device.t0, device.digits, device.drift).token():06d}'
 
@@ -211,6 +229,7 @@ def test_second_factor_after_confirmation_returns_to_checkout(client, event, tic
 
     assert response.status_code == 302
     assert response.url == checkout_url
+    assert response.cookies['sso_token'].value
     assert int(client.session['_auth_user_id']) == user.pk
     assert 'eventyay_auth_2fa_user' not in client.session
     assert cart_size(event) == 1
@@ -231,3 +250,20 @@ def test_wrong_second_factor_after_confirmation_does_not_sign_in(client, event, 
     assert target.path == reverse('auth.login.2fa')
     assert parse_qs(target.query)['next'] == [checkout_url]
     assert '_auth_user_id' not in client.session
+    assert 'sso_token' not in response.cookies
+
+
+def test_ordinary_login_with_second_factor_sets_sso_cookie(client, user):
+    user.require_2fa = True
+    user.save(update_fields=['require_2fa'])
+    device = TOTPDevice.objects.create(user=user, confirmed=True, name='Authenticator')
+
+    response = client.post(reverse('auth.login'), {'email': user.email, 'password': 'testpass123'}, secure=True)
+    assert urlsplit(response.url).path == reverse('auth.login.2fa')
+    assert 'sso_token' not in response.cookies
+
+    response = client.post(response.url, {'token': current_totp_code(device)}, secure=True)
+
+    assert response.status_code == 302
+    assert int(client.session['_auth_user_id']) == user.pk
+    assert response.cookies['sso_token'].value

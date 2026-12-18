@@ -91,14 +91,14 @@ class ConfirmEmailView(_ConfirmEmailView):
         if user is None or not user.is_active:
             return None
         keep_logged_in = bool(request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, False))
-        if user.is_spam:
-            messages.error(request, SPAM_ACCOUNT_ERROR)
-            return redirect('auth.login')
         # Values left by an abandoned social login in this session must not decide where a
-        # new signup lands or how long its session lasts.
+        # new signup lands or how long its session lasts, whatever happens next.
         request.session.pop('socialauth_next_url', None)
         request.session.pop('oauth2_params', None)
         request.session.pop(KEY_SOCIAL_KEEP_LOGGED_IN, None)
+        if user.is_spam:
+            messages.error(request, SPAM_ACCOUNT_ERROR)
+            return redirect('auth.login')
         if not (next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts=None)):
             next_url = ''
         response = process_login(request, user, keep_logged_in, next_url=next_url)
