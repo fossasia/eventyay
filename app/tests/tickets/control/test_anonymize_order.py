@@ -210,8 +210,8 @@ class OrderAnonymizeTest(SoupTest):
             assert str(self.invoice_addr.country) == ''
             assert self.invoice_addr.name_parts == {}
 
-            # Answers are kept and stay linked to the anonymous attendee
-            assert self.qa.answer == 'Vegan'
+            # Free-text answers are removed, choices stay linked to the anonymous attendee
+            assert self.qa.answer == '█'
             assert self.qa_choice.answer == 'L'
             assert self.qa_choice.options.count() == 1
 

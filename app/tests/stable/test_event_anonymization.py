@@ -6,7 +6,7 @@ from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.anonymizer import OrderContactAnonymizer
+from eventyay.base.anonymizer import ANONYMIZATION_VERSION, OrderContactAnonymizer
 from eventyay.base.models import (
     CartPosition,
     Event,
@@ -208,7 +208,8 @@ def test_rescan_catches_late_order_below_checkpoint(event):
             last_order_id=higher_order.pk,
         )
         higher_order.is_anonymized = True
-        higher_order.save(update_fields=['is_anonymized'])
+        higher_order.anonymization_version = ANONYMIZATION_VERSION
+        higher_order.save(update_fields=['is_anonymized', 'anonymization_version'])
         original_secret = higher_order.secret
 
         late_order = Order.objects.create(

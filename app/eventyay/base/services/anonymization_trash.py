@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -87,6 +88,85 @@ def read_part(run: EventAnonymizationRun, order_id: int) -> dict:
     except (OSError, InvalidToken, ValueError, KeyError, TypeError):
         pass
     raise ValidationError(_('The encrypted copy is missing or cannot be read.'))
+
+
+def part_exists(run: EventAnonymizationRun, order_id: int) -> bool:
+    return EventAnonymizationSnapshotPart.objects.filter(run=run, order_id=order_id).exists()
+
+
+def write_encrypted(run: EventAnonymizationRun, path: str, content: bytes) -> None:
+    """Replace ``path`` in one step, so a crash never leaves a copy that is half written or missing."""
+    storage = trash_storage()
+    target = Path(storage.path(path))
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
+    try:
+        with open(temporary, 'xb') as handle:
+            os.chmod(temporary, 0o600)
+            handle.write(Fernet(run.snapshot_key).encrypt(content))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def merge_missing(existing: dict, additions: dict, depth: int) -> bool:
+    """
+    Add the entries of ``additions`` that ``existing`` lacks, down to ``depth`` levels. Entries that exist
+    already are never replaced: they hold the data from before the first anonymization, while additions are
+    read later and may already be anonymized.
+    """
+    changed = False
+    for key, value in additions.items():
+        if key not in existing:
+            existing[key] = value
+            changed = True
+        elif depth > 1 and isinstance(existing[key], dict) and isinstance(value, dict):
+            changed = merge_missing(existing[key], value, depth - 1) or changed
+    return changed
+
+
+def update_part(run: EventAnonymizationRun, order_id: int, additions: dict) -> bool:
+    """
+    Add snapshot data that a newer anonymizer collects to an encrypted part written by an older version.
+
+    Order parts map anonymizer identifiers to groups, the event part maps group names to rows. Only missing
+    anonymizers and groups are added. Call this while holding the lock of the run.
+    """
+    data = read_part(run, order_id)
+    if not merge_missing(data, additions, depth=1 if order_id == EVENT_PART else 2):
+        return False
+    payload = {'version': SNAPSHOT_VERSION, 'run': run.pk, 'event': run.event_id, 'order': order_id, 'data': data}
+    write_encrypted(run, part_path(run, order_id), json.dumps(payload, cls=DjangoJSONEncoder).encode())
+    return True
+
+
+class SnapshotFiles:
+    """
+    Encrypted copies of stored files that an anonymizer removes, such as uploaded answers. They are kept
+    next to the order's part, so restoring can bring them back and purging the copy deletes them.
+    """
+
+    def __init__(self, run: EventAnonymizationRun, order_id: int):
+        self.run = run
+        self.order_id = order_id
+
+    def path(self, key: str) -> str:
+        return f'{self.run.snapshot_path}/{self.order_id}-{key}.fernet'
+
+    def save(self, key: str, content: bytes) -> None:
+        write_encrypted(self.run, self.path(key), content)
+
+    def read(self, key: str) -> bytes | None:
+        try:
+            with trash_storage().open(self.path(key), 'rb') as handle:
+                return Fernet(self.run.snapshot_key).decrypt(handle.read())
+        except FileNotFoundError:
+            return None
+        except (OSError, InvalidToken) as error:
+            raise ValidationError(_('The encrypted copy is missing or cannot be read.')) from error
 
 
 def delete_snapshot_files(path: str) -> None:

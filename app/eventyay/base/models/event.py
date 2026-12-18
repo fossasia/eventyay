@@ -4136,6 +4136,8 @@ class EventAnonymizationRun(models.Model):
     snapshot_expires = models.DateTimeField(null=True, db_index=True)
     restored_at = models.DateTimeField(null=True)
     pending_file_deletions = models.JSONField(default=list)
+    # The anonymization logic version applied to the event-level records of a completed run.
+    records_version = models.PositiveSmallIntegerField(default=0)
     started = models.DateTimeField(auto_now_add=True)
     finished = models.DateTimeField(null=True)
     error = models.TextField(blank=True)
