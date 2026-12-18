@@ -14,25 +14,35 @@ from django.utils.html import strip_tags
 _INVISIBLE_CHARS_RE = re.compile(
     '[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad]'
 )
-# Block and void tags produced by the rich-text editor.
-_RICH_TEXT_TAG_RE = re.compile(
-    r'</?(?:p|br|hr|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tr|td|th)(?:\s[^<>]*)?/?>',
-    re.IGNORECASE,
+# Block/container HTML tags that break inline Markdown code spans and are recognized when paired.
+_BLOCK_HTML_TAGS = (
+    'p|div|h[1-6]|ul|ol|li|blockquote|pre|table|thead|tbody|tfoot|tr|td|th|'
+    'section|article|aside|header|footer|nav|main|figure|figcaption|details|summary|dl|dt|dd'
 )
-# Inline HTML tags treated as HTML only when paired with a matching closing tag,
-# so plain prose mentioning e.g. "Use <a> tags carefully" stays untouched.
-_INLINE_OPEN_TAG_RE = re.compile(
-    r'<(a|abbr|acronym|b|code|del|em|i|mark|s|small|span|strong|sub|sup|u|script|style)(?:\s[^<>]*)?>',
-    re.IGNORECASE,
+# Paired HTML tags (block + inline) recognized only when a matching closing tag appears later,
+# so plain prose mentioning e.g. "Use <p> tags carefully" or "Use <a> tags carefully" stays untouched.
+_PAIRED_HTML_TAGS = (
+    f'{_BLOCK_HTML_TAGS}|'
+    'a|abbr|acronym|b|big|center|cite|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var|script|style'
 )
-_INLINE_CLOSE_TAG_RE = re.compile(
-    r'</(a|abbr|acronym|b|code|del|em|i|mark|s|small|span|strong|sub|sup|u|script|style)\s*>',
+_PAIRED_OPEN_TAG_RE = re.compile(rf'<({_PAIRED_HTML_TAGS})(?:\s[^<>]*)?>', re.IGNORECASE)
+_PAIRED_CLOSE_TAG_RE = re.compile(rf'</({_PAIRED_HTML_TAGS})\s*>', re.IGNORECASE)
+# Void HTML tags: self-closing (<br/>, <hr/>), with attributes (<img src=...>, <br class=...>),
+# or inline <br>/<hr> attached directly to surrounding text (not bare prose references like "Use <br> tags").
+_VOID_HTML_TAG_RE = re.compile(
+    r'<(?:br|hr)(?:\s[^<>]*|/)\s*>|<img\s[^<>]+>|(?<!\s)<(?:br|hr)>|<(?:br|hr)>(?!\s)',
     re.IGNORECASE,
 )
 _FENCE_OPEN_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 _FENCE_CLOSE_RE = re.compile(r'^ {0,3}(`{3,}|~{3,})[ \t]*$')
 _BACKTICK_RUN_RE = re.compile(r'`+')
-_PARAGRAPH_BREAK_RE = re.compile(r'\r?\n\r?\n')
+_PARAGRAPH_BREAK_RE = re.compile(
+    rf'\r?\n\r?\n|</?(?:{_BLOCK_HTML_TAGS}|hr)(?:\s[^<>]*)?/?>',
+    re.IGNORECASE,
+)
+_MARKER_RUN_RE = re.compile(r'[\ue010\ue011](_*)')
+_MD_QUOTE_PREFIX_RE = re.compile(r'^ {0,3}> ?')
+_MD_LIST_PREFIX_RE = re.compile(r'^ {0,3}(?:[-*+]|\d{1,9}[.)]) +')
 _LIST_LINE_RE = re.compile(r'\s*(?:- |\d+\. )')
 _LIST_MARKER_SPACING_RE = re.compile(r'^(\s*(?:- |\d+\. ))\s+')
 _WHITESPACE_RE = re.compile(r'\s+')
@@ -81,6 +91,10 @@ class PlainTextHTMLParser(HTMLParser):
             self.parts.append('\n')
         elif tag == 'hr':
             self.parts.append('\n\n')
+        elif tag == 'img':
+            alt = dict(attrs).get('alt')
+            if alt:
+                self.parts.append(alt)
         elif tag in LIST_TAGS:
             if not self.lists:
                 self.parts.append('\n\n')
@@ -137,15 +151,46 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
+def strip_markdown_container_prefix(line: str) -> str:
+    """Strip leading Markdown blockquote/list container prefixes in linear time."""
+    pos = 0
+    length = len(line)
+    while pos < length:
+        sub = line[pos:]
+        quote_match = _MD_QUOTE_PREFIX_RE.match(sub)
+        if quote_match:
+            pos += quote_match.end()
+            continue
+        list_match = _MD_LIST_PREFIX_RE.match(sub)
+        if list_match:
+            pos += list_match.end()
+            continue
+        if sub.startswith('    ') or sub.startswith('\t'):
+            pos += 4 if sub.startswith('    ') else 1
+            continue
+        break
+    return line[pos:]
+
+
+def is_backslash_escaped(value: str, pos: int) -> bool:
+    """Return True when the character at pos is preceded by an odd number of backslashes."""
+    backslashes = 0
+    idx = pos - 1
+    while idx >= 0 and value[idx] == '\\':
+        backslashes += 1
+        idx -= 1
+    return backslashes % 2 == 1
+
+
 def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
-    """Return character ranges of Markdown fenced code blocks in linear time."""
+    """Return character ranges of Markdown fenced code blocks (including nested ones) in linear time."""
     if '```' not in value and '~~~' not in value:
         return []
     ranges: list[tuple[int, int]] = []
     open_fence: tuple[str, int, int] | None = None
     offset = 0
     for line in value.splitlines(keepends=True):
-        stripped = line.rstrip('\r\n')
+        stripped = strip_markdown_container_prefix(line.rstrip('\r\n'))
         line_end = offset + len(line)
         if open_fence is None:
             match = _FENCE_OPEN_RE.match(stripped)
@@ -158,7 +203,7 @@ def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
             if match:
                 fence = match.group(1)
                 if fence[0] == open_fence[0] and len(fence) >= open_fence[1]:
-                    ranges.append((open_fence[2], offset + len(stripped)))
+                    ranges.append((open_fence[2], offset + len(line.rstrip('\r\n'))))
                     open_fence = None
         offset = line_end
     if open_fence is not None:
@@ -181,6 +226,9 @@ def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int)
     idx = 0
     while idx < len(runs):
         start, end = runs[idx]
+        if is_backslash_escaped(value, start):
+            idx += 1
+            continue
         length = end - start
         queue = by_length[length]
         while queue and queue[0] <= idx:
@@ -195,7 +243,7 @@ def find_inline_code_ranges_in_segment(value: str, seg_start: int, seg_end: int)
 
 
 def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[str] | None]:
-    """Replace Markdown fenced and inline code spans with unique placeholders."""
+    """Replace Markdown fenced and inline code spans with collision-free placeholders in O(n) time."""
     if '`' not in value and '~~~' not in value:
         return value, {}, None
 
@@ -211,11 +259,10 @@ def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[s
     if not all_ranges:
         return value, {}, None
 
-    start_marker = '\ue010'
-    end_marker = '\ue011'
-    while start_marker in value or end_marker in value:
-        start_marker += '_'
-        end_marker += '_'
+    max_pad = max((len(match.group(1)) for match in _MARKER_RUN_RE.finditer(value)), default=-1)
+    pad = '_' * (max_pad + 1) if max_pad >= 0 else ''
+    start_marker = f'\ue010{pad}'
+    end_marker = f'\ue011{pad}'
 
     parts: list[str] = []
     replacements: dict[str, str] = {}
@@ -232,7 +279,7 @@ def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[s
 
 
 def find_inline_code_ranges_in_paragraphs(value: str, start: int, end: int) -> list[tuple[int, int]]:
-    """Find inline backtick spans without crossing blank-line paragraph boundaries."""
+    """Find inline backtick spans without crossing blank-line or block-HTML boundaries."""
     if start >= end or '`' not in value[start:end]:
         return []
     ranges: list[tuple[int, int]] = []
@@ -245,15 +292,15 @@ def find_inline_code_ranges_in_paragraphs(value: str, start: int, end: int) -> l
 
 
 def has_html_markup(value: str) -> bool:
-    """Return True when value contains block/void HTML tags or paired inline HTML tags."""
-    if _RICH_TEXT_TAG_RE.search(value):
+    """Return True when value contains valid void HTML tags or paired HTML elements."""
+    if _VOID_HTML_TAG_RE.search(value):
         return True
     last_close: dict[str, int] = {}
-    for close_match in _INLINE_CLOSE_TAG_RE.finditer(value):
+    for close_match in _PAIRED_CLOSE_TAG_RE.finditer(value):
         last_close[close_match.group(1).lower()] = close_match.start()
     if not last_close:
         return False
-    for open_match in _INLINE_OPEN_TAG_RE.finditer(value):
+    for open_match in _PAIRED_OPEN_TAG_RE.finditer(value):
         tag = open_match.group(1).lower()
         if last_close.get(tag, -1) >= open_match.end():
             return True
@@ -290,5 +337,10 @@ def rich_text_to_plain_text(value) -> str:
             lines.append(line.strip())
     result = _EXTRA_BLANK_LINES_RE.sub('\n\n', '\n'.join(lines)).strip()
     if restore_re is not None:
-        result = restore_re.sub(lambda match: code_tokens.get(match.group(0), match.group(0)), result)
+        result = restore_re.sub(
+            lambda match: html.unescape(code_tokens[match.group(0)])
+            if match.group(0) in code_tokens
+            else match.group(0),
+            result,
+        )
     return result

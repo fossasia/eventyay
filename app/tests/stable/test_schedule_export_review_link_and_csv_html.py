@@ -437,6 +437,18 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
         ('Use `<strong>inline</strong>` in Markdown', 'Use `<strong>inline</strong>` in Markdown'),
         ('```html\n<p>unclosed fence\n', '```html\n<p>unclosed fence\n'),
         ('<p>Run `<b>cmd</b>` now</p>', 'Run `<b>cmd</b>` now'),
+        # Sourcery & CodeRabbit edge cases
+        ('Use <p> tags carefully', 'Use <p> tags carefully'),
+        ('Use <br> tags carefully', 'Use <br> tags carefully'),
+        ('Use <img> tags carefully', 'Use <img> tags carefully'),
+        ('<font color="red">Alert</font>', 'Alert'),
+        ('<img src="https://example.org/logo.png" alt="Logo">', 'Logo'),
+        ('<img src="https://example.org/pixel.png">', ''),
+        ('> ```html\n> <p>Quoted fence</p>\n> ```', '> ```html\n> <p>Quoted fence</p>\n> ```'),
+        ('- ```html\n  <p>List fence</p>\n  ```', '- ```html\n  <p>List fence</p>\n  ```'),
+        (r'\`<strong>escaped backticks</strong>\`', r'\`escaped backticks\`'),
+        ('<p>`one</p><p>two`</p>', '`one\n\ntwo`'),
+        ('<p>Use `&lt;tag&gt; &amp; value`.</p>', 'Use `<tag> & value`.'),
     ],
 )
 def test_rich_text_to_plain_text_inline_html_and_markdown_edge_cases(value, expected):
