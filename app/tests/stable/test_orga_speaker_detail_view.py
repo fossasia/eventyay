@@ -1,7 +1,9 @@
 import datetime as dt
+from importlib import import_module
 
 import bs4
 import pytest
+from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 from django_scopes import scope
@@ -231,6 +233,33 @@ def test_reviewer_without_edit_permission_sees_read_only_view_only(review_client
     get_edit = review_client.get(edit_url)
     assert get_edit.status_code in (403, 404)
     post_edit = review_client.post(edit_url, data={'fullname': 'Hacked'})
+    assert post_edit.status_code in (403, 404)
+
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.display_name == 'Alex Example'
+
+
+@pytest.mark.django_db
+def test_speaker_edit_rejects_event_access_delegation_without_update_permission(
+    review_client, event, speaker_profile
+):
+    profile, _submission = speaker_profile
+    with scope(event=event):
+        edit_url = profile.orga_urls.edit
+
+    session_store = import_module(settings.SESSION_ENGINE).SessionStore
+    parent_session = session_store()
+    parent_session['event_access'] = True
+    parent_session.save()
+
+    client_session = review_client.session
+    client_session[f'eventyay_event_access_{event.pk}'] = parent_session.session_key
+    client_session.save()
+
+    get_edit = review_client.get(edit_url)
+    assert get_edit.status_code in (403, 404)
+    post_edit = review_client.post(edit_url, data={'fullname': 'Delegated Edit'})
     assert post_edit.status_code in (403, 404)
 
     with scope(event=event):

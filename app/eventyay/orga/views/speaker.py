@@ -747,6 +747,13 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
     permission_required = 'base.update_speakerprofile'
     write_permission_required = 'base.update_speakerprofile'
 
+    def has_permission(self):
+        if is_admin_mode_active(self.request):
+            return True
+        return self.request.user.has_perms(
+            self.get_permission_required(), self.get_permission_object()
+        )
+
     def get_success_url(self) -> str:
         return self.profile.orga_urls.base
 
