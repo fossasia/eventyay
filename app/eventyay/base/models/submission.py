@@ -1268,29 +1268,24 @@ class Submission(GenerateCode, PretalxModel):
         return speaker, invitation
 
     def remove_speaker(self, speaker, orga=True, user=None):
-        if self.speakers.filter(code=speaker.code).exists():
-            from .mail import QueuedMail
+        from .mail import QueuedMail
 
-            self.speakers.remove(speaker)
-            invitations = self.speaker_invitations.filter(
-                Q(user=speaker) | Q(email__iexact=speaker.email)
-            )
-            QueuedMail.objects.filter(
-                pk__in=invitations.values('mail'), sent__isnull=True
-            ).delete()
+        with scope(event=self.event), transaction.atomic():
+            # Lock the proposal row so removal and token rotation cannot
+            # interleave with someone accepting an invitation (the accept view
+            # takes the same lock) or with a second removal.
+            locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+            if not locked.speakers.filter(code=speaker.code).exists():
+                return
+            locked.speakers.remove(speaker)
+            invitations = locked.speaker_invitations.filter(Q(user=speaker) | Q(email__iexact=speaker.email))
+            QueuedMail.objects.filter(pk__in=invitations.values('mail'), sent__isnull=True).delete()
             invitations.delete()
             # The invite link is shared by everyone on the proposal, so the
             # removed speaker may still have it. Replace it; people with a
             # pending invitation can still accept with the old one.
             self.invitation_token = generate_invite_code()
-            self.save(update_fields=['invitation_token'])
-            from eventyay.agenda.views.utils import (
-                clear_featured_speakers_without_active_submissions,
-                clear_schedule_caches,
-            )
-
-            clear_featured_speakers_without_active_submissions(self.event, [speaker])
-            clear_schedule_caches(self.event, speaker=speaker)
+            type(self).all_objects.filter(pk=self.pk).update(invitation_token=self.invitation_token)
             self.log_action(
                 'eventyay.submission.speakers.remove',
                 person=user or speaker,
@@ -1301,6 +1296,14 @@ class Submission(GenerateCode, PretalxModel):
                     'name': speaker.fullname,
                 },
             )
+
+        from eventyay.agenda.views.utils import (
+            clear_featured_speakers_without_active_submissions,
+            clear_schedule_caches,
+        )
+
+        clear_featured_speakers_without_active_submissions(self.event, [speaker])
+        clear_schedule_caches(self.event, speaker=speaker)
 
     def send_invite(self, to, _from=None):
         """Invites one speaker by email and sends the invitation right away.

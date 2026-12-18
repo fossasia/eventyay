@@ -108,3 +108,183 @@ def test_current_invite_link_still_lets_new_co_speaker_join(client, event, confi
     _accept(client, newcomer, current_link)
 
     assert _is_speaker(event, submission, newcomer)
+
+
+def _with_token(link, token, current_token):
+    assert current_token in link
+    return link.replace(current_token, token)
+
+
+@pytest.mark.django_db
+def test_pending_invitee_can_accept_with_any_token(client, event, user, confirmed_session):
+    """A pending invitation is what lets someone join; the token in the URL
+    only matters for people without one."""
+    submission, _co_speaker, old_link = confirmed_session
+    pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
+    with scope(event=event):
+        submission.send_invite(to=pending.email, _from=user)
+    garbage_link = _with_token(old_link, 'notarealtoken', submission.invitation_token)
+
+    _accept(client, pending, garbage_link)
+
+    assert _is_speaker(event, submission, pending)
+
+
+@pytest.mark.django_db
+def test_stranger_cannot_join_with_wrong_token(client, event, confirmed_session):
+    submission, _co_speaker, old_link = confirmed_session
+    stranger = User.objects.create_user(email='stranger@example.org', password='stranger-pass-123')
+    garbage_link = _with_token(old_link, 'notarealtoken', submission.invitation_token)
+
+    _accept(client, stranger, garbage_link)
+
+    assert not _is_speaker(event, submission, stranger)
+
+
+@pytest.mark.django_db
+def test_removing_someone_who_is_not_a_speaker_keeps_the_link(event, user, confirmed_session):
+    submission, _co_speaker, _old_link = confirmed_session
+    outsider = User.objects.create_user(email='outsider@example.org', password='outsider-pass-123')
+    token = submission.invitation_token
+    with scope(event=event):
+        submission.remove_speaker(outsider)
+        submission.refresh_from_db()
+    assert submission.invitation_token == token
+
+
+@pytest.mark.django_db
+def test_setting_pending_state_from_stale_copy_keeps_new_link(event, confirmed_session):
+    """The organiser's state-change form loads the proposal at the start of the
+    request. If a speaker is removed meanwhile, saving the pending state must
+    not bring the old invite link back."""
+    from eventyay.orga.views.submission import SubmissionStateChange
+
+    submission, co_speaker, _old_link = confirmed_session
+    old_token = submission.invitation_token
+    with scope(event=event):
+        stale = Submission.all_objects.get(pk=submission.pk)
+        submission.remove_speaker(co_speaker)
+        view = SubmissionStateChange()
+        view.object = stale
+        view.__dict__['_target'] = SubmissionStates.REJECTED
+        view.do(pending=True)
+        submission.refresh_from_db()
+
+    assert submission.pending_state == SubmissionStates.REJECTED
+    assert submission.invitation_token != old_token
+
+
+# End-to-end: the same flows driven only through the real organiser and speaker views.
+
+INVALID_LINK = 'This invitation link is invalid or has expired.'
+
+
+@pytest.fixture
+def orga_user(db, organizer):
+    from eventyay.base.models import Team
+
+    orga = User.objects.create_user(email='orga@example.org', password='orga-pass-123')
+    team = Team.objects.create(organizer=organizer, name='Programme', all_events=True, can_change_submissions=True)
+    team.members.add(orga)
+    return orga
+
+
+def _client_for(person):
+    from django.test import Client
+
+    client = Client()
+    client.force_login(person)
+    return client
+
+
+def _messages(response):
+    return [str(m) for m in response.context['messages']] if response.context else []
+
+
+def _invite_through_speaker_ui(client, submission, email):
+    djmail.outbox = []
+    response = client.post(submission.urls.invite, {'speaker': email})
+    assert response.status_code == 302
+    assert len(djmail.outbox) == 1
+    assert djmail.outbox[0].to == [email]
+    return djmail.outbox[0].body
+
+
+def _remove_through_orga_ui(orga_client, submission, speaker):
+    page = orga_client.get(submission.orga_urls.speakers)
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert f'action="{submission.orga_urls.delete_speaker}"' in html
+    assert f'name="id" value="{speaker.id}"' in html
+
+    response = orga_client.post(submission.orga_urls.delete_speaker, {'id': speaker.id}, follow=True)
+    assert response.redirect_chain[0] == (submission.orga_urls.speakers, 302)
+    assert 'The speaker has been removed from the proposal.' in _messages(response)
+
+
+@pytest.mark.django_db
+def test_organiser_removal_through_ui_end_to_end(event, user, orga_user, confirmed_session):
+    """Organiser removes a co-speaker in the orga UI; the old invite link then
+    refuses the removed speaker, still works for someone invited before the
+    removal, and works again for the removed speaker once re-invited."""
+    submission, co_speaker, old_link = confirmed_session
+    lead = _client_for(user)
+    pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
+    invite_mail = _invite_through_speaker_ui(lead, submission, pending.email)
+    assert old_link in invite_mail
+
+    _remove_through_orga_ui(_client_for(orga_user), submission, co_speaker)
+    assert not _is_speaker(event, submission, co_speaker)
+    submission.refresh_from_db()
+    assert submission.urls.accept_invitation != old_link
+
+    # The removed speaker opens the old link and tries to accept: refused.
+    removed = _client_for(co_speaker)
+    response = removed.get(old_link, follow=True)
+    assert response.redirect_chain, 'the old link must not show the removed speaker the accept page'
+    assert response.redirect_chain[-1][0] == event.urls.user
+    assert INVALID_LINK in _messages(response)
+    response = removed.post(old_link, follow=True)
+    assert INVALID_LINK in _messages(response)
+    assert not _is_speaker(event, submission, co_speaker)
+
+    # Someone invited before the removal accepts the link from their email.
+    invitee = _client_for(pending)
+    response = invitee.get(old_link)
+    assert response.status_code == 200
+    assert response.context['can_accept_invite']
+    response = invitee.post(old_link)
+    assert response.status_code == 302
+    assert _is_speaker(event, submission, pending)
+    with scope(event=event):
+        assert submission.speaker_invitations.get(email=pending.email).status == SpeakerInvitationStates.ACCEPTED
+
+    # The lead speaker invites the removed speaker again; the email carries the new link.
+    reinvite_mail = _invite_through_speaker_ui(lead, submission, co_speaker.email)
+    submission.refresh_from_db()
+    new_link = submission.urls.accept_invitation
+    assert new_link != old_link
+    assert new_link in reinvite_mail
+    response = removed.post(new_link)
+    assert response.status_code == 302
+    assert _is_speaker(event, submission, co_speaker)
+
+
+@pytest.mark.django_db
+def test_withdrawal_through_speaker_ui_end_to_end(event, user, confirmed_session):
+    """A co-speaker withdraws from a confirmed session through the speaker UI;
+    the session stays with the lead speaker and the old link refuses them."""
+    submission, co_speaker, old_link = confirmed_session
+    co = _client_for(co_speaker)
+    assert co.get(submission.urls.withdraw).status_code == 200
+    co.post(submission.urls.withdraw)
+
+    assert not _is_speaker(event, submission, co_speaker)
+    assert _is_speaker(event, submission, user)
+    submission.refresh_from_db()
+    assert submission.state == SubmissionStates.CONFIRMED
+    assert submission.urls.accept_invitation != old_link
+
+    response = co.post(old_link, follow=True)
+    assert INVALID_LINK in _messages(response)
+    assert not _is_speaker(event, submission, co_speaker)

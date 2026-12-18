@@ -250,7 +250,10 @@ class SubmissionStateChange(SubmissionViewMixin, FormView):
     def do(self, force=False, pending=False):
         if pending:
             self.object.pending_state = self._target
-            self.object.save()
+            # Save only this field: the object was loaded at the start of the
+            # request, and a full save could undo concurrent changes such as a
+            # new invitation link from removing a speaker.
+            self.object.save(update_fields=['pending_state', 'updated'])
             if self.object.pending_state in SubmissionStates.accepted_states:
                 # allow configureability of pending accepted/confirmed talks
                 self.object.update_talk_slots()

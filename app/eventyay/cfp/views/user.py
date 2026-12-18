@@ -666,19 +666,27 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
     context_object_name = 'submission'
 
     def link_is_valid(self, submission, token):
-        """The current invite link works for anyone. Removing a speaker
-        replaces the link, so an older one only works for someone who still
-        has a pending invitation to this proposal."""
+        """Whether ``token`` lets the current user use the invite page.
+
+        The current invite link works for anyone. Removing a speaker replaces
+        the link, so an older link stops working for people without an
+        invitation.
+
+        Someone with a pending invitation to this proposal can always use the
+        page, whatever token is in the URL: the invitation itself is what
+        authorises them, and the token only lets people without one join.
+        That keeps invitation emails sent before a rotation working.
+        """
         if submission.invitation_token and submission.invitation_token.lower() == token.lower():
             return True
         user = self.request.user
-        return (
-            user.is_authenticated
-            and submission.speaker_invitations.filter(
+        if not user.is_authenticated:
+            return False
+        with scope(event=submission.event):
+            return submission.speaker_invitations.filter(
                 models.Q(email__iexact=user.email) | models.Q(user=user),
                 status=SpeakerInvitationStates.PENDING,
             ).exists()
-        )
 
     def has_permission(self):
         try:
