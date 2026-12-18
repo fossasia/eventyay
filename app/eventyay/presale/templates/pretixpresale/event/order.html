@@ -158,7 +158,7 @@
             </div>
         </div>
     {% endif %}
-    {% eventsignal event "eventyay.presale.signals.order_info_top" order=order request=request %}
+    {% eventsignal event "eventyay.presale.signals.order_info_top" order=order request=request is_order_owner=is_order_owner %}
     {% if order.status == "p" or order.status == "c" %}
         {% if order.cancellation_requests.exists %}
             <div class="alert alert-info">
@@ -292,7 +292,7 @@
             {% endif %}
         </div>
     </div>
-    {% eventsignal event "eventyay.presale.signals.order_info" order=order request=request %}
+    {% eventsignal event "eventyay.presale.signals.order_info" order=order request=request is_order_owner=is_order_owner %}
     <div class="row">
         {% if invoices %}
             <div class="col-xs-12 col-md-6">
