@@ -7,6 +7,7 @@ from django.utils.timezone import now
 from eventyay.base.models import Event, Organizer
 from eventyay.base.models.auth import StaffSession
 from eventyay.control.forms.admin.admin_messages import AdminComposeForm
+from eventyay.control.views.typeahead import case_spellings
 
 
 @pytest.fixture
@@ -124,6 +125,10 @@ def test_event_typeahead_short_query_ignores_case_of_non_ascii_letters(admin_ses
         ('ǆ', 'ǅ'),  # lower case name, titlecase query
         ('Σ', 'ς'),  # final sigma finds capital sigma
         ('σ', 'ς'),  # and the other lower case sigma
+        ('ß', 'SS'),  # sharp s, whose upper case form is two letters
+        ('ß', 'ss'),
+        ('SS', 'ß'),
+        ('ss', 'ẞ'),  # capital sharp s
     ],
 )
 def test_event_typeahead_short_query_matches_every_case_form(admin_session_client, stored, query):
@@ -133,6 +138,12 @@ def test_event_typeahead_short_query_matches_every_case_form(admin_session_clien
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
     assert select2_ids(response) == {event.pk}
 
+
+def test_case_spellings_follow_case_folding():
+    assert case_spellings('ss') == case_spellings('ß') == case_spellings('SS')
+    assert {'ss', 'SS', 'Ss', 'ß', 'ẞ'} <= case_spellings('ss')
+    assert case_spellings('ǅ') == {'ǆ', 'ǅ', 'Ǆ'}
+    assert case_spellings('ab') == {'ab', 'aB', 'Ab', 'AB'}
 
 @pytest.mark.django_db
 def test_event_typeahead_short_query_does_not_match_language_codes(admin_session_client):

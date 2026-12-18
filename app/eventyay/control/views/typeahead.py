@@ -1,5 +1,7 @@
+import sys
+from collections import defaultdict
 from datetime import datetime, time
-from itertools import product
+from functools import cache
 
 from zoneinfo import ZoneInfo
 from dateutil.parser import parse
@@ -42,23 +44,48 @@ def wants_exact_short_match(request):
     return request.GET.get('exact_short') == '1'
 
 
-def case_spellings(char):
-    """Every spelling of ``char`` reachable through lower, upper and title case.
+@cache
+def casefold_sources():
+    """Map each case-folded form to the characters that fold to it.
 
-    Following each mapping until nothing new appears covers titlecase letters
-    (``ǆ``, ``ǅ``, ``Ǆ``) and letters with more than one lower case form (``σ``,
-    ``ς``, ``Σ``), not only the plain lower/upper pair.
+    ``ß`` and ``ẞ`` both fold to ``ss``, and ``ſ`` folds to ``s``, so this map
+    leads from a folded query back to every character that spells it.
     """
-    spellings = {char}
-    pending = [char]
-    while pending:
-        current = pending.pop()
-        for variant in (current.lower(), current.upper(), current.title()):
-            if variant not in spellings:
-                spellings.add(variant)
-                if len(variant) == 1:
-                    pending.append(variant)
-    return spellings
+    sources = defaultdict(set)
+    for code in range(sys.maxunicode + 1):
+        char = chr(code)
+        folded = char.casefold()
+        if folded != char:
+            sources[folded].add(char)
+    return sources
+
+
+def case_spellings(text):
+    """Every spelling of ``text`` that has the same Unicode case folding.
+
+    Case folding covers titlecase letters (``ǆ``, ``ǅ``, ``Ǆ``), letters with
+    more than one lower case form (``σ``, ``ς``, ``Σ``) and letters whose case
+    forms have a different length (``ß``, ``ẞ``, ``ss``, ``SS``). The folded
+    text is split into folded forms, and each form is replaced by every
+    character that folds to it.
+    """
+    folded = text.casefold()
+    sources = casefold_sources()
+    longest = max(map(len, sources))
+
+    @cache
+    def spellings_from(start):
+        if start == len(folded):
+            return frozenset({''})
+        result = set()
+        for end in range(start + 1, min(len(folded), start + longest) + 1):
+            form = folded[start:end]
+            chars = sources.get(form, set()) | ({form} if len(form) == 1 else set())
+            for char in chars:
+                result.update(char + rest for rest in spellings_from(end))
+        return frozenset(result)
+
+    return spellings_from(0)
 
 
 def i18n_exact_q(field, query):
@@ -73,7 +100,7 @@ def i18n_exact_q(field, query):
     query is tried (see :func:`case_spellings`). Callers only use this for short
     queries.
     """
-    spellings = {''.join(chars) for chars in product(*(case_spellings(c) for c in query))}
+    spellings = case_spellings(query)
     match = Q(**{f'{field}__iexact': query})
     for spelling in spellings:
         match |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
