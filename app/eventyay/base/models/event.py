@@ -2900,10 +2900,13 @@ class Event(
         return make_overview_status(state, label, class_name)
 
     def _talks_component_enabled(self) -> bool:
+        from eventyay.base.meetup import is_meetup_event
         from eventyay.eventyay_common.utils import EventCreatedFor
 
+        if is_meetup_event(self):
+            return False
         return (
-            self.settings.get('create_for') == EventCreatedFor.BOTH.value
+            self.settings.get('create_for') in (EventCreatedFor.BOTH.value, EventCreatedFor.TALK.value)
             or self.settings.get('talk_schedule_public') is not None
         )
 

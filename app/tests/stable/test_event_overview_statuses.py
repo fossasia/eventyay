@@ -34,6 +34,7 @@ from eventyay.base.models.event import (
     evaluate_ticket_availability_for_events,
 )
 from eventyay.control.forms.filter import EventFilterForm
+from eventyay.eventyay_common.utils import EventCreatedFor
 
 
 def _event_row_text(html_bytes, event_name):
@@ -1267,3 +1268,109 @@ def test_overview_statuses_inactive_hidden_if_available_not_mutated(organizer):
         assert 'on_sale' in [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)]
         q_hiding_inactive.refresh_from_db()
         assert q_hiding_inactive.closed is False
+
+
+@pytest.mark.django_db
+def test_overview_statuses_talks_only_and_disabled_talks_component(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        talks_only = Event.objects.create(
+            organizer=organizer,
+            name='Talks Only Event',
+            slug='talks-only-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+        talks_disabled = Event.objects.create(
+            organizer=organizer,
+            name='Tickets Only Event',
+            slug='tickets-only-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+        talks_migrated = Event.objects.create(
+            organizer=organizer,
+            name='Migrated Talks Event',
+            slug='migrated-talks-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+
+    for ev, create_for, talk_schedule_public in (
+        (talks_only, EventCreatedFor.TALK.value, None),
+        (talks_disabled, EventCreatedFor.TICKET.value, None),
+        (talks_migrated, EventCreatedFor.TICKET.value, True),
+    ):
+        ev.settings.set('create_for', create_for)
+        if talk_schedule_public is not None:
+            ev.settings.set('talk_schedule_public', talk_schedule_public)
+        with scope(organizer=organizer, event=ev):
+            ev.feature_flags['show_schedule'] = True
+            ev.save(update_fields=['feature_flags'])
+            CfP.objects.get_or_create(event=ev, defaults={'headline': 'Open CfP'})
+            Schedule.objects.create(event=ev, version='1.0', published=now_dt - timedelta(hours=1))
+
+    talks_only_keys = [b['key'] for b in talks_only.get_overview_statuses(now_dt=now_dt)]
+    assert 'cfp_open' in talks_only_keys
+    assert 'schedule_published' in talks_only_keys
+
+    talks_disabled_keys = [b['key'] for b in talks_disabled.get_overview_statuses(now_dt=now_dt)]
+    assert 'cfp_open' not in talks_disabled_keys
+    assert 'schedule_published' not in talks_disabled_keys
+
+    talks_migrated_keys = [b['key'] for b in talks_migrated.get_overview_statuses(now_dt=now_dt)]
+    assert 'cfp_open' in talks_migrated_keys
+    assert 'schedule_published' in talks_migrated_keys
+
+    req = RequestFactory().get('/')
+    req.user = user
+    qs = Event.objects.filter(pk__in=[talks_only.pk, talks_disabled.pk, talks_migrated.pk])
+    cfp_form = EventFilterForm(data={'status': ['cfp_open']}, request=req, organizer=organizer)
+    assert cfp_form.is_valid(), cfp_form.errors
+    assert set(cfp_form.filter_qs(qs).values_list('pk', flat=True)) == {talks_only.pk, talks_migrated.pk}
+
+    schedule_form = EventFilterForm(data={'status': ['schedule_published']}, request=req, organizer=organizer)
+    assert schedule_form.is_valid(), schedule_form.errors
+    assert set(schedule_form.filter_qs(qs).values_list('pk', flat=True)) == {talks_only.pk, talks_migrated.pk}
+
+
+@pytest.mark.django_db
+def test_overview_statuses_meetup_never_shows_talks_statuses(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        meetup = Event.objects.create(
+            organizer=organizer,
+            name='Meetup Event',
+            slug='meetup-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            talks_published=True,
+        )
+
+    meetup.settings.set('event_type', 'meetup')
+    meetup.settings.set('create_for', EventCreatedFor.BOTH.value)
+    meetup.settings.set('talk_schedule_public', True)
+    with scope(organizer=organizer, event=meetup):
+        meetup.feature_flags['show_schedule'] = True
+        meetup.save(update_fields=['feature_flags'])
+        CfP.objects.get_or_create(event=meetup, defaults={'headline': 'Open CfP'})
+        Schedule.objects.create(event=meetup, version='1.0', published=now_dt - timedelta(hours=1))
+
+    meetup_keys = [b['key'] for b in meetup.get_overview_statuses(now_dt=now_dt)]
+    assert 'cfp_open' not in meetup_keys
+    assert 'schedule_published' not in meetup_keys
+
+    req = RequestFactory().get('/')
+    req.user = user
+    qs = Event.objects.filter(pk=meetup.pk)
+    for status_key in ('cfp_open', 'schedule_published'):
+        form = EventFilterForm(data={'status': [status_key]}, request=req, organizer=organizer)
+        assert form.is_valid(), form.errors
+        assert not form.filter_qs(qs).exists()
