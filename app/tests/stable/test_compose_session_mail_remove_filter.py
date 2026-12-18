@@ -1,4 +1,5 @@
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
+
 
 import bs4
 import pytest
@@ -118,8 +119,8 @@ def test_compose_session_mail_question_remove_filter_attrs_and_href_fallback(org
     for key in ('question', 'answer', 'answer__options', 'unanswered'):
         assert key not in query
     assert query.get('q') == ['Quantum']
-
-    fallback_response = orga_client.get(link['href'])
+    
+    fallback_response = orga_client.get(urljoin(base_url, link['href']))
     assert fallback_response.status_code == 200
     fallback_doc = bs4.BeautifulSoup(fallback_response.content, 'html.parser')
     assert fallback_doc.select_one('a[data-remove-filter^="question"]') is None
