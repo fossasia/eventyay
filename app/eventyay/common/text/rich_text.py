@@ -47,6 +47,10 @@ _ANY_RECOGNIZED_TAG_RE = re.compile(
 )
 _FENCE_OPEN_RE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
 _FENCE_CLOSE_RE = re.compile(r' {0,3}(`{3,}|~{3,})[ \t]*$')
+_RAW_HTML_BLOCK_TAG_RE = re.compile(
+    rf'<(pre|script|style){_HTML_ATTRS}>|</(pre|script|style)\s*>',
+    re.IGNORECASE,
+)
 _BACKTICK_RUN_RE = re.compile(r'`+')
 _SCOPE_BOUNDARY_RE = re.compile(
     rf'\r?\n\r?\n|<(/?)({_BLOCK_HTML_TAGS}){_HTML_ATTRS}>',
@@ -193,10 +197,18 @@ class PlainTextHTMLParser(HTMLParser):
         self.parts.append(data)
 
 
+def _append_indent_step(steps: list[tuple[str, int]], width: int) -> None:
+    if steps and steps[-1][0] == 'indent':
+        steps[-1] = ('indent', steps[-1][1] + width)
+    else:
+        steps.append(('indent', width))
+
+
 def parse_markdown_container_prefix(line: str) -> tuple[int, tuple[tuple[str, int], ...]]:
     """Scan leading Markdown blockquote/list prefixes without slicing in O(n) time.
 
-    Returns (content_start_pos, ordered_steps) where each step is ('quote', 1) or ('indent', width).
+    Returns (content_start_pos, ordered_steps) where each step is ('quote', 1) or ('indent', width),
+    with adjacent indentation steps coalesced into a single width.
     """
     pos = 0
     length = len(line)
@@ -209,15 +221,15 @@ def parse_markdown_container_prefix(line: str) -> tuple[int, tuple[tuple[str, in
             continue
         list_match = _MD_LIST_PREFIX_RE.match(line, pos)
         if list_match:
-            steps.append(('indent', list_match.end() - pos))
+            _append_indent_step(steps, list_match.end() - pos)
             pos = list_match.end()
             continue
         if line.startswith('    ', pos):
-            steps.append(('indent', 4))
+            _append_indent_step(steps, 4)
             pos += 4
             continue
         if line[pos] == '\t':
-            steps.append(('indent', 4))
+            _append_indent_step(steps, 4)
             pos += 1
             continue
         break
@@ -227,9 +239,12 @@ def parse_markdown_container_prefix(line: str) -> tuple[int, tuple[tuple[str, in
 def consume_matching_container_prefix(line: str, steps: tuple[tuple[str, int], ...]) -> int | None:
     """Replay the opener's container steps in exact order on a subsequent line.
 
-    Returns None when a required blockquote marker is missing (signaling blockquote termination).
+    Returns None when a required blockquote marker is missing or a non-blank line
+    lacks the opener's required indentation (signaling container termination).
+    Blank lines inside an indentation-only container stay open.
     """
     pos = 0
+    length = len(line)
     for kind, amount in steps:
         if kind == 'quote':
             quote_match = _MD_QUOTE_PREFIX_RE.match(line, pos)
@@ -238,7 +253,7 @@ def consume_matching_container_prefix(line: str, steps: tuple[tuple[str, int], .
             pos = quote_match.end()
         else:
             remaining = amount
-            while remaining > 0 and pos < len(line):
+            while remaining > 0 and pos < length:
                 if line[pos] == ' ':
                     pos += 1
                     remaining -= 1
@@ -246,8 +261,29 @@ def consume_matching_container_prefix(line: str, steps: tuple[tuple[str, int], .
                     pos += 1
                     remaining = max(0, remaining - 4)
                 else:
-                    break
+                    return None
     return pos
+
+
+def find_matched_raw_html_opens(value: str) -> list[tuple[int, int]]:
+    """Return sorted (open_start, close_end) pairs for matched <pre>/<script>/<style> blocks."""
+    if '<' not in value:
+        return []
+    open_stacks: dict[str, list[int]] = {}
+    matched: list[tuple[int, int]] = []
+    for match in _RAW_HTML_BLOCK_TAG_RE.finditer(value):
+        open_tag = match.group(1)
+        if open_tag is not None:
+            if match.group(0)[:-1].rstrip().endswith('/'):
+                continue
+            open_stacks.setdefault(open_tag.lower(), []).append(match.start())
+        else:
+            close_tag = match.group(2).lower()
+            stack = open_stacks.get(close_tag)
+            if stack:
+                matched.append((stack.pop(), match.end()))
+    matched.sort()
+    return matched
 
 
 def is_backslash_escaped(value: str, pos: int) -> bool:
@@ -260,47 +296,119 @@ def is_backslash_escaped(value: str, pos: int) -> bool:
     return backslashes % 2 == 1
 
 
-def find_fenced_code_ranges(value: str) -> list[tuple[int, int]]:
-    """Return character ranges of Markdown fenced code blocks (including nested ones) in linear time."""
+def _consume_line_raw_html_opens(
+    trimmed_line: str,
+    offset: int,
+    line_end: int,
+    matched_raw_opens: list[tuple[int, int]],
+    raw_idx: int,
+    active_raw_close_end: int,
+    raw_html_ranges: list[tuple[int, int]],
+    *,
+    activate: bool,
+) -> tuple[int, int]:
+    """Advance raw-HTML open pointer past this line, activating opens outside fences and inline code."""
+    num_raw = len(matched_raw_opens)
+    while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < offset:
+        raw_idx += 1
+    if not activate:
+        while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < line_end:
+            raw_idx += 1
+        return raw_idx, active_raw_close_end
+
+    trimmed_end = offset + len(trimmed_line)
+    inline_spans: list[tuple[int, int]] | None = None
+    span_idx = 0
+    while raw_idx < num_raw and matched_raw_opens[raw_idx][0] < trimmed_end:
+        raw_open_start, raw_close_end = matched_raw_opens[raw_idx]
+        raw_idx += 1
+        if raw_close_end <= line_end:
+            continue
+        if '`' in trimmed_line:
+            if inline_spans is None:
+                inline_spans = find_inline_code_ranges_in_segment(trimmed_line, 0, len(trimmed_line))
+            rel_pos = raw_open_start - offset
+            while span_idx < len(inline_spans) and inline_spans[span_idx][1] <= rel_pos:
+                span_idx += 1
+            if span_idx < len(inline_spans) and inline_spans[span_idx][0] <= rel_pos < inline_spans[span_idx][1]:
+                continue
+        if raw_close_end > active_raw_close_end:
+            if raw_html_ranges and raw_open_start <= raw_html_ranges[-1][1]:
+                raw_html_ranges[-1] = (raw_html_ranges[-1][0], raw_close_end)
+            else:
+                raw_html_ranges.append((raw_open_start, raw_close_end))
+            active_raw_close_end = raw_close_end
+    return raw_idx, active_raw_close_end
+
+
+def find_fenced_code_and_raw_html_ranges(value: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Return (fenced_code_ranges, active_raw_html_ranges) in linear time."""
     if '```' not in value and '~~~' not in value:
-        return []
+        return [], []
     ranges: list[tuple[int, int]] = []
-    # (fence_char, fence_len, start_offset, container_steps, has_quote)
-    open_fence: tuple[str, int, int, tuple[tuple[str, int], ...], bool] | None = None
+    raw_html_ranges: list[tuple[int, int]] = []
+    matched_raw_opens = find_matched_raw_html_opens(value)
+    raw_idx = 0
+    active_raw_close_end = -1
+    # (fence_char, fence_len, start_offset, container_steps)
+    open_fence: tuple[str, int, int, tuple[tuple[str, int], ...]] | None = None
     offset = 0
-    prev_trimmed_end = 0
+    last_content_end = 0
     for line in value.splitlines(keepends=True):
         trimmed_line = line.rstrip('\r\n')
+        trimmed_end = offset + len(trimmed_line)
         line_end = offset + len(line)
         if open_fence is not None:
             close_pos = consume_matching_container_prefix(trimmed_line, open_fence[3])
-            if close_pos is None and open_fence[4]:
-                # Blockquote ended on the previous line; close the quoted fence at the previous line's end.
-                ranges.append((open_fence[2], prev_trimmed_end))
+            if close_pos is None:
+                # Container (blockquote or list item) ended before this line.
+                ranges.append((open_fence[2], last_content_end))
                 open_fence = None
-            elif close_pos is not None:
+            else:
                 match = _FENCE_CLOSE_RE.match(trimmed_line, close_pos)
                 if match:
                     fence = match.group(1)
                     if fence[0] == open_fence[0] and len(fence) >= open_fence[1]:
-                        ranges.append((open_fence[2], offset + len(trimmed_line)))
+                        ranges.append((open_fence[2], trimmed_end))
                         open_fence = None
-                        prev_trimmed_end = offset + len(trimmed_line)
+                        last_content_end = trimmed_end
+                        if matched_raw_opens:
+                            raw_idx, active_raw_close_end = _consume_line_raw_html_opens(
+                                trimmed_line,
+                                offset,
+                                line_end,
+                                matched_raw_opens,
+                                raw_idx,
+                                active_raw_close_end,
+                                raw_html_ranges,
+                                activate=False,
+                            )
                         offset = line_end
                         continue
-        if open_fence is None:
+        if open_fence is None and offset >= active_raw_close_end:
             content_pos, steps = parse_markdown_container_prefix(trimmed_line)
             match = _FENCE_OPEN_RE.match(trimmed_line, content_pos)
             if match:
                 fence, info = match.groups()
                 if not (fence[0] == '`' and '`' in info):
-                    has_quote = any(kind == 'quote' for kind, _ in steps)
-                    open_fence = (fence[0], len(fence), offset, steps, has_quote)
-        prev_trimmed_end = offset + len(trimmed_line)
+                    open_fence = (fence[0], len(fence), offset, steps)
+        if matched_raw_opens:
+            raw_idx, active_raw_close_end = _consume_line_raw_html_opens(
+                trimmed_line,
+                offset,
+                line_end,
+                matched_raw_opens,
+                raw_idx,
+                active_raw_close_end,
+                raw_html_ranges,
+                activate=open_fence is None,
+            )
+        if trimmed_line.strip():
+            last_content_end = trimmed_end
         offset = line_end
     if open_fence is not None:
         ranges.append((open_fence[2], len(value)))
-    return ranges
+    return ranges, raw_html_ranges
 
 
 def find_tag_excluded_runs(value: str, seg_start: int, seg_end: int, runs: list[tuple[int, int]]) -> set[int]:
@@ -424,13 +532,19 @@ def protect_markdown_code(value: str) -> tuple[str, dict[str, str], re.Pattern[s
     if '`' not in value and '~~~' not in value:
         return value, {}, None
 
-    fenced_ranges = find_fenced_code_ranges(value)
+    fenced_ranges, raw_html_ranges = find_fenced_code_and_raw_html_ranges(value)
     all_ranges: list[tuple[int, int]] = []
     cursor = 0
-    for f_start, f_end in fenced_ranges:
-        all_ranges.extend(find_inline_code_ranges_in_segment(value, cursor, f_start))
-        all_ranges.append((f_start, f_end))
-        cursor = f_end
+    segments = sorted(
+        [(start, end, True) for start, end in fenced_ranges]
+        + [(start, end, False) for start, end in raw_html_ranges]
+    )
+    for seg_start, seg_end, is_fence in segments:
+        if seg_start > cursor:
+            all_ranges.extend(find_inline_code_ranges_in_segment(value, cursor, seg_start))
+        if is_fence:
+            all_ranges.append((seg_start, seg_end))
+        cursor = max(cursor, seg_end)
     all_ranges.extend(find_inline_code_ranges_in_segment(value, cursor, len(value)))
 
     if not all_ranges:

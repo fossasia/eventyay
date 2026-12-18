@@ -27,7 +27,7 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.templatetags.rich_text import rich_text_to_plain
-from eventyay.common.text.rich_text import rich_text_to_plain_text
+from eventyay.common.text.rich_text import parse_markdown_container_prefix, rich_text_to_plain_text
 from eventyay.orga.forms.review import ReviewExportForm
 from eventyay.orga.forms.schedule import ScheduleExportForm
 from eventyay.orga.forms.speaker import SpeakerExportForm
@@ -451,6 +451,9 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
         ('<img src="https://example.org/pixel.png">', ''),
         ('> ```html\n> <p>Quoted fence</p>\n> ```', '> ```html\n> <p>Quoted fence</p>\n> ```'),
         ('- ```html\n  <p>List fence</p>\n  ```', '- ```html\n  <p>List fence</p>\n  ```'),
+        ('- ~~~html\n  x\n\n<p>After</p>', '- ~~~html\n  x\n\nAfter'),
+        ('- ~~~html\n  x\n\n  y\n  ~~~\n<p>After</p>', '- ~~~html\n  x\n\n  y\n  ~~~\n\nAfter'),
+        ('> - ~~~html\n>   x\n>\n>   ~~~\n<p>After</p>', '> - ~~~html\n>   x\n>\n>   ~~~\n\nAfter'),
         (r'\`<strong>escaped backticks</strong>\`', r'\`escaped backticks\`'),
         ('<p>`one</p><p>two`</p>', '`one\n\ntwo`'),
         ('<p>Use `&lt;tag&gt; &amp; value`.</p>', 'Use `<tag> & value`.'),
@@ -465,6 +468,16 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
             '-   > ```html\n    > <p>Inside</p>\n    > ```\n\nAfter',
         ),
         ('> ```html\n> <p>Quoted</p>\n\n<p>After quote</p>', '> ```html\n> <p>Quoted</p>\n\nAfter quote'),
+        ('<pre><code>\n```\nhello\n</code></pre>', '```\nhello'),
+        (
+            '<pre><code>\n```\nhello\n</code></pre>\n\n```html\n<p>Still inside fence</p>\n```',
+            '```\nhello\n\n```html\n<p>Still inside fence</p>\n```',
+        ),
+        (
+            'Use <pre> for code:\n\n```html\n<pre>\nhello\n</pre>\n```',
+            'Use <pre> for code:\n\n```html\n<pre>\nhello\n</pre>\n```',
+        ),
+        ('<style>\n```\nbody {}\n</style><p>Hello</p>', 'Hello'),
         ('<p>&#xE010;0&#xE011;</p><p>`x`</p>', '\ue0100\ue011\n\n`x`'),
         ('<p title="`">Hello `world`.</p>', 'Hello `world`.'),
         ('<p>Use `<div>` here</p>', 'Use `<div>` here'),
@@ -474,6 +487,17 @@ def test_csv_conversion_uses_internal_field_names_independent_of_locale_and_ques
 )
 def test_rich_text_to_plain_text_inline_html_and_markdown_edge_cases(value, expected):
     assert rich_text_to_plain_text(value) == expected
+
+
+def test_rich_text_to_plain_text_coalesces_repeated_indent_steps():
+    _, coalesced_steps = parse_markdown_container_prefix(('    ' * 10000) + '~~~')
+    assert coalesced_steps == (('indent', 40000),)
+    _, mixed_steps = parse_markdown_container_prefix('-   >     -   ~~~')
+    assert mixed_steps == (('indent', 4), ('quote', 1), ('indent', 8))
+    repeated_indent_unclosed = ('    ' * 10000) + '~~~\n' + ('x\n' * 10000)
+    assert rich_text_to_plain_text(repeated_indent_unclosed) == repeated_indent_unclosed
+    repeated_indent_blanks = ('    ' * 10000) + '~~~\n' + ('\n' * 10000)
+    assert rich_text_to_plain_text(repeated_indent_blanks) == repeated_indent_blanks
 
 
 @pytest.mark.django_db
