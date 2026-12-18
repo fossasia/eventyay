@@ -10,7 +10,7 @@
 				span.mdi.mdi-volume-off
 				span {{ $t('Tap to unmute') }}
 			.big-button.mdi.mdi-play(v-if="!offline && !playing")
-			bunt-progress-circular(v-if="(buffering || seeking) && !offline", size="huge")
+			bunt-progress-circular(v-if="(buffering || seeking) && !offline && !playing", size="small")
 			.bottom-controls(@click.stop="")
 				.progress-hover(v-if="!offline && seekable", ref="progress", @pointerdown="onProgressPointerdown", @pointermove="onProgressPointermove", @pointerup="onProgressPointerup", @pointercancel="onProgressPointerup", :style="progressStyles.play")
 					.progress

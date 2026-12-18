@@ -39,6 +39,7 @@ from webauthn.helpers.structs import PublicKeyCredentialDescriptor
 
 from eventyay.base.i18n import language
 from eventyay.base.models.cache import VersionedModel
+from eventyay.base.operational_logging import emit_logged_action
 from eventyay.common.image import (
     create_thumbnail,
     get_thumbnail,
@@ -47,9 +48,9 @@ from eventyay.common.image import (
 )
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.json import CustomJSONEncoder
 from eventyay.helpers.urls import build_absolute_uri
 from eventyay.talk_rules.person import is_administrator
-from eventyay.base.operational_logging import emit_logged_action
 
 from ...helpers.u2f import pub_key_from_der, websafe_decode
 from .base import LoggingMixin
@@ -224,7 +225,15 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 
 
 # Profile keys only visible to admins (exposed via admin fields, not the public profile).
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+# video_show_publicly is the account-level copy of the video visibility flag.
+# video_profile_revision is an internal monotonic counter for ordering client updates.
+# video_display_name_override keeps an organizer's name for this event across account sync.
+PRIVATE_PROFILE_KEYS = frozenset({
+    'contact_email',
+    'video_show_publicly',
+    'video_profile_revision',
+    'video_display_name_override',
+})
 
 
 def public_profile(profile):
@@ -263,6 +272,11 @@ class User(
     :param timezone: The user's preferred timezone.
     :type timezone: str
     """
+
+    delete_replaced_files_on_commit = frozenset(
+        ('profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny')
+    )
+    account_photo_fields = delete_replaced_files_on_commit | {'default_photo_cleared'}
 
     class ModerationState(models.TextChoices):
         NONE = ""
@@ -370,6 +384,27 @@ class User(
     )
     profile_picture_thumbnail = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
     profile_picture_thumbnail_tiny = models.ImageField(null=True, blank=True, upload_to='profile_pictures/')
+    default_biography = models.TextField(
+        null=True,
+        blank=True,
+        verbose_name=_('Default biography'),
+        help_text=_('Used as your starting biography when submitting to a new event.'),
+    )
+    default_job_title = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default job title/role'),
+        help_text=_('Used as your starting job title when submitting to a new event.'),
+    )
+    default_organization = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+        verbose_name=_('Default organization'),
+        help_text=_('Used as your starting organization when submitting to a new event.'),
+    )
+    default_photo_cleared = models.BooleanField(default=False)
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -404,6 +439,7 @@ class User(
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._saved_account_photo = self.account_photo_state()
         self._teamcache = {}
         self.permission_cache = {}
         self.event_profile_cache = {}
@@ -413,6 +449,27 @@ class User(
         self._membership_cache = None
         self._block_cache = {}
 
+
+    def account_photo_state(self) -> dict[str, str]:
+        return {
+            field: str(self.__dict__[field] or '')
+            for field in self.account_photo_fields
+            if field in self.__dict__
+        }
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        if '_saved_account_photo' not in self.__dict__:
+            self._saved_account_photo = self.account_photo_state()
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        if fields is not None:
+            fields = tuple(fields)
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if fields is None or field in fields
+        )
 
     class Meta:
         verbose_name = _('User')
@@ -482,7 +539,23 @@ class User(
             update_fields is None
             or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & set(update_fields)
         )
+        if update_fields is None and not self._state.adding and not kwargs.get('force_insert'):
+            # An unrelated full save must not put deleted image names back in the row.
+            unchanged_photo_fields = {
+                field for field, value in self.account_photo_state().items()
+                if self._saved_account_photo.get(field) == value
+            }
+            kwargs['update_fields'] = {
+                field.attname for field in self._meta.concrete_fields
+                if not field.primary_key and not field.generated and field.attname in self.__dict__
+                and field.attname not in unchanged_photo_fields
+            }
         super().save(*args, **kwargs)
+        saved_fields = kwargs.get('update_fields')
+        self._saved_account_photo.update(
+            (field, value) for field, value in self.account_photo_state().items()
+            if saved_fields is None or field in saved_fields
+        )
         if should_invalidate_avatar_caches:
             from eventyay.common.image import invalidate_speaker_avatar_caches
 
@@ -884,12 +957,16 @@ class User(
 
         if data is None:
             data = {}
+        payload = data if isinstance(data, dict) else None
+        serialized_data = (
+            json.dumps(data, cls=CustomJSONEncoder, sort_keys=True) if isinstance(data, dict) else (data or '{}')
+        )
 
         LogEntry.objects.create(
             user=user or person or self,
             content_object=self,
             action_type=action,
-            data=data,
+            data=serialized_data,
             is_orga_action=orga,
         )
         actor = user or person or self
@@ -900,7 +977,7 @@ class User(
                 user_id=getattr(actor, 'pk', None),
                 is_orga_action=orga,
                 model='User',
-                data=data,
+                data=payload,
             )
         except Exception:
             pass
@@ -1183,6 +1260,40 @@ the eventyay team"""
     def profile_picture_url(self) -> str:
         return self.get_profile_picture_url()
 
+    @property
+    def default_speaker_photo(self):
+        """Account photo copied onto new speaker profiles.
+
+        Uses ``profile_picture`` first, falling back to legacy ``avatar``
+        unless the account photo was explicitly cleared.
+        """
+        if self.has_profile_picture:
+            return self.profile_picture
+        if self.default_photo_cleared:
+            return None
+        if self.avatar and self.avatar.name and self.avatar.name != 'False':
+            return self.avatar
+        return None
+
+    @property
+    def default_speaker_photo_url(self) -> str:
+        if self.has_profile_picture:
+            return self.get_profile_picture_url()
+        if self.default_photo_cleared:
+            return ''
+        return self.avatar_url
+
+    def queue_profile_picture_processing(self):
+        """Compress a newly saved profile picture and build its thumbnails on commit."""
+        # Celery task module; imported here because it imports this module.
+        from eventyay.person.tasks import process_user_profile_picture
+
+        user_id = self.pk
+        transaction.on_commit(
+            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            robust=True,
+        )
+
     def regenerate_token(self) -> Token:
         """Generates a new API access token, deleting the old one."""
         self.log_action(action='eventyay.user.token.reset')
@@ -1310,6 +1421,16 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            # Local import: services.user imports this module.
+            from eventyay.base.services.user import (
+                account_fullname_for_video_user,
+                account_profile_revision_for_video_user,
+            )
+
+            d["account_name"] = account_fullname_for_video_user(self)
+            revision = account_profile_revision_for_video_user(self)
+            if revision is not None:
+                d["profile_revision"] = revision
         return d
 
     @property

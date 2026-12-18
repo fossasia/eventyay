@@ -1,9 +1,10 @@
 <template lang="pug">
 .c-grid-schedule-wrapper
-	grid-schedule(
-		v-for="group in gridGroups",
-		ref="gridSchedules",
-		:key="group.days.join('-')",
+	.screen-grids(:class="{ 'screen-only': printGroups.length }")
+		grid-schedule(
+			v-for="group in gridGroups",
+			ref="gridSchedules",
+			:key="group.days.join('-')",
 		:sessions="group.sessions",
 		:rooms="group.rooms",
 		:currentDay="currentDay",
@@ -19,10 +20,29 @@
 		:forceScrollDay="forceScrollDay",
 		:pendingGoToNow="pendingGoToNow",
 		:density="density",
-		:timeDensityMinutes="timeDensityMinutes"
+		:timeDensityMinutes="timeDensityMinutes",
+		:limitDays="group.days",
+		:renderPrint="printGroups.length === 0"
 		@changeDay="$emit('changeDay', $event)",
 		@fav="$emit('fav', $event)",
 		@unfav="$emit('unfav', $event)"
+		)
+	grid-schedule(
+		v-for="group in printGroups",
+		:key="'print-' + group.days.join('-')",
+		print-only,
+		:sessions="group.sessions",
+		:rooms="group.rooms",
+		:limitDays="group.days",
+		:now="now",
+		:hasAmPm="hasAmPm",
+		:timezone="timezone",
+		:locale="locale",
+		:favs="favs",
+		:showFavCount="showFavCount",
+		:onHomeServer="onHomeServer",
+		:density="density",
+		:timeDensityMinutes="timeDensityMinutes"
 	)
 </template>
 <script>
@@ -62,10 +82,20 @@ export default {
 		timeDensityMinutes: {
 			type: Number,
 			default: 30
-		}
+		},
+		printSessions: { type: Array, default: null }
 	},
 	computed: {
+		printGroups () {
+			if (!this.printSessions) return []
+			return this.gridGroupsFor(this.printSessions)
+		},
 		gridGroups () {
+			return this.gridGroupsFor(this.sessions)
+		}
+	},
+	methods: {
+		gridGroupsFor (sessions) {
 			/*
 				Life was fine and we only had a single big grid for the grid schedule, and then ~~the Fire Nation attacked~~
 				we had some conferences that e.g. had only workshops on the first day, but had the workshop rooms all the way to the
@@ -77,7 +107,7 @@ export default {
 
 			// First pass: create groups of one day and put all sessions into their day(s)
 			const dayToSessions = new Map();
-			for (const session of this.sessions) {
+			for (const session of sessions || []) {
 				for (const dayKey of daysOccupiedBySession(session, this.timezone)) {
 					if (!dayToSessions.has(dayKey)) {
 						dayToSessions.set(dayKey, []);
@@ -117,9 +147,7 @@ export default {
 				group.sessions = Array.from(group.sessions);
 			}
 			return mergedGroups
-		}
-	},
-	methods: {
+		},
 		scrollToNow(opts) {
 			const grids = this.$refs.gridSchedules || []
 			for (const grid of grids) {

@@ -230,6 +230,8 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
                     queryset=profile_qs
                 )
             )
+        if self.action in ("update", "partial_update"):
+            queryset = queryset.select_for_update(of=("self",))
         question_fields = self.check_expanded_fields(
             "question.tracks", "question.submissions"
         )
@@ -245,9 +247,16 @@ class AnswerViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
             return AnswerCreateSerializer
         return self.serializer_class
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
     def perform_create(self, serializer):
         # We don't want duplicate answers
         defaults = {"answer": serializer.validated_data["answer"]}
+        if "other_answer" in serializer.validated_data:
+            defaults["other_answer"] = serializer.validated_data["other_answer"]
         if "answer_file" in serializer.validated_data:
             defaults["answer_file"] = serializer.validated_data["answer_file"]
         answer, _ = Answer.objects.update_or_create(
