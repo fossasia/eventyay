@@ -18,7 +18,7 @@ from django_scopes import scope
 from eventyay.base.anonymizer import ANONYMIZATION_VERSION, apply_ticketing_anonymizers, snapshot_rows
 from eventyay.base.models import CartPosition, Event, EventAnonymizationRun, Order
 from eventyay.base.services.anonymization_files import flush_deletions
-from eventyay.base.services.anonymization_trash import EVENT_PART, part_exists, snapshot_is_live, update_part
+from eventyay.base.services.anonymization_trash import EVENT_PART, part_exists, read_part, snapshot_is_live, update_part
 from eventyay.base.services.anonymize import anonymize_order_mail_recipients
 from eventyay.base.services.event_anonymization import (
     anonymize_cart_answers,
@@ -69,8 +69,8 @@ def reapply_order(event: Event, order_pk: int, anonymizers: dict) -> bool:
 
 def reapply_event_records(event: Event) -> bool:
     """
-    Apply the event-level rules added since the run completed. Only carts that had expired when the run
-    completed belong to it: they are the ones the run anonymized.
+    Apply the event-level rules added since the run completed. Use the captured cart IDs when a copy
+    survives, since the original cutoff was slightly earlier than the completion timestamp.
     """
     with transaction.atomic():
         Event.objects.select_for_update().get(pk=event.pk)
@@ -78,11 +78,17 @@ def reapply_event_records(event: Event) -> bool:
         if not needs_event_records(run):
             return False
         groups = event_record_groups(event, run.finished)
-        new_groups = {'cart_answers': groups['cart_answers']}
-        if run.keep_trash and snapshot_is_live(run):
+        carts, _ = groups['carts']
+        answers, fields = groups['cart_answers']
+        has_copy = run.keep_trash and snapshot_is_live(run)
+        if has_copy:
+            captured = read_part(run, EVENT_PART)['carts']
+            carts = carts.filter(pk__in=list(captured))
+            answers = answers.filter(cartposition__in=carts)
+        new_groups = {'cart_answers': (answers, fields)}
+        if has_copy:
             update_part(run, EVENT_PART, snapshot_rows(new_groups))
         anonymize_cart_answers(event, new_groups)
-        carts, _ = groups['carts']
         for cart in carts.exclude(meta_info__isnull=True).exclude(meta_info='').iterator():
             cleaned = clean_cart_meta_info(cart.meta_info)
             if cleaned != cart.meta_info:

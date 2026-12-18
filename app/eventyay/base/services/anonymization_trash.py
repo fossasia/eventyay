@@ -21,6 +21,7 @@ from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import EventAnonymizationRun, EventAnonymizationSnapshotPart
+from eventyay.base.models.event import AnonymizationFileDeletion
 from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import periodic_task
@@ -157,7 +158,15 @@ class SnapshotFiles:
 
     def track_restore(self, file) -> None:
         if self.rollback is not None:
-            self.rollback.callback(file.storage.delete, file.name)
+            self.rollback.callback(self._remove_restore, file.storage, file.name)
+
+    def _remove_restore(self, storage, name: str) -> None:
+        # ExitStack runs after the restore transaction rolls back, while the event is still scoped.
+        try:
+            storage.delete(name)
+        except OSError:
+            AnonymizationFileDeletion.objects.create(event_id=self.run.event_id, path=name)
+            logger.warning('Queued failed restore cleanup for run %s', self.run.pk)
 
     def path(self, key: str) -> str:
         return f'{self.run.snapshot_path}/{self.order_id}-{key}.fernet'

@@ -66,7 +66,8 @@ What is anonymized and what stays
        the leads exhibitors scanned. Answers copied into a lead follow the same rules as answers to questions.
      - The exhibitor's notes and tags, the scan time, and yes/no and multiple-choice answers.
    * - Badges
-     - Generated badge and ticket files of the order are deleted.
+     - Generated badge and ticket files of the order are deleted. If two events share a slug, older badge
+       PDFs that cannot be matched to one event remain until the download cache expires.
      - Badge layouts.
    * - Logs and email history
      - Contact details, comments, notes, job titles and answers in order history are masked. Entries made by the

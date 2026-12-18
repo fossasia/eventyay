@@ -181,10 +181,10 @@ def organizer_staff_user_ids(event: Event) -> set[int]:
     former_emails = set()
     if team_ids:
         team_logs = LogEntry.all.filter(
+            Q(action_type__startswith='eventyay.team.member.') | Q(action_type__startswith='pretix.team.member.'),
             content_type__app_label=Team._meta.app_label,
             content_type__model=Team._meta.model_name,
             object_id__in=team_ids,
-            action_type__startswith='eventyay.team.member.',
         ).exclude(data='')
         for data in team_logs.values_list('data', flat=True).iterator():
             try:
@@ -665,7 +665,14 @@ class CachedTicketAnonymizer(BaseTicketingAnonymizer):
             match |= legacy_match
         badge_files = list(CachedFile.objects.filter(match).values_list('pk', flat=True))
         if badge_files:
-            transaction.on_commit(lambda: CachedFile.objects.filter(pk__in=badge_files).delete(), robust=True)
+            transaction.on_commit(lambda: self.delete_badges(badge_files), robust=True)
+
+    @staticmethod
+    @transaction.atomic
+    def delete_badges(ids):
+        # Lock before collecting file names so post_delete also sees a concurrent render's final path.
+        for badge in CachedFile.objects.select_for_update().filter(pk__in=ids).order_by('pk'):
+            badge.delete()
 
 
 class OrderLogAnonymizer(BaseTicketingAnonymizer):
@@ -708,7 +715,7 @@ class OrderLogAnonymizer(BaseTicketingAnonymizer):
             if any(field in data for field in ORDER_LOG_IDENTITY_FIELDS):
                 shred_log_fields(entry, banlist=ORDER_LOG_IDENTITY_FIELDS)
                 data = entry.parsed_data
-            if entry.action_type != 'eventyay.event.order.modified':
+            if entry.action_type not in {'eventyay.event.order.modified', 'pretix.event.order.modified'}:
                 continue
             changed = False
             rows = data.get('data')

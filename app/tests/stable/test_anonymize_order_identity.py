@@ -15,6 +15,7 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.base.anonymizer import anonymize_line_description
 from eventyay.base.models import (
+    CachedFile,
     Checkin,
     CheckinList,
     EventAnonymizationRun,
@@ -37,8 +38,10 @@ from eventyay.base.services.anonymization_files import flush_deletions
 from eventyay.base.services.anonymize import anonymize_order
 from eventyay.base.services.event_anonymization import anonymize_event, restore_snapshot
 from eventyay.base.services.mail import mail, mail_send_task
-from eventyay.base.services.orders import OrderChangeManager
+from eventyay.base.services.orders import OrderChangeManager, OrderError
+from eventyay.base.shredder import QuestionAnswerShredder
 from eventyay.helpers.anonymization import is_anonymized_email
+from eventyay.plugins.badges.tasks import badges_create_pdf
 from eventyay.plugins.banktransfer.models import BankImportJob, BankTransaction
 
 
@@ -928,8 +931,9 @@ def test_logged_comments_notes_and_answers_are_removed(data, rendered_invoices):
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('prefix', ['eventyay', 'pretix'])
 def test_buyer_account_is_removed_from_logs_and_email_history(
-    data, customer, client, rendered_invoices, allow_all_entitlements
+    data, customer, client, rendered_invoices, allow_all_entitlements, prefix
 ):
     event, order = data['event'], data['order']
     customer.fullname = 'Customer Fullname'
@@ -939,7 +943,7 @@ def test_buyer_account_is_removed_from_logs_and_email_history(
     team.members.add(orga)
     former = User.objects.create_user('former@example.com', 'former', fullname='Former Member')
     archived = Team.objects.create(organizer=event.organizer, name='Archived')
-    archived.log_action('eventyay.team.member.removed', data={'email': former.email, 'user': former.pk})
+    archived.log_action(f'{prefix}.team.member.removed', data={'email': former.email, 'user': former.pk})
     archived.delete()
     with event_scope(event):
         order.log_action('eventyay.event.order.email.order_changed', user=customer, data={'subject': 'Changed'})
@@ -1061,8 +1065,6 @@ def test_regenerated_invoice_pdf_contains_no_identity(data, rendered_invoices):
 def test_badge_downloads_of_the_order_are_deleted_after_commit(
     data, rendered_invoices, django_capture_on_commit_callbacks
 ):
-    from eventyay.base.models import CachedFile
-
     event, order = data['event'], data['order']
     own = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}.pdf')
     own_positions = CachedFile.objects.create(filename=f'badges-v2-{event.pk}_{order.pk}_{order.code}_1.pdf')
@@ -1274,3 +1276,50 @@ def test_failed_file_deletion_can_be_retried_after_commit(data, rendered_invoice
     assert default_storage.exists(name)
     call_command('reapply_ticketing_anonymization', organizer=event.organizer.slug, event=event.slug)
     assert not default_storage.exists(name)
+
+
+@pytest.mark.django_db
+def test_legacy_log_redacts_nested_question_answers(data, rendered_invoices):
+    order = data['order']
+    with event_scope(data['event']):
+        order.log_action('pretix.event.order.modified', data={'data': [{'question_42': 'Jane Doe'}]})
+        anonymize_order(order)
+        log = order.all_logentries().get(action_type='pretix.event.order.modified')
+        assert log.shredded and log.parsed_data['data'][0]['question_42'] == '█'
+
+
+@pytest.mark.django_db
+def test_deleted_badge_is_not_recreated_by_render(data, mocker):
+    with event_scope(data['event']):
+        badge = CachedFile.objects.create(filename='badge.pdf')
+        pk = badge.pk
+        render = mocker.patch('eventyay.plugins.badges.tasks.render_pdf', side_effect=lambda *a, **kw: badge.delete())
+        save = mocker.spy(default_storage, 'save')
+        with pytest.raises(OrderError, match='no longer available'):
+            badges_create_pdf.run(data['event'], pk, [data['position'].pk])
+        render.assert_called_once()
+        save.assert_not_called()
+        assert not CachedFile.objects.filter(pk=pk).exists()
+
+
+@pytest.mark.django_db
+def test_export_closes_upload_before_yielding(data, mocker):
+    with event_scope(data['event']):
+        upload = make_answer(data['position'], Question.TYPE_FILE, '')
+        upload.file.save('cv.pdf', ContentFile(b'CV'))
+        opened = mocker.spy(default_storage, 'open')
+        files = QuestionAnswerShredder(data['event']).generate_files()
+        assert next(files)[2] == b'CV'
+        assert opened.spy_return.closed
+
+
+@pytest.mark.django_db
+def test_badge_render_persists_existing_download(data, mocker):
+    with event_scope(data['event']):
+        badge = CachedFile.objects.create(filename='badge.pdf')
+        mocker.patch('eventyay.plugins.badges.tasks.render_pdf', return_value=ContentFile(b'%PDF sample'))
+        assert badges_create_pdf.run(data['event'], badge.pk, [data['position'].pk]) == badge.pk
+        badge.refresh_from_db()
+        with badge.file.open('rb') as downloaded:
+            assert downloaded.read() == b'%PDF sample'
+        badge.delete()

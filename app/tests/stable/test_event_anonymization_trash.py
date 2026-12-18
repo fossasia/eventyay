@@ -37,6 +37,8 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.orders import CachedCombinedTicket
+from eventyay.base.services.anonymization_files import flush_deletions
+from eventyay.base.services.anonymization_remediation import reapply_ticketing_anonymization
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
     part_path,
@@ -696,8 +698,6 @@ def make_old_version_copy(run, order, position, text):
 def test_remediation_adds_new_data_to_the_old_copy_without_replacing_it(
     ended_event, settings, tmp_path, django_capture_on_commit_callbacks
 ):
-    from eventyay.base.services.anonymization_remediation import reapply_ticketing_anonymization
-
     settings.MEDIA_ROOT = str(tmp_path / 'media')
     event = ended_event
     with scope(event=event, organizer=event.organizer):
@@ -748,7 +748,6 @@ def test_remediation_adds_new_data_to_the_old_copy_without_replacing_it(
 
 
 def test_remediation_of_an_order_anonymized_on_its_own(ended_event, mailoutbox):
-    from eventyay.base.services.anonymization_remediation import reapply_ticketing_anonymization
     from eventyay.base.services.anonymize import anonymize_order
 
     event = ended_event
@@ -869,7 +868,10 @@ def test_expired_cart_answers_and_form_data_are_removed(ended_event, settings, t
         assert read_part(run, EVENT_PART)['cart_answers'][str(answer.pk)]['answer'] == 'Jane Doe is vegan'
 
 
-def test_restore_failure_removes_new_uploads(ended_event, settings, tmp_path, django_capture_on_commit_callbacks):
+@pytest.mark.parametrize('offline', [True, False])
+def test_restore_failure_removes_new_uploads(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks, offline, mocker
+):
     settings.MEDIA_ROOT = str(tmp_path / 'media')
     event = ended_event
     with scope(event=event, organizer=event.organizer):
@@ -882,8 +884,14 @@ def test_restore_failure_removes_new_uploads(ended_event, settings, tmp_path, dj
         trash_storage().delete(part_path(run, EVENT_PART))
         admin = User.objects.create_user('admin@example.org', is_staff=True)
         before = {path for path in tmp_path.rglob('*') if path.is_file()}
+        if offline:
+            delete = mocker.patch.object(default_storage, 'delete', side_effect=OSError('offline'))
         with pytest.raises(ValidationError):
             restore_snapshot(event, run.pk, admin)
+        if offline:
+            mocker.stop(delete)
+            assert {path for path in tmp_path.rglob('*') if path.is_file()} > before
+            flush_deletions(event.pk)
         assert {path for path in tmp_path.rglob('*') if path.is_file()} == before
         order.refresh_from_db()
         assert order.is_anonymized
@@ -901,3 +909,28 @@ def test_missing_upload_aborts_encrypted_anonymization(ended_event, settings, tm
             run_anonymization(event)
         order.refresh_from_db()
         assert not order.is_anonymized
+
+
+def test_remediation_skips_cart_outside_original_snapshot(ended_event):
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        product = Product.objects.create(event=event, name='Ticket', default_price=23)
+        meta = json.dumps({'question_form_data': {'badge_field_overrides': {'name': 'Jane'}}})
+        cart = CartPosition.objects.create(
+            event=event, product=product, price=23, expires=now() + timedelta(hours=1), meta_info=meta
+        )
+        answer = QuestionAnswer.objects.create(
+            cartposition=cart, question=Question.objects.create(event=event, question='Name'), answer='Jane'
+        )
+        run_anonymization(event)
+        run.refresh_from_db()
+        assert str(cart.pk) not in read_part(run, EVENT_PART)['carts']
+        cart.expires = run.finished
+        cart.save(update_fields=['expires'])
+        run.records_version = 0
+        run.save(update_fields=['records_version'])
+        assert reapply_ticketing_anonymization(event).event_records
+        cart.refresh_from_db()
+        answer.refresh_from_db()
+        assert cart.meta_info == meta and answer.answer == 'Jane'
