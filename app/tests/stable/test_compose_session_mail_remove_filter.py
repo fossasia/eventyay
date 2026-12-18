@@ -119,6 +119,14 @@ def test_compose_session_mail_question_remove_filter_attrs_and_href_fallback(org
         assert key not in query
     assert query.get('q') == ['Quantum']
 
+    fallback_response = orga_client.get(link['href'])
+    assert fallback_response.status_code == 200
+    fallback_doc = bs4.BeautifulSoup(fallback_response.content, 'html.parser')
+    assert fallback_doc.select_one('a[data-remove-filter^="question"]') is None
+    assert 'Quantum' in fallback_doc.get_text()
+
+
+
     filtered_json = orga_client.get(f'{recipients_url}?question={question.pk}&answer=Large').json()
     assert filtered_json['count'] == 1
     assert [r['email'] for r in filtered_json['recipients']] == [alice.email]
