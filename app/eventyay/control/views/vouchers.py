@@ -327,6 +327,27 @@ def voucher_group_mixed_fields(objects, instance):
     return mixed_fields
 
 
+VOUCHER_VALUE_BUDGET_FIELDS = (
+    'value',
+    'price_mode',
+    'budget',
+    'all_addons_included',
+    'all_bundles_included',
+)
+
+
+def validate_voucher_group_values(objects, cleaned_data, changed_fields):
+    """Validate each target voucher's resulting value, budget, and included-product settings."""
+    if not any(field in changed_fields for field in VOUCHER_VALUE_BUDGET_FIELDS):
+        return
+    for obj in objects:
+        resulting_data = {
+            field: cleaned_data[field] if field in changed_fields else getattr(obj, field)
+            for field in VOUCHER_VALUE_BUDGET_FIELDS
+        }
+        Voucher.clean_value_and_budget(resulting_data)
+
+
 class VoucherGroupDelete(EventPermissionRequiredMixin, View):
     permission = 'can_change_vouchers'
 
@@ -610,6 +631,11 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
             skipped_ids, reasons = self.skipped_object_ids(objects, form, changed_fields)
             eligible_objects = [obj for obj in objects if obj.pk not in skipped_ids]
             try:
+                validate_voucher_group_values(eligible_objects, form.cleaned_data, changed_fields)
+            except ValidationError as exc:
+                form.add_error(None, exc)
+                return self.form_invalid(form)
+            try:
                 self.validate_quota_delta(eligible_objects, form, changed_fields)
             except ValidationError as exc:
                 msg = exc.messages[0] if hasattr(exc, 'messages') else str(exc)
@@ -706,14 +732,19 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
                 'skip_label': skip_label,
             })
 
-        if self.request.POST.get('confirm') != '1':
-            return self.render_to_response(self.preview_context(form))
         changed_fields = self.get_changed_fields(objects, form)
         skipped_ids, _skipped_reasons = self.skipped_object_ids(objects, form, changed_fields)
+        eligible_objects = [obj for obj in objects if obj.pk not in skipped_ids]
+        try:
+            validate_voucher_group_values(eligible_objects, form.cleaned_data, changed_fields)
+        except ValidationError as exc:
+            form.add_error(None, exc)
+            return self.form_invalid(form)
+        if self.request.POST.get('confirm') != '1':
+            return self.render_to_response(self.preview_context(form))
         if not changed_fields:
             messages.info(self.request, _('No voucher changes were submitted.'))
             return redirect(self.get_success_url())
-        eligible_objects = [obj for obj in objects if obj.pk not in skipped_ids]
         try:
             self.validate_quota_delta(eligible_objects, form, changed_fields)
         except ValidationError as exc:
