@@ -519,7 +519,7 @@ def test_speaker_list_sorts_by_featured(
         doc = bs4.BeautifulSoup(response.content, 'lxml')
         table = doc.select_one('table tbody')
         assert table is not None
-        return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
+        return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
     names = speaker_names_in_table(response)
     assert names[0] == speaker.fullname
@@ -529,7 +529,7 @@ def speaker_names_in_list(response):
     doc = bs4.BeautifulSoup(response.content, 'lxml')
     table = doc.select_one('table tbody')
     assert table is not None
-    return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
+    return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
 
 @pytest.mark.django_db

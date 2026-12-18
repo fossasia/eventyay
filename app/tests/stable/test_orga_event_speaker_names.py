@@ -305,7 +305,7 @@ def test_remove_speaker_details_is_event_only_and_idempotent(
     assert storage.exists(first_name)
 
     with django_capture_on_commit_callbacks(execute=True):
-        assert orga_client.post(url).status_code == 302
+        assert orga_client.post(url, data={'action': 'remove_details'}).status_code == 302
 
     with scope(event=event):
         profile.refresh_from_db()
@@ -326,7 +326,7 @@ def test_remove_speaker_details_is_event_only_and_idempotent(
     speaker.refresh_from_db()
     assert speaker.fullname == 'Account Name'
 
-    assert orga_client.post(url).status_code == 302
+    assert orga_client.post(url, data={'action': 'remove_details'}).status_code == 302
     with scope(event=event):
         assert SpeakerProfile.objects.get(pk=profile.pk).removed_at == profile.removed_at
 
@@ -398,7 +398,7 @@ def test_remove_speaker_without_sessions_deletes_profile_and_keeps_account(
     assert f'href="{event.orga_urls.speakers}"' in confirm_response.text
 
     with django_capture_on_commit_callbacks(execute=True):
-        response = orga_client.post(url)
+        response = orga_client.post(url, data={'action': 'delete_profile'})
     assert response.status_code == 302
     assert response.url == str(event.orga_urls.speakers)
 
@@ -515,3 +515,81 @@ def test_clear_schedule_caches_invalidates_speaker_v2_and_linked_talk_keys(event
     clear_schedule_caches(event, speaker=speaker)
     for key in keys:
         assert cache.get(key) is None
+
+
+@pytest.mark.django_db
+def test_remove_speaker_with_draft_session_blocks_profile_deletion_and_allows_details_removal(orga_client, event):
+    speaker = _user('draft-only@example.com', 'Draft Account')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Draft Speaker')
+        draft = Submission.objects.create(
+            event=event,
+            submission_type=event.cfp.default_type,
+            title='Draft Talk',
+            state=SubmissionStates.DRAFT,
+            content_locale='en',
+        )
+        draft.speakers.add(speaker)
+
+    url = profile.orga_urls.remove_details
+    get_response = orga_client.get(url)
+    assert get_response.status_code == 200
+    assert 'name="action" value="remove_details"' in get_response.text
+    assert 'name="action" value="delete_profile"' not in get_response.text
+
+    refused = orga_client.post(url, data={'action': 'delete_profile'})
+    assert refused.status_code == 302
+    assert refused.url == url
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is None
+        assert profile.display_name == 'Draft Speaker'
+
+    confirmed = orga_client.post(url, data={'action': 'remove_details'})
+    assert confirmed.status_code == 302
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is not None
+        assert profile.display_name is None
+        assert Submission.all_objects.get(pk=draft.pk).speakers.filter(pk=speaker.pk).exists()
+
+
+@pytest.mark.django_db
+def test_remove_details_action_preserves_explicit_action_even_with_zero_sessions(orga_client, event):
+    speaker = _user('explicit-action@example.com', 'Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Explicit Event Name')
+
+    url = profile.orga_urls.remove_details
+    # Invalid/missing action does not mutate the profile.
+    invalid = orga_client.post(url)
+    assert invalid.status_code == 302
+    assert invalid.url == url
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is None
+        assert profile.display_name == 'Explicit Event Name'
+
+    # Explicit remove_details stays details removal rather than deleting the row.
+    response = orga_client.post(url, data={'action': 'remove_details'})
+    assert response.status_code == 302
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is not None
+        assert profile.display_name is None
+
+
+@pytest.mark.django_db
+def test_add_speaker_after_delete_recreates_profile_before_linking_submission(event):
+    speaker = _user('readd-after-delete@example.com', 'Readd Account')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Initial')
+        talk = _submission(event, _user('other@example.com', 'Other'))
+        assert profile.delete_event_profile(actor=speaker)
+        assert not SpeakerProfile.objects.filter(event=event, user=speaker).exists()
+
+        talk.add_speaker(email=speaker.email, name='Re-added Speaker', send_immediately=False)
+        assert talk.speakers.filter(pk=speaker.pk).exists()
+        recreated = SpeakerProfile.objects.get(event=event, user=speaker)
+        assert recreated.display_name == 'Re-added Speaker'
+        assert not profile.delete_event_profile(actor=speaker)

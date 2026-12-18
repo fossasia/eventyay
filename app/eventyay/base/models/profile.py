@@ -194,17 +194,20 @@ class SpeakerProfile(PretalxModel):
 
     def delete_event_profile(self, *, actor) -> bool:
         """Delete this speaker's event profile when they have no sessions at this event."""
-        from eventyay.base.models import Answer, TalkQuestionTarget
+        from eventyay.base.models import Answer, Submission, TalkQuestionTarget, User
 
         if self.user_id is None:
             return False
         with transaction.atomic(), scope(event=self.event):
+            # Lock User before SpeakerProfile (same order as Submission.add_speaker)
+            # so concurrent speaker additions cannot link a session without a profile.
+            User.objects.select_for_update().filter(pk=self.user_id).first()
             profiles = list(
                 SpeakerProfile.objects.select_for_update()
                 .filter(event=self.event, user_id=self.user_id)
                 .order_by('pk')
             )
-            if not profiles or self.event.submissions.filter(speakers=self.user_id).exists():
+            if not profiles or Submission.all_objects.filter(event=self.event, speakers=self.user_id).exists():
                 return False
 
             answers = Answer.objects.filter(

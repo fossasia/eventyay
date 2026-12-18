@@ -82,7 +82,7 @@ from eventyay.talk_rules.submission import (
     speaker_profiles_for_user,
     submissions_for_user,
 )
-from eventyay.talk_rules.tracks import get_allowed_tracks
+from eventyay.talk_rules.tracks import apply_track_limit, get_allowed_tracks
 
 
 # The name a speaker profile shows: its event name, else the account name.
@@ -162,15 +162,19 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_queryset(self):
         with scope(event=self.request.event):
-            visible_submissions = submissions_for_user(self.request.event, self.request.user)
+            allowed_all_submissions = apply_track_limit(
+                Submission.all_objects.filter(event=self.request.event),
+                self.request.event,
+                self.request.user,
+            )
             hidden_sessions = (
                 Value(False)
                 if is_admin_mode_active(self.request)
                 else Exists(
-                    Submission.objects.filter(
+                    Submission.all_objects.filter(
                         event=self.request.event,
                         speakers=OuterRef('user_id'),
-                    ).exclude(pk__in=visible_submissions)
+                    ).exclude(pk__in=allowed_all_submissions)
                 )
             )
             qs = (
@@ -455,8 +459,16 @@ class SpeakerViewMixin(PermissionRequired):
         if not self.request.user.has_perm('base.update_speakerprofile', profile):
             return False
         with scope(event=self.request.event):
-            sessions = self.request.event.submissions.filter(speakers=profile.user)
-            return not sessions.exclude(pk__in=submissions_for_user(self.request.event, self.request.user)).exists()
+            allowed = apply_track_limit(
+                Submission.all_objects.filter(event=self.request.event),
+                self.request.event,
+                self.request.user,
+            )
+            return not (
+                Submission.all_objects.filter(event=self.request.event, speakers=profile.user)
+                .exclude(pk__in=allowed)
+                .exists()
+            )
 
     @context
     @cached_property
@@ -904,6 +916,11 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                 )
         return result
 
+    @cached_property
+    def has_any_sessions(self) -> bool:
+        with scope(event=self.request.event):
+            return Submission.all_objects.filter(event=self.request.event, speakers=self.profile.user).exists()
+
     def get_back_url(self) -> str:
         if self.request.GET.get('from') == 'list':
             return str(self.request.event.orga_urls.speakers)
@@ -915,14 +932,16 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
         context['speaker_name'] = self.profile.get_display_name()
         context['linked_sessions'] = self.linked_sessions
         context['has_linked_sessions'] = bool(self.linked_sessions)
+        context['has_any_sessions'] = self.has_any_sessions
         context['back_url'] = self.get_back_url()
         return context
 
     def post(self, request, *args, **kwargs):
         profile = self.profile
         speaker_user = profile.user
-        with transaction.atomic():
-            if not self.linked_sessions:
+        action = request.POST.get('action')
+        if action == 'delete_profile':
+            with transaction.atomic():
                 if profile.delete_event_profile(actor=request.user):
                     def invalidate():
                         clear_schedule_caches(request.event, speaker=speaker_user)
@@ -931,20 +950,29 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                     transaction.on_commit(invalidate, robust=True)
                     messages.success(request, _('The speaker was removed from this event.'))
                     return redirect(request.event.orga_urls.speakers)
-                if request.event.submissions.filter(speakers=speaker_user).exists():
-                    messages.warning(
-                        request,
-                        _('This speaker now has linked sessions. Please confirm removing their details instead.'),
-                    )
-                    return redirect(profile.orga_urls.remove_details)
-            elif profile.remove_event_details(actor=request.user):
-                def invalidate():
-                    clear_schedule_caches(request.event, speaker=speaker_user)
-                    request.event.cache.set('rebuild_schedule_export', True, None)
+            if self.has_any_sessions:
+                messages.warning(
+                    request,
+                    _(
+                        'This speaker has linked sessions and cannot be deleted completely. '
+                        'Review the options below.'
+                    ),
+                )
+            return redirect(request.get_full_path())
 
-                transaction.on_commit(invalidate, robust=True)
-                messages.success(request, _('The speaker details were removed for this event.'))
-        return redirect(request.event.orga_urls.speakers)
+        if action == 'remove_details':
+            with transaction.atomic():
+                if profile.remove_event_details(actor=request.user):
+                    def invalidate():
+                        clear_schedule_caches(request.event, speaker=speaker_user)
+                        request.event.cache.set('rebuild_schedule_export', True, None)
+
+                    transaction.on_commit(invalidate, robust=True)
+                    messages.success(request, _('The speaker details were removed for this event.'))
+            return redirect(request.event.orga_urls.speakers)
+
+        messages.error(request, _('Please choose a valid confirmation action.'))
+        return redirect(request.get_full_path())
 
 
 class SpeakerToggleArrived(SpeakerViewMixin, View):
