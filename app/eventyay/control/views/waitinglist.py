@@ -293,9 +293,12 @@ class EntryDelete(EventPermissionRequiredMixin, DeleteView):
     permission = 'can_change_orders'
     context_object_name = 'entry'
 
-    def get_object(self, queryset=None) -> WaitingListEntry:
+    def get_object(self, queryset=None, *, for_update: bool = False) -> WaitingListEntry:
+        qs = queryset if queryset is not None else self.request.event.waitinglistentries
+        if for_update:
+            qs = qs.select_for_update()
         try:
-            return self.request.event.waitinglistentries.get(
+            return qs.get(
                 id=self.kwargs['entry'],
                 voucher__isnull=True,
             )
@@ -304,7 +307,7 @@ class EntryDelete(EventPermissionRequiredMixin, DeleteView):
 
     @transaction.atomic
     def form_valid(self, form):
-        self.object = self.get_object()
+        self.object = self.get_object(for_update=True)
         success_url = self.get_success_url()
         self.object.log_action('eventyay.event.orders.waitinglist.deleted', user=self.request.user)
         self.object.delete()
