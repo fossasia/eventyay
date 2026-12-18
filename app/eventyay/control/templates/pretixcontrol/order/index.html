@@ -90,6 +90,15 @@
                 </div>
             </div>
         </form>
+    {% elif 'can_view_orders' in request.eventpermset %}
+        <div class='btn-toolbar' role='toolbar'>
+            <div class='btn-group' role='group'>
+                <a href='{% eventurl request.event "presale:event.order" order=order.code secret=order.secret %}'
+                        class='btn btn-default' target='_blank'>
+                    {% trans "View order as user" %}
+                </a>
+            </div>
+        </div>
     {% endif %}
     {% if order.is_expired_by_time %}
         <form action="{% url "control:event.order.transition" event=request.event.slug organizer=request.event.organizer.slug code=order.code %}"
@@ -506,7 +515,7 @@
                                                                 <img src="{{ q.answer.backend_file_url }}?token={% answer_token request q.answer %}" alt="{{ q.answer.file_name }}">
                                                             </a>
                                                         {% endif %}
-                                                    {% elif q.type == "M" %}
+                                                    {% elif q.type == 'M' and not q.answer.other_answer %}
                                                         {{ q.answer|rich_text_snippet }}
                                                     {% else %}
                                                         {{ q.answer|linebreaksbr }}
