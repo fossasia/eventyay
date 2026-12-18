@@ -1,4 +1,6 @@
 import django_filters
+from django.db import OperationalError, transaction
+from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
 from django_scopes import scopes_disabled
 from rest_framework import viewsets
@@ -9,7 +11,13 @@ from rest_framework.response import Response
 
 from eventyay.api.serializers.waitinglist import WaitingListSerializer
 from eventyay.base.models import WaitingListEntry
-from eventyay.base.models.waitinglist import WaitingListException
+from eventyay.base.models.waitinglist import (
+    LOCK_CONTENTION_ERRORS,
+    RETRY_DELAY,
+    WaitingListBusy,
+    WaitingListException,
+)
+
 
 with scopes_disabled():
 
@@ -24,6 +32,24 @@ with scopes_disabled():
             fields = ['product', 'variation', 'email', 'locale', 'has_voucher', 'subevent']
 
 
+def busy_response(detail=None):
+    return Response(
+        {'detail': str(detail or _('The event is busy. Please try again.'))},
+        status=409,
+        headers={'Retry-After': str(RETRY_DELAY)},
+    )
+
+
+def run_locked(callback):
+    try:
+        with transaction.atomic():
+            return callback()
+    except OperationalError as exc:
+        if not isinstance(exc.__cause__, LOCK_CONTENTION_ERRORS):
+            raise
+        return busy_response()
+
+
 class WaitingListViewSet(viewsets.ModelViewSet):
     serializer_class = WaitingListSerializer
     queryset = WaitingListEntry.objects.none()
@@ -35,7 +61,18 @@ class WaitingListViewSet(viewsets.ModelViewSet):
     write_permission = 'can_change_orders'
 
     def get_queryset(self):
-        return self.request.event.waitinglistentries.all()
+        queryset = self.request.event.waitinglistentries.all()
+        if self.action in ('update', 'partial_update', 'destroy'):
+            queryset = queryset.select_for_update()
+        return queryset
+
+    def update(self, request, *args, **kwargs):
+        """Lock the entry before the serializer reads and validates its current state."""
+        return run_locked(lambda: super(WaitingListViewSet, self).update(request, *args, **kwargs))
+
+    def destroy(self, request, *args, **kwargs):
+        """Check for an assigned voucher while holding the entry lock."""
+        return run_locked(lambda: super(WaitingListViewSet, self).destroy(request, *args, **kwargs))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -78,7 +115,9 @@ class WaitingListViewSet(viewsets.ModelViewSet):
                 user=self.request.user,
                 auth=self.request.auth,
             )
-        except WaitingListException as e:
-            raise ValidationError(str(e))
+        except WaitingListBusy as exc:
+            return busy_response(exc)
+        except WaitingListException as exc:
+            raise ValidationError(str(exc)) from exc
         else:
             return Response(status=204)
