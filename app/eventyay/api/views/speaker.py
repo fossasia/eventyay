@@ -217,8 +217,8 @@ class SpeakerViewSet(
         context['submissions'] = self.submissions_for_user
         return context
 
-    def featured_speakers_before_schedule(self):
-        """Public featured speakers, without replacing reviewer or schedule listings."""
+    def list_speakers_from_public_rules(self):
+        """Public callers who are not reading a schedule, review queue, or WIP list."""
         user = self.request.user
         if self.is_orga:
             return False
@@ -229,7 +229,7 @@ class SpeakerViewSet(
         wip = self.event.wip_schedule
         if not user.is_anonymous and wip and can_view_wip_schedule(user, self.event):
             return False
-        return are_featured_speakers_visible(user, self.event)
+        return True
 
     def get_queryset(self):
         if self.api_version == LEGACY:  # pragma: no cover
@@ -238,8 +238,12 @@ class SpeakerViewSet(
         if not self.event:
             # This is just during api doc creation
             return self.queryset
-        if self.featured_speakers_before_schedule():
-            queryset = public_featured_speaker_profiles(self.event)
+        if self.list_speakers_from_public_rules():
+            # Featured sessions must not fill the speaker list when featured speakers are hidden.
+            if are_featured_speakers_visible(self.request.user, self.event):
+                queryset = public_featured_speaker_profiles(self.event)
+            else:
+                queryset = SpeakerProfile.objects.none()
         else:
             queryset = speaker_profiles_for_user(
                 self.event, self.request.user, submissions=self.submissions_for_user

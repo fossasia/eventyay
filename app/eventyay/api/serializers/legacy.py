@@ -73,7 +73,10 @@ class LegacySubmitterSerializer(ModelSerializer):
             self.event.cfp.request_avatar and self.event.cfp.public_avatar
         ):
             return None
-        return obj.avatar_url
+        profile = obj.profiles.filter(event=self.event).first()
+        if profile is not None:
+            return profile.avatar_url or None
+        return obj.avatar_url or None
 
 
 class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
@@ -317,7 +320,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             not is_anon
             and not hide_speaker_names_for_reviewer
             and event
-            and are_featured_submissions_visible(user, event)
+            and self.featured_sessions_public(user, event)
             and obj.is_featured
             and obj.state in SubmissionStates.accepted_states
         )
@@ -340,11 +343,14 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
         event = self.event or obj.event
         if event and request and request.user.has_perm('base.orga_list_submission', event):
             return bool(obj.is_featured)
-        if event and self._featured_sessions_visible is None:
-            self._featured_sessions_visible = are_featured_submissions_visible(user, event)
-        if event and not self._featured_sessions_visible:
+        if event and not self.featured_sessions_public(user, event):
             return False
         return bool(obj.is_featured)
+
+    def featured_sessions_public(self, user, event) -> bool:
+        if self._featured_sessions_visible is None:
+            self._featured_sessions_visible = bool(event) and are_featured_submissions_visible(user, event)
+        return self._featured_sessions_visible
 
     def get_attribute(self, obj, attribute=None):
         if attribute in {'abstract', 'description'} and not obj.event.cfp.is_field_public(attribute):
@@ -364,6 +370,8 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
                 resource.pk for resource in instance.resources.all() if instance.event.cfp.is_resource_public(resource)
             }
             data['resources'] = [resource for resource in resources if resource.get('id') in public_resource_ids]
+        if not instance.event.cfp.public_image:
+            data.pop('image', None)
         if not instance.event.cfp.public_content_locale:
             data.pop('content_locale', None)
         return data

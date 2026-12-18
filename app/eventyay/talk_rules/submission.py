@@ -1,5 +1,5 @@
 import rules
-from django.db.models import BooleanField, Case, Count, Exists, OuterRef, Q, Subquery, Value, When
+from django.db.models import BooleanField, Case, Count, Exists, F, OrderBy, OuterRef, Q, Subquery, Value, When
 from django_scopes import scope
 
 from eventyay.talk_rules.tracks import apply_team_track_limit, apply_track_limit, get_allowed_tracks
@@ -517,23 +517,27 @@ def accepted_featured_submissions(event):
 
 
 def public_featured_speaker_profiles(event):
-    """Speakers shown with featured sessions before a schedule is public.
+    """Featured speakers the public API may list before a schedule is public.
 
-    Speakers of accepted featured sessions are included. A featured profile with
-    no submissions on this event is included too. Removed profiles and speakers
-    whose only proposals are unaccepted stay hidden.
+    The profile itself must be featured. An accepted session on this event qualifies
+    the speaker whether or not that session is featured. A featured profile with no
+    submissions on this event is included too. Removed profiles, speakers who are
+    not marked featured, and profiles whose only proposals are unaccepted stay hidden.
     """
-    from django.db.models import F, OrderBy, Q
+    from eventyay.base.models import SpeakerProfile, SubmissionStates
 
-    from eventyay.base.models import SpeakerProfile
-
-    featured_sessions = accepted_featured_submissions(event)
+    accepted_on_event = Q(
+        user__submissions__event=event,
+        user__submissions__state__in=SubmissionStates.accepted_states,
+    )
     return (
-        SpeakerProfile.objects.filter(removed_at__isnull=True)
-        .filter(
-            Q(event=event, user__isnull=False, user__submissions__in=featured_sessions)
-            | (Q(event=event, is_featured=True, user__isnull=False) & ~Q(user__submissions__event=event))
+        SpeakerProfile.objects.filter(
+            event=event,
+            is_featured=True,
+            removed_at__isnull=True,
+            user__isnull=False,
         )
+        .filter(accepted_on_event | ~Q(user__submissions__event=event))
         .distinct()
         .order_by(
             OrderBy(F('position'), nulls_last=True),

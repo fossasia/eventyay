@@ -1,17 +1,28 @@
+import base64
 import json
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.utils.timezone import now
 from django_scopes import scope
 
+from eventyay.api.versions import LEGACY
 from eventyay.base.models import (
+    Event,
+    Organizer,
+    ReviewPhase,
     Room,
     SpeakerProfile,
     Submission,
     SubmissionStates,
     SubmissionType,
     TalkSlot,
+)
+
+
+_PNG = base64.b64decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 )
 
 
@@ -308,8 +319,6 @@ def test_schedule_release_reveals_all_sessions_without_duplicates(client, featur
 @pytest.mark.django_db
 def test_legacy_featured_api_pre_schedule(client, featured_setup):
     """Legacy API version returns featured sessions and speakers pre-schedule."""
-    from eventyay.api.versions import LEGACY
-
     event = featured_setup['event']
     sub1 = featured_setup['sub1']
     sub2 = featured_setup['sub2']
@@ -377,8 +386,6 @@ def test_organizer_patch_is_featured(organizer_client, featured_setup, team):
 @pytest.mark.django_db
 def test_legacy_biography_and_avatar_privacy(client, organizer_client, featured_setup, team):
     """Legacy speaker list and nested submitter respect public_biography and public_avatar flags."""
-    from eventyay.api.versions import LEGACY
-
     team.can_change_submissions = True
     team.save()
 
@@ -428,6 +435,8 @@ def test_legacy_biography_and_avatar_privacy(client, organizer_client, featured_
     assert orga_resp.status_code == 200
     orga_content = json.loads(orga_resp.text)
     assert any(spk.get('biography') for spk in orga_content['results'])
+    orga_alice = next(spk for spk in orga_content['results'] if spk['code'] == user1.code)
+    assert orga_alice['email'] == user1.email
 
     # Public legacy submissions nested speakers hide avatar
     client.logout()
@@ -442,8 +451,6 @@ def test_legacy_biography_and_avatar_privacy(client, organizer_client, featured_
 @pytest.mark.django_db
 def test_featured_speaker_with_other_event_submission(client, featured_setup, pre_schedule_event):
     """A user who has submissions in other events but none in this event remains eligible as featured speaker."""
-    from eventyay.base.models import Event, Organizer
-
     event = featured_setup['event']
     user = User.objects.create_user(email='otherevent@example.com', password='pass', fullname='Other Event Speaker')
 
@@ -517,8 +524,6 @@ def test_speakers_not_leaked_when_show_featured_speakers_never(client, featured_
 @pytest.mark.django_db
 def test_legacy_speaker_submissions_filtered_by_visibility(client, featured_setup):
     """Legacy speaker submissions relation respects request visibility when schedule is not public."""
-    from eventyay.api.versions import LEGACY
-
     event = featured_setup['event']
     sub1 = featured_setup['sub1']
     with scope(event=event):
@@ -549,8 +554,6 @@ def test_legacy_speaker_submissions_filtered_by_visibility(client, featured_setu
 @pytest.mark.django_db
 def test_legacy_submissions_anon_suppresses_featured_speakers(client, featured_setup):
     """Request with ?anon=true suppresses nested speakers even for accepted featured submissions."""
-    from eventyay.api.versions import LEGACY
-
     event = featured_setup['event']
     resp = client.get(f'{event.api_urls.submissions}?anon=true', headers={'eventyay-version': LEGACY}, follow=True)
     assert resp.status_code == 200
@@ -565,9 +568,6 @@ def test_legacy_restricted_reviewer_redacts_email_and_speakers(client, featured_
     """Reviewers with force_hide_speaker_emails or force_hide_speaker_names
     have restrictions enforced in legacy endpoints.
     """
-    from eventyay.api.versions import LEGACY
-    from eventyay.base.models import ReviewPhase
-
     event = featured_setup['event']
 
     # Create reviewer user and reviewer team
@@ -655,3 +655,124 @@ def test_legacy_restricted_reviewer_redacts_email_and_speakers(client, featured_
     assert len(featured_items) > 0
     for item in featured_items:
         assert len(item.get('speakers', [])) > 0
+
+
+@pytest.mark.django_db
+def test_featured_sessions_do_not_leak_speakers_when_speakers_hidden(client, featured_setup):
+    """Featured sessions stay public while the speaker list stays empty when speakers are hidden."""
+    event = featured_setup['event']
+    with scope(event=event):
+        event.feature_flags['show_featured'] = 'until_schedule'
+        event.feature_flags['show_featured_speakers'] = 'never'
+        event.save()
+
+    submissions = client.get(event.api_urls.submissions, follow=True)
+    assert submissions.status_code == 200
+    assert json.loads(submissions.text)['count'] == 2
+
+    for headers in ({}, {'eventyay-version': LEGACY}):
+        speakers = client.get(event.api_urls.speakers, headers=headers, follow=True)
+        assert speakers.status_code == 200
+        assert json.loads(speakers.text)['count'] == 0
+
+
+@pytest.mark.django_db
+def test_featured_speaker_with_accepted_unfeatured_session(client, featured_setup):
+    """A featured profile with an accepted session is listed even when that session is not featured."""
+    event = featured_setup['event']
+    user = User.objects.create_user(email='erin@example.com', password='pass', fullname='Erin Featured')
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=user, biography='Erin biography.', is_featured=True, position=4)
+        stype = featured_setup['sub1'].submission_type
+        session = Submission.objects.create(
+            event=event,
+            submission_type=stype,
+            title='Accepted But Not Featured',
+            state=SubmissionStates.ACCEPTED,
+            is_featured=False,
+        )
+        session.speakers.add(user)
+
+    speakers = client.get(event.api_urls.speakers, follow=True)
+    assert speakers.status_code == 200
+    codes = {item['code'] for item in json.loads(speakers.text)['results']}
+    assert user.code in codes
+
+    submissions = client.get(event.api_urls.submissions, follow=True)
+    assert session.code not in {item['code'] for item in json.loads(submissions.text)['results']}
+
+    legacy = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    assert user.code in {item['code'] for item in json.loads(legacy.text)['results']}
+
+
+@pytest.mark.django_db
+def test_unfeatured_speaker_of_featured_session_is_not_listed(client, featured_setup):
+    """A featured session does not put an unfeatured co-speaker on the public speaker list."""
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    user = User.objects.create_user(email='frank@example.com', password='pass', fullname='Frank CoSpeaker')
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=user, biography='Frank biography.', is_featured=False)
+        sub1.speakers.add(user)
+
+    speakers = client.get(event.api_urls.speakers, follow=True)
+    assert speakers.status_code == 200
+    assert user.code not in {item['code'] for item in json.loads(speakers.text)['results']}
+
+    legacy = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    assert user.code not in {item['code'] for item in json.loads(legacy.text)['results']}
+
+    submissions = client.get(event.api_urls.submissions, follow=True)
+    featured = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    assert user.code in featured['speakers']
+
+
+@pytest.mark.django_db
+def test_legacy_private_session_image_stays_hidden(client, organizer_client, featured_setup, team):
+    """Anonymous legacy responses omit a session image when it is not public. Organizers still receive it."""
+    team.can_change_submissions = True
+    team.save()
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    with scope(event=event):
+        event.cfp.fields['image']['public'] = False
+        event.cfp.save()
+        sub1.image.save('session.png', ContentFile(_PNG), save=True)
+
+    client.logout()
+    public = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    assert public.status_code == 200
+    featured = next(item for item in json.loads(public.text)['results'] if item['code'] == sub1.code)
+    assert not featured.get('image')
+
+    modern = client.get(event.api_urls.submissions, follow=True)
+    modern_item = next(item for item in json.loads(modern.text)['results'] if item['code'] == sub1.code)
+    assert 'image' not in modern_item
+
+    organizer_client.force_login(team.members.first())
+    orga = organizer_client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    orga_item = next(item for item in json.loads(orga.text)['results'] if item['code'] == sub1.code)
+    assert orga_item.get('image')
+
+
+@pytest.mark.django_db
+def test_legacy_nested_avatar_uses_event_photo(client, featured_setup):
+    """Nested legacy speakers use the event profile photo, matching the speaker endpoint."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    profile1 = featured_setup['profile1']
+    sub1 = featured_setup['sub1']
+    user1.avatar.save('account.png', ContentFile(_PNG), save=True)
+    with scope(event=event):
+        profile1.photo.save('event-photo.png', ContentFile(_PNG), save=True)
+        event.cfp.fields['avatar']['public'] = True
+        event.cfp.save()
+        event_photo = profile1.avatar_url
+
+    speakers = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    alice = next(item for item in json.loads(speakers.text)['results'] if item['code'] == user1.code)
+    submissions = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    featured = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    nested = next(item for item in featured['speakers'] if item['code'] == user1.code)
+    assert nested['avatar'] == alice['avatar'] == event_photo
+    assert 'account' not in nested['avatar']
