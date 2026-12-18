@@ -91,15 +91,19 @@ def test_cropper_modal_css_is_viewport_responsive_and_above_sidebar():
     assert ('overflow-y', 'auto') in body_rules
 
     img_container_rules = rules['#cropperModal .img-container']
-    assert ('height', 'clamp(160px, calc(100vh - 220px), 500px)') in img_container_rules
-    assert ('height', 'clamp(160px, calc(100dvh - 220px), 500px)') in img_container_rules
+    assert not any(prop == 'height' for prop, _ in img_container_rules)
+    assert ('max-height', 'clamp(160px, calc(100vh - 220px), 500px)') in img_container_rules
+    assert ('max-height', 'clamp(160px, calc(100dvh - 220px), 500px)') in img_container_rules
     assert ('overflow', 'hidden') in img_container_rules
     assert ('display', 'flex') in img_container_rules
 
     image_rules = rules['#cropperImage']
     assert ('display', 'block') in image_rules
+    assert ('width', 'auto') in image_rules
+    assert ('height', 'auto') in image_rules
     assert ('max-width', '100%') in image_rules
-    assert ('max-height', '100%') in image_rules
+    assert ('max-height', 'clamp(160px, calc(100vh - 220px), 500px)') in image_rules
+    assert ('max-height', 'clamp(160px, calc(100dvh - 220px), 500px)') in image_rules
 
 
 def test_cropper_script_reparents_modal_to_body_and_tracks_open_state():

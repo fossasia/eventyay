@@ -397,8 +397,8 @@ body.cropper-modal-open .modal-backdrop {
 }
 #cropperModal .img-container {
     width: 100%;
-    height: clamp(160px, calc(100vh - 220px), 500px);
-    height: clamp(160px, calc(100dvh - 220px), 500px);
+    max-height: clamp(160px, calc(100vh - 220px), 500px);
+    max-height: clamp(160px, calc(100dvh - 220px), 500px);
     overflow: hidden;
     display: flex;
     align-items: center;
@@ -406,8 +406,11 @@ body.cropper-modal-open .modal-backdrop {
 }
 #cropperImage {
     display: block;
+    width: auto;
+    height: auto;
     max-width: 100%;
-    max-height: 100%;
+    max-height: clamp(160px, calc(100vh - 220px), 500px);
+    max-height: clamp(160px, calc(100dvh - 220px), 500px);
 }
 
 .thumbnailed-file-initial-hidden {
