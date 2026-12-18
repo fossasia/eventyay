@@ -193,6 +193,15 @@ def _quota_has_available_product(quota: Any) -> bool:
         if hasattr(items, 'exists'):
             return bool(items.exists())
         return bool(items)
+    products = getattr(quota, 'products', None)
+    if products is not None and hasattr(products, 'filter'):
+        if products.filter(active=True).exists():
+            return True
+    variations = getattr(quota, 'variations', None)
+    if variations is not None and hasattr(variations, 'filter'):
+        if variations.filter(active=True, product__active=True).exists():
+            return True
+        return False
     return True
 
 
@@ -210,7 +219,7 @@ def _has_available_tickets(event: Event) -> bool:
         else:
             quotas_attr = getattr(event, 'quotas', None)
             if quotas_attr is not None and hasattr(quotas_attr, 'filter'):
-                quotas = list(quotas_attr.filter(active=True))
+                quotas = list(quotas_attr.all())
             else:
                 return False
 
