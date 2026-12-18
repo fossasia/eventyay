@@ -53,8 +53,10 @@ def warm_schedule_caches(*, schedule_pk: int):
         _serialize_schedule_build_data,
         build_public_schedule_exporters,
         build_schedule_meta_json,
+        enriched_schedule_cache_key,
         get_or_build_landing_featured_widget_schedule,
         get_or_build_speakers_list_meta,
+        get_schedule_cache_version,
         warm_scoped_schedule_caches,
     )
     from eventyay.base.models import Schedule
@@ -85,8 +87,14 @@ def warm_schedule_caches(*, schedule_pk: int):
                 LOGGER.exception('Failed to warm non-enriched cache for schedule %s (featured=%s)', schedule.pk, featured)
 
             try:
+                cache_version = get_schedule_cache_version(schedule.event_id)
                 cache.set(
-                    f'eagenda:enriched:{schedule.pk}:{int(featured)}',
+                    enriched_schedule_cache_key(
+                        schedule.event_id,
+                        schedule.pk,
+                        featured,
+                        cache_version=cache_version,
+                    ),
                     _serialize_schedule_build_data(
                         schedule,
                         enrich=True,

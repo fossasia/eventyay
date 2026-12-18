@@ -660,6 +660,27 @@ class SpeakerCreate(
                 return self.form_invalid(form)
             add_session, existing_sessions = session_options
 
+            email = form.cleaned_data.get('email')
+            if email and not form.cleaned_data.get('no_email'):
+                existing_user = User.objects.filter(email__iexact=email).first()
+                if existing_user:
+                    # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+                    User.objects.select_for_update().filter(pk=existing_user.pk).first()
+                    existing_profile = (
+                        SpeakerProfile.objects.select_for_update()
+                        .filter(event=self.request.event, user=existing_user)
+                        .order_by('-pk')
+                        .first()
+                    )
+                    if existing_profile and existing_profile.removed_at:
+                        form.add_error(
+                            'email',
+                            forms.ValidationError(
+                                _('This speaker profile was removed and can no longer be edited.')
+                            ),
+                        )
+                        return self.form_invalid(form)
+
             try:
                 # Nested atomic creates a savepoint so IntegrityError does not abort
                 # the outer transaction before form_invalid re-queries for the response.
@@ -952,16 +973,34 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
     def linked_sessions(self):
         event = self.request.event
         event_tz = event.tz
+        current_schedule = event.current_schedule
+        current_schedule_id = current_schedule.pk if current_schedule else None
         with scope(event=event):
-            submissions = (
+            submissions = list(
                 event.submissions.filter(speakers=self.profile.user)
                 .select_related('submission_type')
                 .prefetch_related('slots__room', 'slots__schedule', 'speakers')
                 .order_by('code')
             )
+            speaker_ids = {
+                speaker.pk
+                for submission in submissions
+                for speaker in submission.speakers.all()
+            }
+            speaker_event_names = load_speaker_event_names(event, speaker_ids)
             result = []
             for submission in submissions:
-                slot = submission.slot
+                slot = None
+                if current_schedule_id is not None:
+                    matching_slots = [
+                        s for s in submission.slots.all() if s.schedule_id == current_schedule_id
+                    ]
+                    if matching_slots:
+                        # Match TalkSlot.Meta.ordering = ('start',) with nulls last.
+                        slot = min(
+                            matching_slots,
+                            key=lambda s: (0, s.start, s.pk) if s.start is not None else (1, s.pk, 0),
+                        )
                 when = ''
                 if slot and slot.start:
                     start = slot.start.astimezone(event_tz)
@@ -973,12 +1012,18 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                             when = f'{start:%Y-%m-%d %H:%M} – {end:%Y-%m-%d %H:%M}'
                     else:
                         when = f'{start:%Y-%m-%d %H:%M}'
+                speaker_names = (
+                    speaker_event_names[speaker.pk]
+                    if speaker.pk in speaker_event_names
+                    else speaker.get_display_name()
+                    for speaker in submission.speakers.all()
+                )
                 result.append(
                     {
                         'title': submission.title,
                         'code': submission.code,
                         'state': submission.state,
-                        'speakers': submission.display_speaker_names,
+                        'speakers': ', '.join(str(name) for name in speaker_names if name),
                         'when': when,
                         'submission_url': submission.orga_urls.base,
                     }
@@ -1057,13 +1102,16 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                 mutated = locked_profile.remove_event_details(actor=request.user)
 
             if mutated:
+                request.event.settings.set('schedule_export_rebuild_pending', True)
                 bump_schedule_cache_version_on_commit(request.event.pk)
-
-                def invalidate():
-                    clear_schedule_caches(request.event, speaker=speaker_user)
-                    request.event.cache.set('rebuild_schedule_export', True, None)
-
-                transaction.on_commit(invalidate, robust=True)
+                transaction.on_commit(
+                    lambda: clear_schedule_caches(request.event, speaker=speaker_user),
+                    robust=True,
+                )
+                transaction.on_commit(
+                    lambda: request.event.cache.set('rebuild_schedule_export', True, None),
+                    robust=True,
+                )
 
         if action == 'delete_profile':
             if mutated:

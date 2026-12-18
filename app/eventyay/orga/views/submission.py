@@ -1056,15 +1056,18 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                         except (TypeError, ValueError):
                             requested_ids = []
                         if requested_ids:
+                            requested_id_set = set(requested_ids)
                             with scope(event=self.request.event):
                                 pre_lock_pairs = list(
                                     SpeakerProfile.objects.filter(
-                                        pk__in=requested_ids,
+                                        pk__in=requested_id_set,
                                         event=self.request.event,
                                         user__isnull=False,
                                     ).values_list('pk', 'user_id')
                                 )
                                 pre_lock_profile_ids = [pk for pk, _ in pre_lock_pairs]
+                                if set(pre_lock_profile_ids) != requested_id_set:
+                                    raise RollbackTransaction()
                                 user_ids = sorted({user_id for _, user_id in pre_lock_pairs})
                                 if user_ids:
                                     # Lock User before SpeakerProfile (same order as delete_event_profile)

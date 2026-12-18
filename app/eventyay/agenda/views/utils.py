@@ -889,8 +889,15 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         return '{}'
 
     featured = include_public_featured_speaker_metadata(request.user, event)
+    cache_key = None
     if schedule.version:
-        cache_key = f'eagenda:enriched:{schedule.pk}:{int(featured)}'
+        cache_version = get_schedule_cache_version(event.pk)
+        cache_key = enriched_schedule_cache_key(
+            event.pk,
+            schedule.pk,
+            featured,
+            cache_version=cache_version,
+        )
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -903,7 +910,7 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         respect_public_visibility=not wip_preview,
     )
 
-    if schedule.version:
+    if cache_key is not None:
         cache.set(cache_key, result, CACHE_TTL)
     return result
 
@@ -1365,6 +1372,18 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     return serialize_widget_schedule_data(data, event=event)
 
 
+def enriched_schedule_cache_key(
+    event_id: int,
+    schedule_pk: int,
+    featured: bool,
+    *,
+    cache_version: int | None = None,
+) -> str:
+    if cache_version is None:
+        cache_version = get_schedule_cache_version(event_id)
+    return f'eagenda:enriched:{schedule_pk}:{int(featured)}:ver={cache_version}'
+
+
 def talk_detail_cache_key(
     event_id: int,
     schedule_pk: int,
@@ -1751,6 +1770,14 @@ def clear_schedule_caches(event, submission=None, speaker=None):
                 keys.append(f'eagenda:schedule:{schedule_pk}:{featured}:{settings_part}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}:{settings_part}')
+                keys.append(
+                    enriched_schedule_cache_key(
+                        event.pk,
+                        schedule_pk,
+                        bool(featured),
+                        cache_version=cache_version,
+                    )
+                )
                 for sub_code in submission_codes:
                     keys.append(f'eagenda:talk:{schedule_pk}:{sub_code}:{featured}')
                     keys.append(

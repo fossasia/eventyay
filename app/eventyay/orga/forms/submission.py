@@ -420,7 +420,12 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             self.fields = {k: self.fields[k] for k in field_order}
 
         resolved_speaker = None
-        if self.is_bound and self.data.get(email_key) and event is not None:
+        resolved_profile_removed = False
+        no_email_key = self.add_prefix('no_email')
+        using_no_email = self.allow_no_email and forms.BooleanField(required=False).to_python(
+            self.data.get(no_email_key)
+        )
+        if not using_no_email and self.is_bound and self.data.get(email_key) and event is not None:
             email = self.data[email_key]
             with scope(event=event):
                 existing_profile = (
@@ -431,8 +436,9 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
                 )
             if existing_profile:
                 resolved_speaker = existing_profile.user
+                resolved_profile_removed = bool(existing_profile.removed_at)
 
-        if include_speaker_questions and event is not None:
+        if include_speaker_questions and event is not None and not resolved_profile_removed:
             self.inject_questions_into_fields(
                 target=TalkQuestionTarget.SPEAKER,
                 event=event,

@@ -16,9 +16,11 @@ from rest_framework.test import APIRequestFactory
 
 import eventyay.agenda.views.utils as agenda_utils
 from eventyay.agenda.views.utils import (
+    build_enriched_schedule_json,
     build_speaker_schedule_json,
     build_talk_schedule_json,
     clear_schedule_caches,
+    enriched_schedule_cache_key,
     speaker_detail_cache_key,
     talk_detail_cache_key,
     warm_scoped_schedule_caches,
@@ -40,7 +42,9 @@ from eventyay.base.models import (
     Track,
     User,
 )
+from eventyay.base.models.question import TalkQuestionRequired
 from eventyay.base.services.stale_cache import bump_schedule_cache_version, get_schedule_cache_version
+from eventyay.event.services import task_periodic_schedule_export
 from eventyay.orga.forms.submission import AddSpeakerForm
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
@@ -998,3 +1002,370 @@ def test_in_flight_talk_and_speaker_detail_cache_builds_cannot_restore_removed_d
         fresh_speaker_json = build_speaker_schedule_json(req, speaker2.code)
         assert 'Visible Speaker 2' not in fresh_speaker_json
         assert 'Removed speaker' in fresh_speaker_json
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'enriched-race'}}
+)
+@pytest.mark.django_db
+def test_in_flight_enriched_schedule_cache_build_cannot_restore_removed_details(event, monkeypatch):
+    cache.clear()
+    speaker = _user('enriched-race@example.com', 'Enriched Before Removal')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name='Enriched Before Removal',
+        )
+        talk = _submission(event, speaker)
+        talk.accept()
+        talk.confirm()
+        room = Room.objects.create(event=event, name='Enriched Hall')
+        slot_defaults = {
+            'is_visible': True,
+            'start': event.date_from + timedelta(hours=10),
+            'end': event.date_from + timedelta(hours=11),
+            'room': room,
+        }
+        TalkSlot.objects.update_or_create(submission=talk, schedule=event.wip_schedule, defaults=slot_defaults)
+        schedule, _ = event.release_schedule('v1')
+        TalkSlot.objects.update_or_create(submission=talk, schedule=schedule, defaults=slot_defaults)
+        event.talks_published = True
+        event.save(update_fields=['talks_published'])
+        cache_version = get_schedule_cache_version(event.pk)
+        old_key = enriched_schedule_cache_key(event.pk, schedule.pk, False, cache_version=cache_version)
+        cache.set(old_key, '{"stale": true}')
+        clear_schedule_caches(event, speaker=speaker)
+        assert cache.get(old_key) is None
+
+    real_serialize = agenda_utils._serialize_schedule_build_data
+    removed = False
+
+    def racing_serialize(*args, **kwargs):
+        nonlocal removed
+        payload = real_serialize(*args, **kwargs)
+        if not removed:
+            removed = True
+            profile.remove_event_details(actor=speaker)
+            clear_schedule_caches(event, speaker=speaker)
+            bump_schedule_cache_version(event.pk)
+        return payload
+
+    monkeypatch.setattr(agenda_utils, '_serialize_schedule_build_data', racing_serialize)
+    req = _request(event)
+    req.user = speaker
+    with scope(event=event):
+        stale_json = build_enriched_schedule_json(req)
+        assert 'Enriched Before Removal' in stale_json
+
+    monkeypatch.undo()
+    with scope(event=event):
+        fresh_json = build_enriched_schedule_json(req)
+        assert 'Enriched Before Removal' not in fresh_json
+        assert 'Removed speaker' in fresh_json
+
+
+@pytest.mark.django_db
+def test_speaker_create_rejects_removed_profile_email(orga_client, event, monkeypatch):
+    speaker = _user('removed-create@example.com', 'Original Account')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            biography='',
+            removed_at=timezone.now(),
+        )
+        question = TalkQuestion.objects.create(
+            event=event,
+            question='Bio note',
+            variant='string',
+            target=TalkQuestionTarget.SPEAKER,
+        )
+
+    post_data = {
+        'email': speaker.email,
+        'fullname': 'Restored Name',
+        'biography': 'Restored Bio',
+        f'question_{question.pk}': 'Restored Answer',
+        'social_links-TOTAL_FORMS': '1',
+        'social_links-INITIAL_FORMS': '0',
+        'social_links-MIN_NUM_FORMS': '0',
+        'social_links-MAX_NUM_FORMS': '1000',
+        'social_links-0-network': 'website',
+        'social_links-0-url': 'https://example.com',
+    }
+
+    # Normal POST is rejected without mutating the removed profile.
+    normal_response = orga_client.post(f'{event.orga_urls.speakers}new/', data=post_data)
+    assert normal_response.status_code == 200
+
+    # Even if email uniqueness validation passes concurrently before save, form_valid still guards removed profiles.
+    monkeypatch.setattr(
+        'eventyay.person.forms.profile.SpeakerProfileForm.clean_email',
+        lambda self: speaker.email,
+    )
+    response = orga_client.post(f'{event.orga_urls.speakers}new/', data=post_data)
+    assert response.status_code == 200
+    assert 'This speaker profile was removed and can no longer be edited.' in response.text
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is not None
+        assert not profile.display_name
+        assert not profile.biography
+        assert not profile.social_links.exists()
+        assert not Answer.objects.filter(person=speaker, question=question).exists()
+
+
+@pytest.mark.django_db
+def test_cfp_questions_post_blocks_removed_profile(client, event):
+    speaker = _user('removed-cfp-q@example.com', 'Removed CFP Speaker')
+    with scope(event=event):
+        SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            removed_at=timezone.now(),
+        )
+        _submission(event, speaker)
+        question = TalkQuestion.objects.create(
+            event=event,
+            question='Dietary note',
+            variant='string',
+            target=TalkQuestionTarget.SPEAKER,
+        )
+
+    client.force_login(speaker)
+    response = client.post(
+        event.urls.user,
+        data={
+            'form': 'questions',
+            f'question_{question.pk}': 'Vegan',
+        },
+    )
+    assert response.status_code == 302
+    with scope(event=event):
+        assert not Answer.objects.filter(person=speaker, question=question).exists()
+
+
+@pytest.mark.django_db
+def test_invitation_accept_locks_user_before_submission(client, event, monkeypatch):
+    owner = _user('invite-owner@example.com', 'Invite Owner')
+    invitee = _user('invite-accept@example.com', 'Invitee')
+    with scope(event=event):
+        sub = _submission(event, owner)
+        url = sub.urls.accept_invitation
+
+    lock_order = []
+    real_user_sfu = User.objects.select_for_update
+    real_sub_sfu = Submission.all_objects.select_for_update
+
+    def track_user_sfu(*args, **kwargs):
+        lock_order.append('user')
+        return real_user_sfu(*args, **kwargs)
+
+    def track_sub_sfu(*args, **kwargs):
+        lock_order.append('submission')
+        return real_sub_sfu(*args, **kwargs)
+
+    monkeypatch.setattr(User.objects, 'select_for_update', track_user_sfu)
+    monkeypatch.setattr(Submission.all_objects, 'select_for_update', track_sub_sfu)
+
+    client.force_login(invitee)
+    response = client.post(url)
+    assert response.status_code == 302
+    assert lock_order[:2] == ['user', 'submission']
+    with scope(event=event):
+        assert sub.speakers.filter(pk=invitee.pk).exists()
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'rebuild-fail'}}
+)
+@pytest.mark.django_db
+def test_remove_details_export_rebuild_survives_cache_clear_failure(
+    orga_client,
+    event,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    speaker = _user('rebuild-fail@example.com', 'Rebuild Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Rebuild Speaker')
+        _submission(event, speaker)
+        flags = dict(event.feature_flags)
+        flags['export_html_on_release'] = True
+        event.feature_flags = flags
+        event.save(update_fields=['feature_flags'])
+
+    def failing_clear(*args, **kwargs):
+        raise RuntimeError('cache unavailable')
+
+    monkeypatch.setattr('eventyay.orga.views.speaker.clear_schedule_caches', failing_clear)
+    fresh_event = Event.objects.get(pk=event.pk)
+    fresh_event.cache.delete('rebuild_schedule_export')
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = orga_client.post(
+            profile.orga_urls.remove_details,
+            data={'action': 'remove_details', 'profile_id': profile.pk},
+        )
+    assert response.status_code == 302
+    assert fresh_event.cache.get('rebuild_schedule_export') is True
+    assert fresh_event.settings.get('schedule_export_rebuild_pending', False, as_type=bool) is True
+
+    # Even if the cache marker write also failed, the DB-backed pending flag triggers rebuild.
+    fresh_event.cache.delete('rebuild_schedule_export')
+    fresh_event.cache.delete('last_schedule_rebuild')
+    queued = []
+    monkeypatch.setattr(
+        'eventyay.event.services.export_schedule_html.apply_async',
+        lambda **kwargs: queued.append(kwargs),
+    )
+    task_periodic_schedule_export(event.slug)
+    assert queued == [{'kwargs': {'event_id': event.id}, 'ignore_result': True}]
+    assert Event.objects.get(pk=event.pk).settings.get(
+        'schedule_export_rebuild_pending', False, as_type=bool
+    ) is False
+
+
+@pytest.mark.django_db
+def test_new_session_allows_removed_speaker_without_required_question(orga_client, event):
+    speaker = _user('removed-req-q@example.com', 'Removed Required')
+    with scope(event=event):
+        SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            removed_at=timezone.now(),
+        )
+        sub_type = event.submission_types.first()
+        question = TalkQuestion.objects.create(
+            event=event,
+            question='Required speaker note',
+            variant='string',
+            target=TalkQuestionTarget.SPEAKER,
+            question_required=TalkQuestionRequired.REQUIRED,
+        )
+
+    response = orga_client.post(
+        event.orga_urls.new_submission,
+        data={
+            'title': 'Proposal With Removed Speaker',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'duration': '',
+            'slot_count': 1,
+            'notes': 'Notes',
+            'internal_notes': 'Internal notes',
+            'submission_type': sub_type.pk,
+            'state': SubmissionStates.SUBMITTED,
+            'content_locale': event.locale,
+            'add_new_speaker': 'on',
+            'speaker-email': speaker.email,
+            'speaker-name': 'Attempted Restore',
+            'speaker-biography': 'Removed Bio Input',
+            'speaker-locale': event.locale,
+        },
+    )
+    assert response.status_code == 302
+    with scope(event=event):
+        created = event.submissions.get(title='Proposal With Removed Speaker')
+        assert created.speakers.filter(pk=speaker.pk).exists()
+        assert not Answer.objects.filter(person=speaker, question=question).exists()
+
+
+@pytest.mark.django_db
+def test_new_session_rejects_deleted_existing_speaker_id_before_lock(orga_client, event):
+    speaker = _user('already-gone@example.com', 'Gone Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Gone Speaker')
+        deleted_profile_id = profile.pk
+        profile.delete()
+        sub_type = event.submission_types.first()
+
+    response = orga_client.post(
+        event.orga_urls.new_submission,
+        data={
+            'title': 'Proposal With Deleted Speaker',
+            'submission_type': sub_type.pk,
+            'state': SubmissionStates.SUBMITTED,
+            'content_locale': event.locale,
+            'existing_speaker_id': str(deleted_profile_id),
+        },
+    )
+    assert response.status_code == 200
+    with scope(event=event):
+        assert not event.submissions.filter(title='Proposal With Deleted Speaker').exists()
+
+
+@pytest.mark.django_db
+def test_remove_details_linked_sessions_uses_prefetched_slots_and_removed_label(orga_client, event):
+    speaker = _user('linked-bulk@example.com', 'Bulk Speaker')
+    removed_co = _user('linked-removed@example.com', 'Secret CoSpeaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Bulk Speaker')
+        SpeakerProfile.objects.create(
+            event=event,
+            user=removed_co,
+            display_name=None,
+            removed_at=timezone.now(),
+        )
+        room = Room.objects.create(event=event, name='Room Bulk')
+        sub_a = _submission(event, speaker)
+        sub_a.speakers.add(removed_co)
+        sub_a.accept()
+        sub_a.confirm()
+        sub_b = _submission(event, speaker)
+        sub_b.accept()
+        sub_b.confirm()
+        early_start = event.date_from + timedelta(hours=9)
+        late_start = event.date_from + timedelta(hours=14)
+        TalkSlot.objects.create(
+            submission=sub_a,
+            schedule=event.wip_schedule,
+            is_visible=True,
+            start=late_start,
+            end=late_start + timedelta(hours=1),
+            room=room,
+        )
+        TalkSlot.objects.create(
+            submission=sub_a,
+            schedule=event.wip_schedule,
+            is_visible=True,
+            start=early_start,
+            end=early_start + timedelta(hours=1),
+            room=room,
+        )
+        schedule, _ = event.release_schedule('v1')
+        TalkSlot.objects.filter(schedule=schedule, submission=sub_a).delete()
+        TalkSlot.objects.create(
+            submission=sub_a,
+            schedule=schedule,
+            is_visible=True,
+            start=late_start,
+            end=late_start + timedelta(hours=1),
+            room=room,
+        )
+        TalkSlot.objects.create(
+            submission=sub_a,
+            schedule=schedule,
+            is_visible=True,
+            start=early_start,
+            end=early_start + timedelta(hours=1),
+            room=room,
+        )
+        TalkSlot.objects.create(
+            submission=sub_a,
+            schedule=schedule,
+            is_visible=True,
+            start=None,
+            end=None,
+            room=room,
+        )
+
+    response = orga_client.get(profile.orga_urls.remove_details)
+    assert response.status_code == 200
+    assert 'Removed speaker' in response.text
+    assert 'Secret CoSpeaker' not in response.text
+    assert f'{early_start.astimezone(event.tz):%H:%M}' in response.text
