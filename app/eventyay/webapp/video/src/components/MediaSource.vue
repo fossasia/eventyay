@@ -296,12 +296,15 @@ function stopWatchingStageHost() {
 }
 
 function watchForStageHost(path) {
-	if (stageHostObserver || typeof MutationObserver === 'undefined') return;
+	stopWatchingStageHost();
+	if (typeof MutationObserver === 'undefined') return;
 	stageHostObserver = new MutationObserver(() => {
-		if (route.fullPath !== path || props.background || route.name !== 'room:manage') {
+		if (props.background || route.name !== 'room:manage') {
 			stopWatchingStageHost();
 			return;
 		}
+		// A newer call already replaced this observer. Do not disconnect that one.
+		if (route.fullPath !== path) return;
 		if (!stageHostElement()) return;
 		stopWatchingStageHost();
 		syncStageEmbed();

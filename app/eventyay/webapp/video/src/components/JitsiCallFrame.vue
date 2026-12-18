@@ -299,7 +299,9 @@ export default {
 					return
 				}
 				if (value === undefined || value === null || value === '') return
-				hash.push(`${prefix}=${encodeURIComponent(String(value))}`)
+				// Jitsi parses each hash value as JSON and drops the key when that fails.
+				const encoded = typeof value === 'string' ? JSON.stringify(value) : String(value)
+				hash.push(`${prefix}=${encodeURIComponent(encoded)}`)
 			}
 			append('config', configOverwrite)
 			append('interfaceConfig', interfaceConfigOverwrite)
@@ -327,14 +329,14 @@ export default {
 			this.$refs.jitsiContainer.appendChild(iframe)
 		},
 		toggleMic() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleAudio')
-			}
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleAudio')
+			return true
 		},
 		toggleCamera() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleVideo')
-			}
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleVideo')
+			return true
 		},
 		cleanupMedia() {
 			if (this.jitsiApi) {
