@@ -87,7 +87,17 @@ def data(past_event, customer):
             zipcode='12345',
             city='Tech City',
             country='DE',
-            meta_info=json.dumps({'attendee_form_data': {'name': ATTENDEE}}),
+            job_title='Head of Things',
+            meta_info=json.dumps(
+                {
+                    'question_form_data': {
+                        'badge_field_overrides': {'attendee_name': 'Johnny D.'},
+                        'badge_hidden_fields': ['company'],
+                        'plugin_field': ATTENDEE,
+                    },
+                    'seat_note': 'kept',
+                }
+            ),
         )
         address = InvoiceAddress.objects.create(
             order=order,
@@ -231,7 +241,11 @@ def test_identity_is_removed_from_order_and_attendees(data, rendered_invoices):
     assert position.zipcode is None
     assert position.city is None
     assert not position.country
-    assert 'attendee_form_data' not in (position.meta_info_data or {})
+    assert position.job_title is None
+    assert position.meta_info_data == {
+        'question_form_data': {'badge_hidden_fields': ['company']},
+        'seat_note': 'kept',
+    }
 
     assert address.name_cached == 'Anonymized'
     assert address.name_parts == {'_legacy': 'Anonymized'}
@@ -242,7 +256,7 @@ def test_identity_is_removed_from_order_and_attendees(data, rendered_invoices):
 
 
 @pytest.mark.django_db
-def test_records_and_answers_are_kept(data, rendered_invoices):
+def test_records_are_kept_and_only_safe_answers_stay(data, rendered_invoices):
     order, position = data['order'], data['position']
     anonymize_order(order)
     refresh(data['event'], order, position, data['text_answer'], data['choice_answer'])
@@ -254,7 +268,7 @@ def test_records_and_answers_are_kept(data, rendered_invoices):
         assert position.price == Decimal('23.00')
         assert position.checkins.count() == 1
         assert order.payments.get().amount == Decimal('23.00')
-    assert data['text_answer'].answer == 'Vegan'
+    assert data['text_answer'].answer == '█'
     assert data['choice_answer'].answer == 'L'
     with event_scope(data['event']):
         assert list(data['choice_answer'].options.values_list('identifier', flat=True)) == ['L']
@@ -302,7 +316,7 @@ def test_payment_details_are_reduced(data, rendered_invoices):
 
 
 @pytest.mark.django_db
-def test_logs_lose_identity_but_keep_answers(data, rendered_invoices):
+def test_logs_lose_identity_and_answers(data, rendered_invoices):
     order = data['order']
     anonymize_order(order)
 
@@ -317,7 +331,7 @@ def test_logs_lose_identity_but_keep_answers(data, rendered_invoices):
     assert row['attendee_name'] == '█'
     assert row['attendee_email'] == '█'
     assert row['company'] == '█'
-    assert row[f'question_{data["text_answer"].question_id}'] == 'Vegan'
+    assert row[f'question_{data["text_answer"].question_id}'] == '█'
     assert modified.parsed_data['invoice_data'] == {'name_cached': '█', 'street': '█'}
 
     assert email.shredded
@@ -358,7 +372,7 @@ def test_running_twice_is_safe(data, rendered_invoices):
     refresh(data['event'], order, position, line, data['text_answer'])
     assert (order.email, position.attendee_email) == placeholders
     assert line.description == 'Ticket<br />Attendee: Anonymized'
-    assert data['text_answer'].answer == 'Vegan'
+    assert data['text_answer'].answer == '█'
 
 
 @pytest.mark.django_db
@@ -481,9 +495,10 @@ def test_refused_before_event_end(data, rendered_invoices):
 @pytest.mark.django_db
 def test_core_and_plugin_anonymizers_are_registered(data):
     identifiers = list(data['event'].get_ticketing_anonymizers())
-    assert identifiers[:7] == [
+    assert identifiers[:8] == [
         'order_contact',
         'attendees',
+        'question_answers',
         'invoice_address',
         'invoices',
         'payment_info',
@@ -604,9 +619,9 @@ def test_api_rejects_attendee_edits_after_anonymization(data, client, rendered_i
 
 def test_line_description_keeps_product_text_that_contains_the_attendee_name():
     description = 'Annual pass<br />Attendee: Ann<br />Dietary needs: Ann is vegan'
-    result = anonymize_line_description(description, 'Ann')
-    assert result == 'Annual pass<br />Attendee: Anonymized<br />Dietary needs: Anonymized is vegan'
-    assert anonymize_line_description('Ann Arbor ticket', 'Ann') == 'Ann Arbor ticket'
+    result = anonymize_line_description(description, 'Ann', has_subevent=False)
+    assert result == 'Annual pass<br />Attendee: Anonymized'
+    assert anonymize_line_description('Ann Arbor ticket', 'Ann', has_subevent=False) == 'Ann Arbor ticket'
 
 
 @pytest.mark.django_db
@@ -795,3 +810,437 @@ def test_event_trash_restores_attendee_invoice_and_payment_identity(
         assert payment.info == original_payment_info
         assert not invoice.file and not invoice.file.storage.exists(redacted_invoice)
         assert order.positions.get().answers.get(pk=data['text_answer'].pk).answer == 'Vegan'
+
+
+# Answers to questions, logs, invoices and caches (issue #8513)
+
+
+def make_answer(position, question_type, answer, **kwargs):
+    question = Question.objects.create(
+        event=position.order.event, question=f'Question {question_type}', type=question_type, **kwargs
+    )
+    return QuestionAnswer.objects.create(orderposition=position, question=question, answer=answer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('question_type', 'answer', 'kept'),
+    [
+        (Question.TYPE_BOOLEAN, 'True', True),
+        (Question.TYPE_CHOICE, 'Large', True),
+        (Question.TYPE_CHOICE_DROPDOWN, 'Large', True),
+        (Question.TYPE_CHOICE_MULTIPLE, 'Large, Small', True),
+        (Question.TYPE_NUMBER, '4711', False),
+        (Question.TYPE_STRING, 'Jane Doe', False),
+        (Question.TYPE_TEXT, 'Emergency contact: Jane Doe, +49 30 123', False),
+        (Question.TYPE_DATE, '1990-04-01', False),
+        (Question.TYPE_TIME, '10:30', False),
+        (Question.TYPE_DATETIME, '1990-04-01T10:30:00+00:00', False),
+        (Question.TYPE_COUNTRYCODE, 'DE', False),
+        (Question.TYPE_PHONENUMBER, '+4930123456', False),
+        (Question.TYPE_URL, 'https://jane.example.org', False),
+        (Question.TYPE_DESCRIPTION, 'unexpected', False),
+        ('ZZ', 'answer of a type added later', False),
+    ],
+)
+def test_answers_are_kept_or_removed_by_question_type(data, rendered_invoices, question_type, answer, kept):
+    with event_scope(data['event']):
+        stored = make_answer(data['position'], question_type, answer)
+    anonymize_order(data['order'])
+    refresh(data['event'], stored)
+    assert stored.answer == (answer if kept else '█')
+
+
+@pytest.mark.django_db
+def test_other_answer_text_is_removed_and_selected_options_stay(data, rendered_invoices):
+    with event_scope(data['event']):
+        mixed = make_answer(data['position'], Question.TYPE_CHOICE_MULTIPLE, 'Workshop, Jane Doe', allow_other=True)
+        option = QuestionOption.objects.create(question=mixed.question, answer='Workshop', identifier='WS')
+        mixed.options.add(option)
+        QuestionAnswer.objects.filter(pk=mixed.pk).update(other_answer='Jane Doe')
+        only_other = make_answer(data['position'], Question.TYPE_CHOICE, 'Jane Doe', allow_other=True)
+        QuestionAnswer.objects.filter(pk=only_other.pk).update(other_answer='Jane Doe')
+
+    anonymize_order(data['order'])
+    refresh(data['event'], mixed, only_other)
+
+    assert (mixed.answer, mixed.other_answer) == ('Workshop', '')
+    with event_scope(data['event']):
+        assert list(mixed.options.values_list('identifier', flat=True)) == ['WS']
+    assert (only_other.answer, only_other.other_answer) == ('█', '')
+
+
+@pytest.mark.django_db
+def test_uploaded_answer_file_is_deleted_after_commit(data, rendered_invoices, django_capture_on_commit_callbacks):
+    with event_scope(data['event']):
+        upload = make_answer(data['position'], Question.TYPE_FILE, '')
+        upload.file.save('cv-jane-doe.pdf', ContentFile(b'%PDF Jane Doe'), save=False)
+        QuestionAnswer.objects.filter(pk=upload.pk).update(file=upload.file.name, answer=f'file://{upload.file.name}')
+    stored = upload.file.name
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        anonymize_order(data['order'])
+    assert default_storage.exists(stored)
+    for callback in callbacks:
+        callback()
+
+    refresh(data['event'], upload)
+    assert not default_storage.exists(stored)
+    assert not upload.file
+    assert upload.answer == '█'
+
+
+@pytest.mark.django_db
+def test_badge_text_and_job_title_are_removed_but_layout_choices_stay(data, rendered_invoices):
+    position = data['position']
+    anonymize_order(data['order'])
+    refresh(data['event'], position)
+    assert position.job_title is None
+    form_data = position.meta_info_data['question_form_data']
+    assert form_data == {'badge_hidden_fields': ['company']}
+
+
+@pytest.mark.django_db
+def test_logged_comments_notes_and_answers_are_removed(data, rendered_invoices):
+    order = data['order']
+    with event_scope(data['event']):
+        order.log_action('eventyay.event.order.comment', data={'new_comment': f'{ATTENDEE} called'})
+        order.log_action('eventyay.event.order.denied', data={'comment': f'Sorry {ATTENDEE}'})
+        order.log_action('eventyay.event.order.refund.note', data={'note': f'Refund to {ATTENDEE}'})
+        order.log_action(
+            'eventyay.event.order.modified',
+            data={'data': [{'position': data['position'].pk, 'job_title': 'CEO', 'question_9999': 'x'}]},
+        )
+    anonymize_order(order)
+    with event_scope(data['event']):
+        logs = list(order.all_logentries().values_list('data', flat=True))
+    assert not any(ATTENDEE in entry or 'CEO' in entry for entry in logs)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_buyer_account_is_removed_from_logs_and_email_history(
+    data, customer, client, rendered_invoices, allow_all_entitlements
+):
+    event, order = data['event'], data['order']
+    customer.fullname = 'Customer Fullname'
+    customer.save()
+    orga = User.objects.create_user('orga@example.com', 'orga', fullname='Organizer Person')
+    team = Team.objects.create(organizer=event.organizer, name='Orga', all_events=True, can_view_orders=True)
+    team.members.add(orga)
+    former = User.objects.create_user('former@example.com', 'former', fullname='Former Member')
+    team.log_action('eventyay.team.member.removed', data={'email': former.email, 'user': former.pk})
+    with event_scope(event):
+        order.log_action('eventyay.event.order.email.order_changed', user=customer, data={'subject': 'Changed'})
+        order.log_action('eventyay.event.order.changed.item', user=customer, data={'position': 1})
+        order.log_action('eventyay.event.order.email.custom_sent', user=orga, data={'subject': 'Hello'})
+        order.log_action('eventyay.event.order.comment', user=former, data={'new_comment': 'Checked'})
+
+    anonymize_order(order, user=orga)
+
+    with event_scope(event):
+        users = set(order.all_logentries().values_list('user_id', flat=True))
+    assert customer.pk not in users
+    assert {orga.pk, former.pk} <= users
+    client.force_login(orga)
+    for url in (
+        f'/control/event/{event.organizer.slug}/{event.slug}/orders/{order.code}/mail_history',
+        f'/control/event/{event.organizer.slug}/{event.slug}/orders/{order.code}/',
+    ):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert 'Customer Fullname' not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_invoice_lines_lose_printed_answers_and_plugin_text_but_keep_amounts(data, rendered_invoices):
+    event, invoice = data['event'], data['invoice']
+    with event_scope(event):
+        product = Product.objects.create(event=event, name='Workshop', default_price=Decimal('10.00'))
+        no_attendee = InvoiceLine.objects.create(
+            invoice=invoice,
+            product=product,
+            description=f'Workshop<br/>Seat for {ATTENDEE}<br />Dietary needs: {ATTENDEE} is vegan',
+            gross_value=Decimal('10.00'),
+            tax_value=Decimal('1.60'),
+            tax_rate=Decimal('19.00'),
+        )
+        fee = InvoiceLine.objects.create(
+            invoice=invoice,
+            description='Payment fee',
+            gross_value=Decimal('2.00'),
+            tax_value=Decimal('0.00'),
+            tax_rate=Decimal('0.00'),
+        )
+        cancellation = Invoice.objects.create(
+            order=data['order'],
+            event=event,
+            organizer=event.organizer,
+            prefix='INV-',
+            invoice_no='00002',
+            full_invoice_no='INV-00002',
+            date=now().date(),
+            is_cancellation=True,
+            refers=invoice,
+            invoice_to=ATTENDEE,
+        )
+        credit = InvoiceLine.objects.create(
+            invoice=cancellation,
+            product=product,
+            description=f'Workshop<br />Attendee: {ATTENDEE}<br />Dietary needs: vegan',
+            attendee_name=ATTENDEE,
+            gross_value=Decimal('-10.00'),
+            tax_value=Decimal('-1.60'),
+            tax_rate=Decimal('19.00'),
+        )
+        accounting = {
+            line.pk: (line.gross_value, line.tax_value, line.tax_rate, line.product_id)
+            for line in InvoiceLine.objects.filter(invoice__order=data['order'])
+        }
+        numbers = set(Invoice.objects.filter(order=data['order']).values_list('full_invoice_no', 'date'))
+
+    anonymize_order(data['order'])
+    refresh(event, no_attendee, fee, credit, cancellation)
+
+    assert no_attendee.description == 'Workshop'
+    assert fee.description == 'Payment fee'
+    assert credit.description == 'Workshop<br />Attendee: Anonymized'
+    assert credit.attendee_name == 'Anonymized'
+    assert cancellation.invoice_to == 'Anonymized'
+    with event_scope(event):
+        assert {
+            line.pk: (line.gross_value, line.tax_value, line.tax_rate, line.product_id)
+            for line in InvoiceLine.objects.filter(invoice__order=data['order'])
+        } == accounting
+        assert set(Invoice.objects.filter(order=data['order']).values_list('full_invoice_no', 'date')) == numbers
+
+
+def test_line_description_keeps_the_event_date_and_is_stable():
+    description = 'Ticket<br />Attendee: Ann<br/>Plugin: Ann<br />Size: L<br />Date: Berlin, May 1'
+    once = anonymize_line_description(description, 'Ann', has_subevent=True)
+    assert once == 'Ticket<br />Attendee: Anonymized<br />Date: Berlin, May 1'
+    assert anonymize_line_description(once, 'Anonymized', has_subevent=True) == once
+    assert anonymize_line_description('Ticket<br />Date: May 1', None, has_subevent=True) == 'Ticket<br />Date: May 1'
+
+
+@pytest.mark.django_db
+def test_regenerated_invoice_pdf_contains_no_identity(data, rendered_invoices):
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    event, invoice = data['event'], data['invoice']
+    with event_scope(event):
+        data['text_answer'].question.print_on_invoice = True
+        data['text_answer'].question.save()
+        line = data['line']
+        line.description = f'Ticket<br />Attendee: {ATTENDEE}<br />Dietary needs: Vegan for {ATTENDEE}'
+        line.save()
+    anonymize_order(data['order'])
+    with event_scope(event):
+        invoice.refresh_from_db()
+        _, _, content = event.invoice_renderer.generate(invoice)
+    text = ''.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
+    assert invoice.number in text
+    for original in (ATTENDEE, 'ACME Corp', '123 Main St', 'Tech City', 'DE123456789', 'PO-42', 'Vegan'):
+        assert original not in text
+
+
+@pytest.mark.django_db
+def test_badge_downloads_of_the_order_are_deleted_after_commit(
+    data, rendered_invoices, django_capture_on_commit_callbacks
+):
+    from eventyay.base.models import CachedFile
+
+    event, order = data['event'], data['order']
+    own = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}.pdf')
+    own_positions = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}_1.pdf')
+    other = CachedFile.objects.create(filename=f'badges_{event.slug}_{order.code}0.pdf')
+    with django_capture_on_commit_callbacks(execute=True):
+        anonymize_order(order)
+    remaining = set(CachedFile.objects.filter(pk__in=[own.pk, own_positions.pk, other.pk]).values_list('pk', flat=True))
+    assert remaining == {other.pk}
+
+
+@pytest.mark.django_db
+def test_mass_email_recipients_are_replaced_once_all_their_orders_are_anonymized(data, rendered_invoices):
+    from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
+
+    event, order = data['event'], data['order']
+    with event_scope(event):
+        other = Order.objects.create(
+            code='KEEP1', event=event, email=EMAIL, total=0, datetime=now(), expires=now(), status=Order.STATUS_PAID
+        )
+    alone = EmailQueueToUser.objects.create(
+        mail=EmailQueue.objects.create(event=event), email=EMAIL, orders=[order.pk]
+    )
+    shared = EmailQueueToUser.objects.create(
+        mail=EmailQueue.objects.create(event=event), email=EMAIL, orders=[order.pk, other.pk]
+    )
+
+    anonymize_order(order)
+
+    alone.refresh_from_db()
+    shared.refresh_from_db()
+    assert is_anonymized_email(alone.email)
+    assert shared.email == EMAIL
+
+
+@pytest.mark.django_db
+def test_order_api_shows_no_identity_after_anonymization(data, client, rendered_invoices, allow_all_entitlements):
+    event, order = data['event'], data['order']
+    team = Team.objects.create(organizer=event.organizer, name='API', all_events=True, can_view_orders=True)
+    token = TeamAPIToken.objects.create(team=team, name='Token')
+    anonymize_order(order)
+    response = client.get(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/?pdf_data=true',
+        HTTP_AUTHORIZATION=f'Token {token.token}',
+    )
+    assert response.status_code == 200
+    body = response.content.decode()
+    for original in (ATTENDEE, EMAIL, 'ACME Corp', '123 Main St', 'Head of Things', 'Johnny D.', 'Vegan'):
+        assert original not in body
+
+
+# What the application shows and outputs after anonymization (issue #8513)
+
+IDENTITY = (ATTENDEE, EMAIL, 'ACME Corp', '123 Main St', 'Tech City', 'DE123456789', 'PO-42', 'Vegan', 'Johnny D.')
+IDENTITY_CONTENTS = ('attendee_name', 'attendee_company', 'attendee_job_title', 'attendee_address', 'attendee_email')
+
+
+def output_text(content: bytes) -> str:
+    """The text of an export, ticket or badge, whether it is a PDF, a ZIP or XLSX archive, or plain text."""
+    from io import BytesIO
+    from zipfile import BadZipFile, ZipFile
+
+    from pypdf import PdfReader
+
+    if content.startswith(b'%PDF'):
+        return ''.join(page.extract_text() or '' for page in PdfReader(BytesIO(content)).pages)
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            return '\n'.join(output_text(archive.read(name)) for name in archive.namelist())
+    except BadZipFile:
+        return content.decode('utf-8', errors='replace')
+
+
+def text_layout(contents):
+    return [
+        {
+            'type': 'textarea',
+            'left': '10.00',
+            'bottom': f'{200 - 15 * index:.2f}',
+            'fontsize': '9.0',
+            'color': [0, 0, 0, 1],
+            'fontfamily': 'Open Sans',
+            'bold': False,
+            'italic': False,
+            'width': '180.00',
+            'content': content,
+            'text': '',
+            'align': 'left',
+        }
+        for index, content in enumerate(contents)
+    ]
+
+
+def found(text, values=IDENTITY):
+    return [value for value in values if value in text]
+
+
+@pytest.mark.django_db
+def test_data_exports_contain_no_identity(data, rendered_invoices):
+    from tests.stable.test_event_exporters import registered_exporters, render_export
+
+    event = data['event']
+
+    def render_all():
+        outputs = {}
+        with event_scope(event):
+            for identifier, exporter in registered_exporters(event).items():
+                result = render_export(exporter)
+                if result and result[2]:
+                    content = result[2]
+                    outputs[identifier] = output_text(content if isinstance(content, bytes) else content.encode())
+        return outputs
+
+    before = render_all()
+    assert found('\n'.join(before.values())), 'the exports printed no identity even before anonymizing'
+    anonymize_order(data['order'])
+    leaks = {identifier: found(text) for identifier, text in render_all().items() if found(text)}
+    assert leaks == {}
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_checkin_lists_show_and_find_no_identity(data, client, rendered_invoices, allow_all_entitlements):
+    event = data['event']
+    with event_scope(event):
+        checkin_list = CheckinList.objects.get(event=event)
+    team = Team.objects.create(
+        organizer=event.organizer, name='Checkin', all_events=True, can_view_orders=True, can_change_orders=True
+    )
+    token = TeamAPIToken.objects.create(team=team, name='Token')
+    user = User.objects.create_user('orga@example.com', 'orga')
+    team.members.add(user)
+    client.force_login(user)
+    api = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/checkinlists/{checkin_list.pk}/positions/'
+    control = f'/control/event/{event.organizer.slug}/{event.slug}/checkinlists/{checkin_list.pk}/'
+
+    def pages(search=''):
+        api_response = client.get(f'{api}?search={search}', HTTP_AUTHORIZATION=f'Token {token.token}')
+        control_response = client.get(f'{control}?user={search}')
+        assert api_response.status_code == 200 and control_response.status_code == 200
+        return api_response, control_response.content.decode()
+
+    api_before, control_before = pages()
+    assert found(api_before.content.decode()) and ATTENDEE in control_before
+    assert pages('John')[0].data['count'] == 1
+
+    anonymize_order(data['order'])
+
+    api_after, control_after = pages()
+    assert api_after.data['count'] == 1
+    assert found(api_after.content.decode()) == [] and found(control_after) == []
+    assert pages('John')[0].data['count'] == 0
+
+
+@pytest.mark.django_db
+def test_rendered_ticket_contains_no_identity(data, rendered_invoices):
+    from eventyay.plugins.ticketoutputpdf.ticketoutput import PdfTicketOutput
+
+    event, position = data['event'], data['position']
+    contents = (*IDENTITY_CONTENTS, 'invoice_name', 'invoice_company', f'question_{data["text_answer"].question_id}')
+
+    def render():
+        with event_scope(event):
+            output = PdfTicketOutput(event, override_layout=text_layout(contents))
+            return output_text(output.generate(OrderPosition.objects.get(pk=position.pk))[2])
+
+    assert {ATTENDEE, 'ACME Corp', 'Vegan', 'Head of Things'} <= set(found(render(), (*IDENTITY, 'Head of Things')))
+    anonymize_order(data['order'])
+    assert found(render(), (*IDENTITY, 'Head of Things')) == []
+
+
+@pytest.mark.django_db
+def test_rendered_badge_contains_no_identity(data, rendered_invoices):
+    from eventyay.plugins.badges.providers import BadgeOutputProvider
+
+    event, position = data['event'], data['position']
+    with event_scope(event):
+        event.badge_layouts.create(
+            name='Default',
+            default=True,
+            allow_customization=True,
+            layout=json.dumps(text_layout(IDENTITY_CONTENTS)),
+            ask_user_fields=json.dumps(['attendee_name']),
+        )
+
+    def render():
+        with event_scope(event):
+            return output_text(BadgeOutputProvider(event).generate(OrderPosition.objects.get(pk=position.pk))[2])
+
+    # The badge text the attendee chose replaces their name.
+    assert 'Johnny D.' in render()
+    anonymize_order(data['order'])
+    assert found(render(), (*IDENTITY, 'Head of Things')) == []
