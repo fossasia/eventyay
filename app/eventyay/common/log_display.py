@@ -223,6 +223,7 @@ LOG_NAMES = {
     'eventyay.user.password.update': _('The password was modified.'),
     'eventyay.user.profile.update': _('The profile was modified.'),
     'eventyay.user.profile.remove_details': _('The speaker details were removed for this event.'),
+    'eventyay.speaker.delete': _('The speaker was removed from this event.'),
 }
 
 

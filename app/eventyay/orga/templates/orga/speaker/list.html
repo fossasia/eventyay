@@ -260,6 +260,14 @@
                                     {% endif %}
                                 {% endif %}
                             {% endif %}
+                            {% if can_update_speaker and not profile.removed_at and not profile.has_hidden_sessions %}
+                                <a href="{{ profile.orga_urls.remove_details }}?from=list"
+                                   class="btn btn-sm btn-danger"
+                                   title="{% translate 'Remove speaker' %}"
+                                   aria-label="{% translate 'Remove speaker' %}">
+                                    <i class="fa fa-trash" aria-hidden="true"></i>
+                                </a>
+                            {% endif %}
                             </div>
                         </td>
                     </tr>

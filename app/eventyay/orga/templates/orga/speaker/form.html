@@ -67,7 +67,8 @@
         <a href="{{ form.instance.orga_urls.password_reset }}" class="btn btn-info flip">{{ phrases.base.password_reset_heading }}</a>
         {% if can_remove_speaker_details %}
             <a href="{{ form.instance.orga_urls.remove_details }}" class="btn btn-outline-danger ml-2">
-                {% translate "Remove speaker details" %}
+                <i class="fa fa-trash" aria-hidden="true"></i>
+                {% translate "Remove speaker" %}
             </a>
         {% endif %}
         {% if can_send_mails %}

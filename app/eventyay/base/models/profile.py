@@ -192,6 +192,40 @@ class SpeakerProfile(PretalxModel):
             profiles[-1].log_action('.remove_details', person=actor, orga=True)
         return True
 
+    def delete_event_profile(self, *, actor) -> bool:
+        """Delete this speaker's event profile when they have no sessions at this event."""
+        from eventyay.base.models import Answer, TalkQuestionTarget
+
+        if self.user_id is None:
+            return False
+        with transaction.atomic(), scope(event=self.event):
+            profiles = list(
+                SpeakerProfile.objects.select_for_update()
+                .filter(event=self.event, user_id=self.user_id)
+                .order_by('pk')
+            )
+            if not profiles or self.event.submissions.filter(speakers=self.user_id).exists():
+                return False
+
+            answers = Answer.objects.filter(
+                question__event=self.event,
+                question__target=TalkQuestionTarget.SPEAKER,
+                person_id=self.user_id,
+            )
+            _delete_files_after_commit(answer.answer_file for answer in answers.only('answer_file'))
+            answers.delete()
+
+            speaker_name = profiles[-1].get_display_name()
+            for profile in profiles:
+                profile.delete()
+            self.event.log_action(
+                'eventyay.speaker.delete',
+                data={'name': speaker_name, 'user_id': self.user_id},
+                person=actor,
+                orga=True,
+            )
+        return True
+
     def default_photo_source(self) -> tuple[str | None, str | None]:
         """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
         if self.user.has_profile_picture:

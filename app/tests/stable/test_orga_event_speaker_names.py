@@ -294,7 +294,14 @@ def test_remove_speaker_details_is_event_only_and_idempotent(
         )
         other_answer = Answer.objects.create(question=other_question, person=speaker, answer='Keep me')
     url = profile.orga_urls.remove_details
-    assert orga_client.get(url).status_code == 200
+    list_response = orga_client.get(event.orga_urls.speakers)
+    assert list_response.status_code == 200
+    assert f'{url}?from=list' in list_response.text
+
+    confirm_response = orga_client.get(url)
+    assert confirm_response.status_code == 200
+    assert talk.code in confirm_response.text
+    assert 'Remove speaker details' in confirm_response.text
     assert storage.exists(first_name)
 
     with django_capture_on_commit_callbacks(execute=True):
@@ -337,8 +344,73 @@ def test_remove_speaker_details_requires_change_submissions_permission(client, e
 
     assert client.get(profile.orga_urls.remove_details).status_code == 403
     assert client.post(profile.orga_urls.remove_details).status_code == 403
+    assert profile.orga_urls.remove_details not in client.get(event.orga_urls.speakers).text
     with scope(event=event):
         assert not SpeakerProfile.objects.get(pk=profile.pk).removed_at
+
+
+@pytest.mark.django_db
+def test_remove_speaker_without_sessions_deletes_profile_and_keeps_account(
+    orga_client, event, organizer, django_capture_on_commit_callbacks
+):
+    other_event = Event.objects.create(
+        organizer=organizer,
+        name='Other Event Delete',
+        slug='other-event-delete',
+        date_from=timezone.now() + timedelta(days=10),
+        date_to=timezone.now() + timedelta(days=11),
+        currency='USD',
+        locale='en',
+        email='other-delete@example.com',
+    )
+    speaker = _user('delete-nosession@example.com', 'Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name='No Session Speaker',
+            biography='Bio',
+            is_featured=True,
+            has_arrived=True,
+        )
+        profile.photo.save('nosession.png', ContentFile(b'nosession'))
+        profile.social_links.create(network='website', url='https://example.com')
+        question = TalkQuestion.objects.create(event=event, target=TalkQuestionTarget.SPEAKER, question='Bio?')
+        answer = Answer.objects.create(question=question, person=speaker, answer='Answer')
+        storage, photo_name = profile.photo.storage, profile.photo.name
+
+    with scope(event=other_event):
+        other_profile = SpeakerProfile.objects.create(
+            event=other_event, user=speaker, display_name='Other Event Speaker'
+        )
+
+    url = profile.orga_urls.remove_details
+    list_response = orga_client.get(event.orga_urls.speakers)
+    assert list_response.status_code == 200
+    assert f'{url}?from=list' in list_response.text
+    detail_response = orga_client.get(profile.orga_urls.base)
+    assert detail_response.status_code == 200
+    assert url in detail_response.text
+
+    confirm_response = orga_client.get(f'{url}?from=list')
+    assert confirm_response.status_code == 200
+    assert 'Delete speaker' in confirm_response.text
+    assert f'href="{event.orga_urls.speakers}"' in confirm_response.text
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = orga_client.post(url)
+    assert response.status_code == 302
+    assert response.url == str(event.orga_urls.speakers)
+
+    with scope(event=event):
+        assert not SpeakerProfile.objects.filter(event=event, user=speaker).exists()
+        assert not Answer.objects.filter(pk=answer.pk).exists()
+        assert not storage.exists(photo_name)
+    with scope(event=other_event):
+        other_profile.refresh_from_db()
+        assert other_profile.display_name == 'Other Event Speaker'
+    speaker.refresh_from_db()
+    assert speaker.fullname == 'Account Name'
 
 
 @pytest.mark.django_db

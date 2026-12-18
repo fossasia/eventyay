@@ -21,7 +21,7 @@ from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
 from eventyay.agenda.views.utils import clear_schedule_caches
-from eventyay.base.models import Answer, SpeakerProfile, User, Voucher
+from eventyay.base.models import Answer, SpeakerProfile, Submission, User, Voucher
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
 from eventyay.base.models.mail import MailTemplateRoles
@@ -162,11 +162,23 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_queryset(self):
         with scope(event=self.request.event):
+            visible_submissions = submissions_for_user(self.request.event, self.request.user)
+            hidden_sessions = (
+                Value(False)
+                if is_admin_mode_active(self.request)
+                else Exists(
+                    Submission.objects.filter(
+                        event=self.request.event,
+                        speakers=OuterRef('user_id'),
+                    ).exclude(pk__in=visible_submissions)
+                )
+            )
             qs = (
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
                     speaker_name=SPEAKER_NAME,
+                    has_hidden_sessions=hidden_sessions,
                     submission_count=Count(
                         'user__submissions',
                         filter=Q(user__submissions__event=self.request.event)
@@ -835,16 +847,11 @@ class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):
         return redirect(user.event_profile(self.request.event).orga_urls.base)
 
 
-class SpeakerRemoveDetails(SpeakerViewMixin, ActionConfirmMixin, DetailView):
+class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
     permission_required = 'base.update_speakerprofile'
     model = User
     context_object_name = 'speaker'
-    action_title = _('Remove speaker details')
-    action_confirm_label = _('Remove speaker details')
-    action_text = _(
-        'This permanently clears this speaker’s details for this event. Their account, other events, '
-        'and sessions at this event are not removed.'
-    )
+    template_name = 'orga/speaker/remove.html'
 
     @cached_property
     def profile(self):
@@ -860,18 +867,79 @@ class SpeakerRemoveDetails(SpeakerViewMixin, ActionConfirmMixin, DetailView):
     def handle_no_permission(self):
         raise PermissionDenied
 
-    def action_object_name(self):
-        return self.profile.get_display_name()
+    @cached_property
+    def linked_sessions(self):
+        event = self.request.event
+        event_tz = event.tz
+        with scope(event=event):
+            submissions = (
+                event.submissions.filter(speakers=self.profile.user)
+                .select_related('submission_type')
+                .prefetch_related('slots__room', 'slots__schedule', 'speakers')
+                .order_by('code')
+            )
+            result = []
+            for submission in submissions:
+                slot = submission.slot
+                when = ''
+                if slot and slot.start:
+                    start = slot.start.astimezone(event_tz)
+                    if slot.end:
+                        end = slot.end.astimezone(event_tz)
+                        if start.date() == end.date():
+                            when = f'{start:%Y-%m-%d} · {start:%H:%M}–{end:%H:%M}'
+                        else:
+                            when = f'{start:%Y-%m-%d %H:%M} – {end:%Y-%m-%d %H:%M}'
+                    else:
+                        when = f'{start:%Y-%m-%d %H:%M}'
+                result.append(
+                    {
+                        'title': submission.title,
+                        'code': submission.code,
+                        'state': submission.state,
+                        'speakers': submission.display_speaker_names,
+                        'when': when,
+                        'submission_url': submission.orga_urls.base,
+                    }
+                )
+        return result
 
-    def action_back_url(self):
-        return self.profile.orga_urls.base
+    def get_back_url(self) -> str:
+        if self.request.GET.get('from') == 'list':
+            return str(self.request.event.orga_urls.speakers)
+        return str(self.profile.orga_urls.base)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['profile'] = self.profile
+        context['speaker_name'] = self.profile.get_display_name()
+        context['linked_sessions'] = self.linked_sessions
+        context['has_linked_sessions'] = bool(self.linked_sessions)
+        context['back_url'] = self.get_back_url()
+        return context
 
     def post(self, request, *args, **kwargs):
         profile = self.profile
+        speaker_user = profile.user
         with transaction.atomic():
-            if profile.remove_event_details(actor=request.user):
+            if not self.linked_sessions:
+                if profile.delete_event_profile(actor=request.user):
+                    def invalidate():
+                        clear_schedule_caches(request.event, speaker=speaker_user)
+                        request.event.cache.set('rebuild_schedule_export', True, None)
+
+                    transaction.on_commit(invalidate, robust=True)
+                    messages.success(request, _('The speaker was removed from this event.'))
+                    return redirect(request.event.orga_urls.speakers)
+                if request.event.submissions.filter(speakers=speaker_user).exists():
+                    messages.warning(
+                        request,
+                        _('This speaker now has linked sessions. Please confirm removing their details instead.'),
+                    )
+                    return redirect(profile.orga_urls.remove_details)
+            elif profile.remove_event_details(actor=request.user):
                 def invalidate():
-                    clear_schedule_caches(request.event, speaker=profile.user)
+                    clear_schedule_caches(request.event, speaker=speaker_user)
                     request.event.cache.set('rebuild_schedule_export', True, None)
 
                 transaction.on_commit(invalidate, robust=True)
