@@ -232,6 +232,25 @@ def test_invoice_voucher_form_keeps_single_specific_error_for_empty_value(waiver
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('waiver_type', ['percent', 'subtract'])
+def test_invoice_voucher_form_accepts_zero_value(waiver_type):
+    valid_until = now() + timedelta(days=30)
+    form = InvoiceVoucherForm(
+        data={
+            'code': 'ADMINZERO1',
+            'status': InvoiceVoucher.STATUS_ACTIVE,
+            'valid_until_0': f'{valid_until:%Y-%m-%d}',
+            'valid_until_1': '12:00:00',
+            'waiver_type': waiver_type,
+            'value': '0.00',
+            'max_usages': '1',
+            'scope_type': 'platform_wide',
+        }
+    )
+    assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('price_mode', ['set', 'subtract', 'percent'])
 @pytest.mark.parametrize('include_value_key', [True, False])
 def test_voucher_serializer_rejects_empty_value_for_price_effect(event, price_mode, include_value_key):

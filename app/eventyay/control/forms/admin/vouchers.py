@@ -160,13 +160,13 @@ class InvoiceVoucherForm(I18nModelForm):
             data['value'] = Decimal('100.00')
         elif waiver_type == 'percent':
             data['price_mode'] = 'percent'
-            if not data.get('value'):
+            if data.get('value') is None:
                 self.add_error('value', _('Please enter a percentage value.'))
             elif data['value'] < 0 or data['value'] > 100:
                 self.add_error('value', _('Percentage values must be between 0 and 100.'))
         elif waiver_type == 'subtract':
             data['price_mode'] = 'subtract'
-            if not data.get('value'):
+            if data.get('value') is None:
                 self.add_error('value', _('Please enter a fee credit amount.'))
         else:
             data['price_mode'] = 'none'
