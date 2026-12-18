@@ -1679,10 +1679,15 @@ def clear_schedule_caches(event, submission=None, speaker=None):
         settings_part = schedule_widget_featured_cache_key_part(event)
         if speaker:
             speaker_codes = [speaker.code]
+            submission_codes = list(
+                event.submissions.filter(speakers=speaker).values_list('code', flat=True)
+            )
         elif submission:
             speaker_codes = list(submission.speakers.values_list('code', flat=True))
+            submission_codes = [submission.code]
         else:
             speaker_codes = []
+            submission_codes = []
 
         keys = []
         for schedule_pk in schedule_pks:
@@ -1691,12 +1696,13 @@ def clear_schedule_caches(event, submission=None, speaker=None):
                 keys.append(f'eagenda:schedule:{schedule_pk}:{featured}:{settings_part}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}:{settings_part}')
-                if submission:
-                    keys.append(f'eagenda:talk:{schedule_pk}:{submission.code}:{featured}')
                 keys.extend(
-                    f'eagenda:speaker:{schedule_pk}:{code}:{featured}'
-                    for code in speaker_codes
+                    f'eagenda:talk:{schedule_pk}:{sub_code}:{featured}'
+                    for sub_code in submission_codes
                 )
+                for code in speaker_codes:
+                    keys.append(f'eagenda:speaker:{schedule_pk}:{code}:{featured}')
+                    keys.append(f'eagenda:speaker:v2:{schedule_pk}:{code}:{featured}')
 
     cache.delete_many(keys)
     bump_schedule_cache_version_on_commit(event.pk)

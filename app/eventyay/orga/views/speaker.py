@@ -434,6 +434,23 @@ class SpeakerViewMixin(PermissionRequired):
     def permission_object(self):
         return self.get_permission_object()
 
+    def has_remove_speaker_details_permission(self) -> bool:
+        if is_admin_mode_active(self.request):
+            return True
+        if not self.request.user.has_perm('base.orga_update_submission', self.request.event):
+            return False
+        profile = self.profile
+        if not self.request.user.has_perm('base.update_speakerprofile', profile):
+            return False
+        with scope(event=self.request.event):
+            sessions = self.request.event.submissions.filter(speakers=profile.user)
+            return not sessions.exclude(pk__in=submissions_for_user(self.request.event, self.request.user)).exists()
+
+    @context
+    @cached_property
+    def can_remove_speaker_details(self) -> bool:
+        return not self.profile.removed_at and self.has_remove_speaker_details_permission()
+
 
 class SpeakerSessionMixin:
     def get_session_speaker(self):
@@ -838,16 +855,7 @@ class SpeakerRemoveDetails(SpeakerViewMixin, ActionConfirmMixin, DetailView):
         return profile
 
     def has_permission(self):
-        if is_admin_mode_active(self.request):
-            return True
-        if not self.request.user.has_perm('base.orga_update_submission', self.request.event):
-            return False
-        profile = self.profile
-        if not self.request.user.has_perm(self.permission_required, profile):
-            return False
-        with scope(event=self.request.event):
-            sessions = self.request.event.submissions.filter(speakers=profile.user)
-            return not sessions.exclude(pk__in=submissions_for_user(self.request.event, self.request.user)).exists()
+        return self.has_remove_speaker_details_permission()
 
     def handle_no_permission(self):
         raise PermissionDenied

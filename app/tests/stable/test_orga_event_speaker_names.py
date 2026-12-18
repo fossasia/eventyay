@@ -1,15 +1,24 @@
+import io
 from datetime import timedelta
 
 import pytest
 from bs4 import BeautifulSoup
 from django import forms
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.test import Client, RequestFactory
 from django.utils import timezone
 from django_scopes import scope
+from PIL import Image
+from rest_framework import exceptions
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
 
+from eventyay.agenda.views.utils import clear_schedule_caches
+from eventyay.api.serializers.speaker import SpeakerUpdateSerializer
 from eventyay.base.models import (
     Answer,
+    CachedFile,
     Event,
     QueuedMail,
     Review,
@@ -18,8 +27,10 @@ from eventyay.base.models import (
     SubmissionStates,
     TalkQuestion,
     TalkQuestionTarget,
+    Track,
     User,
 )
+from eventyay.orga.forms.submission import AddSpeakerForm
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
     label_users_by_event_name,
@@ -328,3 +339,107 @@ def test_remove_speaker_details_requires_change_submissions_permission(client, e
     assert client.post(profile.orga_urls.remove_details).status_code == 403
     with scope(event=event):
         assert not SpeakerProfile.objects.get(pk=profile.pk).removed_at
+
+
+@pytest.mark.django_db
+def test_api_update_rejects_removed_speaker_profile(event):
+    speaker = _user('removed-api@example.com', 'Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            biography=None,
+            removed_at=timezone.now(),
+        )
+        request = Request(APIRequestFactory().patch('/'))
+        request.event = event
+        request.user = speaker
+        upload = CachedFile.objects.create(
+            expires=timezone.now() + timedelta(days=1),
+            filename='avatar.png',
+            type='image/png',
+            session_key=f'api-upload-{type(speaker)}-{speaker.pk}',
+        )
+        png_buffer = io.BytesIO()
+        Image.new('RGB', (8, 8), color='red').save(png_buffer, format='PNG')
+        upload.file.save('avatar.png', ContentFile(png_buffer.getvalue()))
+        serializer = SpeakerUpdateSerializer(
+            instance=profile,
+            data={
+                'fullname': 'Restored Name',
+                'biography': 'Restored Bio',
+                'avatar': f'file:{upload.pk}',
+            },
+            partial=True,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        with pytest.raises(exceptions.PermissionDenied):
+            serializer.save()
+        profile.refresh_from_db()
+        assert profile.display_name is None
+        assert profile.biography is None
+        assert not profile.photo
+
+
+@pytest.mark.django_db
+def test_add_speaker_form_excludes_removed_profile_from_name_prefill(event):
+    speaker = _user('removed-prefill@example.com', '')
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=speaker, removed_at=timezone.now())
+        form = AddSpeakerForm(
+            data={'email': speaker.email, 'name': ''},
+            event=event,
+            require_name=True,
+        )
+        assert not form.data.get('name')
+        assert not form.is_valid()
+    speaker.refresh_from_db()
+    assert speaker.fullname == ''
+
+
+@pytest.mark.django_db
+def test_track_limited_organizer_does_not_see_remove_details_link_when_forbidden(client, event, user, team):
+    with scope(event=event):
+        track_a = Track.objects.create(event=event, name='Track A')
+        track_b = Track.objects.create(event=event, name='Track B')
+        team.can_change_submissions = True
+        team.is_reviewer = False
+        team.save()
+        team.limit_tracks.add(track_a)
+        client.force_login(user)
+
+        speaker = _user('multi-track@example.com', 'Multi Track Speaker')
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Multi Track Speaker')
+        sub_a = _submission(event, speaker)
+        sub_a.track = track_a
+        sub_a.save(update_fields=['track'])
+        sub_b = _submission(event, speaker)
+        sub_b.track = track_b
+        sub_b.save(update_fields=['track'])
+
+    response = client.get(profile.orga_urls.base)
+    assert response.status_code == 200
+    assert profile.orga_urls.remove_details not in response.text
+    assert client.get(profile.orga_urls.remove_details).status_code == 403
+
+
+@pytest.mark.django_db
+def test_clear_schedule_caches_invalidates_speaker_v2_and_linked_talk_keys(event):
+    speaker = _user('cache-clear@example.com', 'Cache Speaker')
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=speaker, display_name='Cache Speaker')
+        talk = _submission(event, speaker)
+        schedule = event.wip_schedule
+        keys = [
+            f'eagenda:speaker:{schedule.pk}:{speaker.code}:0',
+            f'eagenda:speaker:v2:{schedule.pk}:{speaker.code}:0',
+            f'eagenda:talk:{schedule.pk}:{talk.code}:0',
+        ]
+        for key in keys:
+            cache.set(key, 'cached', 600)
+
+    clear_schedule_caches(event, speaker=speaker)
+    for key in keys:
+        assert cache.get(key) is None

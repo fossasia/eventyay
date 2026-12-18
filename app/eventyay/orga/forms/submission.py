@@ -379,7 +379,7 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             with scope(event=event):
                 existing_profile = (
                     SpeakerProfile.objects
-                    .filter(event=event, user__email__iexact=self.data[email_key])
+                    .filter(event=event, user__email__iexact=self.data[email_key], removed_at__isnull=True)
                     .select_related('user')
                     .first()
                 )

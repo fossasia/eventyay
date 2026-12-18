@@ -65,7 +65,7 @@
             {% include "orga/includes/mark_speakers_arrived.html" with speaker=form.instance %}
         {% endif %}
         <a href="{{ form.instance.orga_urls.password_reset }}" class="btn btn-info flip">{{ phrases.base.password_reset_heading }}</a>
-        {% if can_edit_speaker and not form.instance.removed_at %}
+        {% if can_remove_speaker_details %}
             <a href="{{ form.instance.orga_urls.remove_details }}" class="btn btn-outline-danger ml-2">
                 {% translate "Remove speaker details" %}
             </a>
