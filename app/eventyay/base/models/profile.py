@@ -135,6 +135,7 @@ class SpeakerProfile(PretalxModel):
     class orga_urls(EventUrls):
         """URL patterns for organizer panel views of this speaker profile."""
         base = '{self.event.orga_urls.speakers}{self.user.code}/'
+        edit = '{base}edit'
         password_reset = '{self.event.orga_urls.speakers}{self.user.code}/reset'
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'
@@ -159,9 +160,11 @@ class SpeakerProfile(PretalxModel):
 
     def remove_event_details(self, *, actor) -> bool:
         """Clear this event's profiles; leave the account and session links intact."""
-        from eventyay.base.models import Answer, TalkQuestionTarget
+        from eventyay.base.models import Answer, TalkQuestionTarget, User
 
         with transaction.atomic(), scope(event=self.event):
+            if self.user_id is not None:
+                User.objects.select_for_update().filter(pk=self.user_id).first()
             profiles = list(
                 SpeakerProfile.objects.select_for_update()
                 .filter(event=self.event, user_id=self.user_id)

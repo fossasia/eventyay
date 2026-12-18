@@ -1214,13 +1214,21 @@ class Submission(GenerateCode, PretalxModel):
                 # Lock User before SpeakerProfile (same order as delete_event_profile)
                 # so a submission link never commits without an event profile.
                 speaker = User.objects.select_for_update().get(email__iexact=email)
-                if not speaker.profiles.filter(event=self.event).exists():
-                    SpeakerProfile.objects.create(user=speaker, event=self.event)
+                profiles = list(
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(user=speaker, event=self.event)
+                    .order_by('-pk')
+                )
+                if not profiles:
+                    profile = SpeakerProfile.objects.create(user=speaker, event=self.event)
+                    is_removed = False
+                else:
+                    profile = profiles[0]
+                    is_removed = any(p.removed_at is not None for p in profiles)
                 normalized_name = name.strip() if name else ""
-                if normalized_name:
+                if normalized_name and not is_removed:
                     # The organizer's name for this speaker applies to this event only.
-                    profile = SpeakerProfile.objects.filter(user=speaker, event=self.event).first()
-                    if profile and profile.display_name != normalized_name:
+                    if profile.display_name != normalized_name:
                         profile.display_name = normalized_name
                         profile.save(update_fields=['display_name'])
                     # An account without a name takes its first one from here.
@@ -1228,6 +1236,8 @@ class Submission(GenerateCode, PretalxModel):
             except User.DoesNotExist:
                 speaker = create_user(email=email, name=name, event=self.event)
                 user_created = True
+                is_removed = False
+                profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
                 context['invitation_link'] = build_absolute_uri(
                     'cfp:event.new_recover',
                     kwargs={
@@ -1237,8 +1247,7 @@ class Submission(GenerateCode, PretalxModel):
                     },
                 )
 
-            if biography and not is_empty_rich_text(biography):
-                profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
+            if biography and not is_empty_rich_text(biography) and not is_removed:
                 if is_empty_rich_text(profile.biography):
                     profile.biography = biography
                     profile.save(update_fields=['biography'])

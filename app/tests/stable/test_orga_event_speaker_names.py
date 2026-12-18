@@ -593,3 +593,32 @@ def test_add_speaker_after_delete_recreates_profile_before_linking_submission(ev
         recreated = SpeakerProfile.objects.get(event=event, user=speaker)
         assert recreated.display_name == 'Re-added Speaker'
         assert not profile.delete_event_profile(actor=speaker)
+
+
+@pytest.mark.django_db
+def test_add_speaker_keeps_removed_profile_cleared(event):
+    speaker = _user('removed-add-speaker@example.com', '')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            biography=None,
+            removed_at=timezone.now(),
+        )
+        talk = _submission(event, _user('co-speaker@example.com', 'Co Speaker'))
+
+        talk.add_speaker(
+            email=speaker.email,
+            name='Explicit Added Name',
+            biography='Explicit Added Bio',
+            send_immediately=False,
+        )
+
+        assert talk.speakers.filter(pk=speaker.pk).exists()
+        profile.refresh_from_db()
+        assert profile.removed_at is not None
+        assert profile.display_name is None
+        assert profile.biography is None
+    speaker.refresh_from_db()
+    assert speaker.fullname == ''

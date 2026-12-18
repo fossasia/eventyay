@@ -305,6 +305,8 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         user_fields = validated_data.pop('user', None) or {}
         availabilities_data = validated_data.pop('availabilities', None)
         with transaction.atomic(), scope(event=instance.event):
+            # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=instance.user_id).first()
             locked = SpeakerProfile.objects.select_for_update().get(pk=instance.pk)
             if locked.removed_at:
                 raise exceptions.PermissionDenied('This speaker profile has been removed for this event.')
